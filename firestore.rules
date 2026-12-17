@@ -1,0 +1,1922 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonNegNumber(val) {
+      return val is number && val >= 0;
+    }
+
+    function isPosNumber(val) {
+      return val is number && val > 0;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidRole(role) {
+      return role is string && role in ['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'ALMACEN', 'MANTENIMIENTO', 'OPERACIONES', 'VENTAS', 'RRHH', 'TRANSPORTE'];
+    }
+
+    function isValidInviteCodeId(code) {
+      return code is string && code.size() >= 4 && code.size() <= 32 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidOwnerField(data, expectedUserId) {
+      return expectedUserId != ''
+        ? data.userId == expectedUserId
+        : (data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128);
+    }
+
+    function workspaceData(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
+    }
+
+    function isBlockedInWorkspaceData(wsData) {
+      return (request.auth.uid in wsData.get('blockedUids', [])) ||
+             ('email' in request.auth.token &&
+              request.auth.token.email is string &&
+              request.auth.token.email.lower() in wsData.get('blockedEmails', []));
+    }
+
+    function isWorkspaceMember(workspaceId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+             request.auth.uid in workspaceData(workspaceId).memberUids &&
+             !isBlockedInWorkspaceData(workspaceData(workspaceId));
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+             workspaceData(workspaceId).ownerUid == request.auth.uid;
+    }
+
+    function memberRoleOf(workspaceId) {
+      return workspaceData(workspaceId).memberRoles[request.auth.uid];
+    }
+
+    function hasWorkspaceRole(workspaceId, allowedRoles) {
+      return isWorkspaceMember(workspaceId) &&
+             memberRoleOf(workspaceId) in allowedRoles;
+    }
+
+    function isValidSharedWorkspace(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
+             data.ownerUid in data.memberUids &&
+             data.memberRoles is map &&
+             data.memberNames is map &&
+             data.memberEmails is map &&
+             (!('blockedUids' in data) || (data.blockedUids is list && data.blockedUids.size() <= 200)) &&
+             (!('blockedEmails' in data) || (data.blockedEmails is list && data.blockedEmails.size() <= 200)) &&
+             (!('rolePermissions' in data) || (data.rolePermissions is map)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+             (!('securityPinHash' in data) || (data.securityPinHash is string && data.securityPinHash.size() <= 128)) &&
+             (!('hasSecurityPin' in data) || (data.hasSecurityPin is bool)) &&
+             data.lastJoinCode is string && data.lastJoinCode.size() <= 40 &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInviteCodeDoc(data, code) {
+      return data.code == code &&
+             isValidId(data.workspaceId) &&
+             data.workspaceName is string && data.workspaceName.size() >= 2 && data.workspaceName.size() <= 100 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidRole(data.assignedRole) &&
+             data.label is string && data.label.size() <= 120 &&
+             (!('areaPosition' in data) || (data.areaPosition is string && data.areaPosition.size() <= 120)) &&
+             data.active is bool &&
+             data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 500 &&
+             data.usedCount is int && data.usedCount >= 0 && data.usedCount <= data.maxUses &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidJoinWithCode(workspaceId, code, requestedRole) {
+      return isValidInviteCodeId(code) &&
+             exists(/databases/$(database)/documents/invite_codes/$(code)) &&
+             get(/databases/$(database)/documents/invite_codes/$(code)).data.workspaceId == workspaceId &&
+             get(/databases/$(database)/documents/invite_codes/$(code)).data.active == true &&
+             get(/databases/$(database)/documents/invite_codes/$(code)).data.usedCount < get(/databases/$(database)/documents/invite_codes/$(code)).data.maxUses &&
+             get(/databases/$(database)/documents/invite_codes/$(code)).data.assignedRole == requestedRole;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidSettings(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isPosNumber(data.bcvRate) && data.bcvRate <= 1000000 &&
+             (!('bcvLastSyncDate' in data) || (data.bcvLastSyncDate is string && data.bcvLastSyncDate.size() <= 30)) &&
+             (!('bcvSource' in data) || (data.bcvSource is string && data.bcvSource.size() <= 60)) &&
+             data.activeCompanyId is string && data.activeCompanyId.size() <= 128 &&
+             data.seeded is bool &&
+             (!('dataVersion' in data) || (data.dataVersion is string && data.dataVersion.size() <= 40)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCompany(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.shortName is string && data.shortName.size() >= 2 && data.shortName.size() <= 30 &&
+             data.rif is string && data.rif.size() >= 4 && data.rif.size() <= 30 &&
+             data.fiscalAddress is string && data.fiscalAddress.size() <= 250 &&
+             data.withholdingAgent is bool &&
+             data.withholdingPercent is int && data.withholdingPercent in [0, 75, 100] &&
+             data.warehouseName is string && data.warehouseName.size() >= 1 && data.warehouseName.size() <= 80 &&
+             data.prefixOc is string && data.prefixOc.size() >= 1 && data.prefixOc.size() <= 12 &&
+             data.prefixNe is string && data.prefixNe.size() >= 1 && data.prefixNe.size() <= 12 &&
+             data.nextNeNumber is int && data.nextNeNumber >= 1 && data.nextNeNumber <= 10000000 &&
+             data.nextOcNumber is int && data.nextOcNumber >= 1 && data.nextOcNumber <= 10000000 &&
+             (!('customLogoBase64' in data) || (data.customLogoBase64 is string && data.customLogoBase64.size() <= 250000)) &&
+             (!('pdfHeaderNote' in data) || (data.pdfHeaderNote is string && data.pdfHeaderNote.size() <= 300)) &&
+             (!('pdfFooterNote' in data) || (data.pdfFooterNote is string && data.pdfFooterNote.size() <= 300)) &&
+             (!('pdfDeliveryIntro' in data) || (data.pdfDeliveryIntro is string && data.pdfDeliveryIntro.size() <= 600)) &&
+             (!('pdfMachineryIntro' in data) || (data.pdfMachineryIntro is string && data.pdfMachineryIntro.size() <= 600)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProduct(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.description is string && data.description.size() >= 2 && data.description.size() <= 160 &&
+             data.uom is string && data.uom.size() >= 1 && data.uom.size() <= 16 &&
+             data.ivaPercent is int && data.ivaPercent in [0, 16] &&
+             isNonNegNumber(data.averageCostUsd) && data.averageCostUsd <= 10000000 &&
+             isNonNegNumber(data.minStock) && data.minStock <= 10000000 &&
+             isNonNegNumber(data.currentStock) && data.currentStock <= 10000000 &&
+             data.specs is string && data.specs.size() <= 200 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSupplier(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.rif is string && data.rif.size() >= 4 && data.rif.size() <= 30 &&
+             data.paymentTerms is string && data.paymentTerms.size() >= 1 && data.paymentTerms.size() <= 50 &&
+             data.pricesIncludeIva is bool &&
+             isNonNegNumber(data.minOrderUsd) && data.minOrderUsd <= 10000000 &&
+             data.logisticsMode is string && data.logisticsMode.size() <= 30 &&
+             data.logisticsMode in ['DELIVERY_GRATIS', 'RETIRO_PROPIO', 'FLETE_FIJO'] &&
+             isNonNegNumber(data.fixedFreightUsd) && data.fixedFreightUsd <= 1000000 &&
+             data.corridor is string && data.corridor.size() <= 80 &&
+             isNonNegNumber(data.distanceKm) && data.distanceKm <= 10000 &&
+             data.travelMinutes is int && data.travelMinutes >= 0 && data.travelMinutes <= 10000 &&
+             data.phone is string && data.phone.size() <= 40 &&
+             (!('emails' in data) || (data.emails is list && data.emails.size() <= 10)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 250)) &&
+             (!('mapsUrl' in data) || (data.mapsUrl is string && data.mapsUrl.size() <= 350)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClientSite(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.address is string && data.address.size() <= 250 &&
+             (!('mapsUrl' in data) || (data.mapsUrl is string && data.mapsUrl.size() <= 350)) &&
+             (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+             (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+             (!('active' in data) || (data.active is bool)) &&
+             data.contactName is string && data.contactName.size() <= 100 &&
+             data.contactPhone is string && data.contactPhone.size() <= 40 &&
+             data.dotationSummary is string && data.dotationSummary.size() <= 300 &&
+             (!('assignedLeaderWorkerId' in data) || (data.assignedLeaderWorkerId is string && data.assignedLeaderWorkerId.size() <= 128)) &&
+             (!('assignedLeaderName' in data) || (data.assignedLeaderName is string && data.assignedLeaderName.size() <= 120)) &&
+             (!('operatorCount' in data) || (data.operatorCount is int && data.operatorCount >= 0 && data.operatorCount <= 5000)) &&
+             (!('utilityCount' in data) || (data.utilityCount is int && data.utilityCount >= 0 && data.utilityCount <= 5000)) &&
+             (!('vacationerCount' in data) || (data.vacationerCount is int && data.vacationerCount >= 0 && data.vacationerCount <= 5000)) &&
+             (!('uniformType' in data) || (data.uniformType is string && data.uniformType.size() <= 120)) &&
+             (!('eppFrequency' in data) || (data.eppFrequency is string && data.eppFrequency.size() <= 40)) &&
+             (!('eppProfileNotes' in data) || (data.eppProfileNotes is string && data.eppProfileNotes.size() <= 300)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidKardexMovement(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             isValidId(data.productId) &&
+             data.productSku is string && data.productSku.size() >= 1 && data.productSku.size() <= 40 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
+             data.movementType is string && data.movementType.size() <= 30 &&
+             data.movementType in ['ENTRADA_COMPRA', 'SALIDA_ENTREGA', 'AJUSTE_POSITIVO', 'AJUSTE_NEGATIVO', 'RETORNO', 'REVERSO_ANULACION'] &&
+             data.documentRef is string && data.documentRef.size() >= 1 && data.documentRef.size() <= 60 &&
+             isPosNumber(data.quantity) && data.quantity <= 10000000 &&
+             isNonNegNumber(data.unitCostUsd) && data.unitCostUsd <= 10000000 &&
+             isNonNegNumber(data.resultingStock) && data.resultingStock <= 10000000 &&
+             data.notes is string && data.notes.size() <= 240 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDeliveryNote(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.controlNumber is string && data.controlNumber.size() >= 2 && data.controlNumber.size() <= 40 &&
+             (!('noteType' in data) || (data.noteType is string && data.noteType in ['ENTREGA', 'RETORNO'])) &&
+             (!('noteScope' in data) || (data.noteScope is string && data.noteScope in ['MATERIALES', 'EPP_UNIFORMES', 'MIXTO'])) &&
+             (!('serviceType' in data) || (data.serviceType is string && data.serviceType in ['FIJO', 'SERVICIO_ESPECIAL'])) &&
+             (!('specialServiceId' in data) || (data.specialServiceId is string && data.specialServiceId.size() <= 128)) &&
+             (!('specialServiceCode' in data) || (data.specialServiceCode is string && data.specialServiceCode.size() <= 40)) &&
+             (!('specialServiceName' in data) || (data.specialServiceName is string && data.specialServiceName.size() <= 160)) &&
+             (!('returnReason' in data) || (data.returnReason is string && data.returnReason.size() <= 240)) &&
+             (!('referenceNoteCode' in data) || (data.referenceNoteCode is string && data.referenceNoteCode.size() <= 40)) &&
+             (!('linkedSourceNoteId' in data) || (data.linkedSourceNoteId is string && data.linkedSourceNoteId.size() <= 128)) &&
+             (!('workerName' in data) || (data.workerName is string && data.workerName.size() <= 120)) &&
+             (!('workerCedula' in data) || (data.workerCedula is string && data.workerCedula.size() <= 30)) &&
+             isValidId(data.clientId) &&
+             data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+             data.receiverName is string && data.receiverName.size() >= 2 && data.receiverName.size() <= 100 &&
+             data.carrierName is string && data.carrierName.size() <= 100 &&
+             data.dispatcherName is string && data.dispatcherName.size() >= 1 && data.dispatcherName.size() <= 100 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             data.status is string && data.status.size() <= 20 &&
+             data.status in ['EMITIDA', 'ANULADA'] &&
+             data.voidReason is string && data.voidReason.size() <= 240 &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 200 && data.items[0] is map &&
+             isNonNegNumber(data.totalUsd) && data.totalUsd <= 100000000 &&
+             isPosNumber(data.bcvRateAtIssue) && data.bcvRateAtIssue <= 1000000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPurchaseRequest(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.requestCode is string && data.requestCode.size() >= 2 && data.requestCode.size() <= 40 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+             data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 100 &&
+             data.supplierId is string && data.supplierId.size() <= 128 &&
+             data.supplierName is string && data.supplierName.size() <= 120 &&
+             data.urgency is string && data.urgency.size() <= 20 &&
+             data.urgency in ['BAJA', 'MEDIA', 'ALTA', 'CRITICA'] &&
+             data.status is string && data.status.size() <= 20 &&
+             data.status in ['PENDIENTE', 'APROBADA', 'RECHAZADA', 'RECIBIDA'] &&
+             data.justification is string && data.justification.size() <= 400 &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 200 && data.items[0] is map &&
+             isNonNegNumber(data.subtotalUsd) && data.subtotalUsd <= 100000000 &&
+             isNonNegNumber(data.ivaUsd) && data.ivaUsd <= 100000000 &&
+             isNonNegNumber(data.withholdingUsd) && data.withholdingUsd <= 100000000 &&
+             isNonNegNumber(data.totalUsd) && data.totalUsd <= 100000000 &&
+             data.aiRecommendation is string && data.aiRecommendation.size() <= 2500 &&
+             data.aiRecommendedSupplier is string && data.aiRecommendedSupplier.size() <= 120 &&
+             data.aiDecisionScore is int && data.aiDecisionScore >= 0 && data.aiDecisionScore <= 100 &&
+             data.approverNotes is string && data.approverNotes.size() <= 300 &&
+             (!('comparisonNotes' in data) || (data.comparisonNotes is string && data.comparisonNotes.size() <= 1500)) &&
+             (!('selectedSupplierReason' in data) || (data.selectedSupplierReason is string && data.selectedSupplierReason.size() <= 400)) &&
+             (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 40)) &&
+             (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 120)) &&
+             (!('paymentBank' in data) || (data.paymentBank is string && data.paymentBank.size() <= 80)) &&
+             (!('paymentDate' in data) || (data.paymentDate is string && data.paymentDate.size() <= 30)) &&
+             (!('paidAmountUsd' in data) || (isNonNegNumber(data.paidAmountUsd) && data.paidAmountUsd <= 100000000)) &&
+             (!('refundAmountUsd' in data) || (isNonNegNumber(data.refundAmountUsd) && data.refundAmountUsd <= 100000000)) &&
+             (!('refundReference' in data) || (data.refundReference is string && data.refundReference.size() <= 120)) &&
+             (!('refundReason' in data) || (data.refundReason is string && data.refundReason.size() <= 240)) &&
+             (!('refundDate' in data) || (data.refundDate is string && data.refundDate.size() <= 30)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSharedPurchaseRequestUpdate(workspaceId) {
+      let role = memberRoleOf(workspaceId);
+      let changed = incoming().diff(existing()).affectedKeys();
+      return (existing().status == 'PENDIENTE' && incoming().status == 'PENDIENTE' &&
+              changed.hasOnly(['aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'supplierId', 'supplierName', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt'])) ||
+             (role == 'GERENCIA' && existing().status == 'PENDIENTE' && incoming().status in ['APROBADA', 'RECHAZADA'] &&
+              changed.hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt'])) ||
+             (existing().status == 'APROBADA' && incoming().status == 'RECIBIDA' &&
+              changed.hasOnly(['status', 'approverNotes', 'updatedAt'])) ||
+             (role in ['GERENCIA', 'ADMINISTRACION', 'COMPRAS'] && existing().status in ['PENDIENTE', 'APROBADA', 'RECIBIDA'] && incoming().status == existing().status &&
+              changed.hasOnly(['paymentMethod', 'paymentReference', 'paymentBank', 'paymentDate', 'paidAmountUsd', 'refundAmountUsd', 'refundReference', 'refundReason', 'refundDate', 'updatedAt'])) ||
+             (role == 'GERENCIA' && incoming().status == existing().status &&
+              changed.hasOnly(['title', 'supplierId', 'supplierName', 'urgency', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'approverNotes', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt']));
+    }
+
+    function isValidSupplierPrice(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             data.productSku is string && data.productSku.size() >= 1 && data.productSku.size() <= 40 &&
+             data.productDescription is string && data.productDescription.size() <= 160 &&
+             isValidId(data.supplierId) &&
+             data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 120 &&
+             isNonNegNumber(data.unitPriceUsd) && data.unitPriceUsd <= 10000000 &&
+             data.includesIva is bool &&
+             data.presentation is string && data.presentation.size() <= 40 &&
+             data.notes is string && data.notes.size() <= 160 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClientDotation(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             isValidId(data.clientId) &&
+             data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120 &&
+             data.productSku is string && data.productSku.size() >= 1 && data.productSku.size() <= 40 &&
+             data.productDescription is string && data.productDescription.size() <= 160 &&
+             isPosNumber(data.monthlyQuantity) && data.monthlyQuantity <= 10000000 &&
+             data.frequency is string && data.frequency.size() <= 20 &&
+              data.frequency in ['MENSUAL', 'BIMESTRAL', 'TRIMESTRAL', 'CUATRIMESTRAL', 'SEMESTRAL', 'ANUAL'] &&
+              isValidTimestamp(data.createdAt) &&
+              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorker(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
+             data.cedula is string && data.cedula.size() >= 4 && data.cedula.size() <= 30 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+             data.role is string && data.role.size() <= 100 &&
+             data.workCenter is string && data.workCenter.size() <= 120 &&
+             data.status is string && data.status.size() <= 20 &&
+             data.status in ['ACTIVO', 'RETIRADO'] &&
+             data.hireDate is string && data.hireDate.size() <= 30 &&
+             data.exitDate is string && data.exitDate.size() <= 30 &&
+             data.shirtSize is string && data.shirtSize.size() <= 12 &&
+             data.pantsSize is string && data.pantsSize.size() <= 12 &&
+             data.bootSize is string && data.bootSize.size() <= 12 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEppRecord(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.controlNumber is string && data.controlNumber.size() >= 1 && data.controlNumber.size() <= 40 &&
+             data.recordType is string && data.recordType.size() <= 20 &&
+             data.recordType in ['ENTREGA', 'RETORNO'] &&
+             isValidId(data.workerId) &&
+             data.workerCedula is string && data.workerCedula.size() >= 4 && data.workerCedula.size() <= 30 &&
+             data.workerName is string && data.workerName.size() >= 2 && data.workerName.size() <= 120 &&
+             data.workerRole is string && data.workerRole.size() <= 100 &&
+             data.workCenter is string && data.workCenter.size() <= 120 &&
+             data.productId is string && data.productId.size() <= 128 &&
+             data.itemCode is string && data.itemCode.size() >= 1 && data.itemCode.size() <= 40 &&
+             data.itemDescription is string && data.itemDescription.size() >= 2 && data.itemDescription.size() <= 160 &&
+             data.size is string && data.size.size() >= 1 && data.size.size() <= 16 &&
+             isPosNumber(data.quantity) && data.quantity <= 10000 &&
+             data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 120 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             data.deliveredBy is string && data.deliveredBy.size() >= 1 && data.deliveredBy.size() <= 100 &&
+             (!('recordDate' in data) || (data.recordDate is string && data.recordDate.size() <= 30)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidMachineryAsset(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.code is string && data.code.size() >= 2 && data.code.size() <= 40 &&
+             data.previousCode is string && data.previousCode.size() <= 40 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+             data.description is string && data.description.size() >= 2 && data.description.size() <= 160 &&
+             data.model is string && data.model.size() <= 80 &&
+             isPosNumber(data.quantity) && data.quantity <= 10000 &&
+             data.currentLocation is string && data.currentLocation.size() >= 1 && data.currentLocation.size() <= 120 &&
+             data.status is string && data.status.size() <= 24 &&
+             data.status in ['OPERATIVA', 'POR_REPARAR', 'SIN_REPARACION'] &&
+             data.observations is string && data.observations.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMachineryMovement(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.controlNumber is string && data.controlNumber.size() >= 2 && data.controlNumber.size() <= 40 &&
+             data.movementType is string && data.movementType.size() <= 20 &&
+             data.movementType in ['TRASLADO', 'RETIRO'] &&
+             isValidId(data.assetId) &&
+             data.assetCode is string && data.assetCode.size() >= 2 && data.assetCode.size() <= 40 &&
+             data.assetDescription is string && data.assetDescription.size() >= 2 && data.assetDescription.size() <= 160 &&
+             data.originLocation is string && data.originLocation.size() >= 1 && data.originLocation.size() <= 120 &&
+             data.destinationLocation is string && data.destinationLocation.size() >= 1 && data.destinationLocation.size() <= 120 &&
+             data.resultingStatus is string && data.resultingStatus.size() <= 24 &&
+             data.resultingStatus in ['OPERATIVA', 'POR_REPARAR', 'SIN_REPARACION'] &&
+             data.transportName is string && data.transportName.size() <= 100 &&
+             data.receiverName is string && data.receiverName.size() >= 1 && data.receiverName.size() <= 100 &&
+             data.dispatcherName is string && data.dispatcherName.size() >= 1 && data.dispatcherName.size() <= 100 &&
+             data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 200 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidMaintenanceTask(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.assetId is string && data.assetId.size() <= 128 &&
+             data.assetCode is string && data.assetCode.size() >= 1 && data.assetCode.size() <= 40 &&
+             data.assetDescription is string && data.assetDescription.size() >= 2 && data.assetDescription.size() <= 160 &&
+             data.location is string && data.location.size() >= 1 && data.location.size() <= 120 &&
+             data.technicianName is string && data.technicianName.size() >= 2 && data.technicianName.size() <= 100 &&
+             data.frequency is string && data.frequency.size() <= 20 &&
+             data.frequency in ['MENSUAL', 'QUINCENAL', 'CORRECTIVO'] &&
+             data.shift is string && data.shift.size() <= 16 &&
+             data.shift in ['MAÑANA', 'TARDE'] &&
+             data.scheduledDate is string && data.scheduledDate.size() >= 4 && data.scheduledDate.size() <= 30 &&
+             data.status is string && data.status.size() <= 24 &&
+             data.status in ['PENDIENTE', 'EJECUTADA', 'REPROGRAMADA', 'NO_EJECUTADA'] &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVendorInvoice(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.purchaseRequestId is string && data.purchaseRequestId.size() <= 128 &&
+             data.purchaseRequestCode is string && data.purchaseRequestCode.size() <= 40 &&
+             data.supplierId is string && data.supplierId.size() <= 128 &&
+             data.supplierName is string && data.supplierName.size() >= 2 && data.supplierName.size() <= 120 &&
+             data.supplierRif is string && data.supplierRif.size() <= 30 &&
+             data.invoiceNumber is string && data.invoiceNumber.size() >= 2 && data.invoiceNumber.size() <= 40 &&
+             data.controlNumber is string && data.controlNumber.size() <= 40 &&
+             data.issueDate is string && data.issueDate.size() >= 4 && data.issueDate.size() <= 30 &&
+             data.dueDate is string && data.dueDate.size() >= 4 && data.dueDate.size() <= 30 &&
+             isNonNegNumber(data.subtotalUsd) && data.subtotalUsd <= 100000000 &&
+             isNonNegNumber(data.ivaUsd) && data.ivaUsd <= 100000000 &&
+             data.withholdingPercent is int && data.withholdingPercent in [0, 75, 100] &&
+             isNonNegNumber(data.withholdingUsd) && data.withholdingUsd <= 100000000 &&
+             data.withholdingVoucherNo is string && data.withholdingVoucherNo.size() <= 40 &&
+             isNonNegNumber(data.netPayableUsd) && data.netPayableUsd <= 100000000 &&
+             isNonNegNumber(data.paidUsd) && data.paidUsd <= data.netPayableUsd + 0.01 &&
+             isPosNumber(data.bcvRate) && data.bcvRate <= 1000000 &&
+             data.status is string && data.status.size() <= 20 &&
+             data.status in ['PENDIENTE', 'ABONADA', 'PAGADA'] &&
+             (!('workflowStage' in data) || (data.workflowStage is string && data.workflowStage in ['CARGADA_COMPRAS', 'SOLICITUD_PAGO_ADMIN', 'PAGADA_GERENCIA', 'RETENCION_ENVIADA'])) &&
+             (!('paymentProofRef' in data) || (data.paymentProofRef is string && data.paymentProofRef.size() <= 120)) &&
+             (!('paymentBsAmount' in data) || (isNonNegNumber(data.paymentBsAmount) && data.paymentBsAmount <= 100000000000)) &&
+             (!('retencionSentAt' in data) || (data.retencionSentAt is string && data.retencionSentAt.size() <= 40)) &&
+             (!('sentToEmails' in data) || (data.sentToEmails is list && data.sentToEmails.size() <= 10)) &&
+             (!('editableLineItems' in data) || (data.editableLineItems is list && data.editableLineItems.size() <= 100)) &&
+             data.lastPaymentRef is string && data.lastPaymentRef.size() <= 120 &&
+             (!('refundUsd' in data) || (isNonNegNumber(data.refundUsd) && data.refundUsd <= 100000000)) &&
+             (!('refundRef' in data) || (data.refundRef is string && data.refundRef.size() <= 120)) &&
+             (!('refundReason' in data) || (data.refundReason is string && data.refundReason.size() <= 240)) &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSpecialService(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.serviceCode is string && data.serviceCode.size() >= 2 && data.serviceCode.size() <= 40 &&
+             data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+             data.siteLocation is string && data.siteLocation.size() <= 200 &&
+             data.serviceDescription is string && data.serviceDescription.size() >= 2 && data.serviceDescription.size() <= 300 &&
+             data.scheduledDate is string && data.scheduledDate.size() >= 4 && data.scheduledDate.size() <= 30 &&
+             data.supervisorName is string && data.supervisorName.size() <= 100 &&
+             isNonNegNumber(data.estimatedCostUsd) && data.estimatedCostUsd <= 100000000 &&
+             isNonNegNumber(data.billedAmountUsd) && data.billedAmountUsd <= 100000000 &&
+             data.status is string && data.status in ['COTIZADO', 'PROGRAMADO', 'EN_EJECUCION', 'COMPLETADO', 'FACTURADO', 'CANCELADO'] &&
+             (!('assignedMachineryIds' in data) || (data.assignedMachineryIds is list && data.assignedMachineryIds.size() <= 50)) &&
+             (!('assignedMachinerySummary' in data) || (data.assignedMachinerySummary is string && data.assignedMachinerySummary.size() <= 400)) &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLogEntry(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.module is string && data.module.size() >= 2 && data.module.size() <= 40 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+             data.documentRef is string && data.documentRef.size() <= 60 &&
+             data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 240 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             data.actorRole is string && data.actorRole.size() <= 30 &&
+             isValidRole(data.actorRole) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPayrollRecord(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.workerId is string && data.workerId.size() <= 128 &&
+             data.workerCedula is string && data.workerCedula.size() <= 30 &&
+             data.workerName is string && data.workerName.size() >= 2 && data.workerName.size() <= 120 &&
+             data.role is string && data.role.size() <= 100 &&
+             data.workCenter is string && data.workCenter.size() <= 120 &&
+             data.periodLabel is string && data.periodLabel.size() >= 2 && data.periodLabel.size() <= 60 &&
+             (!('periodMonth' in data) || (data.periodMonth is string && data.periodMonth.size() <= 20)) &&
+             isNonNegNumber(data.baseSalaryUsd) && data.baseSalaryUsd <= 1000000 &&
+             (!('cestaticketUsd' in data) || (isNonNegNumber(data.cestaticketUsd) && data.cestaticketUsd <= 1000000)) &&
+             (!('nonSalaryBonusesUsd' in data) || (isNonNegNumber(data.nonSalaryBonusesUsd) && data.nonSalaryBonusesUsd <= 1000000)) &&
+             (!('weekendHolidayBonusUsd' in data) || (isNonNegNumber(data.weekendHolidayBonusUsd) && data.weekendHolidayBonusUsd <= 1000000)) &&
+             (!('vacationPayUsd' in data) || (isNonNegNumber(data.vacationPayUsd) && data.vacationPayUsd <= 1000000)) &&
+             (!('prestacionesUsd' in data) || (isNonNegNumber(data.prestacionesUsd) && data.prestacionesUsd <= 1000000)) &&
+             (!('liquidationUsd' in data) || (isNonNegNumber(data.liquidationUsd) && data.liquidationUsd <= 1000000)) &&
+             isNonNegNumber(data.bonusesUsd) && data.bonusesUsd <= 1000000 &&
+             isNonNegNumber(data.deductionsUsd) && data.deductionsUsd <= 1000000 &&
+             isNonNegNumber(data.netPayUsd) && data.netPayUsd <= 10000000 &&
+             isPosNumber(data.bcvRate) && data.bcvRate <= 1000000 &&
+             (!('settlementReason' in data) || (data.settlementReason is string && data.settlementReason in ['REGULAR', 'VACACIONES', 'PRESTACIONES', 'LIQUIDACION', 'RENUNCIA', 'REENGANCHE'])) &&
+             (!('weekendDaysWorked' in data) || (data.weekendDaysWorked is int && data.weekendDaysWorked >= 0 && data.weekendDaysWorked <= 31)) &&
+             (!('holidaysWorked' in data) || (data.holidaysWorked is int && data.holidaysWorked >= 0 && data.holidaysWorked <= 31)) &&
+             data.paymentRef is string && data.paymentRef.size() <= 120 &&
+             data.status is string && data.status in ['BORRADOR', 'APROBADA', 'PAGADA'] &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRecruitmentCandidate(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+             data.cedula is string && data.cedula.size() <= 30 &&
+             data.phone is string && data.phone.size() <= 40 &&
+             data.email is string && data.email.size() <= 120 &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 250)) &&
+             (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+             (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+             data.targetRole is string && data.targetRole.size() >= 2 && data.targetRole.size() <= 100 &&
+             data.targetWorkCenter is string && data.targetWorkCenter.size() <= 120 &&
+             data.stage is string && data.stage in ['POSTULADO', 'ENTREVISTA', 'PRUEBA_TECNICA', 'EN_ESPERA', 'POTENCIAL', 'SELECCIONADO', 'CONTRATADO', 'NO_CALIFICO', 'DESCARTADO'] &&
+             data.interviewNotes is string && data.interviewNotes.size() <= 600 &&
+             (!('decisionReason' in data) || (data.decisionReason is string && data.decisionReason.size() <= 400)) &&
+             (!('interviewDate' in data) || (data.interviewDate is string && data.interviewDate.size() <= 30)) &&
+             (!('technicalTestScore' in data) || (data.technicalTestScore is int && data.technicalTestScore >= 0 && data.technicalTestScore <= 100)) &&
+             (!('technicalTestNotes' in data) || (data.technicalTestNotes is string && data.technicalTestNotes.size() <= 300)) &&
+             (!('medicalExamStatus' in data) || (data.medicalExamStatus is string && data.medicalExamStatus.size() <= 30)) &&
+             (!('medicalExamNotes' in data) || (data.medicalExamNotes is string && data.medicalExamNotes.size() <= 300)) &&
+             (!('declaredShirtSize' in data) || (data.declaredShirtSize is string && data.declaredShirtSize.size() <= 12)) &&
+             (!('declaredPantsSize' in data) || (data.declaredPantsSize is string && data.declaredPantsSize.size() <= 12)) &&
+             (!('declaredBootSize' in data) || (data.declaredBootSize is string && data.declaredBootSize.size() <= 12)) &&
+             (!('fittedShirtSize' in data) || (data.fittedShirtSize is string && data.fittedShirtSize.size() <= 12)) &&
+             (!('fittedPantsSize' in data) || (data.fittedPantsSize is string && data.fittedPantsSize.size() <= 12)) &&
+             (!('fittedBootSize' in data) || (data.fittedBootSize is string && data.fittedBootSize.size() <= 12)) &&
+             (!('uniformCondition' in data) || (data.uniformCondition is string && data.uniformCondition in ['UN24', 'UM24'])) &&
+             (!('uniformRequestedToWarehouse' in data) || (data.uniformRequestedToWarehouse is bool)) &&
+             isNonNegNumber(data.salaryExpectationUsd) && data.salaryExpectationUsd <= 1000000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOperationSupervision(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.leaderName is string && data.leaderName.size() >= 2 && data.leaderName.size() <= 100 &&
+             data.leaderPhone is string && data.leaderPhone.size() <= 40 &&
+             data.clientId is string && data.clientId.size() <= 128 &&
+             data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+             data.reportDate is string && data.reportDate.size() >= 4 && data.reportDate.size() <= 30 &&
+             data.shift is string && data.shift.size() <= 30 &&
+             data.assignedOperators is int && data.assignedOperators >= 0 && data.assignedOperators <= 5000 &&
+             data.presentOperators is int && data.presentOperators >= 0 && data.presentOperators <= 5000 &&
+             data.serviceStatus is string && data.serviceStatus in ['CONFORME', 'OBSERVACION', 'NOVEDAD_CRITICA'] &&
+             data.checklistSummary is string && data.checklistSummary.size() <= 400 &&
+             data.incidents is string && data.incidents.size() <= 400 &&
+             data.actionsTaken is string && data.actionsTaken.size() <= 400 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSalesOpportunity(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.proposalCode is string && data.proposalCode.size() >= 2 && data.proposalCode.size() <= 40 &&
+             data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+             data.contactName is string && data.contactName.size() <= 100 &&
+             data.contactPhone is string && data.contactPhone.size() <= 40 &&
+             data.opportunityType is string && data.opportunityType in ['SERVICIO_FIJO', 'SERVICIO_ESPECIAL', 'LICITACION', 'VENTA_PRODUCTOS'] &&
+             data.stage is string && data.stage in ['PROSPECTO', 'COTIZADO', 'NEGOCIACION', 'GANADO', 'PERDIDO'] &&
+             isNonNegNumber(data.estimatedAmountUsd) && data.estimatedAmountUsd <= 100000000 &&
+             isNonNegNumber(data.monthlyRecurringUsd) && data.monthlyRecurringUsd <= 100000000 &&
+             data.probabilityPercent is int && data.probabilityPercent >= 0 && data.probabilityPercent <= 100 &&
+             data.expectedCloseDate is string && data.expectedCloseDate.size() <= 30 &&
+             data.scopeDescription is string && data.scopeDescription.size() <= 500 &&
+             (!('items' in data) || (data.items is list && data.items.size() <= 100)) &&
+             (!('linkedRfqId' in data) || (data.linkedRfqId is string && data.linkedRfqId.size() <= 128)) &&
+             (!('linkedRfqCode' in data) || (data.linkedRfqCode is string && data.linkedRfqCode.size() <= 60)) &&
+             (!('billingNotified' in data) || (data.billingNotified is bool)) &&
+             (!('warehouseNotified' in data) || (data.warehouseNotified is bool)) &&
+             (!('transportNotified' in data) || (data.transportNotified is bool)) &&
+             (!('recruitmentNotified' in data) || (data.recruitmentNotified is bool)) &&
+             data.notes is string && data.notes.size() <= 400 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAccountingEntry(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.entryDate is string && data.entryDate.size() >= 4 && data.entryDate.size() <= 30 &&
+             data.entryType is string && data.entryType in ['INGRESO', 'EGRESO'] &&
+             data.category is string && data.category.size() >= 2 && data.category.size() <= 80 &&
+             data.concept is string && data.concept.size() >= 2 && data.concept.size() <= 200 &&
+             data.documentRef is string && data.documentRef.size() <= 60 &&
+             data.paymentMethod is string && data.paymentMethod.size() <= 40 &&
+             isPosNumber(data.amountUsd) && data.amountUsd <= 100000000 &&
+             isPosNumber(data.bcvRate) && data.bcvRate <= 1000000 &&
+             data.linkedServiceId is string && data.linkedServiceId.size() <= 128 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkerAttendance(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.workerId is string && data.workerId.size() <= 128 &&
+             data.workerCedula is string && data.workerCedula.size() <= 30 &&
+             data.workerName is string && data.workerName.size() >= 2 && data.workerName.size() <= 120 &&
+             data.workerCompanyName is string && data.workerCompanyName.size() <= 120 &&
+             data.isBackup is bool &&
+             data.clientId is string && data.clientId.size() <= 128 &&
+             data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+             (!('leaderName' in data) || (data.leaderName is string && data.leaderName.size() <= 120)) &&
+             data.attendanceDate is string && data.attendanceDate.size() >= 4 && data.attendanceDate.size() <= 30 &&
+             data.checkInTime is string && data.checkInTime.size() <= 20 &&
+             data.checkOutTime is string && data.checkOutTime.size() <= 20 &&
+             data.status is string && data.status in ['PRESENTE', 'RETARDO', 'AUSENTE', 'PERMISO', 'BACKUP_CUBIERTO'] &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCleaningSchedule(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.clientId is string && data.clientId.size() <= 128 &&
+             data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+             data.leaderName is string && data.leaderName.size() <= 120 &&
+             data.areaName is string && data.areaName.size() >= 2 && data.areaName.size() <= 120 &&
+             data.taskDescription is string && data.taskDescription.size() >= 2 && data.taskDescription.size() <= 240 &&
+             data.frequency is string && data.frequency in ['DIARIA', 'INTERDIARIA', 'SEMANAL', 'QUINCENAL', 'MENSUAL', 'PROFUNDA'] &&
+             data.dayOfWeek is string && data.dayOfWeek.size() <= 80 &&
+             data.shift is string && data.shift.size() <= 40 &&
+             data.assignedOperatorNames is string && data.assignedOperatorNames.size() <= 240 &&
+             (!('coverageStatus' in data) || (data.coverageStatus is string && data.coverageStatus in ['ASIGNADO', 'FALTA_CUBIERTA_BACKUP', 'FALTA_NO_CUBIERTA', 'VACANTE_CUBIERTA_BACKUP', 'VACANTE_NO_CUBIERTA'])) &&
+             (!('backupWorkerName' in data) || (data.backupWorkerName is string && data.backupWorkerName.size() <= 120)) &&
+             (!('workWeekends' in data) || (data.workWeekends is bool)) &&
+             (!('workHolidays' in data) || (data.workHolidays is bool)) &&
+             (!('leaderVisitMode' in data) || (data.leaderVisitMode is string && data.leaderVisitMode in ['TRANSPORTE_PUBLICO', 'CHOFER_ASIGNADO'])) &&
+             (!('leaderDriverName' in data) || (data.leaderDriverName is string && data.leaderDriverName.size() <= 120)) &&
+             (!('scheduledVisitDate' in data) || (data.scheduledVisitDate is string && data.scheduledVisitDate.size() <= 30)) &&
+             data.status is string && data.status in ['PENDIENTE', 'EN_PROCESO', 'EJECUTADO'] &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReceptionLog(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             (!('logDate' in data) || (data.logDate is string && data.logDate.size() <= 30)) &&
+             data.entryTime is string && data.entryTime.size() <= 20 &&
+             (!('exitTime' in data) || (data.exitTime is string && data.exitTime.size() <= 20)) &&
+             data.logType is string && data.logType in ['VISITANTE', 'LLAMADA', 'CORRESPONDENCIA', 'PAQUETE', 'CITA'] &&
+             (!('direction' in data) || (data.direction is string && data.direction in ['ENTRADA', 'SALIDA', 'SEDE'])) &&
+             (!('linkedModule' in data) || (data.linkedModule is string && data.linkedModule.size() <= 60)) &&
+             (!('documentRef' in data) || (data.documentRef is string && data.documentRef.size() <= 60)) &&
+             (!('validated' in data) || (data.validated is bool)) &&
+             data.personName is string && data.personName.size() >= 2 && data.personName.size() <= 120 &&
+             data.organization is string && data.organization.size() <= 120 &&
+             data.phone is string && data.phone.size() <= 40 &&
+             data.targetPerson is string && data.targetPerson.size() <= 80 &&
+             data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 240 &&
+             data.status is string && data.status in ['EN_ESPERA', 'ATENDIDO', 'ENTREGADO', 'CERRADO'] &&
+             data.recordedBy is string && data.recordedBy.size() <= 100 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTransportTrip(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.tripCode is string && data.tripCode.size() >= 2 && data.tripCode.size() <= 40 &&
+             data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 100 &&
+             data.vehicleName is string && data.vehicleName.size() >= 2 && data.vehicleName.size() <= 100 &&
+             data.vehiclePlate is string && data.vehiclePlate.size() <= 30 &&
+             data.originName is string && data.originName.size() <= 140 &&
+             data.originAddress is string && data.originAddress.size() <= 250 &&
+             data.originLat is number && data.originLat >= -90 && data.originLat <= 90 &&
+             data.originLng is number && data.originLng >= -180 && data.originLng <= 180 &&
+             data.destinationName is string && data.destinationName.size() >= 2 && data.destinationName.size() <= 140 &&
+             data.destinationAddress is string && data.destinationAddress.size() <= 250 &&
+             data.destinationMapsUrl is string && data.destinationMapsUrl.size() <= 350 &&
+             data.destinationLat is number && data.destinationLat >= -90 && data.destinationLat <= 90 &&
+             data.destinationLng is number && data.destinationLng >= -180 && data.destinationLng <= 180 &&
+             data.purpose is string && data.purpose.size() <= 240 &&
+             (!('tripDate' in data) || (data.tripDate is string && data.tripDate.size() <= 30)) &&
+             data.departureTime is string && data.departureTime.size() <= 20 &&
+             data.arrivalTime is string && data.arrivalTime.size() <= 20 &&
+             data.returnTime is string && data.returnTime.size() <= 20 &&
+             isNonNegNumber(data.distanceKm) && data.distanceKm <= 10000 &&
+             (!('estimatedMinutes' in data) || (data.estimatedMinutes is int && data.estimatedMinutes >= 0 && data.estimatedMinutes <= 10000)) &&
+             data.status is string && data.status in ['EN_RUTA', 'LLEGO', 'COMPLETADO', 'CANCELADO'] &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNoteTemplate(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.templateType is string && data.templateType.size() >= 2 && data.templateType.size() <= 50 &&
+             data.customTitle is string && data.customTitle.size() <= 140 &&
+             data.headerNote is string && data.headerNote.size() <= 400 &&
+             data.introText is string && data.introText.size() <= 1000 &&
+             data.footerNote is string && data.footerNote.size() <= 500 &&
+             data.signatureLeftLabel is string && data.signatureLeftLabel.size() <= 100 &&
+             data.signatureRightLabel is string && data.signatureRightLabel.size() <= 100 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMachineryTechnician(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.companyId) &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+             data.phone is string && data.phone.size() <= 40 &&
+             data.specialty is string && data.specialty.size() <= 100 &&
+             data.notes is string && data.notes.size() <= 200 &&
+             data.active is bool &&
+             (!('availableWeekdays' in data) || (data.availableWeekdays is list && data.availableWeekdays.size() <= 7)) &&
+             (!('allowWeekends' in data) || (data.allowWeekends is bool)) &&
+             (!('printSymbol' in data) || (data.printSymbol is string && data.printSymbol.size() <= 8)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkerLoan(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             isValidId(data.workerId) &&
+             data.workerName is string && data.workerName.size() >= 2 && data.workerName.size() <= 120 &&
+             data.workerCedula is string && data.workerCedula.size() <= 30 &&
+             data.workerRole is string && data.workerRole.size() <= 100 &&
+             isValidId(data.hiringCompanyId) &&
+             data.hiringCompanyName is string && data.hiringCompanyName.size() <= 120 &&
+             isValidId(data.borrowingCompanyId) &&
+             data.borrowingCompanyName is string && data.borrowingCompanyName.size() <= 120 &&
+             data.durationType is string && data.durationType in ['TEMPORAL', 'POR_SERVICIO', 'INDEFINIDO'] &&
+             data.indefiniteLoan is bool &&
+             data.targetClientName is string && data.targetClientName.size() <= 120 &&
+             data.startDate is string && data.startDate.size() <= 30 &&
+             data.endDate is string && data.endDate.size() <= 30 &&
+             data.status is string && data.status in ['ACTIVO', 'FINALIZADO'] &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInterCompanyStockRequest(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             data.requestCode is string && data.requestCode.size() >= 2 && data.requestCode.size() <= 40 &&
+             isValidId(data.requestingCompanyId) &&
+             data.requestingCompanyName is string && data.requestingCompanyName.size() <= 120 &&
+             isValidId(data.sourceCompanyId) &&
+             data.sourceCompanyName is string && data.sourceCompanyName.size() <= 120 &&
+             data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 100 &&
+             data.approverName is string && data.approverName.size() <= 100 &&
+             data.status is string && data.status in ['PENDIENTE', 'APROBADA', 'RECHAZADA', 'DESPACHADA'] &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
+             data.linkedDeliveryNoteId is string && data.linkedDeliveryNoteId.size() <= 128 &&
+             data.linkedDeliveryNoteCode is string && data.linkedDeliveryNoteCode.size() <= 40 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLinkedOperatorProfile(data, userId) {
+      return isValidOwnerField(data, userId) &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 32 &&
+             data.username.matches('^[a-z0-9._\\-]+$') &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+             data.passwordSalt is string && data.passwordSalt.size() >= 8 && data.passwordSalt.size() <= 64 &&
+             data.passwordHash is string && data.passwordHash.size() == 64 &&
+             data.passwordHash.matches('^[a-f0-9]+$') &&
+             data.linkedGoogleEmail is string && data.linkedGoogleEmail.size() <= 160 &&
+             isValidRole(data.preferredRole) &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- USER-SCOPED ERP COLLECTIONS ---
+    match /users/{userId} {
+      // Settings
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         incoming().keys().hasAll(['userId', 'bcvRate', 'activeCompanyId', 'seeded', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'bcvRate', 'bcvLastSyncDate', 'bcvSource', 'activeCompanyId', 'seeded', 'dataVersion', 'createdAt', 'updatedAt']) &&
+                         isValidSettings(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(settingId) &&
+                         isValidSettings(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['bcvRate', 'bcvLastSyncDate', 'bcvSource', 'activeCompanyId', 'seeded', 'dataVersion', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Companies
+      match /companies/{companyId} {
+        allow get: if isOwner(userId) && isValidId(companyId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'shortName', 'rif', 'fiscalAddress', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'nextNeNumber', 'nextOcNumber', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'shortName', 'rif', 'fiscalAddress', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'nextNeNumber', 'nextOcNumber', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'createdAt', 'updatedAt']) &&
+                         isValidCompany(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(companyId) &&
+                         isValidCompany(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'rif', 'fiscalAddress', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['nextNeNumber', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['nextOcNumber', 'updatedAt'])
+                         );
+        allow delete: if isOwner(userId) && isValidId(companyId);
+      }
+
+      // Products
+      match /products/{productId} {
+        allow get: if isOwner(userId) && isValidId(productId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(productId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'createdAt', 'updatedAt']) &&
+                         isValidProduct(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(productId) &&
+                         isValidProduct(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'averageCostUsd', 'updatedAt'])
+                         );
+        allow delete: if isOwner(userId) && isValidId(productId);
+      }
+
+      // Suppliers
+      match /suppliers/{supplierId} {
+        allow get: if isOwner(userId) && isValidId(supplierId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(supplierId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'createdAt', 'updatedAt']) &&
+                         isValidSupplier(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(supplierId) &&
+                         isValidSupplier(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(supplierId);
+      }
+
+      // Clients / Estructuras (Work Centers)
+      match /clients/{clientId} {
+        allow get: if isOwner(userId) && isValidId(clientId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(clientId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'name', 'address', 'contactName', 'contactPhone', 'dotationSummary', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'createdAt', 'updatedAt']) &&
+                         isValidClientSite(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(clientId) &&
+                         isValidClientSite(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(clientId);
+      }
+
+      // Kardex (Immutable Ledger: Create + Read ONLY)
+      match /kardex/{movementId} {
+        allow get: if isOwner(userId) && isValidId(movementId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(movementId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'productId', 'productSku', 'productName', 'movementType', 'documentRef', 'quantity', 'unitCostUsd', 'resultingStock', 'notes', 'actorName', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'productId', 'productSku', 'productName', 'movementType', 'documentRef', 'quantity', 'unitCostUsd', 'resultingStock', 'notes', 'actorName', 'createdAt']) &&
+                         isValidKardexMovement(incoming(), userId);
+        allow update, delete: if false;
+      }
+
+      // Delivery & Return Notes (Terminal State Lock on ANULADA)
+      match /delivery_notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'controlNumber', 'clientId', 'clientName', 'receiverName', 'carrierName', 'dispatcherName', 'notes', 'status', 'voidReason', 'items', 'totalUsd', 'bcvRateAtIssue', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'controlNumber', 'noteType', 'noteScope', 'serviceType', 'specialServiceId', 'specialServiceCode', 'specialServiceName', 'returnReason', 'referenceNoteCode', 'linkedSourceNoteId', 'workerName', 'workerCedula', 'clientId', 'clientName', 'receiverName', 'carrierName', 'dispatcherName', 'notes', 'status', 'voidReason', 'items', 'totalUsd', 'bcvRateAtIssue', 'createdAt', 'updatedAt']) &&
+                         incoming().status == 'EMITIDA' &&
+                         isValidDeliveryNote(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         isValidDeliveryNote(incoming(), userId) &&
+                         existing().status == 'EMITIDA' &&
+                         incoming().status == 'ANULADA' &&
+                         incoming().voidReason.size() >= 3 &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'voidReason', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Purchase Requests, AI Approvals, Payment References & Refunds
+      match /purchase_requests/{requestId} {
+        allow get: if isOwner(userId) && isValidId(requestId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(requestId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'requestCode', 'title', 'requesterName', 'supplierId', 'supplierName', 'urgency', 'status', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'approverNotes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'requestCode', 'title', 'requesterName', 'supplierId', 'supplierName', 'urgency', 'status', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'approverNotes', 'comparisonNotes', 'selectedSupplierReason', 'paymentMethod', 'paymentReference', 'paymentBank', 'paymentDate', 'paidAmountUsd', 'refundAmountUsd', 'refundReference', 'refundReason', 'refundDate', 'createdAt', 'updatedAt']) &&
+                         incoming().status == 'PENDIENTE' &&
+                         isValidPurchaseRequest(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(requestId) &&
+                         isValidPurchaseRequest(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (existing().status == 'PENDIENTE' && incoming().status == 'PENDIENTE' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'supplierId', 'supplierName', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt'])) ||
+                           (existing().status == 'PENDIENTE' && incoming().status in ['APROBADA', 'RECHAZADA'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt'])) ||
+                           (existing().status == 'APROBADA' && incoming().status == 'RECIBIDA' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'updatedAt'])) ||
+                           (existing().status in ['PENDIENTE', 'APROBADA', 'RECIBIDA'] && incoming().status == existing().status &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['paymentMethod', 'paymentReference', 'paymentBank', 'paymentDate', 'paidAmountUsd', 'refundAmountUsd', 'refundReference', 'refundReason', 'refundDate', 'updatedAt'])) ||
+                           (incoming().status == existing().status &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'supplierId', 'supplierName', 'urgency', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'approverNotes', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt']))
+                         );
+        allow delete: if isOwner(userId) && isValidId(requestId);
+      }
+
+      // Supplier Price Matrix (keyed by Profit SKU + Supplier)
+      match /supplier_prices/{priceId} {
+        allow get: if isOwner(userId) && isValidId(priceId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(priceId) &&
+                         incoming().keys().hasAll(['userId', 'productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidSupplierPrice(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(priceId) &&
+                         isValidSupplierPrice(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(priceId);
+      }
+
+      // Client Dotation Matrix (MRP demand source)
+      match /client_dotations/{dotationId} {
+        allow get: if isOwner(userId) && isValidId(dotationId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(dotationId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'createdAt', 'updatedAt']) &&
+                         isValidClientDotation(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(dotationId) &&
+                         isValidClientDotation(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(dotationId);
+      }
+
+      // Workers (EPP & Uniforms Directory)
+      match /workers/{workerId} {
+        allow get: if isOwner(userId) && isValidId(workerId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(workerId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'companyName', 'cedula', 'fullName', 'role', 'workCenter', 'status', 'hireDate', 'exitDate', 'shirtSize', 'pantsSize', 'bootSize', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'companyName', 'cedula', 'fullName', 'role', 'workCenter', 'status', 'hireDate', 'exitDate', 'shirtSize', 'pantsSize', 'bootSize', 'createdAt', 'updatedAt']) &&
+                         isValidWorker(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(workerId) &&
+                         isValidWorker(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['companyId', 'companyName', 'cedula', 'fullName', 'role', 'workCenter', 'status', 'hireDate', 'exitDate', 'shirtSize', 'pantsSize', 'bootSize', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(workerId);
+      }
+
+      // EPP & Uniforms Ledger (Immutable: Create + Read ONLY)
+      match /epp_records/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(recordId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'controlNumber', 'recordType', 'workerId', 'workerCedula', 'workerName', 'workerRole', 'workCenter', 'productId', 'itemCode', 'itemDescription', 'size', 'quantity', 'reason', 'notes', 'deliveredBy', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'controlNumber', 'recordType', 'workerId', 'workerCedula', 'workerName', 'workerRole', 'workCenter', 'productId', 'itemCode', 'itemDescription', 'size', 'quantity', 'reason', 'notes', 'deliveredBy', 'recordDate', 'createdAt']) &&
+                         isValidEppRecord(incoming(), userId);
+        allow update, delete: if false;
+      }
+
+      // Machinery Fleet Inventory
+      match /machinery_assets/{assetId} {
+        allow get: if isOwner(userId) && isValidId(assetId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(assetId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'code', 'previousCode', 'category', 'description', 'model', 'quantity', 'currentLocation', 'status', 'observations', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'code', 'previousCode', 'category', 'description', 'model', 'quantity', 'currentLocation', 'status', 'observations', 'createdAt', 'updatedAt']) &&
+                         isValidMachineryAsset(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(assetId) &&
+                         isValidMachineryAsset(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['companyId', 'code', 'previousCode', 'category', 'description', 'model', 'quantity', 'currentLocation', 'status', 'observations', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['currentLocation', 'status', 'observations', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['currentLocation', 'status', 'updatedAt'])
+                         );
+        allow delete: if isOwner(userId) && isValidId(assetId);
+      }
+
+      // Machinery Transfers & Pickups (TR / RT Immutable Ledger: Create + Read ONLY)
+      match /machinery_movements/{movementId} {
+        allow get: if isOwner(userId) && isValidId(movementId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(movementId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'controlNumber', 'movementType', 'assetId', 'assetCode', 'assetDescription', 'originLocation', 'destinationLocation', 'resultingStatus', 'transportName', 'receiverName', 'dispatcherName', 'reason', 'notes', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'controlNumber', 'movementType', 'assetId', 'assetCode', 'assetDescription', 'originLocation', 'destinationLocation', 'resultingStatus', 'transportName', 'receiverName', 'dispatcherName', 'reason', 'notes', 'createdAt']) &&
+                         isValidMachineryMovement(incoming(), userId);
+        allow update, delete: if false;
+      }
+
+      // Preventive & Corrective Maintenance Schedule
+      match /maintenance_tasks/{taskId} {
+        allow get: if isOwner(userId) && isValidId(taskId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(taskId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'assetId', 'assetCode', 'assetDescription', 'location', 'technicianName', 'frequency', 'shift', 'scheduledDate', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'assetId', 'assetCode', 'assetDescription', 'location', 'technicianName', 'frequency', 'shift', 'scheduledDate', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidMaintenanceTask(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(taskId) &&
+                         isValidMaintenanceTask(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'assetCode', 'assetDescription', 'location', 'technicianName', 'frequency', 'shift', 'scheduledDate', 'status', 'notes', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'scheduledDate', 'notes', 'updatedAt'])
+                         );
+        allow delete: if isOwner(userId) && isValidId(taskId);
+      }
+
+      // Vendor Invoices & Accounts Payable (CxP / SENIAT Withholdings / Refunds)
+      match /vendor_invoices/{invoiceId} {
+        allow get: if isOwner(userId) && isValidId(invoiceId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(invoiceId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'lastPaymentRef', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'retencionSentAt', 'sentToEmails', 'editableLineItems', 'lastPaymentRef', 'refundUsd', 'refundRef', 'refundReason', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidVendorInvoice(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(invoiceId) &&
+                         isValidVendorInvoice(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (existing().status in ['PENDIENTE', 'ABONADA'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['paidUsd', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'lastPaymentRef', 'notes', 'withholdingVoucherNo', 'dueDate', 'updatedAt'])) ||
+                           (incoming().status == existing().status &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['workflowStage', 'paymentBsAmount', 'withholdingVoucherNo', 'retencionSentAt', 'sentToEmails', 'notes', 'updatedAt'])) ||
+                           (incoming().status == existing().status &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['refundUsd', 'refundRef', 'refundReason', 'notes', 'updatedAt']))
+                         );
+        allow delete: if isOwner(userId) && isValidId(invoiceId) && existing().status == 'PENDIENTE' && existing().paidUsd == 0;
+      }
+
+      // Special / Eventual Services (Non-Fixed Contracts + Assigned Operative Machinery)
+      match /special_services/{serviceId} {
+        allow get: if isOwner(userId) && isValidId(serviceId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(serviceId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'serviceCode', 'clientName', 'siteLocation', 'serviceDescription', 'scheduledDate', 'supervisorName', 'estimatedCostUsd', 'billedAmountUsd', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'serviceCode', 'clientName', 'siteLocation', 'serviceDescription', 'scheduledDate', 'supervisorName', 'estimatedCostUsd', 'billedAmountUsd', 'status', 'assignedMachineryIds', 'assignedMachinerySummary', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidSpecialService(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(serviceId) &&
+                         isValidSpecialService(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['clientName', 'siteLocation', 'serviceDescription', 'scheduledDate', 'supervisorName', 'estimatedCostUsd', 'billedAmountUsd', 'status', 'assignedMachineryIds', 'assignedMachinerySummary', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(serviceId);
+      }
+
+      // Immutable Internal Control Audit Logs (Create + Read ONLY)
+      match /audit_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'createdAt']) &&
+                         isValidAuditLogEntry(incoming(), userId);
+        allow update, delete: if false;
+      }
+
+      // Payroll Records
+      match /payroll_records/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(recordId) && isValidPayrollRecord(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(recordId) && isValidPayrollRecord(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+
+      // Recruitment Candidates
+      match /recruitment_candidates/{candidateId} {
+        allow get: if isOwner(userId) && isValidId(candidateId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(candidateId) && isValidRecruitmentCandidate(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(candidateId) && isValidRecruitmentCandidate(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(candidateId);
+      }
+
+      // Operation Supervisions
+      match /operation_supervisions/{reportId} {
+        allow get: if isOwner(userId) && isValidId(reportId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(reportId) && isValidOperationSupervision(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(reportId) && isValidOperationSupervision(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(reportId);
+      }
+
+      // Sales Opportunities
+      match /sales_opportunities/{oppId} {
+        allow get: if isOwner(userId) && isValidId(oppId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(oppId) && isValidSalesOpportunity(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(oppId) && isValidSalesOpportunity(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(oppId);
+      }
+
+      // Accounting Entries
+      match /accounting_entries/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(entryId) && isValidAccountingEntry(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(entryId) && isValidAccountingEntry(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      // Worker Attendance (Entradas y Salidas)
+      match /worker_attendance/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(entryId) && isValidWorkerAttendance(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(entryId) && isValidWorkerAttendance(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      // Cleaning Schedules (Cronograma de Limpieza)
+      match /cleaning_schedules/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(itemId) && isValidCleaningSchedule(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(itemId) && isValidCleaningSchedule(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      // Receptionist Logs (Recepcion)
+      match /reception_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(logId) && isValidReceptionLog(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(logId) && isValidReceptionLog(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      // Transport Trips & Drivers (Transporte Google Maps)
+      match /transport_trips/{tripId} {
+        allow get: if isOwner(userId) && isValidId(tripId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(tripId) && isValidTransportTrip(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(tripId) && isValidTransportTrip(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(tripId);
+      }
+
+      // Note & PDF Templates (Centro de Notas)
+      match /note_templates/{tplId} {
+        allow get: if isOwner(userId) && isValidId(tplId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(tplId) && isValidNoteTemplate(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(tplId) && isValidNoteTemplate(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(tplId);
+      }
+
+      // Machinery Technicians
+      match /machinery_technicians/{techId} {
+        allow get: if isOwner(userId) && isValidId(techId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(techId) && isValidMachineryTechnician(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(techId) && isValidMachineryTechnician(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(techId);
+      }
+
+      // Cross-Company Worker Loans
+      match /worker_loans/{loanId} {
+        allow get: if isOwner(userId) && isValidId(loanId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(loanId) && isValidWorkerLoan(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(loanId) && isValidWorkerLoan(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(loanId);
+      }
+
+      // Inter-Company Stock Requests
+      match /inter_company_requests/{reqId} {
+        allow get: if isOwner(userId) && isValidId(reqId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(reqId) && isValidInterCompanyStockRequest(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(reqId) && isValidInterCompanyStockRequest(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(reqId);
+      }
+
+      // Google-Linked Operator Access Profiles (salted SHA-256 hash only, never plaintext)
+      match /operator_profiles/{profileId} {
+        allow get: if isOwner(userId) && isValidId(profileId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         incoming().keys().hasAll(['userId', 'username', 'displayName', 'passwordSalt', 'passwordHash', 'linkedGoogleEmail', 'preferredRole', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'username', 'displayName', 'passwordSalt', 'passwordHash', 'linkedGoogleEmail', 'preferredRole', 'active', 'createdAt', 'updatedAt']) &&
+                         isValidLinkedOperatorProfile(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         isValidLinkedOperatorProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId) && isValidId(profileId);
+      }
+    }
+
+    // --- PHASE 6: CUSTOM INVITE CODES (CODE & QR TEAM ONBOARDING) ---
+    match /invite_codes/{code} {
+      allow get: if isSignedIn() && isValidInviteCodeId(code);
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidInviteCodeId(code) &&
+                       incoming().keys().hasAll(['code', 'workspaceId', 'workspaceName', 'ownerUid', 'assignedRole', 'label', 'active', 'maxUses', 'usedCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['code', 'workspaceId', 'workspaceName', 'ownerUid', 'assignedRole', 'label', 'areaPosition', 'active', 'maxUses', 'usedCount', 'createdAt', 'updatedAt']) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().usedCount == 0 &&
+                       isWorkspaceOwner(incoming().workspaceId) &&
+                       isValidInviteCodeDoc(incoming(), code);
+      allow update: if isSignedIn() &&
+                       isValidInviteCodeId(code) &&
+                       isValidInviteCodeDoc(incoming(), code) &&
+                       incoming().code == existing().code &&
+                       incoming().workspaceId == existing().workspaceId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().ownerUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['active', 'label', 'areaPosition', 'maxUses', 'assignedRole', 'workspaceName', 'updatedAt'])) ||
+                         (existing().active == true &&
+                          existing().usedCount < existing().maxUses &&
+                          incoming().usedCount == existing().usedCount + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidInviteCodeId(code) && existing().ownerUid == request.auth.uid;
+    }
+
+    // --- PHASE 6: MULTI-USER SHARED TEAM WORKSPACES ---
+    match /workspaces/{workspaceId} {
+      allow get: if isSignedIn() && isValidId(workspaceId) && (request.auth.uid in existing().memberUids) && !isBlockedInWorkspaceData(existing());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+      allow create: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       incoming().keys().hasAll(['ownerUid', 'name', 'ownerName', 'memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'lastJoinCode', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'name', 'ownerName', 'description', 'securityPinHash', 'hasSecurityPin', 'memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'blockedUids', 'blockedEmails', 'rolePermissions', 'lastJoinCode', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().memberRoles[request.auth.uid] == 'GERENCIA' &&
+                       isValidSharedWorkspace(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(workspaceId) &&
+                       isValidSharedWorkspace(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().memberRoles[existing().ownerUid] == 'GERENCIA' &&
+                       (
+                         // Owner managing workspace details, security PIN, roles, permissions, blocking/unblocking, or removing members
+                         (existing().ownerUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'securityPinHash', 'hasSecurityPin', 'memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'blockedUids', 'blockedEmails', 'rolePermissions', 'active', 'updatedAt'])) ||
+                         // New team member joining with a valid active invite code (prohibited if blocked!)
+                         (!(request.auth.uid in existing().memberUids) &&
+                          !isBlockedInWorkspaceData(existing()) &&
+                          (request.auth.uid in incoming().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'lastJoinCode', 'updatedAt']) &&
+                          incoming().memberRoles.diff(existing().memberRoles).affectedKeys().hasOnly([request.auth.uid]) &&
+                          incoming().memberNames.diff(existing().memberNames).affectedKeys().hasOnly([request.auth.uid]) &&
+                          incoming().memberEmails.diff(existing().memberEmails).affectedKeys().hasOnly([request.auth.uid]) &&
+                          isValidJoinWithCode(workspaceId, incoming().lastJoinCode, incoming().memberRoles[request.auth.uid])) ||
+                         // Non-owner member voluntarily leaving the workspace
+                         (request.auth.uid != existing().ownerUid &&
+                          (request.auth.uid in existing().memberUids) &&
+                          !(request.auth.uid in incoming().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                          existing().memberUids.hasAll(incoming().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'updatedAt']) &&
+                          incoming().memberRoles.diff(existing().memberRoles).affectedKeys().hasOnly([request.auth.uid]) &&
+                          incoming().memberNames.diff(existing().memberNames).affectedKeys().hasOnly([request.auth.uid]) &&
+                          incoming().memberEmails.diff(existing().memberEmails).affectedKeys().hasOnly([request.auth.uid]))
+                       );
+      allow delete: if isSignedIn() && isValidId(workspaceId) && existing().ownerUid == request.auth.uid;
+
+      // Shared Settings
+      match /settings/{settingId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(settingId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(settingId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'bcvRate', 'activeCompanyId', 'seeded', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'bcvRate', 'bcvLastSyncDate', 'bcvSource', 'activeCompanyId', 'seeded', 'dataVersion', 'createdAt', 'updatedAt']) &&
+                         isValidSettings(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(settingId) &&
+                         isValidSettings(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['bcvRate', 'bcvLastSyncDate', 'bcvSource', 'activeCompanyId', 'seeded', 'dataVersion', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Shared Companies
+      match /companies/{companyId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(companyId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+                         isValidId(companyId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'name', 'shortName', 'rif', 'fiscalAddress', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'nextNeNumber', 'nextOcNumber', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'shortName', 'rif', 'fiscalAddress', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'nextNeNumber', 'nextOcNumber', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'createdAt', 'updatedAt']) &&
+                         isValidCompany(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(companyId) &&
+                         isValidCompany(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'rif', 'fiscalAddress', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'updatedAt'])) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['nextNeNumber', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['nextOcNumber', 'updatedAt'])
+                         );
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA']) && isValidId(companyId);
+      }
+
+      // Shared Products
+      match /products/{productId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(productId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(productId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'createdAt', 'updatedAt']) &&
+                         isValidProduct(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(productId) &&
+                         isValidProduct(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'averageCostUsd', 'updatedAt'])
+                         );
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(productId);
+      }
+
+      // Shared Suppliers
+      match /suppliers/{supplierId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(supplierId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(supplierId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'createdAt', 'updatedAt']) &&
+                         isValidSupplier(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(supplierId) &&
+                         isValidSupplier(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'updatedAt']);
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(supplierId);
+      }
+
+      // Shared Clients / Estructuras
+      match /clients/{clientId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(clientId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(clientId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'name', 'address', 'contactName', 'contactPhone', 'dotationSummary', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'createdAt', 'updatedAt']) &&
+                         isValidClientSite(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(clientId) &&
+                         isValidClientSite(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'updatedAt']);
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(clientId);
+      }
+
+      // Shared Kardex (Immutable)
+      match /kardex/{movementId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(movementId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(movementId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'productId', 'productSku', 'productName', 'movementType', 'documentRef', 'quantity', 'unitCostUsd', 'resultingStock', 'notes', 'actorName', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'productId', 'productSku', 'productName', 'movementType', 'documentRef', 'quantity', 'unitCostUsd', 'resultingStock', 'notes', 'actorName', 'createdAt']) &&
+                         isValidKardexMovement(incoming(), '');
+        allow update, delete: if false;
+      }
+
+      // Shared Delivery & Return Notes (Only GERENCIA / ADMINISTRACION can void)
+      match /delivery_notes/{noteId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(noteId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(noteId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'controlNumber', 'clientId', 'clientName', 'receiverName', 'carrierName', 'dispatcherName', 'notes', 'status', 'voidReason', 'items', 'totalUsd', 'bcvRateAtIssue', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'controlNumber', 'noteType', 'noteScope', 'serviceType', 'specialServiceId', 'specialServiceCode', 'specialServiceName', 'returnReason', 'referenceNoteCode', 'linkedSourceNoteId', 'workerName', 'workerCedula', 'clientId', 'clientName', 'receiverName', 'carrierName', 'dispatcherName', 'notes', 'status', 'voidReason', 'items', 'totalUsd', 'bcvRateAtIssue', 'createdAt', 'updatedAt']) &&
+                         incoming().status == 'EMITIDA' &&
+                         isValidDeliveryNote(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+                         isValidId(noteId) &&
+                         isValidDeliveryNote(incoming(), '') &&
+                         existing().status == 'EMITIDA' &&
+                         incoming().status == 'ANULADA' &&
+                         incoming().voidReason.size() >= 3 &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'voidReason', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Shared Purchase Requests (GERENCIA ONLY can approve/reject; GERENCIA can edit/delete across statuses)
+      match /purchase_requests/{requestId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(requestId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(requestId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'requestCode', 'title', 'requesterName', 'supplierId', 'supplierName', 'urgency', 'status', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'approverNotes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'requestCode', 'title', 'requesterName', 'supplierId', 'supplierName', 'urgency', 'status', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'approverNotes', 'comparisonNotes', 'selectedSupplierReason', 'paymentMethod', 'paymentReference', 'paymentBank', 'paymentDate', 'paidAmountUsd', 'refundAmountUsd', 'refundReference', 'refundReason', 'refundDate', 'createdAt', 'updatedAt']) &&
+                         (incoming().status == 'PENDIENTE' || (hasWorkspaceRole(workspaceId, ['GERENCIA']) && incoming().status == 'APROBADA')) &&
+                         isValidPurchaseRequest(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(requestId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidSharedPurchaseRequestUpdate(workspaceId) &&
+                         isValidPurchaseRequest(incoming(), '');
+        allow delete: if isWorkspaceMember(workspaceId) &&
+                         isValidId(requestId) &&
+                         (memberRoleOf(workspaceId) == 'GERENCIA' ||
+                          (memberRoleOf(workspaceId) == 'ADMINISTRACION' && existing().status == 'PENDIENTE'));
+      }
+
+      // Shared Supplier Prices
+      match /supplier_prices/{priceId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(priceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(priceId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidSupplierPrice(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(priceId) &&
+                         isValidSupplierPrice(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'updatedAt']);
+        allow delete: if isWorkspaceMember(workspaceId) && isValidId(priceId);
+      }
+
+      // Shared Client Dotations
+      match /client_dotations/{dotationId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(dotationId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(dotationId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'createdAt', 'updatedAt']) &&
+                         isValidClientDotation(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(dotationId) &&
+                         isValidClientDotation(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'updatedAt']);
+        allow delete: if isWorkspaceMember(workspaceId) && isValidId(dotationId);
+      }
+
+      // Shared Workers
+      match /workers/{workerId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(workerId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(workerId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'companyName', 'cedula', 'fullName', 'role', 'workCenter', 'status', 'hireDate', 'exitDate', 'shirtSize', 'pantsSize', 'bootSize', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'companyName', 'cedula', 'fullName', 'role', 'workCenter', 'status', 'hireDate', 'exitDate', 'shirtSize', 'pantsSize', 'bootSize', 'createdAt', 'updatedAt']) &&
+                         isValidWorker(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(workerId) &&
+                         isValidWorker(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['companyId', 'companyName', 'cedula', 'fullName', 'role', 'workCenter', 'status', 'hireDate', 'exitDate', 'shirtSize', 'pantsSize', 'bootSize', 'updatedAt']);
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(workerId);
+      }
+
+      // Shared EPP Ledger (Immutable)
+      match /epp_records/{recordId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(recordId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(recordId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'controlNumber', 'recordType', 'workerId', 'workerCedula', 'workerName', 'workerRole', 'workCenter', 'productId', 'itemCode', 'itemDescription', 'size', 'quantity', 'reason', 'notes', 'deliveredBy', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'controlNumber', 'recordType', 'workerId', 'workerCedula', 'workerName', 'workerRole', 'workCenter', 'productId', 'itemCode', 'itemDescription', 'size', 'quantity', 'reason', 'notes', 'deliveredBy', 'recordDate', 'createdAt']) &&
+                         isValidEppRecord(incoming(), '');
+        allow update, delete: if false;
+      }
+
+      // Shared Machinery Assets
+      match /machinery_assets/{assetId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(assetId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(assetId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'code', 'previousCode', 'category', 'description', 'model', 'quantity', 'currentLocation', 'status', 'observations', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'code', 'previousCode', 'category', 'description', 'model', 'quantity', 'currentLocation', 'status', 'observations', 'createdAt', 'updatedAt']) &&
+                         isValidMachineryAsset(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(assetId) &&
+                         isValidMachineryAsset(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['companyId', 'code', 'previousCode', 'category', 'description', 'model', 'quantity', 'currentLocation', 'status', 'observations', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['currentLocation', 'status', 'observations', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['currentLocation', 'status', 'updatedAt'])
+                         );
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO']) && isValidId(assetId);
+      }
+
+      // Shared Machinery Movements (Immutable)
+      match /machinery_movements/{movementId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(movementId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(movementId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'controlNumber', 'movementType', 'assetId', 'assetCode', 'assetDescription', 'originLocation', 'destinationLocation', 'resultingStatus', 'transportName', 'receiverName', 'dispatcherName', 'reason', 'notes', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'controlNumber', 'movementType', 'assetId', 'assetCode', 'assetDescription', 'originLocation', 'destinationLocation', 'resultingStatus', 'transportName', 'receiverName', 'dispatcherName', 'reason', 'notes', 'createdAt']) &&
+                         isValidMachineryMovement(incoming(), '');
+        allow update, delete: if false;
+      }
+
+      // Shared Maintenance Tasks
+      match /maintenance_tasks/{taskId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(taskId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(taskId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'assetId', 'assetCode', 'assetDescription', 'location', 'technicianName', 'frequency', 'shift', 'scheduledDate', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'assetId', 'assetCode', 'assetDescription', 'location', 'technicianName', 'frequency', 'shift', 'scheduledDate', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidMaintenanceTask(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(taskId) &&
+                         isValidMaintenanceTask(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'assetCode', 'assetDescription', 'location', 'technicianName', 'frequency', 'shift', 'scheduledDate', 'status', 'notes', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'scheduledDate', 'notes', 'updatedAt'])
+                         );
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO']) && isValidId(taskId);
+      }
+
+      // Shared Vendor Invoices (Only GERENCIA / ADMINISTRACION can record payments or refunds)
+      match /vendor_invoices/{invoiceId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(invoiceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(invoiceId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'lastPaymentRef', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'retencionSentAt', 'sentToEmails', 'editableLineItems', 'lastPaymentRef', 'refundUsd', 'refundRef', 'refundReason', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidVendorInvoice(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+                         isValidId(invoiceId) &&
+                         isValidVendorInvoice(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (existing().status in ['PENDIENTE', 'ABONADA'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['paidUsd', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'lastPaymentRef', 'notes', 'withholdingVoucherNo', 'dueDate', 'updatedAt'])) ||
+                           (incoming().status == existing().status &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['workflowStage', 'paymentBsAmount', 'withholdingVoucherNo', 'retencionSentAt', 'sentToEmails', 'notes', 'updatedAt'])) ||
+                           (incoming().status == existing().status &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['refundUsd', 'refundRef', 'refundReason', 'notes', 'updatedAt']))
+                         );
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(invoiceId) && existing().status == 'PENDIENTE' && existing().paidUsd == 0;
+      }
+
+      // Shared Special Services
+      match /special_services/{serviceId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(serviceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(serviceId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'serviceCode', 'clientName', 'siteLocation', 'serviceDescription', 'scheduledDate', 'supervisorName', 'estimatedCostUsd', 'billedAmountUsd', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'serviceCode', 'clientName', 'siteLocation', 'serviceDescription', 'scheduledDate', 'supervisorName', 'estimatedCostUsd', 'billedAmountUsd', 'status', 'assignedMachineryIds', 'assignedMachinerySummary', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidSpecialService(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(serviceId) &&
+                         isValidSpecialService(incoming(), '') &&
+                         incoming().userId == existing().userId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['clientName', 'siteLocation', 'serviceDescription', 'scheduledDate', 'supervisorName', 'estimatedCostUsd', 'billedAmountUsd', 'status', 'assignedMachineryIds', 'assignedMachinerySummary', 'notes', 'updatedAt']);
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(serviceId);
+      }
+
+      // Shared Immutable Audit Logs
+      match /audit_logs/{logId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(logId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(logId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'createdAt']) &&
+                         isValidAuditLogEntry(incoming(), '');
+        allow update, delete: if false;
+      }
+
+      // Shared Payroll Records
+      match /payroll_records/{recordId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(recordId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) &&
+                         isValidId(recordId) && incoming().userId == request.auth.uid &&
+                         isValidPayrollRecord(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) &&
+                         isValidId(recordId) && isValidPayrollRecord(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) && isValidId(recordId);
+      }
+
+      // Shared Recruitment Candidates
+      match /recruitment_candidates/{candidateId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(candidateId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH', 'VENTAS']) &&
+                         isValidId(candidateId) && incoming().userId == request.auth.uid &&
+                         isValidRecruitmentCandidate(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) &&
+                         isValidId(candidateId) && isValidRecruitmentCandidate(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) && isValidId(candidateId);
+      }
+
+      // Shared Operation Supervisions
+      match /operation_supervisions/{reportId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(reportId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'MANTENIMIENTO', 'RRHH']) &&
+                         isValidId(reportId) && incoming().userId == request.auth.uid &&
+                         isValidOperationSupervision(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) &&
+                         isValidId(reportId) && isValidOperationSupervision(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) && isValidId(reportId);
+      }
+
+      // Shared Sales Opportunities
+      match /sales_opportunities/{oppId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(oppId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS']) &&
+                         isValidId(oppId) && incoming().userId == request.auth.uid &&
+                         isValidSalesOpportunity(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS']) &&
+                         isValidId(oppId) && isValidSalesOpportunity(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS']) && isValidId(oppId);
+      }
+
+      // Shared Accounting Entries
+      match /accounting_entries/{entryId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(entryId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS']) &&
+                         isValidId(entryId) && incoming().userId == request.auth.uid &&
+                         isValidAccountingEntry(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+                         isValidId(entryId) && isValidAccountingEntry(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(entryId);
+      }
+
+      // Shared Worker Attendance (Entradas y Salidas)
+      match /worker_attendance/{entryId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(entryId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'RRHH']) &&
+                         isValidId(entryId) && incoming().userId == request.auth.uid &&
+                         isValidWorkerAttendance(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'RRHH']) &&
+                         isValidId(entryId) && isValidWorkerAttendance(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) && isValidId(entryId);
+      }
+
+      // Shared Cleaning Schedules (Cronograma de Limpieza)
+      match /cleaning_schedules/{itemId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(itemId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) &&
+                         isValidId(itemId) && incoming().userId == request.auth.uid &&
+                         isValidCleaningSchedule(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) &&
+                         isValidId(itemId) && isValidCleaningSchedule(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) && isValidId(itemId);
+      }
+
+      // Shared Receptionist Logs (Recepcion)
+      match /reception_logs/{logId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(logId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(logId) && incoming().userId == request.auth.uid &&
+                         isValidReceptionLog(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(logId) && isValidReceptionLog(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) && isValidId(logId);
+      }
+
+      // Shared Transport Trips & Drivers (Transporte Google Maps)
+      match /transport_trips/{tripId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(tripId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(tripId) && incoming().userId == request.auth.uid &&
+                         isValidTransportTrip(incoming(), '');
+        allow update: if isWorkspaceMember(workspaceId) &&
+                         isValidId(tripId) && isValidTransportTrip(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'TRANSPORTE']) && isValidId(tripId);
+      }
+
+      // Shared Note & PDF Templates (Centro de Notas)
+      match /note_templates/{tplId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(tplId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+                         isValidId(tplId) && incoming().userId == request.auth.uid &&
+                         isValidNoteTemplate(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+                         isValidId(tplId) && isValidNoteTemplate(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(tplId);
+      }
+
+      // Shared Machinery Technicians
+      match /machinery_technicians/{techId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(techId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO', 'OPERACIONES']) &&
+                         isValidId(techId) && incoming().userId == request.auth.uid &&
+                         isValidMachineryTechnician(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO', 'OPERACIONES']) &&
+                         isValidId(techId) && isValidMachineryTechnician(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO']) && isValidId(techId);
+      }
+
+      // Shared Cross-Company Worker Loans
+      match /worker_loans/{loanId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(loanId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH', 'OPERACIONES', 'TRANSPORTE']) &&
+                         isValidId(loanId) && incoming().userId == request.auth.uid &&
+                         isValidWorkerLoan(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH', 'OPERACIONES', 'TRANSPORTE']) &&
+                         isValidId(loanId) && isValidWorkerLoan(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) && isValidId(loanId);
+      }
+
+      // Shared Inter-Company Stock Requests
+      match /inter_company_requests/{reqId} {
+        allow get: if isWorkspaceMember(workspaceId) && isValidId(reqId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isWorkspaceMember(workspaceId) &&
+                         isValidId(reqId) && incoming().userId == request.auth.uid &&
+                         isValidInterCompanyStockRequest(incoming(), '');
+        allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'ALMACEN']) &&
+                         isValidId(reqId) && isValidInterCompanyStockRequest(incoming(), '') &&
+                         incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+        allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(reqId);
+      }
+    }
+  }
+}

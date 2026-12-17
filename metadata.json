@@ -1,0 +1,6 @@
+{
+  "name": "NexusERP",
+  "description": "Sistema ERP multiempresa con catálogos, Kardex en tiempo real, notas de entrega y aprobación de compras asistida por IA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

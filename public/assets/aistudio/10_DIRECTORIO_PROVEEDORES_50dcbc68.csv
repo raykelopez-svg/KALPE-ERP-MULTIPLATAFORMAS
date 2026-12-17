@@ -1,0 +1,49 @@
+﻿"DIRECTORIO MAESTRO v23 — 12 PROVEEDORES, DELIVERY GRATIS, GOOGLE MAPS Y EMPRESAS SENIAT",,,,,,,,,,,,,,,,,,,,,
+"Origen: Manserca (4ta Transv. Boleíta Sur) | Delivery Gratis al cumplir compra mínima: EMG ($15), WAREHOUSE ($25), VERINES ($20) | Demás: Retiro / Flete",,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,
+N°,"PROVEEDOR
+(EDITABLE)",RIF,"CONDICIÓN
+DE PAGO","¿PRECIOS
+INC. IVA?","FECHA
+ACTUALIZ.","MÍNIMO
+PEDIDO ($)","COSTO RETIRO
+IDA+VUELTA ($)",CONTACTO / VENDEDOR,TELÉFONO / WHATSAPP,CORREO ELECTRÓNICO,ZONA / SEDE RETIRO,UBICACIÓN (GOOGLE MAPS),"DIST. REAL
+IDA (KM)",AUX_LISTAS,"NIVEL CERCANÍA
+(AUTO)","DIRECCIÓN VERIFICADA Y RUTA VIAL
+(DESDE MANSERCA BOLEÍTA SUR)","TIEMPO REAL
+IDA (MIN)","CORREDOR VIAL
+(CONSOLIDACIÓN)","MODALIDAD
+LOGÍSTICA","FLETE FIJO
+PACTADO ($)","PARADA EXTRA
+CORREDOR ($)"
+1,EMG,,Contado,NO,2026-11-15 00:00:00,15,28.66,0424-1336397,0424-1336397,ventaszona10@elmundodelguante.com,SAN ANTONIO DE LOS ALTOS,https://maps.app.goo.gl/CjMmPhFZhWfq3CvMA,31.9,0.16,0 - DELIVERY GRATIS (MIN $15),"Sector Los Llaneros, C. Los Sanchez, Galpon 3-A — via Troncal 9 y Panamericana (31,9 km | 40 min | L-V 8am-5:30pm)",40,R4 - ALTOS MIRANDINOS,DELIVERY GRATIS,0,1.88
+2,WAREHOUSE,,Contado,NO,2026-11-15 00:00:00,25,8.52,0412-8009494,0412-8009494,presupuestowh@gmail.com,BELLO MONTE,https://maps.app.goo.gl/nUHubaCYaoRMQdRu8,7.5,0,0 - DELIVERY GRATIS (MIN $25),"Bello Monte, Caracas — via Autop. Gran Cacique Guaicaipuro (7,5 km | 17 min | L-V 8am-5pm)",17,R2 - BELLO MONTE,DELIVERY GRATIS,0,1.88
+3,LA GITANA,,Contado,NO,2026-11-15 00:00:00,1,1.75,0412-2358015,0412-2358015,lasgitanas2013@hotmail.com,BOLEITA SUR,https://maps.app.goo.gl/PmMX8XLdGYY6GbWM6,0.5,,1 - MUY CERCANO,"Edif. Josali, Boleita Sur — via 4ta Transv. y Av. Ppal Boleita (0,5 km | 3 min | L-V 8am-4pm)",3,R1 - BOLEITA / ESTE,RETIRO PROPIO,0,1.88
+4,SERVIYA,,Contado,NO,2026-11-15 00:00:00,5,14.2,0412-6112697,0412-6112697,serviya2010@hotmail.com,EL PARAISO,https://maps.app.goo.gl/5aeYiPEpxiEyE5ns7,13.9,AUTOMOTRIZ Y LUBRICANTES,4 - LEJANO,"El Paraiso, Caracas — via Autop. Francisco Fajardo (13,9 km | 26 min)",26,R3 - CENTRO / OESTE,RETIRO PROPIO,0,1.88
+5,VERINES,J-29431472-4,Contado,NO,2026-12-07 00:00:00,20,13.15,0414-2868814,0414-2868814,ventas@verines.com,QUINTA CRESPO,https://maps.app.goo.gl/5xGHUBVr2JYxvFN19,12.6,BOTIQUIN Y PRIMEROS AUXILIOS,0 - DELIVERY GRATIS (MIN $20),"Esq. Venado a Piedras, Av. Oeste 18, Qta. Crespo — via Autop. del Este (12,6 km | 25 min | L-V 8am-5pm)",25,R3 - CENTRO / OESTE,DELIVERY GRATIS,0,1.88
+6,TORMES,,Contado,NO,2026-11-15 00:00:00,25,10.39,0416-6053409,0416-6053409,inv.tormes@gmail.com,COLINAS DE BELLO MONTE,https://maps.app.goo.gl/keQNraH28yG3FsXV6,9.6,"CAFETERIA, ALIMENTOS Y BEBIDAS",3 - MEDIO,"Av. Caroni, Colinas de Bello Monte — via Autop. del Este (9,6 km | 20 min | L-V 8am-5pm)",20,R2 - BELLO MONTE,RETIRO PROPIO,0,1.88
+7,DLG SUMINISTROS,J-50639982-2,Contado,NO,2026-11-15 00:00:00,20,13.4,0424-1538330,0424-1538330,,LA CANDELARIA / AV. CARACAS,https://maps.app.goo.gl/ipdiSimcBV2WUZLE9,13.9,ELECTRICIDAD E ILUMINACION,4 - LEJANO,"Av. Caracas, La Candelaria — via Cota Mil / Av. Boyaca (13,9 km | 20 min | L-V 8am-6:30pm)",20,R3 - CENTRO / OESTE,RETIRO PROPIO,0,1.88
+8,LA PALA,,Contado,NO,2026-11-15 00:00:00,5,2.51,0412-5481017,0412-5481017,ferresuministroslapala@gmail.com,BOLEITA SUR,https://maps.app.goo.gl/sRXo1aF31xGyaskg8,1.2,"FERRETERIA, HERRAMIENTAS Y CONSTRUCCION",1 - MUY CERCANO,"Av. Ppal Boleita Sur, 2da Transv. — via 4ta Transv. y Av. Las Palmas (1,2 km | 5 min | L-V 8am-5pm)",5,R1 - BOLEITA / ESTE,RETIRO PROPIO,0,1.88
+9,EPA,,Contado,SI,2026-12-07 00:00:00,5,3.4,0212-2110600,,ventaenlinea@ve.epa.biz,LOS RUICES,https://maps.app.goo.gl/6op8f6NXFzdX5tNw7,2.1,"PAPELERIA, BOLSAS Y DESECHABLES",1 - MUY CERCANO,"Calle Adriana Johanna, Los Ruices — via Av. Las Palmas (2,1 km | 7 min | L-S 8am-9pm)",7,R1 - BOLEITA / ESTE,RETIRO PROPIO,0,1.88
+10,FARMATODO,,Contado,SI,2026-11-27 00:00:00,5,3.47,,,,LOS CHORROS / DOS CAMINOS,https://www.google.com/maps/place//data=!4m2!3m1!19sChIJRa_t37dZKowRjAucJ0H2jcY,2.2,QUIMICOS DE LIMPIEZA Y DESINFECCION,1 - MUY CERCANO,"Av. Ppal Los Chorros con 5ta Transv. — via C. Sanatorio del Avila (2,2 km | 7 min | 24h)",7,R1 - BOLEITA / ESTE,RETIRO PROPIO,0,1.88
+11,SUPER 3000,,Contado,NO,2026-11-23 00:00:00,20,13.71,0412-5946993,0412-5946993,shalomshalom0712@gmail.com,QUINTA CRESPO,https://maps.app.goo.gl/2jPyYupXRa6jo8196,13.4,SEGURIDAD INDUSTRIAL Y EPP,4 - LEJANO,"Edif. Morgrac, Calle 300 y Calle 600, Qta. Crespo — via Autop. Fco. Fajardo (13,4 km | 25 min)",25,R3 - CENTRO / OESTE,RETIRO PROPIO,0,1.88
+12,EL GAMA,J-30142060-8,Contado,SI,2026-11-27 00:00:00,5,3.88,,,,SANTA EDUVIGIS,https://www.google.com/maps/place//data=!4m2!3m1!19sChIJIyQxZbFZKowR1EJUYrVeiCg,2.4,UTENSILIOS Y EQUIPOS DE LIMPIEZA,1 - MUY CERCANO,"Av. Romulo Gallegos con 2da Av., Sta. Eduvigis (2,4 km | 9 min | 24h)",9,R1 - BOLEITA / ESTE,RETIRO PROPIO,0,1.88
+TOT,12 proveedores activos,,,,,,9.753333333333336,,,,,,9.266666666666667,,3 Delivery Gratis,,17,,,,1.8799999999999992
+,,,,,,,,,,,,,,,,,,,,,
+EMPRESAS COMPRADORAS — DATOS FISCALES OFICIALES 2026 (SENIAT / RETENCIÓN IVA),,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,
+N°,EMPRESA (CLAVE),RAZÓN SOCIAL COMPLETA (SENIAT),RIF OFICIAL,"¿AGENTE RET.
+IVA?","% RET.
+IVA",DOMICILIO FISCAL COMPLETO (SENIAT 2026),,,,,CONDICIÓN SENIAT / VIGENCIA,,,,,,,,,,
+1,MANSERCA,"SERVICIOS Y MANTENIMIENTOS MANSERCA, C.A.",J-31261844-2,SI,0.75,CALLE CUARTA TRANSVERSAL EDIF CENTRO APOLO 11 PISO 1 OF 2 URB BOLEITA SUR CARACAS MIRANDA ZONA POSTAL 1071,,,,,Contribuyente Especial — Agente Ret. IVA 75% (Act. 19/08/2026),,,,,,,,,,
+2,APT,"A.P.T. TECNOLOGIA Y SISTEMAS, C.A.",J-30500693-8,SI,0.75,CALLE REAL DE LOS DOS CAMINOS Y CALLE EL CARMEN EDIF CENTRO DOS CAMINOS PISO 2 OF 2-A 2-B URB LOS DOS CAMINOS CARACAS MIRANDA ZONA POSTAL 1071,,,,,Contribuyente Especial — Agente Ret. IVA 75% (Act. 19/08/2026),,,,,,,,,,
+3,GRUPO MANSERCA,"GRUPO MANSERCA 3000, C.A.",J-40873837-6,NO,0,AV 4TA TRANSVERSAL EDIF CENTRO INDUSTRIAL APOLO 11 PISO 1 OF 2 URB BOLEITA SUR CARACAS MIRANDA ZONA POSTAL 1070,,,,,Contribuyente Ordinario — NO Agente Retención (Act. 18/10/2026),,,,,,,,,,
+4,CONSULVEN,"CONSULTORES VENEZOLANOS (CONSULVEN), C.A.",J-40316706-0,NO,0,AV PRINCIPAL ALTO PRADO EDIF RESIDENCIAS ANTOLLANCA PISO 6 OF 61 URB ALTO PRADO CARACAS MIRANDA ZONA POSTAL 1080,,,,,Contribuyente Ordinario — NO Agente Retención (Act. 19/08/2026),,,,,,,,,,
+5,OTRO / GENERAL,OTRO / GENERAL,N/A,NO,0,"CARACAS, MIRANDA, VENEZUELA",,,,,Sin Retención por defecto,,,,,,,,,,
+TOT,5 empresas registradas,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,
+"PARAMETROS DE TRANSPORTE Y FLOTA MANSERCA (BOLEITA SUR, 4TA TRANSVERSAL — EDITABLES EN AZUL)",,,,,,,,,,,,,,,,,,,,,
+Costo operativo vehículo ($ / km),,0.35,Combustible + desgaste/mantenimiento por km recorrido (ida y vuelta).,,,,,,,,,,,,,,,,,,
+Costo tiempo chofer / vehículo ($ / hora),,4,Valor hora hombre chofer + tiempo productivo del vehículo en ruta y carga.,,,,,,,,,,,,,,,,,,
+Tiempo promedio carga / espera por parada,,15,"Minutos promedio estacionando, facturando y cargando en cada proveedor.",,,,,,,,,,,,,,,,,,
+Desvío promedio entre paradas del corredor,,2.5,Km extra promedio al visitar un 2° o 3° proveedor dentro del mismo corredor vial.,,,,,,,,,,,,,,,,,,

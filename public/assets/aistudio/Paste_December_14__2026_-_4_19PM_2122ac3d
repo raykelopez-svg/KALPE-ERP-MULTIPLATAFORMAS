@@ -1,0 +1,535 @@
+```python
+import os, warnings, openpyxl, pandas as pd
+warnings.filterwarnings("ignore")
+
+# List all xlsm/xlsx files sorted by mtime (newest first) to identify the 4 newly attached files
+files = sorted([f for f in os.listdir('.') if f.endswith(('.xlsm', '.xlsx'))], key=lambda x: os.path.getmtime(x), reverse=True)
+print("=== ALL EXCEL FILES BY MTIME (NEWEST FIRST) ===")
+for f in files[:15]:
+    print(f"  {f:65s} | {os.path.getsize(f):10,d} B | mtime={os.path.getmtime(f):.2f}")
+
+
+```
+
+```text
+=== ALL EXCEL FILES BY MTIME (NEWEST FIRST) ===
+  CONTROL_INVENTARIO_MAQUINARIAS_2026_v4.xlsm                       |    333,683 B | mtime=1797279245.79
+  Copia de 11A Base de Datos - Control de Entregas EPP y Uniformes definitivo - copia123456.xlsm |  1,590,166 B | mtime=1797279245.79
+  Proyeccion_Compras_ERP-v23.xlsm                                   |  1,268,320 B | mtime=1797279245.79
+  Cotizador_Puntual_Compras_ERP-v23.xlsm                            |    703,704 B | mtime=1797279245.79
+  Cotizador_Puntual_Compras_ERP-v23.xlsx                            |    340,336 B | mtime=1797279245.79
+  Cotizador_Puntual_Compras_ERP-v21.xlsm                            |    715,573 B | mtime=1797279245.79
+  Proyeccion_Compras_ERP-v23.xlsx                                   |    876,578 B | mtime=1797279245.79
+  Proyeccion_Compras_ERP-v22.xlsx                                   |  1,245,879 B | mtime=1797279245.79
+  Auditoria_Eliminacion_Kalesshia_v22.xlsx                          |      7,035 B | mtime=1797279245.79
+  Proyeccion_Compras_ERP-v21.xlsx                                   |  1,258,848 B | mtime=1797279245.79
+  Proyeccion_Compras_Proveedores-v18.xlsx                           |  2,659,905 B | mtime=1797279245.79
+  Cotizador_Puntual_Compras_ERP-v21.xlsx                            |    341,933 B | mtime=1797279245.78
+  Cotizador_Puntual_Compras_ERP-v20.xlsm                            |    733,474 B | mtime=1797279245.78
+  Cotizador_Puntual_Compras_ERP-v20.xlsx                            |    399,241 B | mtime=1797279245.78
+  Cotizador_Puntual_Compras_ERP-v19 (1).xlsm                        |    739,850 B | mtime=1797279245.78
+
+
+```
+
+```python
+import warnings, openpyxl, pandas as pd
+warnings.filterwarnings("ignore")
+
+files_4 = [
+    ('1. Cotizador Puntual v23',   'Cotizador_Puntual_Compras_ERP-v23.xlsm'),
+    ('2. Proyeccion Compras v23',  'Proyeccion_Compras_ERP-v23.xlsm'),
+    ('3. Control EPP y Uniformes', 'Copia de 11A Base de Datos - Control de Entregas EPP y Uniformes definitivo - copia123456.xlsm'),
+    ('4. Inventario Maquinarias',  'CONTROL_INVENTARIO_MAQUINARIAS_2026_v4.xlsm'),
+]
+
+for label, fn in files_4:
+    print(f"\n==================== {label}: {fn} ====================")
+    wb = openpyxl.load_workbook(fn, data_only=True, keep_vba=False)
+    print(f"Sheets ({len(wb.sheetnames)}): {wb.sheetnames}")
+    # For files 3 and 4, inspect every sheet's headers and row counts!
+    if label.startswith(('3.', '4.')):
+        for sh in wb.sheetnames:
+            ws = wb[sh]
+            print(f"\n  --- Sheet: {sh} (rows={ws.max_row}, cols={ws.max_column}, state={ws.sheet_state}) ---")
+            for r in range(1, min(14, ws.max_row + 1)):
+                vals = [f"{openpyxl.utils.get_column_letter(c)}:{str(ws.cell(r,c).value).strip()[:32]}"
+                        for c in range(1, min(20, ws.max_column + 1)) if ws.cell(r, c).value is not None]
+                if vals:
+                    print(f"    R{r:2d}: " + " | ".join(vals[:10]))
+            # Non-empty rows count
+            non_empty = sum(1 for r in range(1, ws.max_row + 1) if any(ws.cell(r, c).value not in (None, '', 0) for c in range(1, min(10, ws.max_column + 1))))
+            print(f"    -> Non-empty rows (cols A..I): {non_empty}")
+    else:
+        for sh in wb.sheetnames:
+            ws = wb[sh]
+            print(f"  - {sh:28s} | rows={ws.max_row:4d} | cols={ws.max_column:3d}")
+
+
+```
+
+```text
+
+==================== 1. Cotizador Puntual v23: Cotizador_Puntual_Compras_ERP-v23.xlsm ====================
+Sheets (10): ['RESUMEN_COTIZACION', 'PLAN_TRANSPORTE', 'REQUERIMIENTO', 'COTIZACION_PROVEEDORES', 'ORDEN_DE_COMPRA', 'PDF_ORDEN_PROVEEDOR', 'HISTORIAL_COMPRAS', 'DETALLE_HISTORIAL', 'LISTA_PRECIOS_PROVEEDORES', 'DIRECTORIO_PROVEEDORES']
+  - RESUMEN_COTIZACION           | rows=  50 | cols= 12
+  - PLAN_TRANSPORTE              | rows=  23 | cols= 10
+  - REQUERIMIENTO                | rows=  17 | cols= 15
+  - COTIZACION_PROVEEDORES       | rows=  21 | cols= 81
+  - ORDEN_DE_COMPRA              | rows=  20 | cols= 17
+  - PDF_ORDEN_PROVEEDOR          | rows=  30 | cols= 16
+  - HISTORIAL_COMPRAS            | rows=  16 | cols= 18
+  - DETALLE_HISTORIAL            | rows=  36 | cols= 14
+  - LISTA_PRECIOS_PROVEEDORES    | rows= 528 | cols= 59
+  - DIRECTORIO_PROVEEDORES       | rows=  33 | cols= 22
+
+==================== 2. Proyeccion Compras v23: Proyeccion_Compras_ERP-v23.xlsm ====================
+Sheets (19): ['RESUMEN_COMPRAS_EMPRESA', 'PLAN_TRANSPORTE', 'COTIZACION_PROVEEDORES', 'ORDEN_COMPRA_POR_EMPRESA', 'PDF_ORDEN_PROVEEDOR', 'HISTORIAL_COMPRAS', 'DETALLE_HISTORIAL', 'LISTA_PRECIOS_PROVEEDORES', 'DIRECTORIO_PROVEEDORES', 'TOTAL_ITEMS_A_COMPRAR', 'COMPRA_APT', 'COMPRA_MANSERCA', 'COMPRA_GRUPO_MANSERCA', 'COMPRA_CONSULVEN', 'STOCK_INICIAL_EMPRESAS', 'APT', 'MANSERCA', 'GRUPO_MANSERCA', 'CONSULVEN']
+  - RESUMEN_COMPRAS_EMPRESA      | rows= 158 | cols= 10
+  - PLAN_TRANSPORTE              | rows=  26 | cols= 10
+  - COTIZACION_PROVEEDORES       | rows=  66 | cols= 85
+  - ORDEN_COMPRA_POR_EMPRESA     | rows=  68 | cols= 23
+  - PDF_ORDEN_PROVEEDOR          | rows=  86 | cols= 16
+  - HISTORIAL_COMPRAS            | rows=  28 | cols= 18
+  - DETALLE_HISTORIAL            | rows= 100 | cols= 13
+  - LISTA_PRECIOS_PROVEEDORES    | rows= 528 | cols= 59
+  - DIRECTORIO_PROVEEDORES       | rows=  32 | cols= 22
+  - TOTAL_ITEMS_A_COMPRAR        | rows= 523 | cols= 12
+  - COMPRA_APT                   | rows= 523 | cols= 13
+  - COMPRA_MANSERCA              | rows= 523 | cols= 13
+  - COMPRA_GRUPO_MANSERCA        | rows= 523 | cols= 13
+  - COMPRA_CONSULVEN             | rows= 523 | cols= 13
+  - STOCK_INICIAL_EMPRESAS       | rows= 523 | cols= 10
+  - APT                          | rows=  27 | cols=  8
+  - MANSERCA                     | rows= 118 | cols= 37
+  - GRUPO_MANSERCA               | rows= 135 | cols= 39
+  - CONSULVEN                    | rows=  97 | cols=  8
+
+==================== 3. Control EPP y Uniformes: Copia de 11A Base de Datos - Control de Entregas EPP y Uniformes definitivo - copia123456.xlsm ====================
+Sheets (9): ['LISTADO_TRABAJADORES', 'NOTA_ENTREGA', 'BUSQUEDA_TRABAJADOR', 'REGISTRO_RETORNOS', 'HISTORIAL_ENTREGAS', 'HISTORIAL_RETORNO', 'DASHBOARD_INVENTARIO', 'CATALOGOS', 'Hoja1']
+
+  --- Sheet: LISTADO_TRABAJADORES (rows=6076, cols=8, state=visible) ---
+    R 1: A:Cédula | B:Nombre Completo | C:Cargo | D:Centro_de_Trabajo | E:Empresa | F:Estado | G:Fecha de Ingreso | H:Fecha de Retiro
+    R 2: B:ARLENY DEL CARMEN PEREZ | C:OPERARIO DE MANTENIMIENTO | D:ACNUR | E:SERVICIOS Y MANTENIMIENTOS MANSE | F:Activo | G:2025-05-01 00:00:00
+    R 3: A:21379880 | B:JESUS ANTONIO RODRIGUEZ REYES | C:OPERARIO DE MANTENIMIENTO | D:ACNUR | E:SERVICIOS Y MANTENIMIENTOS MANSE | F:Activo | G:2025-05-01 00:00:00
+    R 4: A:11900246 | B:JESUS FERMIN SEITIFFE ROJAS | C:OPERARIO DE MANTENIMIENTO | D:ACNUR | E:SERVICIOS Y MANTENIMIENTOS MANSE | F:Activo | H:2026-11-06 00:00:00
+    R 5: A:11560554 | B:CARMEN DELIA VELASQUEZ ACEVEDO | C:OPERARIO DE MANTENIMIENTO | D:AGENCIA EFE | E:SERVICIOS Y MANTENIMIENTOS MANSE | F:Activo | G:2026-04-01 00:00:00
+    R 6: A:12917030 | B:ANTONIO JOSE PIÑERO AVILEZ | C:OPERARIO DE MANTENIMIENTO | D:ALIMENTOS GENICA | E:SERVICIOS Y MANTENIMIENTOS MANSE | F:Activo
+    R 7: A:12641937 | B:IRWIN DANILO RAMOS | C:OPERARIO DE MANTENIMIENTO | D:ALIMENTOS GENICA | E:SERVICIOS Y MANTENIMIENTOS MANSE | F:Activo | G:2025-06-05 00:00:00
+    R 8: A:12500080 | B:JOSE FIGUEROA | C:OPERARIO DE MANTENIMIENTO | D:ALIMENTOS GENICA | E:SERVICIOS Y MANTENIMIENTOS MANSE | F:Activo
+    R 9: A:12705363 | B:ARGENIS ALEXANDER HERNANDEZ AREN | C:OPERARIO DE MANTENIMIENTO | D:ALIMENTOS MUNCHY (BARQUISIMETO) | E:GRUPO MANSERCA 3000, C.A. | F:Activo
+    R10: A:15230239 | B:JAVIER OCTAVIO VELASQUEZ OROPEZA | C:UTILITY | D:ALIMENTOS MUNCHY (BARQUISIMETO) | E:GRUPO MANSERCA 3000, C.A. | F:Activo | G:2025-09-08 00:00:00
+    R11: A:13041419 | B:JOSE MAURICIO ALDANA SILVA | C:OPERARIO DE MANTENIMIENTO | D:ALIMENTOS MUNCHY (BARQUISIMETO) | E:GRUPO MANSERCA 3000, C.A. | F:Activo | G:2025-11-06 00:00:00
+    R12: A:11425874 | B:OSWALDO RAFAEL DAVILA | C:UTILITY | D:ALIMENTOS MUNCHY (BARQUISIMETO) | E:GRUPO MANSERCA 3000, C.A. | F:Activo
+    R13: A:25032411 | B:ADRIANA YUBEISSY RIVAS | C:OPERARIO DE MANTENIMIENTO | D:ALIMENTOS MUNCHY (CARACAS) | E:GRUPO MANSERCA 3000, C.A. | F:Activo | G:2025-07-29 00:00:00
+    -> Non-empty rows (cols A..I): 637
+
+  --- Sheet: NOTA_ENTREGA (rows=33, cols=10, state=visible) ---
+    R 1: B:PROGRAMA DE  SEGURIDAD
+ Y SALUD  | H:Modo: | I:Nueva Entrega
+    R 5: A:DATOS DE LA EMPRESA
+    R 6: A:Empresa:
+    R 7: A:RIF:
+    R 8: A:N° Control: | B:2643
+    R 9: A:DATOS DEL TRABAJADOR
+    R10: A:Cédula:
+    R11: A:Nombre Completo:
+    R12: A:Cargo:
+    R13: A:Centro de Trabajo:
+    -> Non-empty rows (cols A..I): 21
+
+  --- Sheet: BUSQUEDA_TRABAJADOR (rows=42, cols=25, state=visible) ---
+    R 1: A:BÚSQUEDA DE TRABAJADOR
+    R 3: A:Cédula a buscar: | B:24842158
+    R 4: A:Nombre: | B:YULEIKA DEL CARMEN DIAZ ROJAS
+    R 5: A:Empresa: | B:SERVICIOS Y MANTENIMIENTOS MANSE
+    R 6: A:Cargo: | B:OPERARIO DE MANTENIMIENTO
+    R 7: A:Centro de Trabajo | B:PROYECTO ESPERANZA
+    R 8: A:Estado: | B:Activo
+    R10: A:EQUIPO ACTUAL | O:EQUIPOS RETORNOS
+    R11: A:N° Control | B:Fecha | C:Empresa | D:Cargo: | E:Centro de Trabajo | F:Equipo | G:Código | H:Cantidad | I:Talla | J:Motivo
+    R12: A:1683 | B:2026-05-25 00:00:00 | C:SERVICIOS Y MANTENIMIENTOS MANSE | D:OPERARIO DE MANTENIMIENTO | E:PROYECTO ESPERANZA | F:KIMONO MICROFIBRA AZUL MARINO DA | G:UN24 | H:2 | I:L | J:Dotacion Semestral
+    R13: A:1953 | B:2026-08-03 00:00:00 | C:SERVICIOS Y MANTENIMIENTOS MANSE | D:OPERARIO DE MANTENIMIENTO | E:PROYECTO ESPERANZA | F:LENTE DE SEGURIDAD | G:UN24 | H:1 | I:U | J:Dotacion Semestral
+    -> Non-empty rows (cols A..I): 12
+
+  --- Sheet: REGISTRO_RETORNOS (rows=1000, cols=12, state=visible) ---
+    R 1: A:Cedula
+    R 2: A:Nombre_Trabajador
+    R 9: A:Fecha de Retorno | B:Cantidad Retornada | C:Motivo de Retorno | D:N_Control | E:Cargo | F:Empresa | G:Centro_de_Trabajo | H:Fecha de Entrega | I:Descripcion_Equipo | J:Codigo
+    -> Non-empty rows (cols A..I): 3
+
+  --- Sheet: HISTORIAL_ENTREGAS (rows=4759, cols=22, state=visible) ---
+    R 1: A:N_Control | B:Fecha | C:Cedula | D:Nombre_Trabajador | E:CARGO | F:Empresa | G:Centro_de_Trabajo | H:Descripcion_Equipo | I:Codigo | J:Cantidad
+    R 2: A:80 | B:2024-07-23 00:00:00 | C:29666824 | D:JUAN ALFONSO DIAZ ALBINO | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:KIMONO DRILL AZUL MARINO UNISEX | I:UN24 | J:3
+    R 3: A:81 | B:2024-07-23 00:00:00 | C:17223866 | D:ANTONY BLANCO | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:CHEMISE AZUL REY CABALLERO | I:UN24 | J:3
+    R 4: A:81 | B:2024-07-23 00:00:00 | C:17223866 | D:ANTONY BLANCO | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:JEANS TRIPLE COSTURA AZUL CABALL | I:UN24 | J:3
+    R 5: A:82 | B:2024-07-23 00:00:00 | C:19820696 | D:JHOANNA RIVAS | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:KIMONO DRILL AZUL MARINO DAMA | I:UN24 | J:3
+    R 6: A:82 | B:2024-07-23 00:00:00 | C:19820696 | D:JHOANNA RIVAS | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:BOTAS DE SEGURIDAD NEGRO UNISEX | I:UN24 | J:1
+    R 7: A:83 | B:2024-07-23 00:00:00 | C:12272218 | D:ZAIDA JOSEFINA GUILLEN | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:KIMONO DRILL AZUL MARINO DAMA | I:UN24 | J:3
+    R 8: A:83 | B:2024-07-23 00:00:00 | C:12272218 | D:ZAIDA JOSEFINA GUILLEN | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:BOTAS DE SEGURIDAD NEGRO UNISEX | I:UN24 | J:1
+    R 9: A:84 | B:2024-07-23 00:00:00 | C:15178845 | D:KARINA ALMEIDA | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:KIMONO DRILL AZUL MARINO DAMA | I:UN24 | J:3
+    R10: A:84 | B:2024-07-23 00:00:00 | C:15178845 | D:KARINA ALMEIDA | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:BOTAS DE SEGURIDAD NEGRO UNISEX | I:UN24 | J:1
+    R11: A:85 | B:2024-07-23 00:00:00 | C:15395892 | D:NIEVES CAROLINA PEREZ ORTIZ | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:KIMONO DRILL AZUL MARINO DAMA | I:UN24 | J:3
+    R12: A:85 | B:2024-07-23 00:00:00 | C:15395892 | D:NIEVES CAROLINA PEREZ ORTIZ | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:BOTAS DE SEGURIDAD NEGRO UNISEX | I:UN24 | J:1
+    R13: A:86 | B:2024-07-23 00:00:00 | C:17123365 | D:GLADYS VERONICA PARRA PEÑA | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BIOTECH | H:KIMONO DRILL AZUL MARINO DAMA | I:UN24 | J:3
+    -> Non-empty rows (cols A..I): 4759
+
+  --- Sheet: HISTORIAL_RETORNO (rows=1358, cols=12, state=visible) ---
+    R 1: A:N_Control | B:Fecha de Retorno | C:Cedula | D:Nombre_Trabajador | E:Cargo | F:Empresa | G:Centro_de_Trabajo | H:Descripcion_Equipo | I:Codigo | J:Cantidad Retornada
+    R 2: A:S/N-3 | B:2026-10-28 00:00:00 | C:26973437 | D:RAYKEL ANTONIO LOPEZ PALIMA | E:ANALISTA DE ALMACEN | F:GRUPO MANSERCA 3000, C.A. | G:MANSERCA | H:FRANELA AZUL REY UNISEX | I:UM24 | J:1
+    R 3: A:S/N-3 | B:2026-10-28 00:00:00 | C:26973437 | D:RAYKEL ANTONIO LOPEZ PALIMA | E:ANALISTA DE ALMACEN | F:GRUPO MANSERCA 3000, C.A. | G:MANSERCA | H:JEANS TRIPLE COSTURA AZUL CABALL | I:UM24 | J:1
+    R 4: A:S/N-3 | B:2026-10-28 00:00:00 | C:26973437 | D:RAYKEL ANTONIO LOPEZ PALIMA | E:ANALISTA DE ALMACEN | F:GRUPO MANSERCA 3000, C.A. | G:MANSERCA | H:BOTAS DE SEGURIDAD NEGRO UNISEX | I:UM24 | J:1
+    R 5: A:106 | B:2026-10-28 00:00:00 | C:26973437 | D:RAYKEL ANTONIO LOPEZ PALIMA | E:ANALISTA DE ALMACEN | F:GRUPO MANSERCA 3000, C.A. | G:MANSERCA | H:FRANELA AZUL REY UNISEX | I:UN24 | J:1
+    R 6: A:106 | B:2026-10-28 00:00:00 | C:26973437 | D:RAYKEL ANTONIO LOPEZ PALIMA | E:ANALISTA DE ALMACEN | F:GRUPO MANSERCA 3000, C.A. | G:MANSERCA | H:JEANS TRIPLE COSTURA AZUL CABALL | I:UN24 | J:1
+    R 7: A:1750 | B:2026-11-02 00:00:00 | C:20493653 | D:ZORAIDA YSABEL GARCIA OMAÑA | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:BACKUP | H:KIMONO DRILL AZUL MARINO DAMA | I:UM24 | J:2
+    R 8: A:2114 | B:2026-11-02 00:00:00 | C:20493653 | D:ZORAIDA YSABEL GARCIA OMAÑA | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:GRUPO Q | H:KIMONO MICROFIBRA GRIS UNISEX | I:UN24 | J:1
+    R 9: A:2227 | B:2026-11-02 00:00:00 | C:20493653 | D:ZORAIDA YSABEL GARCIA OMAÑA | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:GRUPO Q | H:GUANTES DE NITRILO VERDE | I:UN24 | J:1
+    R10: A:2227 | B:2026-11-02 00:00:00 | C:20493653 | D:ZORAIDA YSABEL GARCIA OMAÑA | E:OPERARIO DE MANTENIMIENTO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:GRUPO Q | H:TAPA BOCA AZUL | I:UN24 | J:4
+    R11: A:620 | B:2026-11-02 00:00:00 | C:26973437 | D:RAYKEL ANTONIO LOPEZ PALIMA | E:ANALISTA DE ALMACEN | F:GRUPO MANSERCA 3000, C.A. | G:MANSERCA | H:BOTAS DE SEGURIDAD NEGRO UNISEX | I:UN24 | J:1
+    R12: A:1425 | B:2026-03-10 00:00:00 | C:12826945 | D:FELIX QUIARO MENDOZA | E:JARDINERO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:COLEGIO HUMBOLDT | H:GUANTES DE PVC | I:UN24 | J:2
+    R13: A:1425 | B:2026-03-10 00:00:00 | C:12826945 | D:FELIX QUIARO MENDOZA | E:JARDINERO | F:SERVICIOS Y MANTENIMIENTOS MANSE | G:COLEGIO HUMBOLDT | H:TAPA BOCA 3M | I:UN24 | J:4
+    -> Non-empty rows (cols A..I): 409
+
+  --- Sheet: DASHBOARD_INVENTARIO (rows=236, cols=15, state=visible) ---
+    R 1: A:DASHBOARD DE INVENTARIO (INSUMOS | J:Modo: | K:Entregados
+    R 2: J:Mes: | K:Octubre
+    R 3: A:Descripción del Equipo | B:CODIGO | C:TALLA | D:SERVICIOS Y MANTENIMIENTOS MANSE | E:GRUPO MANSERCA 3000, C.A. | F:A.P.T. TECNOLOGIA Y SISTEMAS, C. | G:CONSULTORES VENEZOLANOS (CONSULV | J:Año: | K:2026
+    R 4: A:BOTAS CAÑA ALTA NEGRO UNISEX | B:UN24 | C:36
+    R 5: A:BOTAS CAÑA ALTA NEGRO UNISEX | B:UN24 | C:37
+    R 6: A:BOTAS CAÑA ALTA NEGRO UNISEX | B:UN24 | C:38
+    R 7: A:BOTAS CAÑA ALTA NEGRO UNISEX | B:UN24 | C:39 | D:1
+    R 8: A:BOTAS CAÑA ALTA NEGRO UNISEX | B:UN24 | C:40
+    R 9: A:BOTAS CAÑA ALTA NEGRO UNISEX | B:UN24 | C:41 | D:3
+    R10: A:BOTAS CAÑA ALTA NEGRO UNISEX | B:UN24 | C:42 | D:1
+    R11: A:BOTAS CAÑA ALTA NEGRO UNISEX | B:UN24 | C:43 | D:1
+    R12: A:BOTAS CAÑA ALTA NEGRO UNISEX | B:UN24 | C:44
+    R13: A:BOTAS CAÑA ALTA NEGRO UNISEX | B:UN24 | C:45 | D:1
+    -> Non-empty rows (cols A..I): 235
+
+  --- Sheet: CATALOGOS (rows=259, cols=16, state=visible) ---
+    R 1: A:Empresas | B:RIF | C:IMÁGENES | D:Motivos de Retorno | E:Motivos de Entrega | F:Equipo | G:Tallas | H:Centro_de_Trabajo | I:Frecuencia Uniformes
+    R 2: A:SERVICIOS Y MANTENIMIENTOS MANSE | B:J-312618442 | D:Sustitución por Desgaste/Deterio | E:Nuevo Ingreso - Dotación Inicial | F:BOTAS CAÑA ALTA NEGRO UNISEX | G:28 | H:MANSERCA | I:Anual
+    R 3: A:GRUPO MANSERCA 3000, C.A. | B:J-408738376 | D:Renovación Trimestral | E:Complemento de Dotación Inicial | F:BOTAS DE SEGURIDAD NEGRO UNISEX | G:30 | H:APT | I:Anual
+    R 4: A:A.P.T. TECNOLOGIA Y SISTEMAS, C. | B:J-305006938 | D:Renovación Bimestral | E:Sustitución por Desgaste/Deterio | F:CHEMISE AZUL REY CABALLERO | G:32 | H:PASTAS CAPRI | I:Semestral
+    R 5: A:CONSULTORES VENEZOLANOS (CONSULV | B:J-403167060 | D:Renovación Semestral | E:Cambio de Talla | F:CHEMISE BLANCO CABALLERO | G:34 | H:ACNUR | I:Semestral
+    R 6: D:Renovación Anual | E:Dotacion Mensual | F:CHEMISE BLANCO DAMA | G:35 | H:BACKUP | I:Anual
+    R 7: D:Retiro de Personal | E:Dotacion Bimestral | F:CHEMISE GRIS CABALLERO | G:36 | H:AGENCIA EFE | I:Semestral
+    R 8: D:Cambio de Talla | E:Dotacion Semestral | F:CHEMISE GRIS DAMA | G:37 | H:ALIMENTOS GENICA | I:Semestral
+    R 9: D:Renovación Mensual | E:Dotacion Anual | F:FRANELA AZUL REY UNISEX | G:38 | H:ALIMENTOS MUNCHY (CARACAS) | I:Semestral
+    R10: D:Cambio de Servicio | E:Cambio de Servicio | F:GORRO COFIA DE TELA AZUL MARINO | G:39 | H:ANIRE | I:Semestral
+    R11: D:Cambio de Empresa | F:GORRA CON LOGO AZUL MARINO UNISE | G:40 | H:AVIASERVICE (CHARALLAVE) | I:Semestral
+    R12: D:Devolucion | F:JEANS TRIPLE COSTURA AZUL CABALL | G:41 | H:BIMBO GUARENAS | I:Semestral
+    R13: F:JEANS TRIPLE COSTURA AZUL DAMA | G:42 | H:BIOTECH | I:Semestral | O:EPP
+    -> Non-empty rows (cols A..I): 80
+
+  --- Sheet: Hoja1 (rows=1, cols=1, state=visible) ---
+    -> Non-empty rows (cols A..I): 0
+
+==================== 4. Inventario Maquinarias: CONTROL_INVENTARIO_MAQUINARIAS_2026_v4.xlsm ====================
+Sheets (12): ['PRESENTACION_CRONOGRAMA', 'CRONOGRAMA', 'CONFIG_SERVICIOS', 'HISTORIAL_CRONOGRAMA', 'TABLERO_MANTENIMIENTO', 'INVENTARIO', 'TABLERO DE CONTROL', 'NOTAS TRASLADO-RETIRO', 'BUSCADOR', 'HISTORIAL', 'CATALOGO', 'IMPRIMIR']
+
+  --- Sheet: PRESENTACION_CRONOGRAMA (rows=54, cols=19, state=visible) ---
+    R 1: B:2. EJECUTADO (REPORTE FINAL)
+    R 2: B:▲ Selector de Modo (NO se imprim
+    R 4: C:Reporte de Ejecución de Mantenim
+    R 5: C:SERVICIOS Y MANTENIMIENTOS MANSE
+    R 7: C:Lunes | D:Martes | E:Miércoles | F:Jueves | G:Viernes | H:Sábado | J:☰ | K:Tablero de Ejecución
+    R 8: B: | C:2026-11-30 00:00:00 | D:2026-12-01 00:00:00 | E:2026-12-02 00:00:00 | F:2026-12-03 00:00:00 | G:2026-12-04 00:00:00 | H:2026-12-05 00:00:00 | J:Avance — DICIEMBRE 2026
+    R 9: B: | E:BIMBO GUARENAS · 3/3 ✓
+▪ AM-HE-0 | F:FARMA · 0/4 ◷
+▪ AM-AS-014 ◷ Pend | G:MINIBRUNO · 1/1 ✓
+▪ AM-AS-016 ✓  | J:●  Servicios activos: 9 clientes
+    R10: B: | J:CUMPLIMIENTO GLOBAL DEL MES
+    R11: B:
+    R12: B: | C:2026-12-07 00:00:00 | D:2026-12-08 00:00:00 | E:2026-12-09 00:00:00 | F:2026-12-10 00:00:00 | G:2026-12-11 00:00:00 | H:2026-12-12 00:00:00 | J:12%
+    R13: B: | E:XEROX LOS TEQUES · 0/2 ◷
+▪ AM-AS | F:CENCOZOTTI LA TRINIDAD · 0/1 ◷
+▪
+    -> Non-empty rows (cols A..I): 28
+
+  --- Sheet: CRONOGRAMA (rows=75, cols=123, state=visible) ---
+    R 1: A:CRONOGRAMA OPERATIVO DE MANTENIM
+    R 2: A:Anclado a INVENTARIO y CONFIG_SE
+    R 3: A:MES: | B:DICIEMBRE | C:AÑO: | D:2026 | E:N° MES: | F:12 | G:EQUIPOS: | H:21 | I:VISITAS: | J:34
+    R 4: A:EQUIPOS DE SERVICIOS ACTIVOS (AN | H:1RA VISITA (MENSUAL / 1RA QUINCE | M:2DA VISITA (SOLO QUINCENAL) | R:AUX
+    R 5: A:CÓDIGO
+EQUIPO | B:UBICACIÓN ACTUAL
+(INVENTARIO) | C:ESTADO
+INVENTARIO | D:MAQUINARIA / DESCRIPCIÓN | E:MODELO | F:CNTD | G:FRECUENCIA | H:TURNO
+V1 | I:TÉCNICO
+V1 | J:FECHA PLAN.
+V1
+    R 6: A:AM-AS-017 | B:XEROX LOS TEQUES | C:OPERATIVA | D:ASPIRADORA POLVO/AGUA 30 LITROS  | E:EL-501 | F:1 | G:MENSUAL | H:MAÑANA | I:MISAEL VELÁSQUEZ | J:2026-12-09 00:00:00
+    R 7: A:AM-PL-007 | B:XEROX LOS TEQUES | C:OPERATIVA | D:PULIDORA LENTA DE 15 PULGADAS CO | E:HT-039 | F:1 | G:MENSUAL | H:MAÑANA | I:MISAEL VELÁSQUEZ | J:2026-12-09 00:00:00
+    R 8: A:AM-AS-001 | B:LA SANTE | C:OPERATIVA | D:ASPIRADORA DE 30 LITROS COLOR AZ | E:BF 501 | F:1 | G:MENSUAL | H:TARDE | I:ENELIO CHIRINO | J:2026-12-09 00:00:00
+    R 9: A:AM-PL-012 | B:LA SANTE | C:OPERATIVA | D:PULIDORA LENTA DE 18 PULGADAS CO | E:900181 - 10427342 | F:1 | G:MENSUAL | H:TARDE | I:ENELIO CHIRINO | J:2026-12-09 00:00:00
+    R10: A:AM-PR-006 | B:LA SANTE | C:OPERATIVA | D:PULIDORA RAPIDA DE 20 PULGADAS C | E:0139A | F:1 | G:MENSUAL | H:TARDE | I:ENELIO CHIRINO | J:2026-12-09 00:00:00
+    R11: A:AM-AS-007 | B:CENCOZOTTI LA TRINIDAD | C:OPERATIVA | D:ASPIRADORA POLVO/AGUA 17 LITROS  | E:SL18138P | F:1 | G:MENSUAL | H:MAÑANA | I:MIGUEL ÁNGEL CORTEZ | J:2026-12-10 00:00:00
+    R12: A:AM-AS-013 | B:COLEGIO INTERNACIONAL | C:OPERATIVA | D:ASPIRADORA POLVO/AGUA 30 LITROS  | E:EL-501 | F:1 | G:MENSUAL | H:TARDE | I:MIGUEL ÁNGEL CORTEZ | J:2026-12-10 00:00:00
+    R13: A:AM-AS-011 | B:APT | C:OPERATIVA | D:ASPIRADORA POLVO/AGUA 30 LITROS  | E:EL-501 | F:1 | G:MENSUAL | H:MAÑANA | I:MIGUEL ÁNGEL CORTEZ | J:2026-12-16 00:00:00
+    -> Non-empty rows (cols A..I): 26
+
+  --- Sheet: CONFIG_SERVICIOS (rows=66, cols=48, state=visible) ---
+    R 1: A:CONFIGURACIÓN MAESTRA — SERVICIO
+    R 2: A:Todas las ubicaciones con maquin
+    R 4: A:UBICACIÓN / SERVICIO
+(DESDE INVE | B:INCLUIR EN
+CRONOGRAMA | C:FRECUENCIA | D:TURNO
+V1 | E:TÉCNICO
+VISITA 1 | F:DÍA
+V1 | G:TURNO
+V2 | H:TÉCNICO
+VISITA 2 | I:DÍA
+V2 | J:MAQ.
+OPERATIVAS
+    R 5: A:XEROX LOS TEQUES | B:SÍ | C:MENSUAL | D:MAÑANA | E:MISAEL VELÁSQUEZ | F:9 | J:2 | K:0 | L:0 | M:2
+    R 6: A:LA SANTE | B:SÍ | C:MENSUAL | D:TARDE | E:ENELIO CHIRINO | F:9 | J:3 | K:0 | L:0 | M:3
+    R 7: A:CENCOZOTTI LA TRINIDAD | B:SÍ | C:MENSUAL | D:MAÑANA | E:MIGUEL ÁNGEL CORTEZ | F:10 | J:1 | K:0 | L:0 | M:1
+    R 8: A:COLEGIO INTERNACIONAL | B:SÍ | C:MENSUAL | D:TARDE | E:MIGUEL ÁNGEL CORTEZ | F:10 | J:1 | K:0 | L:0 | M:1
+    R 9: A:APT | B:SÍ | C:MENSUAL | D:MAÑANA | E:MIGUEL ÁNGEL CORTEZ | F:16 | J:1 | K:0 | L:0 | M:1
+    R10: A:MINIBRUNO | B:SÍ | C:QUINCENAL | D:MAÑANA | E:MIGUEL ÁNGEL CORTEZ | F:4 | G:MAÑANA | H:MIGUEL ÁNGEL CORTEZ | I:18 | J:1
+    R11: A:FARMA | B:SÍ | C:QUINCENAL | D:TARDE | E:ENELIO CHIRINO | F:3 | G:TARDE | H:ENELIO CHIRINO | I:17 | J:4
+    R12: A:BIMBO GUARENAS | B:SÍ | C:QUINCENAL | D:MAÑANA | E:MISAEL VELÁSQUEZ | F:2 | G:MAÑANA | H:MISAEL VELÁSQUEZ | I:16 | J:3
+    R13: A:PASTAS CAPRI | B:SÍ | C:QUINCENAL | D:TARDE | E:MISAEL VELÁSQUEZ | F:9 | G:TARDE | H:MISAEL VELÁSQUEZ | I:23 | J:5
+    -> Non-empty rows (cols A..I): 16
+
+  --- Sheet: HISTORIAL_CRONOGRAMA (rows=300, cols=35, state=visible) ---
+    R 1: A:HISTORIAL DE CRONOGRAMAS EJECUTA
+    R 2: A:Se alimenta exclusivamente al ce
+    R 3: A:TOTAL: | B:0 | C:EJECUT.: | D:0 | E:NO EJEC.: | F:0 | G:REPROG.: | H:0 | J:% CUMPL.: | K:0
+    R 5: A:ID | B:AÑO | C:MES | D:N° VISITA | E:CÓDIGO | F:SERVICIO | G:DESCRIPCIÓN | H:MODELO | I:FRECUENCIA | J:TURNO
+    -> Non-empty rows (cols A..I): 4
+
+  --- Sheet: TABLERO_MANTENIMIENTO (rows=39, cols=14, state=hidden) ---
+    R 1: A:TABLERO DE CUMPLIMIENTO — MANTEN
+    R 2: A:Indicadores automáticos en tiemp
+    R 4: A:PERIODO ACTIVO | C:EQUIPOS ACTIVOS | E:VISITAS PROGRAMADAS | G:EJECUTADAS | I:PENDIENTES | K:NO EJEC. / REPROG. | M:% CUMPLIMIENTO MES
+    R 5: A:DICIEMBRE 2026 | C:21 | E:34 | G:4 | I:30 | K:0 | M:0.11764705882352941
+    R 7: A:DESEMPEÑO Y CARGA DE VISITAS POR
+    R 8: A:TÉCNICO | B:VISITAS PLAN. | C:EJECUTADAS | D:PENDIENTES | E:NO EJEC. | F:REPROG. | G:% CUMPL.
+    R 9: A:MISAEL VELÁSQUEZ | B:18 | C:3 | D:15 | E:0 | F:0 | G:0.16666666666666666
+    R10: A:ENELIO CHIRINO | B:11 | C:0 | D:11 | E:0 | F:0 | G:0
+    R11: A:MIGUEL ÁNGEL CORTEZ | B:5 | C:1 | D:4 | E:0 | F:0 | G:0.2
+    R13: A:TOTAL | B:34 | C:4 | D:30 | E:0 | F:0 | G:0.11764705882352941
+    -> Non-empty rows (cols A..I): 34
+
+  --- Sheet: INVENTARIO (rows=83, cols=8, state=visible) ---
+    R 1: A:NUEVO CODIGO | B:CODIGO ANTERIOR | C:SERVICIO | D:UBICACIÓN | E:CANTIDAD | F:DESCRIPCION | G:MODELO | H:OBSERVACIONES
+    R 2: A:AM-AS-010 | B:ASP-PA-30L-008-2024 | C:ASPIRADORA | D:ALMACEN MANSERCA | E:1 | F:ASPIRADORA POLVO/AGUA 30 LITROS  | G:EL-501 | H:OPERATIVA
+    R 3: A:AM-AS-019 | B:34-ASP-P/A-70LTS-0034-2023 | C:ASPIRADORA | D:ALMACEN MANSERCA | E:1 | F:ASPIRADORA POLVO/AGUA 70 LITROS  | G:BF 502 | H:OPERATIVA
+    R 4: A:AM-TP-001 | B:21-FREG-021-2023 | C:TRATAMIENTO DE PISOS | D:ALMACEN MANSERCA | E:1 | F:CARRITO FREGADORA. | G:SIN IDENTIFICACION | H:POR REPARAR
+    R 5: A:AM-HG-001 | B:HDJ-GAS-02 | C:HIDROJET A GASOLINA | D:ALMACEN MANSERCA | E:1 | F:HIDRO JET DEWALT 4000PSI (GASOLI | G:´04231033842 | H:OPERATIVA
+    R 6: A:AM-HG-003 | B:HDJ-GAS-03 | C:HIDROJET A GASOLINA | D:ALMACEN MANSERCA | E:1 | F:HIDROJET SOLPOWER 2800PSI (GASOL | G:SML-2800 PSI | H:POR REPARAR LOS SELLOS
+    R 7: A:AM-PL-004 | B:14-MAQ-L-014-2023 | C:PULIDORA LENTA | D:ALMACEN MANSERCA | E:1 | F:PULIDORA LENTA DE 11 PULGADAS, C | G:37LY5-3127-5 | H:OPERATIVA
+    R 8: A:AM-PL-008 | B:15-MAQ-L-015-2023 | C:PULIDORA LENTA | D:ALMACEN MANSERCA | E:1 | F:PULIDORA LENTA DE 15 PULGADAS CO | G:FLOOR CLARKE | H:OPERATIVA
+    R 9: A:AM-PL-005 | C:PULIDORA LENTA | D:ALMACEN MANSERCA | E:1 | F:PULIDORA LENTA DE 15 PULGADAS CO | G:YLQ90S4 | H:OPERATIVA
+    R10: A:AM-PL-014 | B:09-MAQ-L-009-2023 | C:PULIDORA LENTA | D:ALMACEN MANSERCA | E:1 | F:PULIDORA LENTA DE 20 PULGADAS CO | G:321 | H:OPERATIVA
+    R11: A:AM-PL-015 | B:07-MAQ-L-007-2023 | C:PULIDORA LENTA | D:ALMACEN MANSERCA | E:1 | F:PULIDORA LENTA DE 20 PULGADAS CO | G:KC | H:OPERATIVA
+    R12: A:AM-PL-013 | B:MAQ-L-20"-1 | C:PULIDORA LENTA | D:ALMACEN MANSERCA | E:1 | F:PULIDORA LENTA DE 20 PULGADAS CO | G:KC 61723 | H:POR REPARAR
+    R13: A:AM-PR-002 | B:20-MAQ-R-0020-2023 | C:PULIDORA RAPIDA | D:ALMACEN MANSERCA | E:1 | F:PULIDORA RAPIDA DE 18 PULGADAS C | G:A-010 | H:OPERATIVA
+    -> Non-empty rows (cols A..I): 83
+
+  --- Sheet: TABLERO DE CONTROL (rows=16, cols=13, state=visible) ---
+    R 1: B:TABLERO DE CONTROL - INVENTARIO 
+    R 2: B:TOTAL EQUIPOS | D:OPERATIVOS | F:EN REPARACIÓN | H:SIN REPARACIÓN
+    R 3: B:87 | D:64 | F:13 | H:10
+    R 4: B:100% de la flota | D:0.735632183908046 | F:0.14942528735632185 | H:0.11494252873563218
+    R 6: B:SERVICIO | C:OPERATIVA | D:POR REPARAR | E:SIN REPARACIÓN | F:TOTAL | K:ESTADO DE LA FLOTA | L:CANTIDAD | M:PARTICIPACIÓN
+    R 7: B:ACCESORIOS ELÉCTRICOS | C:7 | D:0 | E:0 | F:7 | K:Operativa | L:64 | M:0.735632183908046
+    R 8: B:ASPIRADORA | C:14 | D:0 | E:6 | F:20 | K:Por Reparar | L:13 | M:0.14942528735632185
+    R 9: B:HIDROJET A GASOLINA | C:1 | D:2 | E:0 | F:3 | K:Sin Reparación | L:10 | M:0.11494252873563218
+    R10: B:HIDROJET ELECTRICO | C:4 | D:0 | E:2 | F:6 | K:TOTAL | L:87 | M:1
+    R11: B:ACCESORIO PARA HIDROJET | C:7 | D:0 | E:0 | F:7
+    R12: B:PULIDORA LENTA | C:11 | D:5 | E:0 | F:16
+    R13: B:PULIDORA RAPIDA | C:3 | D:3 | E:0 | F:6
+    -> Non-empty rows (cols A..I): 15
+
+  --- Sheet: NOTAS TRASLADO-RETIRO (rows=24, cols=7, state=visible) ---
+    R 1: A:Empresa:
+    R 2: A:RIF:
+    R 3: A:NOTA DE ENTREGA (TRASLADO / RETI | C:N° CONTROL: | D:RT-2026-4
+    R 4: A:FECHA: | B:2026-12-08 00:00:00 | C:TIPO: | D:RETIRO
+    R 5: A:CLIENTE:
+    R 6: A:TRANSPORTE:
+    R 7: A:RECEPTOR:
+    R 8: A:Me dirijo a ustedes, en represen
+    R10: A:CANTIDAD | B:CÓDIGO | C:NOMBRE / DESCRIPCIÓN | D:ESTADO
+    -> Non-empty rows (cols A..I): 16
+
+  --- Sheet: BUSCADOR (rows=13, cols=6, state=visible) ---
+    R 1: A:PANEL DE CONSULTA DE MAQUINARIA
+    R 2: A:Seleccione un código para consul
+    R 3: A:INGRESE CÓDIGO DE EQUIPO: | D:SELECCIONE CÓDIGO
+    R 4: A:INFORMACIÓN GENERAL DEL EQUIPO
+    R 5: A:Descripción: | B:-
+    R 6: A:Servicio / Categoría: | B:-
+    R 7: A:Ubicación Actual: | B:-
+    R 8: A:Estado Operativo: | B:-
+    R 9: A:DATOS TÉCNICOS ADICIONALES
+    R10: A:Modelo: | B:-
+    R11: A:Cantidad Registrada: | B:-
+    R12: A:FECHA | B:TIPO | C:N° CONTROL | D:ORIGEN | E:DESTINO | F:RESPONSABLE
+    -> Non-empty rows (cols A..I): 12
+
+  --- Sheet: HISTORIAL (rows=7, cols=9, state=visible) ---
+    R 1: A:FECHA | B:TIPO DE MOVIMIENTO | C:N° CONTROL | D:CÓDIGO MÁQUINA | E:DESCRIPCION | F:UBICACIÓN ORIGEN | G:UBICACIÓN DESTINO | H:RESPONSABLE (QUIEN RECIBE) | I:OBSERVACIONES
+    R 2: A:2026-11-23 00:00:00 | B:TRASLADO | C:TR-2026-1 | D:AM-AS-010 | E:ASPIRADORA POLVO/AGUA 30 LITROS  | F:ALMACEN MANSERCA | G:IQVIA | H:ALEXANDRA ISABEL HENRIQUEZ SOLED | I:OPERATIVA
+    R 3: A:2026-11-25 00:00:00 | B:TRASLADO | C:TR-2026-2 | D:AM-PL-011 | E:PULIDORA LENTA DE 18 PULGADAS CO | F:ALMACEN MANSERCA | G:PASTAS CAPRI | H:YOFFRE MARTINEZ | I:OPERATIVA
+    R 4: A:2026-11-25 00:00:00 | B:RETIRO | C:RT-2026-1 | D:AM-PL-013 | E:PULIDORA LENTA DE 20 PULGADAS CO | F:CAPRI | G:ALMACEN MANSERCA | H:ING. RAYKEL LÓPEZ | I:POR REPARAR
+    R 5: A:2026-12-03 00:00:00 | B:RETIRO | C:RT-2026-2 | D:AM-AS-010 | E:ASPIRADORA POLVO/AGUA 30 LITROS  | F:IQVIA | G:ALMACEN MANSERCA | H:ING. RAYKEL LÓPEZ | I:OPERATIVA
+    R 6: A:2026-12-08 00:00:00 | B:TRASLADO | C:TR-2026-3 | D:AM-AS-010 | E:ASPIRADORA POLVO/AGUA 30 LITROS  | F:ALMACEN MANSERCA | G:IQVIA | H:IQVIA | I:OPERATIVA
+    R 7: A:2026-12-08 00:00:00 | B:RETIRO | C:RT-2026-3 | D:AM-AS-010 | E:ASPIRADORA POLVO/AGUA 30 LITROS  | F:IQVIA | G:ALMACEN MANSERCA | H:RAYKEL LOPEZ | I:OPERATIVA
+    -> Non-empty rows (cols A..I): 7
+
+  --- Sheet: CATALOGO (rows=65, cols=6, state=visible) ---
+    R 1: A:Empresas | B:RIF | C:IMÁGENES | E:SERVICIO | F:EMPRESA
+    R 2: A:SERVICIOS Y MANTENIMIENTOS MANSE | B:J-312618442 | E:MANSERCA | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R 3: A:GRUPO MANSERCA 3000, C.A. | B:J-408738376 | E:ACNUR | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R 4: A:A.P.T. TECNOLOGIA Y SISTEMAS, C. | B:J-305006938 | E:AGENCIA EFE | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R 5: A:CONSULTORES VENEZOLANOS (CONSULV | B:J-403167060 | E:BIMBO CEVE Barcelona | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R 6: E:BIMBO CEVE BOLEITA | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R 7: E:BIMBO CEVE Maracay | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R 8: E:BIMBO CEVE Valencia | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R 9: E:BIMBO PLANTA GUARENAS | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R10: E:BIMBO HACIENDA | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R11: E:CAVENAL | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R12: E:CENCO ZOTTI LA TRINIDAD | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    R13: E:CENCO ZOTTI LA VICTORIA | F:SERVICIOS Y MANTENIMIENTOS MANSE
+    -> Non-empty rows (cols A..I): 65
+
+  --- Sheet: IMPRIMIR (rows=30, cols=4, state=visible) ---
+    R 1: A:AM-AS-016
+    R 2: A:AM-AS-016
+    -> Non-empty rows (cols A..I): 2
+
+
+```
+
+```python
+import warnings, openpyxl
+warnings.filterwarnings("ignore")
+
+wb3 = openpyxl.load_workbook('Copia de 11A Base de Datos - Control de Entregas EPP y Uniformes definitivo - copia123456.xlsm', data_only=True, keep_vba=False)
+n_trab = sum(1 for r in range(2, wb3['LISTADO_TRABAJADORES'].max_row + 1) if wb3['LISTADO_TRABAJADORES'].cell(r, 2).value)
+n_ent  = sum(1 for r in range(2, wb3['HISTORIAL_ENTREGAS'].max_row + 1) if wb3['HISTORIAL_ENTREGAS'].cell(r, 1).value)
+n_ret  = sum(1 for r in range(2, wb3['HISTORIAL_RETORNO'].max_row + 1) if wb3['HISTORIAL_RETORNO'].cell(r, 1).value)
+
+wb4 = openpyxl.load_workbook('CONTROL_INVENTARIO_MAQUINARIAS_2026_v4.xlsm', data_only=True, keep_vba=False)
+n_maq_rows = sum(1 for r in range(2, wb4['INVENTARIO'].max_row + 1) if wb4['INVENTARIO'].cell(r, 1).value)
+n_hist_maq = sum(1 for r in range(2, wb4['HISTORIAL'].max_row + 1) if wb4['HISTORIAL'].cell(r, 1).value)
+n_sedes_maq = sum(1 for r in range(2, wb4['CATALOGO'].max_row + 1) if wb4['CATALOGO'].cell(r, 5).value)
+
+wb2 = openpyxl.load_workbook('Proyeccion_Compras_ERP-v23.xlsm', data_only=True, keep_vba=False)
+n_lp = next(r - 10 for r in range(10, wb2['LISTA_PRECIOS_PROVEEDORES'].max_row + 1) if wb2['LISTA_PRECIOS_PROVEEDORES'].cell(r, 1).value == 'TOT')
+n_cli_man = wb2['MANSERCA'].max_column - 7
+n_cli_gma = wb2['GRUPO_MANSERCA'].max_column - 7
+
+print(f"EPP/Uniformes: trabajadores={n_trab}, entregas={n_ent}, retornos={n_ret}")
+print(f"Maquinarias: filas_inventario={n_maq_rows}, total_unidades_tablero={wb4['TABLERO DE CONTROL']['B3'].value}, hist_mov={n_hist_maq}, sedes={n_sedes_maq}")
+print(f"Proyeccion/Cotizador: items_catalogo={n_lp}, clientes_MANSERCA={n_cli_man}, clientes_GMA={n_cli_gma}")
+
+
+```
+
+```text
+EPP/Uniformes: trabajadores=636, entregas=4758, retornos=408
+Maquinarias: filas_inventario=82, total_unidades_tablero=87, hist_mov=6, sedes=64
+Proyeccion/Cotizador: items_catalogo=518, clientes_MANSERCA=30, clientes_GMA=32
+
+
+```
+
+Para construir tu propio ERP multiempresa (estilo **Profit Plus**) en **Google AI Studio (`[aistudio.google.com/apps](https://aistudio.google.com/apps)`)**, la regla de oro es **no pedir todo el sistema en un solo prompt**: si pides 10 módulos de golpe, la IA genera pantallas bonitas pero con botones desconectados y lógica incompleta. La forma lógica y profesional es unificar tus 4 bases de datos en un **modelo relacional único** y construirlo en **5 fases incrementales**.
+
+---
+
+### 1. Lo que ya tienes resuelto en tus 4 archivos
+
+Cada archivo que subiste ya representa un módulo funcional de un ERP real:
+
+| Archivo actual | Módulo equivalente en tu ERP | Volumen real detectado |
+| --- | --- | --- |
+| **`Cotizador_Puntual_Compras_ERP-v23.xlsm`** | **Compras Puntuales y Logística:** catálogo maestro, comparador de proveedores, Delivery Gratis condicionado a mínimo, corredores viales (`PLAN_TRANSPORTE`), órdenes PDF e historial | `10` hojas, `518` productos, `12` proveedores
+
+ |
+| **`Proyeccion_Compras_ERP-v23.xlsm`** | **Planeación MRP y Stock Mínimo:** dotaciones mensuales/periódicas por cliente, cálculo automático de reposición, stock inicial por empresa y retención IVA SENIAT | `19` hojas, `4` empresas, `30` clientes en Manserca y `32` en Grupo Manserca
+
+ |
+| **`Control de Entregas EPP y Uniformes`** | **RRHH / Dotación de Personal:** entregas por cédula y talla, retornos de prendas, buscador de trabajador y tablero de inventario por talla | `9` hojas, `636` trabajadores, `4.758` entregas y `408` retornos
+
+ |
+| **`CONTROL_INVENTARIO_MAQUINARIAS_2026_v4.xlsm`** | **Activos Fijos y Mantenimiento:** inventario de equipos, notas de traslado/retiro (`TR`/`RT`), historial de ubicación y cronograma preventivo por técnico | `12` hojas, `87` unidades (`64` operativas, `13` por reparar, `10` sin reparación) en `64` sedes
+
+ |
+
+---
+
+### 2. Qué te falta agregar para que sea un verdadero ERP empresarial (para cualquier empresa)
+
+Tus 4 Excel trabajan como "islas" separadas. Para que funcione como Profit y sirva para cualquier empresa, debes pedirle estas **6 piezas faltantes**:
+
+1. **Kardex Único Multi-Almacén (el corazón del sistema):** Hoy las compras, el stock inicial y las entregas no se descuentan entre sí automáticamente. El ERP necesita una tabla central de **Movimientos de Inventario** donde toda **Recepción de Compra** sume stock y toda **Nota de Entrega** (de productos a clientes o de EPP/uniformes a trabajadores) reste stock en tiempo real con costo promedio ponderado.
+2. **Notas de Entrega de Productos a Clientes (el módulo que quieres sumar):** Un emisor de notas de entrega para despachar insumos/dotaciones a clientes o sedes, con correlativo por empresa (`NE-2026-XXXX`), selección rápida desde la dotación mensual del cliente, descuento automático del almacén, firma del receptor (en pantalla o impresa) y exportación a PDF.
+3. **Recepción de Mercancía, Facturas de Compra y Cuentas por Pagar (CxP):** Cerrar el ciclo de tus Órdenes de Compra (`OC` → **Recepción parcial o total** → **Factura de Proveedor** con N° de factura y N° de control → **Cuentas por Pagar** con vencimiento contado/crédito, abonos y generación del **Comprobante de Retención IVA 75%/100% e ISLR**).
+4. **Arquitectura Multiempresa Real (Configuración Dinámica):** Que cualquier empresa nueva se cree en 1 minuto cargando su **Razón Social, RIF, Logo, Dirección Fiscal, Condición SENIAT (Agente de Retención Sí/No), Almacenes y Prefijos de Correlativos**, sin nada fijo en el código.
+5. **Control de Usuarios, Roles y Auditoría:** Perfiles separados (*Administrador, Compras, Almacén, Mantenimiento, Gerencia*) para controlar quién puede aprobar órdenes, anular notas o editar costos, más un registro automático (*quién hizo qué y a qué hora*).
+6. **Base de Datos Real en la Nube + Importador Excel:** Por defecto, las apps de Google AI Studio guardan los datos en la memoria del navegador (`localStorage`), lo que significa que si cambias de PC se pierden. Para uso empresarial real, en la fase final se conecta a una base de datos gratuita como **Supabase (PostgreSQL)** o **Firebase**, y se incluye un **importador `.xlsx`/`.csv**` para migrar tus `518` productos, `636` trabajadores y `87` máquinas sin transcribir nada a mano.
+
+
+
+---
+
+### 3. La secuencia más lógica para construirlo en Google AI Studio (5 Fases)
+
+Trabaja en un solo proyecto de AI Studio enviando **1 fase por iteración** y probando cada módulo antes de pasar al siguiente:
+
+* **Fase 1 — Núcleo ERP, Multiempresa, Catálogos y Kardex:** Panel lateral moderno, selector de empresa activa, CRUD de Empresas, Clientes/Sedes, Proveedores (con reglas de Delivery Gratis y corredores), Productos (con SKU, UDM, IVA y stock mínimo), Tasa BCV (USD/Bs.) e importador desde Excel.
+* **Fase 2 — Notas de Entrega de Productos + Kardex en Vivo:** Emisión de Notas de Entrega a Clientes/Sedes (cargando o no desde plantillas de dotación), descuento automático de inventario, historial filtrable, anulación controlada (reversa stock) y PDF profesional con logo de la empresa.
+* **Fase 3 — Compras Inteligentes, Proyección y Cuentas por Pagar:** Integrar tu motor de Cotización Puntual, Proyección MRP (stock mínimo + meses a proyectar), Plan de Transporte por Corredores, Órdenes de Compra PDF, Recepción de Compras (suma stock) y control de Facturas/Retenciones SENIAT.
+* **Fase 4 — Control de EPP/Uniformes (Tallas y Retornos) y Activos/Maquinarias:** Ficha por trabajador (cédula), notas de entrega/retorno de uniformes con control de tallas y frecuencias, más inventario de maquinarias, notas de traslado/retiro (`TR`/`RT`) y calendario mensual de mantenimiento por técnico.
+* **Fase 5 — Roles de Usuario, Reportes Gerenciales y Conexión a Base de Datos (Supabase):** Login por roles, Dossier Gerencial PDF, alertas automáticas de stock crítico y persistencia real multiusuario en la nube.
+
+---
+
+### 4. Prompt Maestro listo para copiar y pegar en Google AI Studio (Fase 1)
+
+Copia y pega este texto en **`[aistudio.google.com/apps](https://aistudio.google.com/apps)`** para arrancar con una base limpia y escalable (y luego vamos afinando las Fases 2 a 5):
+
+```text
+Actúa como un Arquitecto de Software Senior y diseñador UI/UX experto en sistemas ERP administrativos (estilo Profit Plus / Odoo moderno).
+
+Crea una aplicación web empresarial multiempresa en español llamada "NexusERP Gestión Total" usando React, TypeScript, Tailwind CSS y Lucide Icons, con diseño corporativo limpio (azul marino #1B365D, gris pizarra, tarjetas KPI y tablas con búsqueda y filtros).
+
+CONSTRUYE AHORA LA FASE 1 (NÚCLEO ERP, MULTIEMPRESA, CATÁLOGOS, KARDEX Y NOTAS DE ENTREGA DE PRODUCTOS):
+
+1. ARQUITECTURA MULTIEMPRESA (DINÁMICA PARA CUALQUIER EMPRESA):
+   - Selector de Empresa Activa en la barra superior (incluir 4 empresas precargadas de ejemplo y botón "+ Nueva Empresa").
+   - Cada empresa almacena: Razón Social, RIF, Dirección Fiscal, Logo (URL o archivo), ¿Agente de Retención IVA? (Sí/No), % Retención (75% o 100%), Almacenes y Prefijos de Correlativos (OC, NE, TR, RT).
+   - Tasa de cambio BCV (Bs./USD) editable globalmente en la barra superior con conversión automática USD ($) y Bolívares (Bs.) en todo el sistema.
+
+2. MÓDULOS MAESTROS (CRUD COMPLETO + IMPORTAR EXCEL/CSV CON SHEETJS):
+   - Catálogo de Productos: Código único, Rubro, Descripción, UDM (UND, GAL, LT, KG, PAQ, CAJA, PAR), IVA % (16% o 0%), Costo Promedio USD, Stock Mínimo, Stock Actual por empresa/almacén y validación de especificaciones.
+   - Directorio de Proveedores: Nombre, RIF, Condición de Pago, ¿Precios inc. IVA?, Compra Mínima ($), Modalidad Logística (Delivery Gratis si cumple mínimo / Retiro Propio / Flete Fijo), Corredor Vial, Distancia (km), Tiempo (min) y Teléfono.
+   - Directorio de Clientes / Centros de Trabajo: Nombre, Empresa asociada, Dirección, Contacto y Plantilla de Dotación Mensual/Periódica.
+
+3. KARDEX DE INVENTARIO EN TIEMPO REAL:
+   - Tabla inmutable de movimientos: Fecha, Tipo (Entrada Compra, Salida Nota de Entrega, Ajuste Positivo/Negativo, Retorno), Documento Referencia, Empresa, Producto, Cantidad, Costo Unitario USD, Stock Resultante y Usuario.
+   - Alertas visuales automáticas cuando un producto cae por debajo de su Stock Mínimo.
+
+4. MÓDULO DE NOTAS DE ENTREGA DE PRODUCTOS (ALMACÉN -> CLIENTE / SEDE):
+   - Formulario para emitir Nota de Entrega con correlativo automático por empresa (ej. NE-2026-0001), fecha, cliente/sede, receptor, observaciones y botón opcional "Cargar dotación del cliente".
+   - Al guardar, valida stock disponible, descuenta automáticamente del inventario y registra la salida en el Kardex.
+   - Permite anular una nota (reversando el stock en el Kardex con motivo obligatorio) y generar vista de impresión / descarga PDF profesional con encabezado fiscal de la empresa activa y espacio para 3 firmas (Despachado, Transportado, Recibido).
+
+5. DASHBOARD PRINCIPAL:
+   - KPIs en tiempo real: Valor del inventario en USD y Bs., productos en stock crítico, notas de entrega del mes y total de clientes/proveedores activos.
+   - Persistencia en localStorage con botón de "Exportar / Importar Respaldo JSON" y carga masiva de catálogos desde Excel (.xlsx/.csv).
+   - Deja en el menú lateral las pestañas preparadas (en estado "Próxima Fase") para: Compras y Cotizaciones, Proyección MRP, Plan de Transporte, EPP y Uniformes, Maquinarias y Mantenimiento, y Cuentas por Pagar / Retenciones.
+
+```
+
+---
+
+### Consejo práctico antes de cargar tus datos
+
+Antes de subir tus Excel a la app que genere AI Studio, lo más rápido es exportar **un único Excel limpio de migración** (con pestañas estandarizadas: `EMPRESAS`, `PROVEEDORES`, `PRODUCTOS_518`, `TRABAJADORES_636`, `MAQUINARIAS_87` y `DOTACIONES`) para que el importador de tu nueva web cargue toda tu operación real en 10 segundos.

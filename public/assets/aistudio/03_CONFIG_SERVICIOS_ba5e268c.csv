@@ -1,0 +1,149 @@
+﻿"CONFIGURACIÓN MAESTRA — SERVICIOS, UBICACIONES Y CATÁLOGOS DE MANTENIMIENTO",,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+Todas las ubicaciones con maquinaria de INVENTARIO están disponibles en desplegable. Marque 'SÍ' o 'NO' para incluir/excluir servicios automáticamente.,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+"UBICACIÓN / SERVICIO
+(DESDE INVENTARIO)","INCLUIR EN
+CRONOGRAMA",FRECUENCIA,"TURNO
+V1","TÉCNICO
+VISITA 1","DÍA
+V1","TURNO
+V2","TÉCNICO
+VISITA 2","DÍA
+V2","MAQ.
+OPERATIVAS","MAQ. POR
+REPARAR","ACCES. /
+OTROS","VISITAS
+/ MES",,TIPO DE EQUIPO,"APLICA
+MANT.","LISTA DESPLEGABLE DE OBSERVACIONES
+(26 OPCIONES — EJECUCIÓN Y RESULTADO)",,MESES,"UBICACIONES EN
+INVENTARIO",,ANCHORS,H23,H24,H25,H26,H27,H28,H29,H30,H31,H32,H33,H34,H35,H36,H37,H38,H39,H40,H41,H42,H43,H44,H45,H46,H47,OBS_CORTA
+XEROX LOS TEQUES,SÍ,MENSUAL,MAÑANA,MISAEL VELÁSQUEZ,9,,,,2,0,0,2,,ASPIRADORA,SÍ,PENDIENTE,,ENERO,ALMACEN MANSERCA,,2026-12-01 00:00:00,1,2026-12-09 00:00:00,1,"XEROX LOS TEQUES (AM)
+▪ AM-AS-017 · Asp. 30L
+▪ AM-PL-007 · Pul.L 15""",0,"XEROX LOS TEQUES · 0/2 ◷
+▪ AM-AS-017 ◷ Pendiente
+▪ AM-PL-007 ◷ Pendiente",46365-1,▪ AM-AS-017 · Asp. 30L,"▪ AM-PL-007 · Pul.L 15""",,,,,▪ AM-AS-017 ◷ Pendiente,▪ AM-PL-007 ◷ Pendiente,,,,,,,,,,,Pendiente
+LA SANTE,SÍ,MENSUAL,TARDE,ENELIO CHIRINO,9,,,,3,0,0,3,,PULIDORA LENTA,SÍ,EJECUTADO - EQUIPO OPERATIVO SIN NOVEDAD,,FEBRERO,PASTAS CAPRI,,2026-11-30 00:00:00,1,2026-12-09 00:00:00,2,"LA SANTE (PM)
+▪ AM-AS-001 · Asp. 30L
+▪ AM-PL-012 · Pul.L 18""
+▪ AM-PR-006 · Pul.R 20""",0,"LA SANTE · 0/3 ◷
+▪ AM-AS-001 ◷ Pendiente
+▪ AM-PL-012 ◷ Pendiente
+▪ AM-PR-006 ◷ Pendiente",46365-2,▪ AM-AS-001 · Asp. 30L,"▪ AM-PL-012 · Pul.L 18""","▪ AM-PR-006 · Pul.R 20""",,,,▪ AM-AS-001 ◷ Pendiente,▪ AM-PL-012 ◷ Pendiente,▪ AM-PR-006 ◷ Pendiente,,,,,,,,,,Operativo
+CENCOZOTTI LA TRINIDAD,SÍ,MENSUAL,MAÑANA,MIGUEL ÁNGEL CORTEZ,10,,,,1,0,0,1,,PULIDORA RAPIDA,SÍ,"EJECUTADO - LIMPIEZA, LUBRICACIÓN Y AJUSTE GENERAL",,MARZO,APT,,2026-12-31 00:00:00,1,2026-12-10 00:00:00,3,"CENCOZOTTI LA TRINIDAD (AM)
+▪ AM-AS-007 · Asp. 17L",0,"CENCOZOTTI LA TRINIDAD · 0/1 ◷
+▪ AM-AS-007 ◷ Pendiente",46366-1,▪ AM-AS-007 · Asp. 17L,,,,,,▪ AM-AS-007 ◷ Pendiente,,,,,,,,,,,,Limp./Ajuste
+COLEGIO INTERNACIONAL,SÍ,MENSUAL,TARDE,MIGUEL ÁNGEL CORTEZ,10,,,,1,0,0,1,,HIDROJET ELECTRICO,SÍ,EJECUTADO - CAMBIO DE FILTRO / BOLSA / EMPAQUE,,ABRIL,BIMBO GUARENAS,,,1,2026-12-10 00:00:00,3,"COLEGIO INTERNACIONAL (PM)
+▪ AM-AS-013 · Asp. 30L",0,"COLEGIO INTERNACIONAL · 0/1 ◷
+▪ AM-AS-013 ◷ Pendiente",46366-2,▪ AM-AS-013 · Asp. 30L,,,,,,▪ AM-AS-013 ◷ Pendiente,,,,,,,,,,,,Camb. Filtro
+APT,SÍ,MENSUAL,MAÑANA,MIGUEL ÁNGEL CORTEZ,16,,,,1,0,0,1,,HIDROJET A GASOLINA,SÍ,EJECUTADO - CAMBIO DE CARBONES / ESCOBILLAS,,MAYO,CENCOZOTTI LA TRINIDAD,,,1,2026-12-16 00:00:00,3,"APT (AM)
+▪ AM-AS-011 · Asp. 30L",0,"APT · 0/1 ◷
+▪ AM-AS-011 ◷ Pendiente",46372-1,▪ AM-AS-011 · Asp. 30L,,,,,,▪ AM-AS-011 ◷ Pendiente,,,,,,,,,,,,Camb. Carbón
+MINIBRUNO,SÍ,QUINCENAL,MAÑANA,MIGUEL ÁNGEL CORTEZ,4,MAÑANA,MIGUEL ÁNGEL CORTEZ,18,1,0,0,2,,TRATAMIENTO DE PISOS,SÍ,EJECUTADO - REPARACIÓN DE CABLE / ENCHUFE / INTERRUPTOR,,JUNIO,COLEGIO INTERNACIONAL,,,1,2026-12-04 00:00:00,3,"MINIBRUNO (AM)
+▪ AM-AS-016 · Asp. 30L",1,"MINIBRUNO · 1/1 ✓
+▪ AM-AS-016 ✓ +3d(07/12) · Operativo",46360-1,▪ AM-AS-016 · Asp. 30L,,,,,,▪ AM-AS-016 ✓ +3d(07/12) · Operativo,,,,,,▪ AM-AS-016 ◷ Pendiente,,,,,,Rep. Cable
+FARMA,SÍ,QUINCENAL,TARDE,ENELIO CHIRINO,3,TARDE,ENELIO CHIRINO,17,4,0,0,8,,ACCESORIOS ELÉCTRICOS,NO,EJECUTADO - CAMBIO DE ROLINERAS / RUEDAS / HERRAJES,,JULIO,FARMA,,,1,2026-12-03 00:00:00,2,"FARMA (PM)
+▪ AM-AS-014 · Asp. 30L
+▪ AM-AS-015 · Asp. 30L
+▪ AM-PL-016 · Pul.L 15""
+▪ AM-PR-005 · Pul.R 18""",0,"FARMA · 0/4 ◷
+▪ AM-AS-014 ◷ Pendiente
+▪ AM-AS-015 ◷ Pendiente
+▪ AM-PL-016 ◷ Pendiente
+▪ AM-PR-005 ◷ Pendiente",46359-1,▪ AM-AS-014 · Asp. 30L,▪ AM-AS-015 · Asp. 30L,"▪ AM-PL-016 · Pul.L 15""","▪ AM-PR-005 · Pul.R 18""",,,▪ AM-AS-014 ◷ Pendiente,▪ AM-AS-015 ◷ Pendiente,▪ AM-PL-016 ◷ Pendiente,▪ AM-PR-005 ◷ Pendiente,,,▪ AM-AS-014 ◷ Pendiente,▪ AM-AS-015 ◷ Pendiente,▪ AM-PL-016 ◷ Pendiente,▪ AM-PR-005 ◷ Pendiente,,,Camb. Rolin.
+BIMBO GUARENAS,SÍ,QUINCENAL,MAÑANA,MISAEL VELÁSQUEZ,2,MAÑANA,MISAEL VELÁSQUEZ,16,3,0,4,6,,ACCESORIO PARA HIDROJET,NO,EJECUTADO - CAMBIO DE MANGUERA / BOQUILLA / SELLOS,,AGOSTO,LA SANTE,,,1,2026-12-02 00:00:00,1,"BIMBO GUARENAS (AM)
+▪ AM-HE-002 · Hidr. 3000PSI
+▪ AM-PL-006 · Pul.L 15""
+▪ AM-PL-001 · Pul.L 20""",3,"BIMBO GUARENAS · 3/3 ✓
+▪ AM-HE-002 ✓ En fecha · Operativo
+▪ AM-PL-006 ✓ En fecha · Operativo
+▪ AM-PL-001 ✓ En fecha · Operativo",46358-1,▪ AM-HE-002 · Hidr. 3000PSI,"▪ AM-PL-006 · Pul.L 15""","▪ AM-PL-001 · Pul.L 20""",,,,▪ AM-HE-002 ✓ En fecha · Operativo,▪ AM-PL-006 ✓ En fecha · Operativo,▪ AM-PL-001 ✓ En fecha · Operativo,,,,▪ AM-HE-002 ◷ Pendiente,▪ AM-PL-006 ◷ Pendiente,▪ AM-PL-001 ◷ Pendiente,,,,Camb. Sellos
+PASTAS CAPRI,SÍ,QUINCENAL,TARDE,MISAEL VELÁSQUEZ,9,TARDE,MISAEL VELÁSQUEZ,23,5,0,9,10,,OTROS,NO,EJECUTADO - OPERATIVO CON DESGASTE LEVE (MONITOREAR),,SEPTIEMBRE,MINIBRUNO,,,1,2026-12-09 00:00:00,1,"PASTAS CAPRI (PM)
+▪ AM-PL-011 · Pul.L 18""
+▪ AM-AS-012 · Asp. 30L
+▪ AM-AS-018 · Asp. 60L
+▪ AM-AS-020 · Asp. 70L
+▪ AM-HE-001 · Hidr. 2700PSI",0,"PASTAS CAPRI · 0/5 ◷
+▪ AM-PL-011 ◷ Pendiente
+▪ AM-AS-012 ◷ Pendiente
+▪ AM-AS-018 ◷ Pendiente
+▪ AM-AS-020 ◷ Pendiente
+▪ AM-HE-001 ◷ Pendiente",46365-3,"▪ AM-PL-011 · Pul.L 18""",▪ AM-AS-012 · Asp. 30L,▪ AM-AS-018 · Asp. 60L,▪ AM-AS-020 · Asp. 70L,▪ AM-HE-001 · Hidr. 2700PSI,,▪ AM-PL-011 ◷ Pendiente,▪ AM-AS-012 ◷ Pendiente,▪ AM-AS-018 ◷ Pendiente,▪ AM-AS-020 ◷ Pendiente,▪ AM-HE-001 ◷ Pendiente,,▪ AM-PL-011 ◷ Pendiente,▪ AM-AS-012 ◷ Pendiente,▪ AM-AS-018 ◷ Pendiente,▪ AM-AS-020 ◷ Pendiente,▪ AM-HE-001 ◷ Pendiente,,Desg. leve
+PROYECTO ESPERANZA,NO,MENSUAL,,,,,,,1,0,0,0,,,,"EJECUTADO - OPERATIVO, REQUIERE REPUESTO PRÓXIMA VISITA",,OCTUBRE,PROYECTO ESPERANZA,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Req. Repuesto
+ALMACEN MANSERCA,NO,MENSUAL,,,,,,,10,4,0,0,,,,"EJECUTADO - FALLA DETECTADA, REQUIERE RETIRO A TALLER",,NOVIEMBRE,TALLER MISAEL,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Falla→Taller
+TALLER MISAEL,NO,MENSUAL,,,,,,,2,7,16,0,,,,EJECUTADO - RETIRADO A TALLER PARA REPARACIÓN MAYOR,,DICIEMBRE,XEROX LOS TEQUES,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Ret. Taller
+,,,,,,,,,,,,,,CATÁLOGO DE TÉCNICOS,,EJECUTADO - EQUIPO SIN REPARACIÓN (PROPUESTO A BAJA),,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Sin Reparac.
+,,,,,,,,,,,,,,MISAEL VELÁSQUEZ,,NO EJECUTADO - CLIENTE NO AUTORIZÓ ACCESO,,LISTAS AUX,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Sin acceso
+,,,,,,,,,,,,,,ENELIO CHIRINO,,NO EJECUTADO - EQUIPO EN USO OPERATIVO CONTINUO,,SÍ,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Equipo en uso
+,,,,,,,,,,,,,,MIGUEL ÁNGEL CORTEZ,,NO EJECUTADO - EQUIPO AVERIADO / EN TALLER MANSERCA,,NO,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,En taller
+,,,,,,,,,,,,,,,,NO EJECUTADO - EQUIPO RETIRADO DEL SERVICIO,,MENSUAL,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Retirado
+,,,,,,,,,,,,,,,,NO EJECUTADO - EQUIPO NO UBICADO EN EL SITIO,,QUINCENAL,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,No ubicado
+,,,,,,,,,,,,,,,,NO EJECUTADO - FALTA DE REPUESTO O INSUMO CRÍTICO,,MAÑANA,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Sin repuesto
+,,,,,,,,,,,,,,,,NO EJECUTADO - FALLA ELÉCTRICA O FALTA DE AGUA EN SITIO,,TARDE,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Sin luz/agua
+,,,,,,,,,,,,,,,,NO EJECUTADO - SIN TRANSPORTE / LOGÍSTICA,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Sin transp.
+,,,,,,,,,,,,,,,,NO EJECUTADO - AUSENCIA O EMERGENCIA DE TÉCNICO,,MODOS PDF,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Aus. técnico
+,,,,,,,,,,,,,,,,NO EJECUTADO - CONDICIONES CLIMÁTICAS / ACCESO RESTRINGIDO,,1. PLANIFICACIÓN (POR EJECUTAR),,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Clima/Acceso
+,,,,,,,,,,,,,,,,REPROGRAMADO - A SOLICITUD DEL CLIENTE,,2. EJECUTADO (REPORTE FINAL),,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Repr. cliente
+,,,,,,,,,,,,,,,,REPROGRAMADO - POR OPERACIONES / SUPERVISIÓN,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Repr. operac.
+,,,,,,,,,,,,,,,,REPROGRAMADO - POR DISPONIBILIDAD DE TÉCNICO,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,Repr. técnico
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+TOTALES ACTIVOS EN CRONOGRAMA,9 activos,,,,,,,,21,11,29,34,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,1,2026-12-18 00:00:00,3,"MINIBRUNO (AM)
+▪ AM-AS-016 · Asp. 30L",0,"MINIBRUNO · 0/1 ◷
+▪ AM-AS-016 ◷ Pendiente",46374-1,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,1,2026-12-17 00:00:00,2,"FARMA (PM)
+▪ AM-AS-014 · Asp. 30L
+▪ AM-AS-015 · Asp. 30L
+▪ AM-PL-016 · Pul.L 15""
+▪ AM-PR-005 · Pul.R 18""",0,"FARMA · 0/4 ◷
+▪ AM-AS-014 ◷ Pendiente
+▪ AM-AS-015 ◷ Pendiente
+▪ AM-PL-016 ◷ Pendiente
+▪ AM-PR-005 ◷ Pendiente",46373-1,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,1,2026-12-16 00:00:00,1,"BIMBO GUARENAS (AM)
+▪ AM-HE-002 · Hidr. 3000PSI
+▪ AM-PL-006 · Pul.L 15""
+▪ AM-PL-001 · Pul.L 20""",0,"BIMBO GUARENAS · 0/3 ◷
+▪ AM-HE-002 ◷ Pendiente
+▪ AM-PL-006 ◷ Pendiente
+▪ AM-PL-001 ◷ Pendiente",46372-2,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,1,2026-12-23 00:00:00,1,"PASTAS CAPRI (PM)
+▪ AM-PL-011 · Pul.L 18""
+▪ AM-AS-012 · Asp. 30L
+▪ AM-AS-018 · Asp. 60L
+▪ AM-AS-020 · Asp. 70L
+▪ AM-HE-001 · Hidr. 2700PSI",0,"PASTAS CAPRI · 0/5 ◷
+▪ AM-PL-011 ◷ Pendiente
+▪ AM-AS-012 ◷ Pendiente
+▪ AM-AS-018 ◷ Pendiente
+▪ AM-AS-020 ◷ Pendiente
+▪ AM-HE-001 ◷ Pendiente",46379-1,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,0,,,,0,,,,,,,,,,,,,,,,,,,,,

@@ -1,0 +1,94 @@
+﻿,2. EJECUTADO (REPORTE FINAL),,,,,,,,,,,,,
+,▲ Selector de Modo (NO se imprime). El cierre (PDF + Historial) se realiza exclusivamente desde aquí.,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,Reporte de Ejecución de Mantenimiento Preventivo — DICIEMBRE 2026,,,,,,,,,,,,
+,,"SERVICIOS Y MANTENIMIENTOS MANSERCA, C.A.  |  RIF: J-312618442  |  Detalle de ejecuciones, puntualidad en fecha y observaciones por equipo  ·  Emisión: 08/12/2026",,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,Lunes,Martes,Miércoles,Jueves,Viernes,Sábado,,☰,  Tablero de Ejecución,,,,
+, ,2026-11-30 00:00:00,2026-12-01 00:00:00,2026-12-02 00:00:00,2026-12-03 00:00:00,2026-12-04 00:00:00,2026-12-05 00:00:00,,  Avance — DICIEMBRE 2026,,,,,
+, ,,,"BIMBO GUARENAS · 3/3 ✓
+▪ AM-HE-002 ✓ En fecha · Operativo
+▪ AM-PL-006 ✓ En fecha · Operativo
+▪ AM-PL-001 ✓ En fecha · Operativo","FARMA · 0/4 ◷
+▪ AM-AS-014 ◷ Pendiente
+▪ AM-AS-015 ◷ Pendiente
+▪ AM-PL-016 ◷ Pendiente
+▪ AM-PR-005 ◷ Pendiente","MINIBRUNO · 1/1 ✓
+▪ AM-AS-016 ✓ +3d(07/12) · Operativo",,,"  ●  Servicios activos: 9 clientes
+  ●  Maquinarias en plan: 21 operativas
+  ●  Visitas mes: 34 (8 mens. · 13 quinc.)
+  ●  Ejecutadas: 4  ·  Pend.: 30  ·  No Ej./Rep.: 0",,,,,
+, ,,,,,,,,CUMPLIMIENTO GLOBAL DEL MES,,,,,
+, ,,,,,,,,,,,,,
+, ,2026-12-07 00:00:00,2026-12-08 00:00:00,2026-12-09 00:00:00,2026-12-10 00:00:00,2026-12-11 00:00:00,2026-12-12 00:00:00,,12%,,,,,
+, ,,,"XEROX LOS TEQUES · 0/2 ◷
+▪ AM-AS-017 ◷ Pendiente
+▪ AM-PL-007 ◷ Pendiente","CENCOZOTTI LA TRINIDAD · 0/1 ◷
+▪ AM-AS-007 ◷ Pendiente",,,,,,,,,
+, ,,,"LA SANTE · 0/3 ◷
+▪ AM-AS-001 ◷ Pendiente
+▪ AM-PL-012 ◷ Pendiente
+▪ AM-PR-006 ◷ Pendiente","COLEGIO INTERNACIONAL · 0/1 ◷
+▪ AM-AS-013 ◷ Pendiente",,,,"  PUNTUALIDAD DE EJECUCIÓN:
+  ▪  En fecha (puntual): 3 (75%)
+  ▪  Fuera de fecha (atraso): 1  ·  Adel./S.F.: 0",,,,,
+, ,,,"PASTAS CAPRI · 0/5 ◷
+▪ AM-PL-011 ◷ Pendiente
+▪ AM-AS-012 ◷ Pendiente
+▪ AM-AS-018 ◷ Pendiente
+▪ AM-AS-020 ◷ Pendiente
+▪ AM-HE-001 ◷ Pendiente",,,,,"  RESULTADO DE REVISIONES:
+  ▪  Operativo / Ajuste general: 4
+  ▪  Camb. repuesto / Reparación: 0
+  ▪  Req. repuesto / Taller: 0  ·  No Ej./Rep.: 0",,,,,
+, ,2026-12-14 00:00:00,2026-12-15 00:00:00,2026-12-16 00:00:00,2026-12-17 00:00:00,2026-12-18 00:00:00,2026-12-19 00:00:00,,  CARGA POR TÉCNICO,,,PLAN,EJEC.,%
+, ,,,"APT · 0/1 ◷
+▪ AM-AS-011 ◷ Pendiente","FARMA · 0/4 ◷
+▪ AM-AS-014 ◷ Pendiente
+▪ AM-AS-015 ◷ Pendiente
+▪ AM-PL-016 ◷ Pendiente
+▪ AM-PR-005 ◷ Pendiente","MINIBRUNO · 0/1 ◷
+▪ AM-AS-016 ◷ Pendiente",,,●,MISAEL VELÁSQUEZ,,18,1900-01-03 00:00:00,0.16666666666666666
+, ,,,"BIMBO GUARENAS · 0/3 ◷
+▪ AM-HE-002 ◷ Pendiente
+▪ AM-PL-006 ◷ Pendiente
+▪ AM-PL-001 ◷ Pendiente",,,,,●,ENELIO CHIRINO,,11,00:00:00,0
+, ,,,,,,,,●,MIGUEL ÁNGEL CORTEZ,,5,1900-01-01 00:00:00,0.2
+, ,2026-12-21 00:00:00,2026-12-22 00:00:00,2026-12-23 00:00:00,2026-12-24 00:00:00,2026-12-25 00:00:00,2026-12-26 00:00:00,,  TOTAL VISITAS,,,34,1900-01-04 00:00:00,0.11764705882352941
+, ,,,"PASTAS CAPRI · 0/5 ◷
+▪ AM-PL-011 ◷ Pendiente
+▪ AM-AS-012 ◷ Pendiente
+▪ AM-AS-018 ◷ Pendiente
+▪ AM-AS-020 ◷ Pendiente
+▪ AM-HE-001 ◷ Pendiente",,,,,"  CLAVE DE EJECUCIÓN Y PUNTUALIDAD:
+  ▪  ✓ = Ejecutado · ✕ = No Ejec. · ↻ = Reprog.
+  ▪  En fecha = Puntual · +Xd(dd/mm) = Atraso
+  ▪  -Xd(dd/mm) = Adelantado · ◷ = Pendiente",,,,,
+, ,,,,,,,,"  HISTÓRICO ACUMULADO:
+  ▪  Visitas archivadas: 0  ·  Cumpl.: 00%",,,,,
+, ,,,,,,,,,,,,,
+, ,2026-12-28 00:00:00,2026-12-29 00:00:00,2026-12-30 00:00:00,2026-12-31 00:00:00,2027-01-01 00:00:00,2027-01-02 00:00:00,,,,,,,
+, ,,,,,,,,  Modo Ejecutado: pulse «Cerrar Mes: PDF + Historial» para exportar el PDF y archivar.,,,,,
+, ,,,,,,,,,,,,,
+, ,,,,,,,,,,,,,
+,,2027-01-04 00:00:00,2027-01-05 00:00:00,2027-01-06 00:00:00,2027-01-07 00:00:00,2027-01-08 00:00:00,2027-01-09 00:00:00,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+, , ●  MIGUEL ÁNGEL CORTEZ, ●  ENELIO CHIRINO, ●  MISAEL VELÁSQUEZ,"   SERVICIOS Y MANTENIMIENTOS MANSERCA, C.A.  ·  Control Preventivo de Flota 2026",,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,
+,,"Sistema Automatizado de Control de Maquinarias 2026  ·  Servicios y Mantenimientos Manserca, C.A.",,,,,,,,,,,,

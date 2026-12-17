@@ -1,0 +1,687 @@
+{
+  "entities": {
+    "WorkspaceSettings": {
+      "title": "WorkspaceSettings",
+      "description": "Global ERP workspace preferences including BCV exchange rate and active company selection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "bcvRate": { "type": "number", "description": "Global BCV exchange rate (Bs. per USD)." },
+        "activeCompanyId": { "type": "string", "description": "Currently selected company document ID." },
+        "seeded": { "type": "boolean", "description": "Whether initial master catalogs have been initialized." },
+        "dataVersion": { "type": "string", "description": "Optional dataset version identifier (e.g. archivo1_v23 or blank_v1)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "bcvRate", "activeCompanyId", "seeded", "createdAt", "updatedAt"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Multi-company legal entity configuration including SENIAT VAT withholding rules and correlative prefixes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "shortName": { "type": "string" },
+        "rif": { "type": "string" },
+        "fiscalAddress": { "type": "string" },
+        "withholdingAgent": { "type": "boolean" },
+        "withholdingPercent": { "type": "integer", "enum": [0, 75, 100] },
+        "warehouseName": { "type": "string" },
+        "prefixOc": { "type": "string" },
+        "prefixNe": { "type": "string" },
+        "nextNeNumber": { "type": "integer" },
+        "nextOcNumber": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "shortName", "rif", "fiscalAddress", "withholdingAgent", "withholdingPercent", "warehouseName", "prefixOc", "prefixNe", "nextNeNumber", "nextOcNumber", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Master product catalog item scoped to a company warehouse with stock thresholds and average USD cost.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "sku": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "uom": { "type": "string" },
+        "ivaPercent": { "type": "integer", "enum": [0, 16] },
+        "averageCostUsd": { "type": "number" },
+        "minStock": { "type": "number" },
+        "currentStock": { "type": "number" },
+        "specs": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "sku", "category", "description", "uom", "ivaPercent", "averageCostUsd", "minStock", "currentStock", "specs", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Vendor directory entry with payment terms, minimum order for free delivery, and logistics corridor metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "rif": { "type": "string" },
+        "paymentTerms": { "type": "string" },
+        "pricesIncludeIva": { "type": "boolean" },
+        "minOrderUsd": { "type": "number" },
+        "logisticsMode": { "type": "string", "enum": ["DELIVERY_GRATIS", "RETIRO_PROPIO", "FLETE_FIJO"] },
+        "fixedFreightUsd": { "type": "number" },
+        "corridor": { "type": "string" },
+        "distanceKm": { "type": "number" },
+        "travelMinutes": { "type": "integer" },
+        "phone": { "type": "string" },
+        "emails": { "type": "array", "items": { "type": "string" } },
+        "address": { "type": "string" },
+        "mapsUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "rif", "paymentTerms", "pricesIncludeIva", "minOrderUsd", "logisticsMode", "fixedFreightUsd", "corridor", "distanceKm", "travelMinutes", "phone", "createdAt", "updatedAt"]
+    },
+    "ClientSite": {
+      "title": "ClientSite",
+      "description": "Client or work center associated with a company, including periodic dotation template notes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "name": { "type": "string" },
+        "address": { "type": "string" },
+        "contactName": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "dotationSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "name", "address", "contactName", "contactPhone", "dotationSummary", "createdAt", "updatedAt"]
+    },
+    "KardexMovement": {
+      "title": "KardexMovement",
+      "description": "Immutable inventory ledger movement recording entries, delivery outflows, adjustments, returns, and void reversals.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productSku": { "type": "string" },
+        "productName": { "type": "string" },
+        "movementType": { "type": "string", "enum": ["ENTRADA_COMPRA", "SALIDA_ENTREGA", "AJUSTE_POSITIVO", "AJUSTE_NEGATIVO", "RETORNO", "REVERSO_ANULACION"] },
+        "documentRef": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unitCostUsd": { "type": "number" },
+        "resultingStock": { "type": "number" },
+        "notes": { "type": "string" },
+        "actorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "productId", "productSku", "productName", "movementType", "documentRef", "quantity", "unitCostUsd", "resultingStock", "notes", "actorName", "createdAt"]
+    },
+    "DeliveryNote": {
+      "title": "DeliveryNote",
+      "description": "Warehouse delivery note dispatched to a client or work center with controlled voiding.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "controlNumber": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "receiverName": { "type": "string" },
+        "carrierName": { "type": "string" },
+        "dispatcherName": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["EMITIDA", "ANULADA"] },
+        "voidReason": { "type": "string" },
+        "items": { "type": "array" },
+        "totalUsd": { "type": "number" },
+        "bcvRateAtIssue": { "type": "number" },
+        "noteType": { "type": "string", "enum": ["ENTREGA", "RETORNO"] },
+        "noteScope": { "type": "string", "enum": ["MATERIALES", "EPP_UNIFORMES"] },
+        "serviceModality": { "type": "string", "enum": ["FIJO", "ESPECIAL"] },
+        "specialServiceId": { "type": "string" },
+        "specialServiceTitle": { "type": "string" },
+        "workerCedula": { "type": "string" },
+        "workerName": { "type": "string" },
+        "returnReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "controlNumber", "clientId", "clientName", "receiverName", "carrierName", "dispatcherName", "notes", "status", "voidReason", "items", "totalUsd", "bcvRateAtIssue", "createdAt", "updatedAt"]
+    },
+    "PurchaseRequest": {
+      "title": "PurchaseRequest",
+      "description": "Purchase approval request and purchase order with Gemini AI decision support, SENIAT VAT withholding calculation, supplier payment reference, refund tracking, and warehouse receipt.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "requestCode": { "type": "string" },
+        "title": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "urgency": { "type": "string", "enum": ["BAJA", "MEDIA", "ALTA", "CRITICA"] },
+        "status": { "type": "string", "enum": ["PENDIENTE", "APROBADA", "RECHAZADA", "RECIBIDA"] },
+        "justification": { "type": "string" },
+        "items": { "type": "array" },
+        "subtotalUsd": { "type": "number" },
+        "ivaUsd": { "type": "number" },
+        "withholdingUsd": { "type": "number" },
+        "totalUsd": { "type": "number" },
+        "aiRecommendation": { "type": "string" },
+        "aiRecommendedSupplier": { "type": "string" },
+        "aiDecisionScore": { "type": "integer" },
+        "approverNotes": { "type": "string" },
+        "comparisonNotes": { "type": "string" },
+        "selectedSupplierReason": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["PENDIENTE", "TRANSFERENCIA", "PAGO_MOVIL", "TARJETA", "ZELLE", "EFECTIVO", "CREDITO"] },
+        "paymentReference": { "type": "string" },
+        "paymentBank": { "type": "string" },
+        "paymentDate": { "type": "string" },
+        "paidAmountUsd": { "type": "number" },
+        "refundAmountUsd": { "type": "number" },
+        "refundReference": { "type": "string" },
+        "refundReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "requestCode", "title", "requesterName", "supplierId", "supplierName", "urgency", "status", "justification", "items", "subtotalUsd", "ivaUsd", "withholdingUsd", "totalUsd", "aiRecommendation", "aiRecommendedSupplier", "aiDecisionScore", "approverNotes", "createdAt", "updatedAt"]
+    },
+    "SupplierPriceEntry": {
+      "title": "SupplierPriceEntry",
+      "description": "Multi-supplier price matrix entry keyed by exact SKU and supplier ID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "productSku": { "type": "string", "description": "Exact product SKU code." },
+        "productDescription": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "unitPriceUsd": { "type": "number" },
+        "includesIva": { "type": "boolean" },
+        "presentation": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "productSku", "productDescription", "supplierId", "supplierName", "unitPriceUsd", "includesIva", "presentation", "notes", "createdAt", "updatedAt"]
+    },
+    "ClientDotationItem": {
+      "title": "ClientDotationItem",
+      "description": "Structured periodic product dotation per client site feeding MRP demand projection and Delivery Notes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "productSku": { "type": "string", "description": "Exact product SKU code." },
+        "productDescription": { "type": "string" },
+        "monthlyQuantity": { "type": "number" },
+        "frequency": { "type": "string", "enum": ["MENSUAL", "BIMESTRAL", "TRIMESTRAL", "CUATRIMESTRAL", "SEMESTRAL", "ANUAL"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "clientId", "clientName", "productSku", "productDescription", "monthlyQuantity", "frequency", "createdAt", "updatedAt"]
+    },
+    "Worker": {
+      "title": "Worker",
+      "description": "Employee master directory record for EPP and uniform control (LISTADO_TRABAJADORES).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "cedula": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string" },
+        "workCenter": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVO", "RETIRADO"] },
+        "hireDate": { "type": "string" },
+        "exitDate": { "type": "string" },
+        "shirtSize": { "type": "string" },
+        "pantsSize": { "type": "string" },
+        "bootSize": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "companyName", "cedula", "fullName", "role", "workCenter", "status", "hireDate", "exitDate", "shirtSize", "pantsSize", "bootSize", "createdAt", "updatedAt"]
+    },
+    "EppRecord": {
+      "title": "EppRecord",
+      "description": "Immutable safety gear and uniform delivery or return ledger entry (NOTA_ENTREGA / REGISTRO_RETORNOS).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "controlNumber": { "type": "string" },
+        "recordType": { "type": "string", "enum": ["ENTREGA", "RETORNO"] },
+        "workerId": { "type": "string" },
+        "workerCedula": { "type": "string" },
+        "workerName": { "type": "string" },
+        "workerRole": { "type": "string" },
+        "workCenter": { "type": "string" },
+        "productId": { "type": "string" },
+        "itemCode": { "type": "string" },
+        "itemDescription": { "type": "string" },
+        "size": { "type": "string" },
+        "quantity": { "type": "number" },
+        "reason": { "type": "string" },
+        "notes": { "type": "string" },
+        "deliveredBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "controlNumber", "recordType", "workerId", "workerCedula", "workerName", "workerRole", "workCenter", "productId", "itemCode", "itemDescription", "size", "quantity", "reason", "notes", "deliveredBy", "createdAt"]
+    },
+    "MachineryAsset": {
+      "title": "MachineryAsset",
+      "description": "Industrial equipment and machinery fleet inventory item (CONTROL_INVENTARIO_MAQUINARIAS).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "code": { "type": "string" },
+        "previousCode": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "model": { "type": "string" },
+        "quantity": { "type": "number" },
+        "currentLocation": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPERATIVA", "POR_REPARAR", "SIN_REPARACION"] },
+        "observations": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "code", "previousCode", "category", "description", "model", "quantity", "currentLocation", "status", "observations", "createdAt", "updatedAt"]
+    },
+    "MachineryMovement": {
+      "title": "MachineryMovement",
+      "description": "Immutable machinery transfer (TR) or pickup/return (RT) movement note.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "controlNumber": { "type": "string" },
+        "movementType": { "type": "string", "enum": ["TRASLADO", "RETIRO"] },
+        "assetId": { "type": "string" },
+        "assetCode": { "type": "string" },
+        "assetDescription": { "type": "string" },
+        "originLocation": { "type": "string" },
+        "destinationLocation": { "type": "string" },
+        "resultingStatus": { "type": "string", "enum": ["OPERATIVA", "POR_REPARAR", "SIN_REPARACION"] },
+        "transportName": { "type": "string" },
+        "receiverName": { "type": "string" },
+        "dispatcherName": { "type": "string" },
+        "reason": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "controlNumber", "movementType", "assetId", "assetCode", "assetDescription", "originLocation", "destinationLocation", "resultingStatus", "transportName", "receiverName", "dispatcherName", "reason", "notes", "createdAt"]
+    },
+    "MaintenanceTask": {
+      "title": "MaintenanceTask",
+      "description": "Preventive and corrective maintenance schedule entry with technician assignment and compliance status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "assetId": { "type": "string" },
+        "assetCode": { "type": "string" },
+        "assetDescription": { "type": "string" },
+        "location": { "type": "string" },
+        "technicianName": { "type": "string" },
+        "frequency": { "type": "string", "enum": ["MENSUAL", "QUINCENAL", "CORRECTIVO"] },
+        "shift": { "type": "string", "enum": ["MAÑANA", "TARDE"] },
+        "scheduledDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDIENTE", "EJECUTADA", "REPROGRAMADA", "NO_EJECUTADA"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "assetId", "assetCode", "assetDescription", "location", "technicianName", "frequency", "shift", "scheduledDate", "status", "notes", "createdAt", "updatedAt"]
+    },
+    "VendorInvoice": {
+      "title": "VendorInvoice",
+      "description": "Accounts payable vendor invoice with SENIAT VAT withholding certificate tracking and payment status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "purchaseRequestId": { "type": "string" },
+        "purchaseRequestCode": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "supplierRif": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "controlNumber": { "type": "string" },
+        "issueDate": { "type": "string" },
+        "dueDate": { "type": "string" },
+        "subtotalUsd": { "type": "number" },
+        "ivaUsd": { "type": "number" },
+        "withholdingPercent": { "type": "integer", "enum": [0, 75, 100] },
+        "withholdingUsd": { "type": "number" },
+        "withholdingVoucherNo": { "type": "string" },
+        "netPayableUsd": { "type": "number" },
+        "paidUsd": { "type": "number" },
+        "bcvRate": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDIENTE", "ABONADA", "PAGADA"] },
+        "workflowStage": { "type": "string", "enum": ["CARGADA_COMPRAS", "SOLICITUD_PAGO_ADMIN", "PAGADA_GERENCIA", "RETENCION_ENVIADA"] },
+        "paymentProofRef": { "type": "string" },
+        "paymentBsAmount": { "type": "number" },
+        "retencionSentAt": { "type": "string" },
+        "sentToEmails": { "type": "array", "items": { "type": "string" } },
+        "editableLineItems": { "type": "array" },
+        "lastPaymentRef": { "type": "string" },
+        "refundUsd": { "type": "number" },
+        "refundRef": { "type": "string" },
+        "refundReason": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "purchaseRequestId", "purchaseRequestCode", "supplierId", "supplierName", "supplierRif", "invoiceNumber", "controlNumber", "issueDate", "dueDate", "subtotalUsd", "ivaUsd", "withholdingPercent", "withholdingUsd", "withholdingVoucherNo", "netPayableUsd", "paidUsd", "bcvRate", "status", "lastPaymentRef", "notes", "createdAt", "updatedAt"]
+    },
+    "SpecialService": {
+      "title": "SpecialService",
+      "description": "Non-fixed / event-based special service order with budget, actual material cost, and linked delivery/return notes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "serviceCode": { "type": "string" },
+        "title": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "location": { "type": "string" },
+        "scheduledDate": { "type": "string" },
+        "supervisorName": { "type": "string" },
+        "estimatedBudgetUsd": { "type": "number" },
+        "actualMaterialsCostUsd": { "type": "number" },
+        "status": { "type": "string", "enum": ["PROGRAMADO", "EN_EJECUCION", "COMPLETADO", "CANCELADO"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "serviceCode", "title", "clientId", "clientName", "location", "scheduledDate", "supervisorName", "estimatedBudgetUsd", "actualMaterialsCostUsd", "status", "notes", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable internal control audit log capturing executive ERP actions, actor identity, and role.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "module": { "type": "string" },
+        "action": { "type": "string" },
+        "documentRef": { "type": "string" },
+        "summary": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["GERENCIA", "ADMINISTRACION", "COMPRAS", "ALMACEN", "MANTENIMIENTO"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyId", "module", "action", "documentRef", "summary", "actorName", "actorRole", "createdAt"]
+    },
+    "SharedWorkspace": {
+      "title": "SharedWorkspace",
+      "description": "Multi-user collaborative team workspace shared across Gerencia, Administración, Compras, Almacén, and Mantenimiento.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "name": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "memberRoles": { "type": "object" },
+        "memberNames": { "type": "object" },
+        "memberEmails": { "type": "object" },
+        "lastJoinCode": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "name", "ownerName", "memberUids", "memberRoles", "memberNames", "memberEmails", "lastJoinCode", "active", "createdAt", "updatedAt"]
+    },
+    "WorkspaceInviteCode": {
+      "title": "WorkspaceInviteCode",
+      "description": "Custom human-readable and QR-scannable access code created by Gerencia to onboard team members with a specific role.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "workspaceName": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "assignedRole": { "type": "string", "enum": ["GERENCIA", "ADMINISTRACION", "COMPRAS", "ALMACEN", "MANTENIMIENTO"] },
+        "label": { "type": "string" },
+        "active": { "type": "boolean" },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "workspaceId", "workspaceName", "ownerUid", "assignedRole", "label", "active", "maxUses", "usedCount", "createdAt", "updatedAt"]
+    },
+    "WorkerLoan": {
+      "title": "WorkerLoan",
+      "description": "Cross-company employee or Chofer loan across the corporate group without duplicating payroll.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "workerId": { "type": "string" },
+        "workerName": { "type": "string" },
+        "workerCedula": { "type": "string" },
+        "workerRole": { "type": "string" },
+        "hiringCompanyId": { "type": "string" },
+        "hiringCompanyName": { "type": "string" },
+        "borrowingCompanyId": { "type": "string" },
+        "borrowingCompanyName": { "type": "string" },
+        "durationType": { "type": "string", "enum": ["TEMPORAL", "POR_SERVICIO", "INDEFINIDO"] },
+        "indefiniteLoan": { "type": "boolean" },
+        "targetClientName": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVO", "FINALIZADO"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "workerId", "workerName", "hiringCompanyId", "borrowingCompanyId", "durationType", "status", "createdAt", "updatedAt"]
+    },
+    "InterCompanyStockRequest": {
+      "title": "InterCompanyStockRequest",
+      "description": "Inter-company stock request and internal delivery note dispatch between group companies.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "requestCode": { "type": "string" },
+        "requestingCompanyId": { "type": "string" },
+        "requestingCompanyName": { "type": "string" },
+        "sourceCompanyId": { "type": "string" },
+        "sourceCompanyName": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "approverName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDIENTE", "APROBADA", "RECHAZADA", "DESPACHADA"] },
+        "items": { "type": "array" },
+        "linkedDeliveryNoteId": { "type": "string" },
+        "linkedDeliveryNoteCode": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "requestCode", "requestingCompanyId", "sourceCompanyId", "status", "items", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/SharedWorkspace" },
+      "description": "Shared multi-user ERP team workspace metadata and RBAC member map."
+    },
+    "/invite_codes/{code}": {
+      "schema": { "$ref": "#/entities/WorkspaceInviteCode" },
+      "description": "Custom invite codes and QR redemption records created by Gerencia."
+    },
+    "/workspaces/{workspaceId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSettings" },
+      "description": "Shared workspace global ERP preferences."
+    },
+    "/workspaces/{workspaceId}/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Shared workspace company catalog."
+    },
+    "/workspaces/{workspaceId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Shared workspace product catalog and stock."
+    },
+    "/workspaces/{workspaceId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Shared workspace suppliers."
+    },
+    "/workspaces/{workspaceId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/ClientSite" },
+      "description": "Shared workspace client sites."
+    },
+    "/workspaces/{workspaceId}/kardex/{movementId}": {
+      "schema": { "$ref": "#/entities/KardexMovement" },
+      "description": "Shared workspace immutable Kardex ledger."
+    },
+    "/workspaces/{workspaceId}/delivery_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/DeliveryNote" },
+      "description": "Shared workspace delivery notes."
+    },
+    "/workspaces/{workspaceId}/purchase_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PurchaseRequest" },
+      "description": "Shared workspace purchase orders and AI approvals."
+    },
+    "/workspaces/{workspaceId}/supplier_prices/{priceId}": {
+      "schema": { "$ref": "#/entities/SupplierPriceEntry" },
+      "description": "Shared workspace multi-supplier price matrix."
+    },
+    "/workspaces/{workspaceId}/client_dotations/{dotationId}": {
+      "schema": { "$ref": "#/entities/ClientDotationItem" },
+      "description": "Shared workspace client MRP dotation matrix."
+    },
+    "/workspaces/{workspaceId}/workers/{workerId}": {
+      "schema": { "$ref": "#/entities/Worker" },
+      "description": "Shared workspace employee directory."
+    },
+    "/workspaces/{workspaceId}/epp_records/{recordId}": {
+      "schema": { "$ref": "#/entities/EppRecord" },
+      "description": "Shared workspace immutable EPP ledger."
+    },
+    "/workspaces/{workspaceId}/machinery_assets/{assetId}": {
+      "schema": { "$ref": "#/entities/MachineryAsset" },
+      "description": "Shared workspace machinery fleet."
+    },
+    "/workspaces/{workspaceId}/machinery_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/MachineryMovement" },
+      "description": "Shared workspace immutable TR/RT machinery movements."
+    },
+    "/workspaces/{workspaceId}/maintenance_tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/MaintenanceTask" },
+      "description": "Shared workspace maintenance schedule."
+    },
+    "/workspaces/{workspaceId}/vendor_invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/VendorInvoice" },
+      "description": "Shared workspace CxP vendor invoices and SENIAT withholdings."
+    },
+    "/workspaces/{workspaceId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Shared workspace immutable audit log."
+    },
+    "/workspaces/{workspaceId}/special_services/{serviceId}": {
+      "schema": { "$ref": "#/entities/SpecialService" },
+      "description": "Shared workspace non-fixed special services."
+    },
+    "/workspaces/{workspaceId}/worker_loans/{loanId}": {
+      "schema": { "$ref": "#/entities/WorkerLoan" },
+      "description": "Shared workspace cross-company worker and Chofer loans."
+    },
+    "/workspaces/{workspaceId}/inter_company_requests/{reqId}": {
+      "schema": { "$ref": "#/entities/InterCompanyStockRequest" },
+      "description": "Shared workspace inter-company stock transfer requests."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSettings" },
+      "description": "Global ERP workspace preferences (BCV rate and active company)."
+    },
+    "/users/{userId}/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Multi-company definitions and SENIAT configuration."
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Product catalog and real-time warehouse stock per company."
+    },
+    "/users/{userId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Supplier directory with logistics corridors and free-delivery thresholds."
+    },
+    "/users/{userId}/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/ClientSite" },
+      "description": "Client sites and work centers with periodic dotation templates."
+    },
+    "/users/{userId}/kardex/{movementId}": {
+      "schema": { "$ref": "#/entities/KardexMovement" },
+      "description": "Immutable inventory Kardex movement ledger."
+    },
+    "/users/{userId}/delivery_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/DeliveryNote" },
+      "description": "Delivery notes dispatched from warehouse to clients."
+    },
+    "/users/{userId}/purchase_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PurchaseRequest" },
+      "description": "Purchase approval requests with Gemini AI recommendations and receiving."
+    },
+    "/users/{userId}/supplier_prices/{priceId}": {
+      "schema": { "$ref": "#/entities/SupplierPriceEntry" },
+      "description": "Supplier price matrix entries linked by exact SKU."
+    },
+    "/users/{userId}/client_dotations/{dotationId}": {
+      "schema": { "$ref": "#/entities/ClientDotationItem" },
+      "description": "Structured monthly/periodic product dotations per client site for MRP calculations."
+    },
+    "/users/{userId}/workers/{workerId}": {
+      "schema": { "$ref": "#/entities/Worker" },
+      "description": "Employee directory for EPP and uniform assignment control."
+    },
+    "/users/{userId}/epp_records/{recordId}": {
+      "schema": { "$ref": "#/entities/EppRecord" },
+      "description": "Immutable audit ledger of EPP and uniform deliveries and returns."
+    },
+    "/users/{userId}/machinery_assets/{assetId}": {
+      "schema": { "$ref": "#/entities/MachineryAsset" },
+      "description": "Industrial machinery and equipment fleet inventory."
+    },
+    "/users/{userId}/machinery_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/MachineryMovement" },
+      "description": "Immutable machinery transfer (TR) and pickup/return (RT) movement ledger."
+    },
+    "/users/{userId}/maintenance_tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/MaintenanceTask" },
+      "description": "Preventive and corrective maintenance schedule assigned to field technicians."
+    },
+    "/users/{userId}/vendor_invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/VendorInvoice" },
+      "description": "Accounts payable supplier invoices and SENIAT VAT withholding vouchers."
+    },
+    "/users/{userId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable audit trail of ERP executive actions and operator roles."
+    },
+    "/users/{userId}/special_services/{serviceId}": {
+      "schema": { "$ref": "#/entities/SpecialService" },
+      "description": "Non-fixed special services assigned per client and linked to delivery/return notes."
+    },
+    "/users/{userId}/worker_loans/{loanId}": {
+      "schema": { "$ref": "#/entities/WorkerLoan" },
+      "description": "Personal workspace cross-company worker and Chofer loans."
+    },
+    "/users/{userId}/inter_company_requests/{reqId}": {
+      "schema": { "$ref": "#/entities/InterCompanyStockRequest" },
+      "description": "Personal workspace inter-company stock transfer requests."
+    }
+  }
+}
