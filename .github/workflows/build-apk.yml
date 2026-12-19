@@ -58,6 +58,8 @@ jobs:
 
       - name: Prepare signing keystore and environment
         shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
@@ -67,6 +69,12 @@ jobs:
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ ! -f app/google-services.json ] && [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing from the repository. The APK will compile, but Firebase/Google Sign-In requires adding app/google-services.json or a GOOGLE_SERVICES_JSON GitHub secret."
           fi
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
@@ -80,6 +88,7 @@ jobs:
             --no-configuration-cache \
             --console=plain \
             --stacktrace \
+            -Dorg.gradle.caching=false \
             -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
           cp app/build/outputs/apk/debug/app-debug.apk kalpe-debug.apk
 
