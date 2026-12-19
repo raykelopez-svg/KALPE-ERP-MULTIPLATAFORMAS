@@ -1,21 +1,88 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Kálpe — Production R8 / ProGuard Rules
+# =========================================================================
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve line numbers for Crashlytics / Play Console stack traces
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+-keepattributes Signature,*Annotation*,EnclosingMethod,InnerClasses
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep classes and members annotated with @androidx.annotation.Keep
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @androidx.annotation.Keep *;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Firestore & Kálpe Data Models (reflection serialization/deserialization)
+-keep class com.kalpe.app.data.model.** { *; }
+-keep class com.kalpe.app.data.market.** { *; }
+-keep class com.kalpe.app.data.storage.** { *; }
+-keepclassmembers class com.kalpe.app.data.model.** {
+    public <init>(...);
+    public <fields>;
+    public <methods>;
+}
+-keepclassmembers class com.kalpe.app.data.market.** {
+    public <init>(...);
+    public <fields>;
+    public <methods>;
+}
+
+# Firebase Firestore annotations
+-keepattributes *Annotation*
+-keepclassmembers class * {
+    @com.google.firebase.firestore.DocumentId *;
+    @com.google.firebase.firestore.ServerTimestamp *;
+    @com.google.firebase.firestore.PropertyName *;
+    @com.google.firebase.firestore.Exclude *;
+}
+
+# WebView JavaScript Interface bridges (Interactive Leaflet Map)
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.kalpe.app.ui.components.** {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# OkHttp3 & Okio
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# Kotlin Coroutines & Serialization
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keepclassmembers class kotlinx.coroutines.** {
+    volatile <fields>;
+}
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keep,includedescriptorclasses class com.kalpe.app.**$$serializer { *; }
+-keepclassmembers class com.kalpe.app.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.kalpe.app.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Gson (if transitively used by Firebase / Play Services)
+-keep class com.google.gson.** { *; }
+-dontwarn com.google.gson.**
+
+# ZXing & ML Kit Barcode Scanning
+-dontwarn com.google.zxing.**
+-keep class com.google.mlkit.** { *; }
+
+# Jetpack Credential Manager & Google Sign-In
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn androidx.credentials.**
+
+# Firebase App Check, Cloud Functions & Kálpe Firebase helpers
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.functions.** { *; }
+-keep class com.kalpe.app.data.firebase.** { *; }
+

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_nexuserp_logo_1797336877690"
+        android:drawable="@drawable/ic_kalpe_logo"
         android:gravity="center" />
 </layer-list>

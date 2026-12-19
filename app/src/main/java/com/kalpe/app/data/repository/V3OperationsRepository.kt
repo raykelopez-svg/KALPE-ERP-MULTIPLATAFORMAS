@@ -1,0 +1,738 @@
+package com.kalpe.app.data.repository
+
+import android.content.Context
+import com.kalpe.app.R
+import com.kalpe.app.data.firebase.OperationType
+import com.kalpe.app.data.firebase.handleFirestoreError
+import com.kalpe.app.data.model.AttendanceStatus
+import com.kalpe.app.data.model.CleaningFrequency
+import com.kalpe.app.data.model.CleaningScheduleItem
+import com.kalpe.app.data.model.CleaningTaskStatus
+import com.kalpe.app.data.model.MachineryTechnician
+import com.kalpe.app.data.model.NoteTemplateConfig
+import com.kalpe.app.data.model.NoteTemplateType
+import com.kalpe.app.data.model.ReceptionLogEntry
+import com.kalpe.app.data.model.ReceptionLogType
+import com.kalpe.app.data.model.ReceptionStatus
+import com.kalpe.app.data.model.TransportTrip
+import com.kalpe.app.data.model.TransportTripStatus
+import com.kalpe.app.data.model.WorkerAttendanceEntry
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+/**
+ * Repository for Kálpe v3 operational modules:
+ * - Worker Attendance (Entradas y Salidas por cliente + Backups)
+ * - Cleaning Schedules (Cronogramas de limpieza por cliente)
+ * - Receptionist Desk (Recepción: visitas, llamadas, correspondencia, paquetería, citas)
+ * - Transport & Drivers with Google Maps (Viajes y choferes)
+ * - Note & PDF Template Studio (Centro de Notas editable por empresa)
+ * - Machinery Technicians (Técnicos editables de mantenimiento)
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class V3OperationsRepository private constructor(
+    private val dbProvider: Lazy<FirebaseFirestore>,
+    private val workspaceSession: WorkspaceSession
+) {
+    constructor(db: FirebaseFirestore, workspaceSession: WorkspaceSession) : this(
+        lazyOf(db),
+        workspaceSession
+    )
+
+    constructor(context: Context, workspaceSession: WorkspaceSession) : this(
+        lazy { com.kalpe.app.data.firebase.FirestoreProvider.get(context) },
+        workspaceSession
+    )
+
+    private val db: FirebaseFirestore get() = dbProvider.value
+    private val auth by lazy { Firebase.auth }
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("Debes iniciar sesión con Google para acceder al ERP.")
+
+    private fun root(uid: String) = workspaceSession.resolveRoot(db, uid)
+
+    private fun <T> observeCollection(subcollection: String, clazz: Class<T>): Flow<List<T>> =
+        workspaceSession.activeWorkspaceId.flatMapLatest { wsId ->
+            flow {
+                val uid = requireUserId()
+                val path = "${workspaceSession.resolvePathPrefix(uid, wsId)}/$subcollection"
+                emitAll(
+                    workspaceSession.resolveRoot(db, uid, wsId).collection(subcollection)
+                        .snapshots()
+                        .map { snap -> snap.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                        .catch { err ->
+                            val fsError = generateSequence(err) { it.cause }
+                                .filterIsInstance<FirebaseFirestoreException>()
+                                .firstOrNull()
+                            if (fsError == null && err is CancellationException) throw err
+                            val ex = fsError ?: (err as? Exception)
+                            if (ex != null && auth.currentUser?.uid == uid) {
+                                handleFirestoreError(ex, OperationType.LIST, path)
+                            }
+                            throw err
+                        }
+                )
+            }
+        }.flowOn(Dispatchers.IO)
+
+    fun observeWorkerAttendance(): Flow<List<WorkerAttendanceEntry>> =
+        observeCollection("worker_attendance", WorkerAttendanceEntry::class.java)
+
+    fun observeCleaningSchedules(): Flow<List<CleaningScheduleItem>> =
+        observeCollection("cleaning_schedules", CleaningScheduleItem::class.java)
+
+    fun observeReceptionLogs(): Flow<List<ReceptionLogEntry>> =
+        observeCollection("reception_logs", ReceptionLogEntry::class.java)
+
+    fun observeTransportTrips(): Flow<List<TransportTrip>> =
+        observeCollection("transport_trips", TransportTrip::class.java)
+
+    fun observeNoteTemplates(): Flow<List<NoteTemplateConfig>> =
+        observeCollection("note_templates", NoteTemplateConfig::class.java)
+
+    fun observeMachineryTechnicians(): Flow<List<MachineryTechnician>> =
+        observeCollection("machinery_technicians", MachineryTechnician::class.java)
+
+    // --- 1. WORKER ATTENDANCE ---
+
+    suspend fun saveWorkerAttendance(
+        existingId: String?,
+        companyId: String,
+        workerId: String,
+        workerCedula: String,
+        workerName: String,
+        hiringCompanyName: String,
+        isBackup: Boolean,
+        clientId: String,
+        clientName: String,
+        leaderName: String,
+        attendanceDate: String,
+        checkInTime: String,
+        checkOutTime: String,
+        status: AttendanceStatus,
+        notes: String
+    ): Result<Unit> = runFirestoreWrite("worker_attendance", existingId) { uid, col, ts ->
+        require(companyId.isNotBlank()) { "Empresa requerida." }
+        require(workerName.trim().length >= 2) { "Selecciona o indica el operario." }
+        require(clientName.trim().length >= 2) { "Selecciona el servicio / cliente." }
+        val payload = mutableMapOf<String, Any>(
+            "companyId" to companyId,
+            "workerId" to workerId.take(128),
+            "workerCedula" to workerCedula.trim().take(30),
+            "workerName" to workerName.trim().take(120),
+            "workerCompanyName" to hiringCompanyName.trim().take(120),
+            "isBackup" to isBackup,
+            "clientId" to clientId.take(128),
+            "clientName" to clientName.trim().take(120),
+            "leaderName" to leaderName.trim().take(120),
+            "attendanceDate" to attendanceDate.trim().ifBlank { "2026-01-01" }.take(30),
+            "checkInTime" to checkInTime.trim().take(20),
+            "checkOutTime" to checkOutTime.trim().take(20),
+            "status" to status.code,
+            "notes" to notes.trim().take(300),
+            "updatedAt" to ts
+        )
+        upsert(col, existingId, uid, ts, payload)
+    }
+
+    suspend fun deleteWorkerAttendance(id: String): Result<Unit> = deleteDoc("worker_attendance", id)
+
+    // --- 2. CLEANING SCHEDULES ---
+
+    suspend fun saveCleaningSchedule(
+        existingId: String?,
+        companyId: String,
+        clientId: String,
+        clientName: String,
+        leaderName: String,
+        areaZone: String,
+        taskDescription: String,
+        frequency: CleaningFrequency,
+        scheduledDays: String,
+        shift: String,
+        assignedWorkers: String,
+        status: CleaningTaskStatus,
+        notes: String,
+        coverageStatus: com.kalpe.app.data.model.CleaningCoverageStatus = com.kalpe.app.data.model.CleaningCoverageStatus.ASIGNADO,
+        backupWorkerName: String = "",
+        workWeekends: Boolean = false,
+        workHolidays: Boolean = false,
+        leaderVisitMode: com.kalpe.app.data.model.LeaderVisitTransportMode = com.kalpe.app.data.model.LeaderVisitTransportMode.TRANSPORTE_PUBLICO,
+        leaderDriverName: String = "",
+        scheduledVisitDate: String = "",
+        activityType: com.kalpe.app.data.model.CleaningActivityType = com.kalpe.app.data.model.CleaningActivityType.INSPECCION,
+        selectedWeekdays: List<Int> = listOf(1, 2, 3, 4, 5),
+        weeklyFrequencyCount: Int = 1,
+        monthlyFrequencyCount: Int = 4,
+        scheduledTimeRange: String = "",
+        estimatedTransitMinutes: Int = 0
+    ): Result<Unit> = runFirestoreWrite("cleaning_schedules", existingId) { uid, col, ts ->
+        require(companyId.isNotBlank()) { "Empresa requerida." }
+        require(clientName.trim().length >= 2) { "Selecciona el cliente / estructura." }
+        require(areaZone.trim().length >= 2) { "Indica el área o zona de limpieza." }
+        require(taskDescription.trim().length >= 2) { "Describe la actividad operativa." }
+        val payload = mutableMapOf<String, Any>(
+            "companyId" to companyId,
+            "clientId" to clientId.take(128),
+            "clientName" to clientName.trim().take(120),
+            "leaderName" to leaderName.trim().take(120),
+            "areaName" to areaZone.trim().take(120),
+            "taskDescription" to taskDescription.trim().take(240),
+            "activityType" to activityType.code,
+            "frequency" to frequency.code,
+            "dayOfWeek" to scheduledDays.trim().ifBlank { "Lun-Vie" }.take(80),
+            "selectedWeekdays" to selectedWeekdays.filter { it in 1..7 }.distinct().take(7),
+            "weeklyFrequencyCount" to weeklyFrequencyCount.coerceIn(0, 7),
+            "monthlyFrequencyCount" to monthlyFrequencyCount.coerceIn(0, 31),
+            "shift" to shift.trim().ifBlank { "Diurno" }.take(40),
+            "assignedOperatorNames" to assignedWorkers.trim().take(240),
+            "coverageStatus" to coverageStatus.code,
+            "backupWorkerName" to backupWorkerName.trim().take(120),
+            "workWeekends" to workWeekends,
+            "workHolidays" to workHolidays,
+            "leaderVisitMode" to leaderVisitMode.code,
+            "leaderDriverName" to leaderDriverName.trim().take(120),
+            "scheduledVisitDate" to scheduledVisitDate.trim().take(30),
+            "scheduledTimeRange" to scheduledTimeRange.trim().take(40),
+            "estimatedTransitMinutes" to estimatedTransitMinutes.coerceIn(0, 1440),
+            "status" to status.code,
+            "notes" to notes.trim().take(300),
+            "updatedAt" to ts
+        )
+        upsert(col, existingId, uid, ts, payload)
+    }
+
+    suspend fun deleteCleaningSchedule(id: String): Result<Unit> = deleteDoc("cleaning_schedules", id)
+
+    suspend fun deleteCleaningSchedulesForMonth(
+        companyId: String,
+        yearMonth: String,
+        leaderName: String? = null
+    ): Result<Int> {
+        var path = "cleaning_schedules"
+        return try {
+            val uid = requireUserId()
+            val cleanYm = yearMonth.trim()
+            require(companyId.isNotBlank() && Regex("^\\d{4}-\\d{2}$").matches(cleanYm)) {
+                "Empresa y periodo AAAA-MM requeridos."
+            }
+            val col = root(uid).collection("cleaning_schedules")
+            path = col.path
+            val snap = col.whereEqualTo("companyId", companyId).get().await()
+            val cleanLeader = leaderName?.trim().orEmpty()
+            val targets = snap.documents.filter { doc ->
+                val visitDate = doc.getString("scheduledVisitDate").orEmpty().trim()
+                val docLeader = doc.getString("leaderName").orEmpty().trim()
+                visitDate.startsWith("$cleanYm-") &&
+                    (cleanLeader.isBlank() || docLeader.equals(cleanLeader, ignoreCase = true))
+            }
+            var batch = db.batch()
+            var count = 0
+            val batches = mutableListOf<com.google.firebase.firestore.WriteBatch>()
+            targets.forEach { doc ->
+                batch.delete(doc.reference)
+                count++
+                if (count >= 400) {
+                    batches.add(batch)
+                    batch = db.batch()
+                    count = 0
+                }
+            }
+            if (count > 0) batches.add(batch)
+            batches.forEach { it.commit().await() }
+            Result.success(targets.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- 3. RECEPTIONIST DESK ---
+
+    suspend fun saveReceptionLog(
+        existingId: String?,
+        companyId: String,
+        logDate: String,
+        logTime: String,
+        entryType: ReceptionLogType,
+        personName: String,
+        organization: String,
+        phone: String,
+        targetDepartment: String,
+        subject: String,
+        status: ReceptionStatus,
+        handledBy: String,
+        notes: String,
+        direction: com.kalpe.app.data.model.ReceptionLogDirection = com.kalpe.app.data.model.ReceptionLogDirection.SEDE,
+        linkedModule: String = "",
+        documentRef: String = "",
+        validated: Boolean = false
+    ): Result<Unit> = runFirestoreWrite("reception_logs", existingId) { uid, col, ts ->
+        require(companyId.isNotBlank()) { "Empresa requerida." }
+        require(personName.trim().length >= 2) { "Indica el nombre del visitante o remitente." }
+        require(subject.trim().length >= 2) { "Indica el asunto o motivo." }
+        val payload = mutableMapOf<String, Any>(
+            "companyId" to companyId,
+            "logDate" to logDate.trim().ifBlank { "2026-01-01" }.take(30),
+            "entryTime" to logTime.trim().take(20),
+            "exitTime" to "",
+            "logType" to entryType.code,
+            "direction" to direction.code,
+            "linkedModule" to linkedModule.trim().take(60),
+            "documentRef" to documentRef.trim().take(60),
+            "validated" to validated,
+            "personName" to personName.trim().take(120),
+            "organization" to organization.trim().take(120),
+            "phone" to phone.trim().take(40),
+            "targetPerson" to targetDepartment.trim().ifBlank { "Administración" }.take(80),
+            "subject" to subject.trim().take(240),
+            "status" to status.code,
+            "recordedBy" to handledBy.trim().ifBlank { "Recepción" }.take(100),
+            "notes" to notes.trim().take(300),
+            "updatedAt" to ts
+        )
+        upsert(col, existingId, uid, ts, payload)
+    }
+
+    suspend fun toggleReceptionValidated(entry: ReceptionLogEntry, validated: Boolean): Result<Unit> =
+        runFirestoreWrite("reception_logs", entry.id) { _, col, ts ->
+            val targetStatus = if (validated) ReceptionStatus.ENTREGADO.code else entry.status
+            col.document(entry.id).update(
+                mapOf(
+                    "validated" to validated,
+                    "status" to targetStatus,
+                    "updatedAt" to ts
+                )
+            ).await()
+        }
+
+    suspend fun deleteReceptionLog(id: String): Result<Unit> = deleteDoc("reception_logs", id)
+
+    // --- 4. TRANSPORT TRIPS ---
+
+    suspend fun saveTransportTrip(
+        existingId: String?,
+        companyId: String,
+        tripCode: String,
+        driverName: String,
+        vehicleName: String,
+        vehiclePlate: String,
+        originName: String,
+        originAddress: String,
+        originLat: Double,
+        originLng: Double,
+        destinationName: String,
+        destinationAddress: String,
+        destinationMapsUrl: String,
+        destinationLat: Double,
+        destinationLng: Double,
+        purpose: String,
+        tripDate: String,
+        departureTime: String,
+        arrivalTime: String,
+        returnTime: String,
+        distanceKm: Double,
+        estimatedMinutes: Int,
+        status: TransportTripStatus,
+        notes: String,
+        linkedDocumentRef: String = "",
+        linkedDeliveryNoteIds: List<String> = emptyList(),
+        stops: List<com.kalpe.app.data.model.TransportRouteStop> = emptyList(),
+        activeStopId: String = "",
+        odometerStartKm: Double = 0.0,
+        odometerEndKm: Double = 0.0,
+        fuelCostUsd: Double = 0.0,
+        tollCostUsd: Double = 0.0,
+        cancelReason: String = "",
+        earlyReturnReason: String = "",
+        requestNonce: String = ""
+    ): Result<Unit> = runFirestoreWrite("transport_trips", existingId) { uid, col, ts ->
+        require(companyId.isNotBlank()) { "Empresa requerida." }
+        require(driverName.trim().length >= 2) { "Indica el nombre del chofer." }
+        require(vehicleName.trim().length >= 2) { "Indica el vehículo utilizado." }
+        val normalizedStops = stops.mapIndexed { idx, s ->
+            s.copy(
+                stopId = s.stopId.ifBlank { "stop_${idx + 1}" },
+                order = idx + 1
+            )
+        }
+        val firstStop = normalizedStops.firstOrNull()
+        val effectiveDestName = destinationName.trim().ifBlank { firstStop?.destinationName.orEmpty().trim() }
+        require(effectiveDestName.length >= 2) { "Indica el destino o agrega al menos una parada." }
+
+        val effectiveDestAddr = destinationAddress.trim().ifBlank { firstStop?.address.orEmpty().trim() }
+        val effectiveDestUrl = destinationMapsUrl.trim().ifBlank { firstStop?.mapsUrl.orEmpty().trim() }
+        val effectiveDestLat = if (destinationLat != 0.0 || destinationLng != 0.0) destinationLat else (firstStop?.latitude ?: 0.0)
+        val effectiveDestLng = if (destinationLat != 0.0 || destinationLng != 0.0) destinationLng else (firstStop?.longitude ?: 0.0)
+
+        val effectiveNoteIds = (linkedDeliveryNoteIds + normalizedStops.map { it.linkedDeliveryNoteId })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val effectiveDocRef = linkedDocumentRef.trim().ifBlank {
+            normalizedStops.map { it.linkedDeliveryNoteCode.trim() }.filter { it.isNotBlank() }.joinToString(", ")
+        }.take(60)
+        val cleanCode = tripCode.trim().ifBlank { "VIA-${System.currentTimeMillis() % 10000}" }.take(40)
+        val effectiveActiveStopId = activeStopId.trim().ifBlank {
+            normalizedStops.firstOrNull { it.statusEnum() == com.kalpe.app.data.model.TransportStopStatus.EN_CURSO }?.stopId
+                ?: normalizedStops.firstOrNull { it.statusEnum() == com.kalpe.app.data.model.TransportStopStatus.PENDIENTE }?.stopId
+                ?: normalizedStops.firstOrNull()?.stopId.orEmpty()
+        }.take(60)
+
+        val userRoot = root(uid)
+        val notesCol = userRoot.collection("delivery_notes")
+        val tripRef = if (existingId.isNullOrBlank()) col.document() else col.document(existingId)
+
+        db.runTransaction { tx ->
+            // Read previous trip to release previously locked notes if removed or cancelled
+            val prevSnap = if (!existingId.isNullOrBlank()) tx.get(tripRef) else null
+            val prevNoteIds: List<String> = if (prevSnap != null && prevSnap.exists()) {
+                val rawIds = (prevSnap.get("linkedDeliveryNoteIds") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    .orEmpty()
+                val rawStops = (prevSnap.get("stops") as? List<*>)
+                    ?.mapNotNull { (it as? Map<*, *>)?.get("linkedDeliveryNoteId") as? String }
+                    .orEmpty()
+                (rawIds + rawStops).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            } else emptyList()
+
+            // Read all affected DeliveryNotes before any writes (Firestore transaction rule)
+            val allNoteIdsToRead = (prevNoteIds + effectiveNoteIds).distinct()
+            val noteSnaps = allNoteIdsToRead.associateWith { nId -> tx.get(notesCol.document(nId)) }
+
+            // Strict 1:1 Dispatch Lock validation for every note attached to this trip
+            val isCancelling = status == TransportTripStatus.CANCELADO
+            val stopByNoteId = normalizedStops
+                .filter { it.linkedDeliveryNoteId.isNotBlank() }
+                .associateBy { it.linkedDeliveryNoteId.trim() }
+
+            if (!isCancelling) {
+                effectiveNoteIds.forEach { nId ->
+                    val nSnap = noteSnaps[nId]
+                    if (nSnap != null && nSnap.exists()) {
+                        val noteStatus = nSnap.getString("status").orEmpty()
+                        val noteCtrl = nSnap.getString("controlNumber").orEmpty().ifBlank { nId }
+                        require(!noteStatus.equals("ANULADA", ignoreCase = true)) {
+                            "La nota $noteCtrl está ANULADA y no puede despacharse."
+                        }
+                        val noteTripId = nSnap.getString("transportTripId").orEmpty()
+                        val noteDispatchStatus = nSnap.getString("dispatchStatus").orEmpty()
+                        val stopStatus = stopByNoteId[nId]?.statusEnum()
+                        // Block if locked by a DIFFERENT active trip (unless that stop is being skipped)
+                        if (noteTripId.isNotBlank() &&
+                            noteTripId != tripRef.id &&
+                            noteDispatchStatus != "REPROGRAMAR" &&
+                            noteDispatchStatus != "SIN_DESPACHO" &&
+                            stopStatus != com.kalpe.app.data.model.TransportStopStatus.OMITIDA
+                        ) {
+                            val otherCode = nSnap.getString("transportTripCode").orEmpty().ifBlank { noteTripId }
+                            throw IllegalStateException(
+                                "Candado 1:1: La nota $noteCtrl ya tiene un despacho asignado ($otherCode). Cancela u omite esa parada antes de reasignar."
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Prepare trip payload
+            val payload = mutableMapOf<String, Any>(
+                "companyId" to companyId,
+                "tripCode" to cleanCode,
+                "driverName" to driverName.trim().take(100),
+                "vehicleName" to vehicleName.trim().take(100),
+                "vehiclePlate" to vehiclePlate.trim().uppercase().take(30),
+                "originName" to originName.trim().ifBlank { "Sede Principal" }.take(140),
+                "originAddress" to originAddress.trim().take(250),
+                "originLat" to originLat.coerceIn(-90.0, 90.0),
+                "originLng" to originLng.coerceIn(-180.0, 180.0),
+                "destinationName" to effectiveDestName.take(140),
+                "destinationAddress" to effectiveDestAddr.take(250),
+                "destinationMapsUrl" to effectiveDestUrl.take(350),
+                "destinationLat" to effectiveDestLat.coerceIn(-90.0, 90.0),
+                "destinationLng" to effectiveDestLng.coerceIn(-180.0, 180.0),
+                "purpose" to purpose.trim().take(240),
+                "tripDate" to tripDate.trim().ifBlank { "2026-01-01" }.take(30),
+                "departureTime" to departureTime.trim().take(20),
+                "arrivalTime" to arrivalTime.trim().take(20),
+                "returnTime" to returnTime.trim().take(20),
+                "distanceKm" to distanceKm.coerceAtLeast(0.0).coerceAtMost(10000.0),
+                "estimatedMinutes" to estimatedMinutes.coerceIn(0, 10000),
+                "status" to status.code,
+                "notes" to notes.trim().take(300),
+                "linkedDocumentRef" to effectiveDocRef,
+                "linkedDeliveryNoteIds" to effectiveNoteIds.take(30),
+                "stops" to normalizedStops.take(25).map { it.toMap() },
+                "activeStopId" to effectiveActiveStopId,
+                "odometerStartKm" to odometerStartKm.coerceAtLeast(0.0),
+                "odometerEndKm" to odometerEndKm.coerceAtLeast(0.0),
+                "fuelCostUsd" to fuelCostUsd.coerceAtLeast(0.0),
+                "tollCostUsd" to tollCostUsd.coerceAtLeast(0.0),
+                "cancelReason" to cancelReason.trim().take(240),
+                "earlyReturnReason" to earlyReturnReason.trim().take(240),
+                "requestNonce" to requestNonce.trim().take(80),
+                "updatedAt" to ts
+            )
+
+            if (prevSnap == null || !prevSnap.exists()) {
+                payload["userId"] = uid
+                payload["createdAt"] = ts
+                tx.set(tripRef, payload)
+            } else {
+                tx.update(tripRef, payload)
+            }
+
+            // Release notes that were detached from this trip
+            val detachedIds = prevNoteIds.filter { it !in effectiveNoteIds }
+            detachedIds.forEach { nId ->
+                val nSnap = noteSnaps[nId]
+                if (nSnap != null && nSnap.exists() && nSnap.getString("transportTripId") == tripRef.id) {
+                    tx.update(
+                        notesCol.document(nId),
+                        mapOf(
+                            "transportTripId" to "",
+                            "transportTripCode" to "",
+                            "dispatchStatus" to "SIN_DESPACHO",
+                            "updatedAt" to ts
+                        )
+                    )
+                }
+            }
+
+            // Sync dispatchStatus on every note linked to this trip
+            effectiveNoteIds.forEach { nId ->
+                val nSnap = noteSnaps[nId]
+                if (nSnap != null && nSnap.exists()) {
+                    val stopStatus = stopByNoteId[nId]?.statusEnum()
+                    val (newDispatchStatus, keepTripLink) = when {
+                        isCancelling -> "REPROGRAMAR" to false
+                        stopStatus == com.kalpe.app.data.model.TransportStopStatus.OMITIDA -> "REPROGRAMAR" to false
+                        stopStatus == com.kalpe.app.data.model.TransportStopStatus.LLEGADO -> "ENTREGADA" to true
+                        status == TransportTripStatus.COMPLETADO -> "ENTREGADA" to true
+                        status == TransportTripStatus.EN_RUTA ||
+                            status == TransportTripStatus.LLEGO ||
+                            status == TransportTripStatus.RETORNANDO -> "EN_RUTA" to true
+                        else -> "PROGRAMADA" to true
+                    }
+                    tx.update(
+                        notesCol.document(nId),
+                        mapOf(
+                            "transportTripId" to (if (keepTripLink) tripRef.id else ""),
+                            "transportTripCode" to (if (keepTripLink) cleanCode else ""),
+                            "dispatchStatus" to newDispatchStatus,
+                            "updatedAt" to ts
+                        )
+                    )
+                }
+            }
+        }.await()
+    }
+
+    suspend fun deleteTransportTrip(id: String): Result<Unit> {
+        var path = "transport_trips/$id"
+        return try {
+            val uid = requireUserId()
+            val userRoot = root(uid)
+            val tripRef = userRoot.collection("transport_trips").document(id)
+            val notesCol = userRoot.collection("delivery_notes")
+            path = tripRef.path
+            val ts = FieldValue.serverTimestamp()
+            db.runTransaction { tx ->
+                val snap = tx.get(tripRef)
+                if (snap.exists()) {
+                    val rawIds = (snap.get("linkedDeliveryNoteIds") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        .orEmpty()
+                    val rawStops = (snap.get("stops") as? List<*>)
+                        ?.mapNotNull { (it as? Map<*, *>)?.get("linkedDeliveryNoteId") as? String }
+                        .orEmpty()
+                    val noteIds = (rawIds + rawStops).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                    val noteSnaps = noteIds.associateWith { tx.get(notesCol.document(it)) }
+                    noteIds.forEach { nId ->
+                        val nSnap = noteSnaps[nId]
+                        if (nSnap != null && nSnap.exists() && nSnap.getString("transportTripId") == id) {
+                            tx.update(
+                                notesCol.document(nId),
+                                mapOf(
+                                    "transportTripId" to "",
+                                    "transportTripCode" to "",
+                                    "dispatchStatus" to "SIN_DESPACHO",
+                                    "updatedAt" to ts
+                                )
+                            )
+                        }
+                    }
+                    tx.delete(tripRef)
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- 5. NOTE & PDF TEMPLATES ---
+
+    suspend fun saveNoteTemplate(
+        existingId: String?,
+        companyId: String,
+        templateType: NoteTemplateType,
+        customTitle: String,
+        headerNote: String,
+        introParagraph: String,
+        footerNote: String,
+        signatureLeftLabel: String,
+        signatureRightLabel: String,
+        logoPosition: String = "LEFT",
+        logoScale: Double = 1.0,
+        fontScale: Double = 1.0,
+        showPrices: Boolean = true,
+        showCodes: Boolean = true,
+        showSignatures: Boolean = true
+    ): Result<Unit> = runFirestoreWrite("note_templates", existingId) { uid, col, ts ->
+        require(companyId.isNotBlank()) { "Empresa requerida." }
+        val docId = existingId?.takeIf { it.isNotBlank() } ?: "${companyId}_${templateType.code}".take(120)
+        val cleanLogoPos = when (logoPosition.trim().uppercase(java.util.Locale.ROOT)) {
+            "CENTER", "RIGHT" -> logoPosition.trim().uppercase(java.util.Locale.ROOT)
+            else -> "LEFT"
+        }
+        val payload = mutableMapOf<String, Any>(
+            "companyId" to companyId,
+            "templateType" to templateType.code,
+            "customTitle" to customTitle.trim().take(140),
+            "headerNote" to headerNote.trim().take(400),
+            "introText" to introParagraph.trim().take(1000),
+            "footerNote" to footerNote.trim().take(500),
+            "signatureLeftLabel" to signatureLeftLabel.trim().take(100),
+            "signatureRightLabel" to signatureRightLabel.trim().take(100),
+            "logoPosition" to cleanLogoPos,
+            "logoScale" to logoScale.coerceIn(0.6, 1.4),
+            "fontScale" to fontScale.coerceIn(0.8, 1.25),
+            "showPrices" to showPrices,
+            "showCodes" to showCodes,
+            "showSignatures" to showSignatures,
+            "updatedAt" to ts
+        )
+        val existingSnap = col.document(docId).get().await()
+        if (existingSnap.exists()) {
+            col.document(docId).update(payload).await()
+        } else {
+            payload["userId"] = uid
+            payload["createdAt"] = ts
+            col.document(docId).set(payload).await()
+        }
+    }
+
+    suspend fun deleteNoteTemplate(id: String): Result<Unit> = deleteDoc("note_templates", id)
+
+    // --- 6. MACHINERY TECHNICIANS ---
+
+    suspend fun saveMachineryTechnician(
+        existingId: String?,
+        companyId: String,
+        fullName: String,
+        phone: String,
+        specialty: String,
+        zone: String,
+        active: Boolean,
+        availableWeekdays: List<Int> = listOf(1, 2, 3, 4, 5),
+        allowWeekends: Boolean = false,
+        printSymbol: String = "●"
+    ): Result<Unit> = runFirestoreWrite("machinery_technicians", existingId) { uid, col, ts ->
+        require(companyId.isNotBlank()) { "Empresa requerida." }
+        require(fullName.trim().length >= 2) { "Indica el nombre del técnico." }
+        val cleanWeekdays = availableWeekdays.filter { it in 1..7 }.distinct().sorted().ifEmpty { listOf(1, 2, 3, 4, 5) }
+        val cleanSymbol = printSymbol.trim().ifBlank { "●" }.take(4)
+        val payload = mutableMapOf<String, Any>(
+            "companyId" to companyId,
+            "fullName" to fullName.trim().take(120),
+            "phone" to phone.trim().take(40),
+            "specialty" to specialty.trim().ifBlank { "Mantenimiento Maquinaria" }.take(100),
+            "notes" to zone.trim().take(200),
+            "active" to active,
+            "availableWeekdays" to cleanWeekdays,
+            "allowWeekends" to allowWeekends,
+            "printSymbol" to cleanSymbol,
+            "updatedAt" to ts
+        )
+        upsert(col, existingId, uid, ts, payload)
+    }
+
+    suspend fun deleteMachineryTechnician(id: String): Result<Unit> = deleteDoc("machinery_technicians", id)
+
+    // --- SHARED HELPERS ---
+
+    private suspend fun upsert(
+        col: com.google.firebase.firestore.CollectionReference,
+        existingId: String?,
+        uid: String,
+        ts: FieldValue,
+        payload: MutableMap<String, Any>
+    ) {
+        if (existingId.isNullOrBlank()) {
+            payload["userId"] = uid
+            payload["createdAt"] = ts
+            col.document().set(payload).await()
+        } else {
+            col.document(existingId).update(payload).await()
+        }
+    }
+
+    private suspend fun runFirestoreWrite(
+        collection: String,
+        existingId: String?,
+        block: suspend (String, com.google.firebase.firestore.CollectionReference, FieldValue) -> Unit
+    ): Result<Unit> {
+        var path = collection
+        return try {
+            val uid = requireUserId()
+            val col = root(uid).collection(collection)
+            path = if (existingId.isNullOrBlank()) col.path else "${col.path}/$existingId"
+            block(uid, col, FieldValue.serverTimestamp())
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existingId == null) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun deleteDoc(collection: String, docId: String): Result<Unit> {
+        var path = "$collection/$docId"
+        return try {
+            val uid = requireUserId()
+            val ref = root(uid).collection(collection).document(docId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+}

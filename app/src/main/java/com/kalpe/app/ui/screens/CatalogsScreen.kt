@@ -1,0 +1,1417 @@
+package com.kalpe.app.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.LocationCity
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.PriceChange
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.AttachMoney
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.kalpe.app.data.exporter.ExportFormat
+import com.kalpe.app.data.exporter.InventoryExcelExporter
+import com.kalpe.app.data.exporter.StockUnifiedCategory
+import com.kalpe.app.data.exporter.UniversalExporter
+import com.kalpe.app.data.importer.ImportEntityType
+import com.kalpe.app.data.market.MarketAvailability
+import com.kalpe.app.data.market.MarketConnection
+import com.kalpe.app.data.market.MarketPriceMode
+import com.kalpe.app.data.market.MarketVendor
+import com.kalpe.app.data.model.ClientSite
+import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.LogisticsMode
+import com.kalpe.app.data.model.Product
+import com.kalpe.app.data.model.Supplier
+import com.kalpe.app.data.model.SupplierPriceEntry
+import com.kalpe.app.ui.screens.market.PublishProductToMarketDialog
+import com.kalpe.app.data.pdf.ErpPdfGenerator
+import com.kalpe.app.ui.components.CompanyLogoBadge
+import com.kalpe.app.ui.components.ErpElevatedCard
+import com.kalpe.app.ui.components.ErpEmptyState
+import com.kalpe.app.ui.components.ExportFormatDialog
+import com.kalpe.app.ui.components.ExportPreviewDialog
+import com.kalpe.app.ui.components.ExportPreviewPayload
+import com.kalpe.app.ui.components.ExportPreviewSheet
+import com.kalpe.app.ui.components.InventoryExportDialog
+import com.kalpe.app.ui.components.KpiCard
+import com.kalpe.app.ui.components.PdfPreviewDialog
+import com.kalpe.app.ui.components.StatusPill
+import com.kalpe.app.ui.components.formatBs
+import com.kalpe.app.ui.components.formatQty
+import com.kalpe.app.ui.components.formatUsd
+import com.kalpe.app.ui.theme.AmberContainer
+import com.kalpe.app.ui.theme.AmberTertiary
+import com.kalpe.app.ui.theme.CrimsonContainer
+import com.kalpe.app.ui.theme.CrimsonDanger
+import com.kalpe.app.ui.theme.CyanContainer
+import com.kalpe.app.ui.theme.CyanSecondary
+import com.kalpe.app.ui.theme.EmeraldContainer
+import com.kalpe.app.ui.theme.EmeraldSuccess
+import com.kalpe.app.data.model.SpecialInventoryStatus
+import com.kalpe.app.data.model.SpecialServiceInventoryItem
+import com.kalpe.app.data.util.GeoDistanceHelper
+import com.kalpe.app.data.util.InventoryCorrelativeHelper
+import com.kalpe.app.ui.components.CustomCategoriesManagerDialog
+import com.kalpe.app.ui.components.ReturnableInventoryItemDialog
+import com.kalpe.app.ui.theme.NavyContainer
+import com.kalpe.app.ui.theme.NavyPrimary
+import com.kalpe.app.data.util.SearchUtils
+import com.kalpe.app.viewmodel.ErpWorkspaceSnapshot
+import java.util.Locale
+
+enum class CatalogSubTab(val label: String) {
+    PRODUCTS("Inventario Stock"),
+    RETURNABLE("Inv. Retornable"),
+    PRICES("Precios Prov."),
+    SUPPLIERS("Proveedores"),
+    CLIENTS("Estructuras"),
+    COMPANIES("Empresas")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CatalogsScreen(
+    snapshot: ErpWorkspaceSnapshot,
+    initialTab: CatalogSubTab? = null,
+    onConsumeInitialTab: () -> Unit = {},
+    onSaveProduct: (String?, String, String, String, String, String, Int, Double, Double, Double, String) -> Unit,
+    onSaveSupplier: (String?, String, String, String, Boolean, Double, LogisticsMode, Double, String, Double, Int, String, List<String>, String, String, Double, Double) -> Unit,
+    onSaveClient: (String?, String, ClientStructureInput) -> Unit,
+    onSaveSupplierPrice: (String?, String, String, Supplier, Double, Boolean, String, String) -> Unit,
+    onDeleteSupplierPrice: (String) -> Unit,
+    onCreateCompany: (String, String, String, String, String, Boolean, Int, String, String, String, String, String, String, String, String) -> Unit,
+    onUpdateCompany: (String, String, String, String, String, String, Boolean, Int, String, String, String, String?, String?, String?, String?, String?) -> Unit =
+        { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onSelectCompany: (String) -> Unit,
+    onSaveSpecialServiceInventoryItem: (String?, String, String, String, String, String, Double, Double, Double, SpecialInventoryStatus, String) -> Unit =
+        { _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteSpecialServiceInventoryItem: (String) -> Unit = {},
+    onUpdateCustomStockCategories: (List<String>) -> Unit = {},
+    onOpenImporter: (ImportEntityType) -> Unit,
+    linkedMarketVendor: MarketVendor? = null,
+    marketBuyerConnections: List<MarketConnection> = emptyList(),
+    marketVendorLatestListingMillis: Map<String, Long> = emptyMap(),
+    marketIsBusy: Boolean = false,
+    onOpenMarketExplorer: () -> Unit = {},
+    onPublishProductToMarket: (Product, Double, Boolean, MarketPriceMode, MarketAvailability, String) -> Unit = { _, _, _, _, _, _ -> },
+    onSyncMarketConnection: (MarketConnection, Supplier) -> Unit = { _, _ -> },
+    onNotifyMessage: (String) -> Unit = {}
+) {
+    val context = LocalContext.current
+    var activeTab by remember { mutableStateOf(initialTab ?: CatalogSubTab.PRODUCTS) }
+    androidx.compose.runtime.LaunchedEffect(initialTab) {
+        if (initialTab != null) {
+            activeTab = initialTab
+            onConsumeInitialTab()
+        }
+    }
+    var searchQuery by remember { mutableStateOf("") }
+    var stockCategoryFilter by remember { mutableStateOf(StockUnifiedCategory.ALL) }
+    var returnableStatusFilter by remember { mutableStateOf<SpecialInventoryStatus?>(null) }
+
+    var editingProduct by remember { mutableStateOf<Product?>(null) }
+    var showProductDialog by remember { mutableStateOf(false) }
+    var publishingProduct by remember { mutableStateOf<Product?>(null) }
+    var showCustomCategoriesDialog by remember { mutableStateOf(false) }
+
+    var editingReturnable by remember { mutableStateOf<SpecialServiceInventoryItem?>(null) }
+    var showReturnableDialog by remember { mutableStateOf(false) }
+
+    var editingPrice by remember { mutableStateOf<SupplierPriceEntry?>(null) }
+    var showPriceDialog by remember { mutableStateOf(false) }
+
+    var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
+    var showSupplierDialog by remember { mutableStateOf(false) }
+
+    var editingClient by remember { mutableStateOf<ClientSite?>(null) }
+    var showClientDialog by remember { mutableStateOf(false) }
+
+    var editingCompany by remember { mutableStateOf<Company?>(null) }
+    var showCompanyDialog by remember { mutableStateOf(false) }
+
+    var showUniversalExportDialog by remember { mutableStateOf(false) }
+    var showSeparatedInventoryExcelDialog by remember { mutableStateOf(false) }
+    var exportPreviewPayload by remember { mutableStateOf<ExportPreviewPayload?>(null) }
+    var pdfTablePreview by remember { mutableStateOf<Triple<String, String, Pair<List<String>, List<List<String>>>>?>(null) }
+
+    val companyId = snapshot.activeCompany?.id.orEmpty()
+    val companyShort = snapshot.activeCompany?.shortName ?: "Empresa"
+    val bcv = snapshot.settings.bcvRate
+    val productsBySku = remember(snapshot.products) {
+        snapshot.products.associateBy { it.sku.trim().uppercase(Locale.ROOT) }
+    }
+
+    val lowestNetBySku = remember(snapshot.supplierPrices) {
+        snapshot.supplierPrices
+            .groupBy { it.productSku.trim().uppercase(Locale.ROOT) }
+            .mapValues { (_, list) -> list.minOfOrNull { it.netBasePriceUsd() } ?: 0.0 }
+    }
+    val classifiedProducts = remember(snapshot.products) {
+        snapshot.products.map { it to InventoryExcelExporter.classifyStockCategory(it) }
+    }
+
+    Scaffold(
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = {
+                    when (activeTab) {
+                        CatalogSubTab.PRODUCTS -> { editingProduct = null; showProductDialog = true }
+                        CatalogSubTab.RETURNABLE -> { editingReturnable = null; showReturnableDialog = true }
+                        CatalogSubTab.PRICES -> {
+                            if (snapshot.suppliers.isNotEmpty()) {
+                                editingPrice = null
+                                showPriceDialog = true
+                            } else {
+                                onNotifyMessage("Registra al menos un proveedor primero.")
+                            }
+                        }
+                        CatalogSubTab.SUPPLIERS -> { editingSupplier = null; showSupplierDialog = true }
+                        CatalogSubTab.CLIENTS -> { editingClient = null; showClientDialog = true }
+                        CatalogSubTab.COMPANIES -> { editingCompany = null; showCompanyDialog = true }
+                    }
+                },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.testTag("catalog_add_fab")
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "Agregar registro")
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(CatalogSubTab.entries) { tab ->
+                    FilterChip(
+                        selected = activeTab == tab,
+                        onClick = { activeTab = tab; searchQuery = "" },
+                        label = {
+                            val labelText = if (tab == CatalogSubTab.RETURNABLE) {
+                                "${tab.label} (${snapshot.specialServiceInventory.size})"
+                            } else tab.label
+                            Text(labelText)
+                        },
+                        modifier = Modifier.testTag("catalog_tab_${tab.name.lowercase()}")
+                    )
+                }
+            }
+
+            // Action bar ABOVE the search bar across ALL catalog tabs
+            val entityForTab = when (activeTab) {
+                CatalogSubTab.PRODUCTS -> ImportEntityType.PRODUCTS
+                CatalogSubTab.RETURNABLE -> ImportEntityType.PRODUCTS
+                CatalogSubTab.PRICES -> ImportEntityType.SUPPLIER_PRICES
+                CatalogSubTab.SUPPLIERS -> ImportEntityType.SUPPLIERS
+                CatalogSubTab.CLIENTS -> ImportEntityType.CLIENT_DOTATIONS
+                CatalogSubTab.COMPANIES -> ImportEntityType.PRODUCTS
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (activeTab != CatalogSubTab.COMPANIES && activeTab != CatalogSubTab.RETURNABLE) {
+                    OutlinedButton(
+                        onClick = { onOpenImporter(entityForTab) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("import_excel_button")
+                    ) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = "Importar archivo", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Importar")
+                    }
+                }
+                if (activeTab == CatalogSubTab.RETURNABLE) {
+                    FilledTonalButton(
+                        onClick = { editingReturnable = null; showReturnableDialog = true },
+                        modifier = Modifier.weight(1f).testTag("add_returnable_item_top_btn")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Nuevo retornable", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Nuevo Retornable")
+                    }
+                }
+                FilledTonalButton(
+                    onClick = { showUniversalExportDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("export_catalog_button")
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = "Exportar ${activeTab.label}", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Exportar")
+                }
+                if (activeTab == CatalogSubTab.PRODUCTS) {
+                    OutlinedButton(
+                        onClick = { showCustomCategoriesDialog = true },
+                        modifier = Modifier.testTag("manage_stock_categories_button")
+                    ) {
+                        Text("Categorías")
+                    }
+                    OutlinedButton(
+                        onClick = { showSeparatedInventoryExcelDialog = true },
+                        modifier = Modifier.testTag("export_separated_inventories_button")
+                    ) {
+                        Icon(Icons.Rounded.TableChart, contentDescription = "Exportar por empresa", modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (activeTab == CatalogSubTab.SUPPLIERS) {
+                    FilledTonalButton(
+                        onClick = onOpenMarketExplorer,
+                        modifier = Modifier.testTag("catalog_suppliers_open_market_button")
+                    ) {
+                        Icon(Icons.Rounded.Storefront, contentDescription = "Explorar Kálpe Market", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Market")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            // Search bar cleanly BELOW Importar / Exportar buttons
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Buscar en ${activeTab.label.lowercase()}...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .testTag("catalog_search_input")
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (activeTab) {
+                    CatalogSubTab.PRODUCTS -> {
+                        val filteredByCat = if (stockCategoryFilter == StockUnifiedCategory.ALL) {
+                            classifiedProducts.map { it.first }
+                        } else {
+                            classifiedProducts.filter { it.second == stockCategoryFilter }.map { it.first }
+                        }
+                        val filtered = filteredByCat.filter {
+                            SearchUtils.matchesNormalized(searchQuery, it.description, it.sku, it.category, it.specs)
+                        }
+                        val lowStockCount = filteredByCat.count { it.belowMinimum() }
+                        val totalValUsd = filteredByCat.sumOf { it.currentStock * it.averageCostUsd }
+
+                        item(key = "stock_kpis_and_filters") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    KpiCard(
+                                        title = "SKUs",
+                                        value = "${filteredByCat.size}",
+                                        subtitle = "Filtrados",
+                                        icon = Icons.Rounded.Inventory2,
+                                        accentColor = NavyPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    KpiCard(
+                                        title = "Bajo Mín.",
+                                        value = "$lowStockCount",
+                                        subtitle = "Alerta",
+                                        icon = Icons.Rounded.WarningAmber,
+                                        accentColor = if (lowStockCount > 0) CrimsonDanger else EmeraldSuccess,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    KpiCard(
+                                        title = "Valor USD",
+                                        value = formatUsd(totalValUsd),
+                                        subtitle = "Stock",
+                                        icon = Icons.Rounded.AttachMoney,
+                                        accentColor = CyanSecondary,
+                                        modifier = Modifier.weight(1.25f)
+                                    )
+                                }
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    contentPadding = PaddingValues(vertical = 2.dp)
+                                ) {
+                                    items(StockUnifiedCategory.entries) { cat ->
+                                        val count = if (cat == StockUnifiedCategory.ALL) {
+                                            classifiedProducts.size
+                                        } else {
+                                            classifiedProducts.count { it.second == cat }
+                                        }
+                                        FilterChip(
+                                            selected = stockCategoryFilter == cat,
+                                            onClick = { stockCategoryFilter = cat },
+                                            label = { Text("${cat.label} ($count)", maxLines = 1) },
+                                            modifier = Modifier.testTag("stock_filter_${cat.name.lowercase(Locale.ROOT)}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (filtered.isEmpty()) {
+                            item {
+                                ErpEmptyState(
+                                    icon = Icons.Rounded.Inventory2,
+                                    title = "Sin ítems en este filtro",
+                                    subtitle = "Agrega materiales, Uniformes Nuevos (UN24), Uniformes Usados (UM24), EPP u Oficina con + o importa archivos Excel/CSV."
+                                )
+                            }
+                        } else {
+                            items(filtered, key = { it.id }) { prod ->
+                                ProductCard(
+                                    product = prod,
+                                    bcvRate = bcv,
+                                    canPublishToMarket = linkedMarketVendor != null,
+                                    onPublishToMarket = { publishingProduct = prod },
+                                    onEdit = { editingProduct = prod; showProductDialog = true }
+                                )
+                            }
+                        }
+                    }
+
+                    CatalogSubTab.RETURNABLE -> {
+                        val allReturnables = snapshot.specialServiceInventory
+                        val filteredRet = allReturnables.filter { item ->
+                            val matchesStatus = returnableStatusFilter == null || item.statusEnum() == returnableStatusFilter
+                            val matchesQ = SearchUtils.matchesNormalized(searchQuery, item.code, item.name, item.category, item.notes)
+                            matchesStatus && matchesQ
+                        }
+                        val totalUnits = allReturnables.sumOf { it.totalQuantity }
+                        val availUnits = allReturnables.sumOf { it.availableQuantity }
+                        val inUseUnits = (totalUnits - availUnits).coerceAtLeast(0.0)
+                        val totalPoolValUsd = allReturnables.sumOf { it.totalQuantity * it.unitValueUsd }
+
+                        item(key = "returnable_kpis_and_filters") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    KpiCard(
+                                        title = "Disponibles",
+                                        value = formatQty(availUnits),
+                                        subtitle = "de ${formatQty(totalUnits)} und",
+                                        icon = Icons.Rounded.Inventory2,
+                                        accentColor = EmeraldSuccess,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    KpiCard(
+                                        title = "En Servicio",
+                                        value = formatQty(inUseUnits),
+                                        subtitle = "${allReturnables.size} ítems",
+                                        icon = Icons.Rounded.LocalShipping,
+                                        accentColor = if (inUseUnits > 0.0) AmberTertiary else CyanSecondary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    KpiCard(
+                                        title = "Valor Pool",
+                                        value = formatUsd(totalPoolValUsd),
+                                        subtitle = "Retornable",
+                                        icon = Icons.Rounded.AttachMoney,
+                                        accentColor = NavyPrimary,
+                                        modifier = Modifier.weight(1.1f)
+                                    )
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    item {
+                                        FilterChip(
+                                            selected = returnableStatusFilter == null,
+                                            onClick = { returnableStatusFilter = null },
+                                            label = { Text("Todos (${allReturnables.size})") }
+                                        )
+                                    }
+                                    items(SpecialInventoryStatus.entries) { st ->
+                                        val c = allReturnables.count { it.statusEnum() == st }
+                                        FilterChip(
+                                            selected = returnableStatusFilter == st,
+                                            onClick = { returnableStatusFilter = st },
+                                            label = { Text("${st.label} ($c)") }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (filteredRet.isEmpty()) {
+                            item {
+                                ErpEmptyState(
+                                    icon = Icons.Rounded.Inventory2,
+                                    title = "Inventario Retornable (Serv. Esp.) vacío",
+                                    subtitle = "Registra aquí herramientas, andamios y materiales reutilizables para despacharlos y retornarlos en Servicios Especiales y Notas de Entrega."
+                                )
+                            }
+                        } else {
+                            items(filteredRet, key = { it.id }) { item ->
+                                val st = item.statusEnum()
+                                val stColors = when (st) {
+                                    SpecialInventoryStatus.DISPONIBLE -> EmeraldContainer to EmeraldSuccess
+                                    SpecialInventoryStatus.EN_SERVICIO -> AmberContainer to AmberTertiary
+                                    SpecialInventoryStatus.EN_REVISION -> CrimsonContainer to CrimsonDanger
+                                }
+                                ErpElevatedCard(
+                                    accentBorderColor = stColors.second.copy(alpha = 0.4f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Text(item.code, style = MaterialTheme.typography.labelMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                                                    StatusPill(st.label, stColors.first, stColors.second)
+                                                    StatusPill(item.category.ifBlank { "Reutilizable" }, CyanContainer, CyanSecondary)
+                                                }
+                                            }
+                                            IconButton(onClick = { editingReturnable = item; showReturnableDialog = true }) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = "Editar ${item.name}")
+                                            }
+                                            IconButton(onClick = { onDeleteSpecialServiceInventoryItem(item.id) }) {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar ${item.name}", tint = CrimsonDanger)
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Disp: ${formatQty(item.availableQuantity)} / ${formatQty(item.totalQuantity)} ${item.uom}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (item.availableQuantity > 0.0) EmeraldSuccess else AmberTertiary
+                                            )
+                                            Text(
+                                                text = "Ref: ${formatUsd(item.unitValueUsd)} / ${item.uom}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (item.notes.isNotBlank()) {
+                                            Text(
+                                                text = item.notes,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    CatalogSubTab.PRICES -> {
+                        val filtered = snapshot.supplierPrices.filter {
+                            SearchUtils.matchesNormalized(searchQuery, it.productDescription, it.productSku, it.supplierName, it.presentation)
+                        }
+                        if (filtered.isEmpty()) {
+                            item {
+                                ErpEmptyState(
+                                    icon = Icons.Rounded.PriceChange,
+                                    title = "Sin matriz de precios por proveedor",
+                                    subtitle = "Importa precios en Excel, CSV, TXT o JSON o agrega uno con +."
+                                )
+                            }
+                        } else {
+                            items(filtered, key = { it.id }) { entry ->
+                                val isBest = (lowestNetBySku[entry.productSku.trim().uppercase(Locale.ROOT)] ?: Double.MAX_VALUE) >= entry.netBasePriceUsd() - 0.001
+                                SupplierPriceCard(
+                                    entry = entry,
+                                    isLowestForSku = isBest,
+                                    bcvRate = bcv,
+                                    onEdit = { editingPrice = entry; showPriceDialog = true },
+                                    onDelete = { onDeleteSupplierPrice(entry.id) }
+                                )
+                            }
+                        }
+                    }
+
+                    CatalogSubTab.SUPPLIERS -> {
+                        val filtered = snapshot.suppliers.filter {
+                            SearchUtils.matchesNormalized(searchQuery, it.name, it.rif, it.corridor, it.address, it.phone)
+                        }
+                        if (filtered.isEmpty()) {
+                            item {
+                                ErpEmptyState(
+                                    icon = Icons.Rounded.LocalShipping,
+                                    title = "Sin proveedores",
+                                    subtitle = "Registra proveedores con dirección, enlace Google Maps y corredor vial."
+                                )
+                            }
+                        } else {
+                            items(filtered, key = { it.id }) { sup ->
+                                val marketConn = remember(marketBuyerConnections, sup.id) {
+                                    marketBuyerConnections.firstOrNull { it.localSupplierId == sup.id }
+                                }
+                                val hasMarketUpdates = remember(marketConn, marketVendorLatestListingMillis) {
+                                    val c = marketConn ?: return@remember false
+                                    val latest = marketVendorLatestListingMillis[c.vendorId] ?: 0L
+                                    latest > c.lastSyncedAtMillis
+                                }
+                                SupplierCard(
+                                    supplier = sup,
+                                    marketConnection = marketConn,
+                                    hasMarketUpdates = hasMarketUpdates,
+                                    marketIsBusy = marketIsBusy,
+                                    onSyncMarket = {
+                                        if (marketConn != null) {
+                                            onSyncMarketConnection(marketConn, sup)
+                                        }
+                                    },
+                                    onEdit = { editingSupplier = sup; showSupplierDialog = true },
+                                    onOpenMaps = {
+                                        GeoDistanceHelper.openGoogleMapsLocation(
+                                            context = context,
+                                            mapsUrl = sup.mapsUrl,
+                                            address = sup.address.ifBlank { "${sup.name}, Caracas, Venezuela" },
+                                            lat = sup.latitude,
+                                            lng = sup.longitude
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    CatalogSubTab.CLIENTS -> {
+                        val filtered = snapshot.clients.filter {
+                            SearchUtils.matchesNormalized(searchQuery, it.name, it.address, it.contactName, it.assignedLeaderName, it.contactPhone)
+                        }
+                        if (filtered.isEmpty()) {
+                            item {
+                                ErpEmptyState(
+                                    icon = Icons.Rounded.LocationCity,
+                                    title = "Sin estructuras de clientes",
+                                    subtitle = "Agrega estructuras con dirección, líder asignado, plantilla de operarios/utilities/vacacionistas y perfil de uniformes."
+                                )
+                            }
+                        } else {
+                            items(filtered, key = { it.id }) { client ->
+                                ClientCard(
+                                    client = client,
+                                    productsBySku = productsBySku,
+                                    onEdit = { editingClient = client; showClientDialog = true },
+                                    onOpenMaps = {
+                                        GeoDistanceHelper.openGoogleMapsLocation(
+                                            context = context,
+                                            mapsUrl = client.mapsUrl,
+                                            address = client.address.ifBlank { "${client.name}, Venezuela" },
+                                            lat = client.latitude,
+                                            lng = client.longitude
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    CatalogSubTab.COMPANIES -> {
+                        val filtered = snapshot.companies.filter {
+                            SearchUtils.matchesNormalized(searchQuery, it.name, it.shortName, it.rif, it.fiscalAddress)
+                        }
+                        items(filtered, key = { it.id }) { comp ->
+                            CompanyCard(
+                                company = comp,
+                                active = comp.id == companyId,
+                                onActivate = { onSelectCompany(comp.id) },
+                                onEdit = { editingCompany = comp; showCompanyDialog = true },
+                                onOpenMaps = {
+                                    GeoDistanceHelper.openGoogleMapsLocation(
+                                        context = context,
+                                        mapsUrl = comp.mapsUrl,
+                                        address = comp.fiscalAddress,
+                                        lat = comp.latitude,
+                                        lng = comp.longitude
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showProductDialog) {
+        ProductEditorDialog(
+            existing = editingProduct,
+            existingProducts = snapshot.products,
+            customCategories = snapshot.settings.customStockCategories,
+            onDismiss = { showProductDialog = false },
+            onSave = { sku, cat, desc, uom, iva, cost, minStk, initStk, specs ->
+                onSaveProduct(editingProduct?.id, companyId, sku, cat, desc, uom, iva, cost, minStk, initStk, specs)
+                showProductDialog = false
+            }
+        )
+    }
+
+    if (showCustomCategoriesDialog) {
+        CustomCategoriesManagerDialog(
+            title = "Categorías de Inventario Stock",
+            subtitle = "Crea, edita o elimina categorías personalizadas con prefijo propio para generar correlativos SKU automáticos.",
+            baseCategories = InventoryCorrelativeHelper.BASE_STOCK_CATEGORIES,
+            initialCustomRaw = snapshot.settings.customStockCategories,
+            onDismiss = { showCustomCategoriesDialog = false },
+            onSave = { nextList ->
+                onUpdateCustomStockCategories(nextList)
+                showCustomCategoriesDialog = false
+            }
+        )
+    }
+
+    if (showReturnableDialog) {
+        ReturnableInventoryItemDialog(
+            existing = editingReturnable,
+            existingItems = snapshot.specialServiceInventory,
+            onDismiss = {
+                showReturnableDialog = false
+                editingReturnable = null
+            },
+            onSave = { id, code, name, cat, uom, tot, avail, unitVal, st, notes ->
+                onSaveSpecialServiceInventoryItem(id, companyId, code, name, cat, uom, tot, avail, unitVal, st, notes)
+                showReturnableDialog = false
+                editingReturnable = null
+            }
+        )
+    }
+
+    if (showPriceDialog && snapshot.suppliers.isNotEmpty()) {
+        SupplierPriceEditorDialog(
+            existing = editingPrice,
+            products = snapshot.products,
+            suppliers = snapshot.suppliers,
+            onDismiss = { showPriceDialog = false },
+            onSave = { sku, desc, sup, price, incIva, pres, notes ->
+                onSaveSupplierPrice(editingPrice?.id, sku, desc, sup, price, incIva, pres, notes)
+                showPriceDialog = false
+            }
+        )
+    }
+
+    if (showSupplierDialog) {
+        SupplierEditorDialog(
+            existing = editingSupplier,
+            onDismiss = { showSupplierDialog = false },
+            onSave = { name, rif, terms, incIva, minOrd, mode, freight, corridor, km, mins, phone, emails, addr, maps, lat, lng ->
+                onSaveSupplier(editingSupplier?.id, name, rif, terms, incIva, minOrd, mode, freight, corridor, km, mins, phone, emails, addr, maps, lat, lng)
+                showSupplierDialog = false
+            }
+        )
+    }
+
+    if (showClientDialog) {
+        ClientEditorDialog(
+            existing = editingClient,
+            products = snapshot.products,
+            workers = snapshot.workers,
+            onDismiss = { showClientDialog = false },
+            onSave = { payload ->
+                onSaveClient(editingClient?.id, companyId, payload)
+                showClientDialog = false
+            }
+        )
+    }
+
+    if (showCompanyDialog) {
+        CompanyCreateDialog(
+            existing = editingCompany,
+            onDismiss = {
+                showCompanyDialog = false
+                editingCompany = null
+            },
+            onCreate = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro ->
+                val target = editingCompany
+                if (target == null) {
+                    onCreateCompany(name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro)
+                } else {
+                    onUpdateCompany(target.id, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro)
+                }
+                showCompanyDialog = false
+                editingCompany = null
+            }
+        )
+    }
+
+    if (showUniversalExportDialog) {
+        val exportProducts = if (stockCategoryFilter == StockUnifiedCategory.ALL) {
+            snapshot.products
+        } else {
+            snapshot.products.filter { InventoryExcelExporter.classifyStockCategory(it) == stockCategoryFilter }
+        }
+        val (headers, rows) = when (activeTab) {
+            CatalogSubTab.PRODUCTS -> UniversalExporter.productsTable(exportProducts)
+            CatalogSubTab.RETURNABLE -> listOf("Código", "Nombre", "Categoría", "UDM", "Disponible", "Total", "Valor USD", "Estado", "Notas") to
+                snapshot.specialServiceInventory.map {
+                    listOf(
+                        it.code, it.name, it.category, it.uom,
+                        formatQty(it.availableQuantity), formatQty(it.totalQuantity),
+                        String.format(Locale.US, "%.2f", it.unitValueUsd),
+                        it.statusEnum().label, it.notes
+                    )
+                }
+            CatalogSubTab.PRICES -> UniversalExporter.supplierPricesTable(snapshot.supplierPrices)
+            CatalogSubTab.SUPPLIERS -> UniversalExporter.suppliersTable(snapshot.suppliers)
+            CatalogSubTab.CLIENTS -> UniversalExporter.clientsTable(snapshot.clients)
+            CatalogSubTab.COMPANIES -> UniversalExporter.companiesTable(snapshot.companies)
+        }
+        val catLabel = if (activeTab == CatalogSubTab.PRODUCTS && stockCategoryFilter != StockUnifiedCategory.ALL) " (${stockCategoryFilter.label})" else ""
+        val title = "${activeTab.label}$catLabel — $companyShort"
+        val subtitle = "Tasa BCV: Bs. ${String.format(Locale.US, "%.2f", bcv)} • ${rows.size} registros"
+        val baseName = "${activeTab.name}_${if (activeTab == CatalogSubTab.PRODUCTS) stockCategoryFilter.name else ""}_${companyShort}".replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+
+        ExportFormatDialog(
+            title = "Exportar ${activeTab.label}",
+            subtitle = "Elige el formato para previsualizar $companyShort (${activeTab.label}) antes de guardar o compartir:",
+            onDismiss = { showUniversalExportDialog = false },
+            onPreview = { format ->
+                showUniversalExportDialog = false
+                if (format == com.kalpe.app.data.exporter.ExportFormat.PDF) {
+                    pdfTablePreview = Triple(title, baseName, headers to rows)
+                } else {
+                    val bytes = UniversalExporter.buildExportBytes(
+                        format = format,
+                        title = title,
+                        subtitle = subtitle,
+                        company = snapshot.activeCompany,
+                        headers = headers,
+                        rows = rows,
+                        context = context
+                    )
+                    exportPreviewPayload = ExportPreviewPayload(
+                        title = title,
+                        subtitle = subtitle,
+                        fileName = "$baseName.${format.ext}",
+                        mimeType = format.mimeType,
+                        bytes = bytes,
+                        sheets = listOf(ExportPreviewSheet(activeTab.label, headers, rows)),
+                        rawTextPreview = if (format == com.kalpe.app.data.exporter.ExportFormat.JSON || format == com.kalpe.app.data.exporter.ExportFormat.TXT) {
+                            bytes.toString(Charsets.UTF_8).take(14_000)
+                        } else null,
+                        onShare = {
+                            runCatching {
+                                UniversalExporter.shareBytes(
+                                    context = context,
+                                    bytes = bytes,
+                                    fileBaseName = baseName,
+                                    format = format,
+                                    chooserTitle = "Compartir ${activeTab.label}"
+                                )
+                            }.onFailure { err ->
+                                onNotifyMessage(err.localizedMessage ?: "No se pudo compartir el archivo.")
+                            }
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    exportPreviewPayload?.let { payload ->
+        ExportPreviewDialog(
+            title = payload.title,
+            subtitle = payload.subtitle,
+            fileName = payload.fileName,
+            mimeType = payload.mimeType,
+            bytes = payload.bytes,
+            sheets = payload.sheets,
+            rawTextPreview = payload.rawTextPreview,
+            onShare = payload.onShare,
+            onNotify = onNotifyMessage,
+            onDismiss = { exportPreviewPayload = null }
+        )
+    }
+
+    pdfTablePreview?.let { (docTitle, baseName, table) ->
+        val comp = snapshot.activeCompany
+        PdfPreviewDialog(
+            documentTitle = docTitle,
+            fileName = "$baseName.pdf",
+            shareSubject = docTitle,
+            initialOverrides = com.kalpe.app.data.model.PdfTextOverrides(
+                title = docTitle,
+                subtitle = "Tasa BCV: Bs. ${String.format(Locale.US, "%.2f", bcv)} • ${table.second.size} registros",
+                headerNote = comp?.pdfHeaderNote.orEmpty(),
+                footerNote = comp?.pdfFooterNote.orEmpty()
+            ),
+            buildPdf = { ov ->
+                com.kalpe.app.data.pdf.DepartmentPdfGenerator.buildGenericTablePdf(
+                    title = ov?.title?.ifBlank { docTitle } ?: docTitle,
+                    subtitle = ov?.subtitle?.ifBlank { "${table.second.size} registros" } ?: "${table.second.size} registros",
+                    company = comp,
+                    headers = table.first,
+                    rows = table.second,
+                    context = context,
+                    overrides = ov
+                )
+            },
+            onNotify = onNotifyMessage,
+            onDismiss = { pdfTablePreview = null }
+        )
+    }
+
+    if (showSeparatedInventoryExcelDialog) {
+        InventoryExportDialog(
+            snapshot = snapshot,
+            onDismiss = { showSeparatedInventoryExcelDialog = false },
+            onResultMessage = onNotifyMessage
+        )
+    }
+
+    val pubProd = publishingProduct
+    if (pubProd != null && linkedMarketVendor != null) {
+        PublishProductToMarketDialog(
+            product = pubProd,
+            vendor = linkedMarketVendor,
+            isBusy = marketIsBusy,
+            onDismiss = { publishingProduct = null },
+            onPublish = { priceUsd, incIva, mode, avail, validUntil ->
+                onPublishProductToMarket(pubProd, priceUsd, incIva, mode, avail, validUntil)
+                publishingProduct = null
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProductCard(
+    product: Product,
+    bcvRate: Double,
+    canPublishToMarket: Boolean = false,
+    onPublishToMarket: () -> Unit = {},
+    onEdit: () -> Unit
+) {
+    val critical = product.belowMinimum()
+    val stockCat = remember(product) { InventoryExcelExporter.classifyStockCategory(product) }
+    val catColors = when (stockCat) {
+        StockUnifiedCategory.UNIFORMES_UN24 -> CyanContainer to CyanSecondary
+        StockUnifiedCategory.UNIFORMES_UM24 -> AmberContainer to AmberTertiary
+        StockUnifiedCategory.EPP -> NavyContainer to NavyPrimary
+        StockUnifiedCategory.OFICINA -> EmeraldContainer to EmeraldSuccess
+        else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    ErpElevatedCard(
+        accentBorderColor = if (critical) CrimsonDanger.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = product.description,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(product.sku, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        StatusPill(product.category.ifBlank { stockCat.storedCategory }, catColors.first, catColors.second)
+                        if (product.ivaPercent == 0) {
+                            StatusPill("Exento", CyanContainer, CyanSecondary)
+                        }
+                    }
+                }
+                if (canPublishToMarket) {
+                    IconButton(
+                        onClick = onPublishToMarket,
+                        modifier = Modifier.testTag("publish_product_market_${product.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Storefront,
+                            contentDescription = "Publicar ${product.description} en Kálpe Market",
+                            tint = CyanSecondary
+                        )
+                    }
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Editar ítem")
+                }
+            }
+            if (product.specs.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(product.specs, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "${formatUsd(product.averageCostUsd)} / ${product.uom}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = formatBs(product.averageCostUsd, bcvRate),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                StatusPill(
+                    label = "Stock: ${formatQty(product.currentStock)} ${product.uom} (Mín ${formatQty(product.minStock)})",
+                    containerColor = if (critical) CrimsonContainer else EmeraldContainer,
+                    contentColor = if (critical) CrimsonDanger else EmeraldSuccess
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SupplierPriceCard(
+    entry: SupplierPriceEntry,
+    isLowestForSku: Boolean,
+    bcvRate: Double,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val netBase = entry.netBasePriceUsd()
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (isLowestForSku) EmeraldSuccess.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.productDescription.ifBlank { entry.productSku },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(entry.productSku, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        if (isLowestForSku) {
+                            StatusPill("Mejor Precio", EmeraldContainer, EmeraldSuccess)
+                        }
+                        StatusPill(
+                            label = if (entry.includesIva) "Inc. IVA" else "+ IVA",
+                            containerColor = CyanContainer,
+                            contentColor = CyanSecondary
+                        )
+                    }
+                    Text(
+                        text = "Proveedor: ${entry.supplierName} • ${entry.presentation}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Editar precio")
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar precio", tint = CrimsonDanger)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Base neta: ${formatUsd(netBase)} (${formatBs(netBase, bcvRate)})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Lista: ${formatUsd(entry.unitPriceUsd)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SupplierCard(
+    supplier: Supplier,
+    marketConnection: MarketConnection? = null,
+    hasMarketUpdates: Boolean = false,
+    marketIsBusy: Boolean = false,
+    onSyncMarket: () -> Unit = {},
+    onEdit: () -> Unit,
+    onOpenMaps: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (hasMarketUpdates) AmberTertiary.copy(alpha = 0.55f)
+            else if (marketConnection != null) EmeraldSuccess.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(supplier.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("${supplier.rif} • ${supplier.paymentTerms} • ${supplier.phone}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (supplier.address.isNotBlank()) {
+                        Text(supplier.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (supplier.allEmails().isNotEmpty()) {
+                        Text(
+                            text = "Correos (${supplier.allEmails().size}): ${supplier.allEmails().joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CyanSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IconButton(onClick = onOpenMaps) {
+                    Icon(Icons.Rounded.Map, contentDescription = "Abrir proveedor en Google Maps", tint = CyanSecondary)
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Editar proveedor")
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val mode = supplier.logisticsEnum()
+                StatusPill(
+                    label = when (mode) {
+                        LogisticsMode.DELIVERY_GRATIS -> "Delivery Gratis ≥ ${formatUsd(supplier.minOrderUsd)}"
+                        LogisticsMode.FLETE_FIJO -> "Flete ${formatUsd(supplier.fixedFreightUsd)}"
+                        LogisticsMode.RETIRO_PROPIO -> "Retiro Propio"
+                    },
+                    containerColor = if (mode == LogisticsMode.DELIVERY_GRATIS) EmeraldContainer else AmberContainer,
+                    contentColor = if (mode == LogisticsMode.DELIVERY_GRATIS) EmeraldSuccess else AmberTertiary
+                )
+                if (supplier.corridor.isNotBlank()) {
+                    StatusPill(
+                        label = "${supplier.corridor} (${formatQty(supplier.distanceKm)} km)",
+                        containerColor = CyanContainer,
+                        contentColor = CyanSecondary
+                    )
+                }
+                if (marketConnection != null) {
+                    StatusPill(
+                        label = "Kálpe Market",
+                        containerColor = EmeraldContainer,
+                        contentColor = EmeraldSuccess
+                    )
+                }
+                if (hasMarketUpdates) {
+                    StatusPill(
+                        label = "Precios actualizados en Market",
+                        containerColor = AmberContainer,
+                        contentColor = AmberTertiary
+                    )
+                }
+            }
+            if (marketConnection != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    FilledTonalButton(
+                        onClick = onSyncMarket,
+                        enabled = !marketIsBusy,
+                        modifier = Modifier.testTag("sync_supplier_market_${supplier.id}")
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (hasMarketUpdates) "Sincronizar precios nuevos" else "Sincronizar precios Market")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClientCard(
+    client: ClientSite,
+    productsBySku: Map<String, Product>,
+    onEdit: () -> Unit,
+    onOpenMaps: () -> Unit
+) {
+    val readableDotation = remember(client.dotationSummary, productsBySku) {
+        if (client.dotationSummary.isBlank()) ""
+        else if (!client.dotationSummary.contains(":")) client.dotationSummary
+        else client.dotationSummary.split(',').mapNotNull { token ->
+            val parts = token.trim().split(':')
+            if (parts.size == 2) {
+                val sku = parts[0].trim().uppercase(Locale.ROOT)
+                val qty = parts[1].trim()
+                val desc = productsBySku[sku]?.description ?: sku
+                "$desc (x$qty)"
+            } else token.trim().takeIf { it.isNotBlank() }
+        }.joinToString(" • ")
+    }
+    val resolvedPt = remember(client.id, client.latitude, client.longitude, client.mapsUrl, client.address, client.name) {
+        GeoDistanceHelper.resolveCoordinates(
+            explicitLat = client.latitude,
+            explicitLng = client.longitude,
+            mapsUrl = client.mapsUrl,
+            address = client.address,
+            name = client.name
+        )
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (client.active) MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+            else CrimsonDanger.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(client.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+                        StatusPill(
+                            label = if (client.active) "Activa" else "Inactiva",
+                            containerColor = if (client.active) EmeraldContainer else CrimsonContainer,
+                            contentColor = if (client.active) EmeraldSuccess else CrimsonDanger
+                        )
+                    }
+                    Text(
+                        text = listOf(client.address, client.contactName, client.contactPhone)
+                            .filter { it.isNotBlank() }.joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (client.mapsUrl.isNotBlank() || client.address.isNotBlank()) {
+                    IconButton(onClick = onOpenMaps) {
+                        Icon(Icons.Rounded.Map, contentDescription = "Abrir estructura en Google Maps", tint = CyanSecondary)
+                    }
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Editar estructura")
+                }
+            }
+
+            // Estructura operational badges: Leader, Headcount, Uniform/EPP frequency, Distance
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (client.assignedLeaderName.isNotBlank()) {
+                    StatusPill(
+                        label = "Líder: ${client.assignedLeaderName}",
+                        containerColor = NavyContainer,
+                        contentColor = NavyPrimary
+                    )
+                }
+                if (client.totalStaffCount() > 0) {
+                    StatusPill(
+                        label = "${client.operatorCount} Op • ${client.utilityCount} Ut • ${client.vacationerCount} Vac",
+                        containerColor = EmeraldContainer,
+                        contentColor = EmeraldSuccess
+                    )
+                }
+                if (client.eppFrequency.isNotBlank()) {
+                    StatusPill(
+                        label = "EPP: ${client.eppFrequency}",
+                        containerColor = AmberContainer,
+                        contentColor = AmberTertiary
+                    )
+                }
+                if (resolvedPt.hasValidCoords()) {
+                    StatusPill(
+                        label = "GPS verificado",
+                        containerColor = CyanContainer,
+                        contentColor = CyanSecondary
+                    )
+                } else if (client.mapsUrl.isNotBlank()) {
+                    StatusPill(
+                        label = "Pin Maps guardado",
+                        containerColor = CyanContainer,
+                        contentColor = CyanSecondary
+                    )
+                }
+                StatusPill(
+                    label = "${client.workStartTime}-${client.workEndTime} • ${if (client.isInterdiario) "Interdiario" else client.workDaysPattern}",
+                    containerColor = NavyContainer.copy(alpha = 0.7f),
+                    contentColor = NavyPrimary
+                )
+            }
+
+            if (client.uniformType.isNotBlank()) {
+                Text(
+                    text = "Uniforme: ${client.uniformType}" + if (client.eppProfileNotes.isNotBlank()) " • ${client.eppProfileNotes}" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (readableDotation.isNotBlank()) {
+                Text(
+                    text = "Dotación: $readableDotation",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompanyCard(
+    company: Company,
+    active: Boolean,
+    onActivate: () -> Unit,
+    onEdit: () -> Unit,
+    onOpenMaps: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CompanyLogoBadge(
+                    companyName = company.shortName.ifBlank { company.name },
+                    size = 42.dp,
+                    company = company
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(company.shortName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(company.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("RIF ${company.rif} • ${company.warehouseName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (active) {
+                    StatusPill("Activa", EmeraldContainer, EmeraldSuccess)
+                } else {
+                    TextButton(onClick = onActivate) { Text("Activar") }
+                }
+                if (company.mapsUrl.isNotBlank() || company.fiscalAddress.isNotBlank() || GeoDistanceHelper.hasValidCoords(company.latitude, company.longitude)) {
+                    IconButton(onClick = onOpenMaps) {
+                        Icon(Icons.Rounded.Map, contentDescription = "Abrir empresa en Google Maps", tint = CyanSecondary)
+                    }
+                }
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("edit_company_${company.id}")
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Editar empresa ${company.shortName}")
+                }
+            }
+            if (company.fiscalAddress.isNotBlank()) {
+                Text(
+                    text = company.fiscalAddress,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatusPill(
+                    label = if (company.withholdingAgent) {
+                        "Agente Ret. IVA (${company.withholdingPercent}%)"
+                    } else {
+                        "NO Agente de Retención (0%)"
+                    },
+                    containerColor = if (company.withholdingAgent) CyanContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (company.withholdingAgent) CyanSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Prefijos: ${company.prefixOc} / ${company.prefixNe}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

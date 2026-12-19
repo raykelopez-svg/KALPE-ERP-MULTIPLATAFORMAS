@@ -1,0 +1,2039 @@
+package com.kalpe.app.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AssignmentReturn
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlaylistAddCheck
+import androidx.compose.material.icons.rounded.Recycling
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.kalpe.app.data.model.AssignedWorkerRef
+import com.kalpe.app.data.model.ClientDotationItem
+import com.kalpe.app.data.model.ClientSite
+import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.DeliveryNote
+import com.kalpe.app.data.model.DeliveryNoteScope
+import com.kalpe.app.data.model.DeliveryNoteType
+import com.kalpe.app.data.model.ErpLineItem
+import com.kalpe.app.data.model.NoteTemplateType
+import com.kalpe.app.data.model.PdfTextOverrides
+import com.kalpe.app.data.model.Product
+import com.kalpe.app.data.model.SalesStage
+import com.kalpe.app.data.model.ServiceModality
+import com.kalpe.app.data.model.SpecialInventoryStatus
+import com.kalpe.app.data.model.SpecialService
+import com.kalpe.app.data.model.SpecialServiceInventoryItem
+import com.kalpe.app.data.model.SpecialServiceStatus
+import com.kalpe.app.data.model.Worker
+import com.kalpe.app.data.pdf.ErpPdfGenerator
+import com.kalpe.app.data.util.SearchUtils
+import com.kalpe.app.ui.components.CompanyLogoBadge
+import com.kalpe.app.ui.components.ErpEmptyState
+import com.kalpe.app.ui.components.PdfPreviewDialog
+import com.kalpe.app.ui.components.StatusPill
+import com.kalpe.app.ui.components.formatBs
+import com.kalpe.app.ui.components.formatQty
+import com.kalpe.app.ui.components.formatTimestamp
+import com.kalpe.app.ui.components.formatUsd
+import com.kalpe.app.ui.theme.AmberContainer
+import com.kalpe.app.ui.theme.AmberTertiary
+import com.kalpe.app.ui.theme.CrimsonContainer
+import com.kalpe.app.ui.theme.CrimsonDanger
+import com.kalpe.app.ui.theme.CyanContainer
+import com.kalpe.app.ui.theme.CyanSecondary
+import com.kalpe.app.ui.theme.EmeraldContainer
+import com.kalpe.app.ui.theme.EmeraldSuccess
+import com.kalpe.app.viewmodel.ErpWorkspaceSnapshot
+import java.util.Locale
+
+private enum class DeliveryFilter(val label: String) {
+    ALL("Todas"),
+    DELIVERIES("Entregas"),
+    RETURNS("Retornos"),
+    NO_FIJO("Serv. No Fijo"),
+    SPECIAL("Serv. Especial"),
+    EPP("EPP / Mixto"),
+    VOIDED("Anuladas")
+}
+
+private data class NoteDraftPreset(
+    val noteType: DeliveryNoteType = DeliveryNoteType.ENTREGA,
+    val noteScope: DeliveryNoteScope = DeliveryNoteScope.MATERIALES,
+    val serviceType: ServiceModality = ServiceModality.FIJO,
+    val specialServiceId: String = "",
+    val specialServiceCode: String = "",
+    val specialServiceName: String = "",
+    val customClientName: String = "",
+    val referenceNoteCode: String = "",
+    val sourceNote: DeliveryNote? = null,
+    val presetDispatchedLines: List<ErpLineItem> = emptyList()
+)
+
+@Composable
+fun DeliveryNotesScreen(
+    snapshot: ErpWorkspaceSnapshot,
+    onEmitDeliveryNote: (
+        company: Company,
+        client: ClientSite?,
+        receiverName: String,
+        carrierName: String,
+        notes: String,
+        items: List<Pair<Product, Double>>,
+        bcvRate: Double,
+        noteType: DeliveryNoteType,
+        noteScope: DeliveryNoteScope,
+        serviceType: ServiceModality,
+        specialServiceName: String,
+        customClientName: String,
+        returnReason: String,
+        referenceNoteCode: String,
+        workerName: String,
+        workerCedula: String,
+        assignedWorkers: List<AssignedWorkerRef>,
+        specialServiceId: String,
+        specialServiceCode: String,
+        linkedSourceNoteId: String,
+        specialPoolItems: List<Pair<SpecialServiceInventoryItem, Double>>,
+        returnDestinations: Map<String, Pair<String, String>>
+    ) -> Unit,
+    onVoidDeliveryNote: (DeliveryNote, String, Map<String, Product>, Map<String, SpecialServiceInventoryItem>) -> Unit,
+    onSaveSpecialService: (
+        existingId: String?,
+        company: Company,
+        serviceCode: String,
+        clientName: String,
+        siteLocation: String,
+        siteMapsUrl: String,
+        siteLatitude: Double,
+        siteLongitude: Double,
+        serviceDescription: String,
+        scheduledDate: String,
+        durationDays: Int,
+        endDate: String,
+        supervisorName: String,
+        linkedSalesId: String,
+        linkedSalesCode: String,
+        transportModality: String,
+        assignedWorkers: List<AssignedWorkerRef>,
+        estimatedCostUsd: Double,
+        billedAmountUsd: Double,
+        status: SpecialServiceStatus,
+        notes: String,
+        existingCount: Int,
+        assignedMachineryIds: List<String>,
+        assignedMachinerySummary: String,
+        dispatchedItems: List<ErpLineItem>
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onReconcileSpecialServiceReturn: (
+        serviceId: String,
+        returnedItems: List<ErpLineItem>,
+        missingObservation: String,
+        markCompleted: Boolean
+    ) -> Unit = { _, _, _, _ -> },
+    onUpdateSpecialServiceStatus: (String, SpecialServiceStatus) -> Unit = { _, _ -> },
+    onDeleteSpecialService: (String) -> Unit = {},
+    onSaveSpecialServiceInventoryItem: (
+        existingId: String?,
+        companyId: String,
+        code: String,
+        name: String,
+        category: String,
+        uom: String,
+        totalQuantity: Double,
+        availableQuantity: Double,
+        unitValueUsd: Double,
+        conditionStatus: SpecialInventoryStatus,
+        notes: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteSpecialServiceInventoryItem: (String) -> Unit = {},
+    onOpenReturnableInCatalogs: () -> Unit = {},
+    hasMoreHistory: Boolean = false,
+    isLoadingMoreHistory: Boolean = false,
+    onLoadMoreHistory: () -> Unit = {},
+    onNotify: (String) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var filter by remember { mutableStateOf(DeliveryFilter.ALL) }
+    var notesSearchQuery by remember { mutableStateOf("") }
+    var notePreset by remember { mutableStateOf<NoteDraftPreset?>(null) }
+    var previewNote by remember { mutableStateOf<DeliveryNote?>(null) }
+    var voidTarget by remember { mutableStateOf<DeliveryNote?>(null) }
+
+    var showSpecialServiceDialog by remember { mutableStateOf(false) }
+    var editingSpecialService by remember { mutableStateOf<SpecialService?>(null) }
+
+    val outboundNotes = remember(snapshot.deliveryNotes) {
+        snapshot.deliveryNotes.filter { !it.isReturnNote() && !it.voided() }
+    }
+
+    val filtered = remember(snapshot.deliveryNotes, filter, notesSearchQuery) {
+        snapshot.deliveryNotes.filter { note ->
+            val filterMatch = when (filter) {
+                DeliveryFilter.ALL -> true
+                DeliveryFilter.DELIVERIES -> !note.isReturnNote() && !note.voided()
+                DeliveryFilter.RETURNS -> note.isReturnNote() && !note.voided()
+                DeliveryFilter.NO_FIJO -> note.serviceModalityEnum() == ServiceModality.SERVICIO_NO_FIJO && !note.voided()
+                DeliveryFilter.SPECIAL -> note.isSpecialService() && !note.voided()
+                DeliveryFilter.EPP -> (note.isEppScope() || note.isMixedScope()) && !note.voided()
+                DeliveryFilter.VOIDED -> note.voided()
+            }
+            if (!filterMatch) return@filter false
+            if (notesSearchQuery.isBlank()) return@filter true
+            val itemTokens = note.parsedItems().flatMap { listOf(it.sku, it.description) }
+            SearchUtils.matchesNormalized(
+                notesSearchQuery,
+                note.controlNumber,
+                note.clientName,
+                note.receiverName,
+                note.carrierName,
+                note.specialServiceName,
+                note.specialServiceCode,
+                note.referenceNoteCode,
+                note.formattedWorkersSummary(),
+                note.serviceModalityEnum().label,
+                *itemTokens.toTypedArray()
+            )
+        }
+    }
+
+    val company = snapshot.activeCompany
+    val canCreateNote = company != null && (snapshot.products.isNotEmpty() || snapshot.specialServiceInventory.isNotEmpty())
+
+    Scaffold(
+        floatingActionButton = {
+            if (selectedTab == 0 && canCreateNote) {
+                FloatingActionButton(
+                    onClick = { notePreset = NoteDraftPreset() },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("emit_delivery_note_fab")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Emitir nota de entrega o retorno")
+                }
+            } else if (selectedTab == 1 && company != null) {
+                FloatingActionButton(
+                    onClick = {
+                        editingSpecialService = null
+                        showSpecialServiceDialog = true
+                    },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("add_special_service_fab")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Nuevo servicio especial")
+                }
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("Entregas / Retornos (${snapshot.deliveryNotes.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("deliveries_tab_notes")
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("Servicios Especiales (${snapshot.specialServices.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("deliveries_tab_special")
+                )
+            }
+
+            if (selectedTab == 1) {
+                SpecialServicesTabContent(
+                    companyId = company?.id.orEmpty(),
+                    services = snapshot.specialServices,
+                    specialInventory = snapshot.specialServiceInventory,
+                    bcvRate = snapshot.settings.bcvRate,
+                    workers = snapshot.workers,
+                    linkedNotes = snapshot.deliveryNotes,
+                    company = company,
+                    onEditService = { svc ->
+                        editingSpecialService = svc
+                        showSpecialServiceDialog = true
+                    },
+                    onUpdateStatus = onUpdateSpecialServiceStatus,
+                    onDeleteService = onDeleteSpecialService,
+                    onReconcileReturn = onReconcileSpecialServiceReturn,
+                    onSaveSpecialInventoryItem = onSaveSpecialServiceInventoryItem,
+                    onDeleteSpecialInventoryItem = onDeleteSpecialServiceInventoryItem,
+                    onOpenReturnableInCatalogs = onOpenReturnableInCatalogs,
+                    onDispatchForService = { svc ->
+                        if (canCreateNote) {
+                            notePreset = NoteDraftPreset(
+                                noteType = DeliveryNoteType.ENTREGA,
+                                noteScope = DeliveryNoteScope.MIXTO,
+                                serviceType = ServiceModality.SERVICIO_ESPECIAL,
+                                specialServiceId = svc.id,
+                                specialServiceCode = svc.serviceCode,
+                                specialServiceName = "${svc.serviceCode} — ${svc.serviceDescription}" +
+                                    if (svc.assignedMachinerySummary.isNotBlank()) " [Maq: ${svc.assignedMachinerySummary}]" else "",
+                                customClientName = svc.clientName,
+                                presetDispatchedLines = svc.parsedDispatchedItems()
+                            )
+                        } else {
+                            onNotify("Agrega productos o materiales retornables antes de emitir una nota.")
+                        }
+                    },
+                    onReturnForService = { svc ->
+                        val matchingOutbound = outboundNotes.firstOrNull {
+                            it.specialServiceId == svc.id || it.specialServiceCode.equals(svc.serviceCode, ignoreCase = true)
+                        }
+                        if (canCreateNote) {
+                            notePreset = NoteDraftPreset(
+                                noteType = DeliveryNoteType.RETORNO,
+                                noteScope = matchingOutbound?.scopeEnum() ?: DeliveryNoteScope.MIXTO,
+                                serviceType = ServiceModality.SERVICIO_ESPECIAL,
+                                specialServiceId = svc.id,
+                                specialServiceCode = svc.serviceCode,
+                                specialServiceName = "${svc.serviceCode} — ${svc.serviceDescription}",
+                                customClientName = svc.clientName,
+                                referenceNoteCode = matchingOutbound?.controlNumber.orEmpty(),
+                                sourceNote = matchingOutbound
+                            )
+                        } else {
+                            onNotify("Agrega productos al catálogo antes de emitir una nota de retorno.")
+                        }
+                    }
+                )
+            } else {
+                if (canCreateNote) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { notePreset = NoteDraftPreset(noteType = DeliveryNoteType.ENTREGA) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("quick_new_delivery_button")
+                        ) {
+                            Icon(Icons.Rounded.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Nueva Entrega")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (outboundNotes.isEmpty()) {
+                                    onNotify("Para registrar una Nota de Retorno primero debe existir al menos una Nota de Entrega emitida.")
+                                } else {
+                                    val defaultSource = outboundNotes.first()
+                                    notePreset = NoteDraftPreset(
+                                        noteType = DeliveryNoteType.RETORNO,
+                                        noteScope = defaultSource.scopeEnum(),
+                                        serviceType = defaultSource.serviceModalityEnum(),
+                                        specialServiceId = defaultSource.specialServiceId,
+                                        specialServiceCode = defaultSource.specialServiceCode,
+                                        specialServiceName = defaultSource.specialServiceName,
+                                        customClientName = defaultSource.clientName,
+                                        referenceNoteCode = defaultSource.controlNumber,
+                                        sourceNote = defaultSource
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("quick_new_return_button")
+                        ) {
+                            Icon(Icons.Rounded.AssignmentReturn, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Nota de Retorno")
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = notesSearchQuery,
+                    onValueChange = { notesSearchQuery = it },
+                    label = { Text("Buscar nota (código, cliente, trabajador, ítem...)") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (notesSearchQuery.isNotBlank()) {
+                            IconButton(onClick = { notesSearchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("delivery_notes_search_input")
+                )
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(DeliveryFilter.entries) { f ->
+                        FilterChip(
+                            selected = filter == f,
+                            onClick = { filter = f },
+                            label = { Text(f.label) },
+                            modifier = Modifier.testTag("delivery_filter_${f.name.lowercase()}")
+                        )
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (filtered.isEmpty()) {
+                        item {
+                            ErpEmptyState(
+                                icon = Icons.Rounded.LocalShipping,
+                                title = "Sin notas en este filtro",
+                                subtitle = "Emite Notas de Entrega o Retorno (materiales, EPP/uniformes o mixtas para servicios especiales) con actualización automática en Kardex."
+                            )
+                        }
+                    } else {
+                        items(filtered, key = { it.id }) { note ->
+                            DeliveryNoteCard(
+                                note = note,
+                                onPreview = { previewNote = note },
+                                onCreateReturnFromNote = {
+                                    notePreset = NoteDraftPreset(
+                                        noteType = DeliveryNoteType.RETORNO,
+                                        noteScope = note.scopeEnum(),
+                                        serviceType = note.serviceModalityEnum(),
+                                        specialServiceId = note.specialServiceId,
+                                        specialServiceCode = note.specialServiceCode,
+                                        specialServiceName = note.specialServiceName,
+                                        customClientName = note.clientName,
+                                        referenceNoteCode = note.controlNumber,
+                                        sourceNote = note
+                                    )
+                                },
+                                onVoid = {
+                                    if (note.hasActiveDispatch()) {
+                                        onNotify("Candado de transporte: ${note.controlNumber} está en ${note.effectiveDispatchLabel()}. Completa o cancela el viaje antes de anular.")
+                                    } else {
+                                        voidTarget = note
+                                    }
+                                }
+                            )
+                        }
+                        if (hasMoreHistory || isLoadingMoreHistory) {
+                            item(key = "deliveries_load_more_footer") {
+                                OutlinedButton(
+                                    onClick = onLoadMoreHistory,
+                                    enabled = !isLoadingMoreHistory,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp)
+                                        .testTag("deliveries_load_more_button")
+                                ) {
+                                    if (isLoadingMoreHistory) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Cargando notas anteriores...")
+                                    } else {
+                                        Text("Cargar 40 notas anteriores")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val activePreset = notePreset
+    if (activePreset != null && company != null) {
+        EmitDeliveryNoteDialog(
+            company = company,
+            clients = snapshot.clients,
+            products = snapshot.products,
+            specialInventoryItems = snapshot.specialServiceInventory,
+            workers = snapshot.workers,
+            specialServices = snapshot.specialServices,
+            outboundNotes = outboundNotes,
+            clientDotations = snapshot.clientDotations,
+            bcvRate = snapshot.settings.bcvRate,
+            preset = activePreset,
+            onDismiss = { notePreset = null },
+            onEmit = { client, receiver, carrier, notes, lines, specialLines, nType, nScope, svcType, spName, customClient, retReason, refCode, wName, wCedula, workersList, spId, spCode, linkedSourceId, returnDestinations ->
+                onEmitDeliveryNote(
+                    company, client, receiver, carrier, notes, lines, snapshot.settings.bcvRate,
+                    nType, nScope, svcType, spName, customClient, retReason, refCode, wName, wCedula,
+                    workersList, spId, spCode, linkedSourceId, specialLines, returnDestinations
+                )
+                notePreset = null
+            }
+        )
+    }
+
+    if (previewNote != null && company != null) {
+        val note = previewNote!!
+        val tplType = when {
+            note.isReturnNote() -> NoteTemplateType.NOTA_RETORNO
+            note.isSpecialService() -> NoteTemplateType.SERVICIO_ESPECIAL
+            else -> NoteTemplateType.NOTA_ENTREGA
+        }
+        val savedTpl = snapshot.noteTemplates.firstOrNull { it.typeEnum() == tplType }
+        DeliveryReceiptDialog(
+            company = company,
+            note = note,
+            savedTemplateOverrides = savedTpl?.toOverrides(),
+            onNotify = onNotify,
+            onDismiss = { previewNote = null }
+        )
+    }
+
+    if (voidTarget != null) {
+        VoidDeliveryNoteDialog(
+            note = voidTarget!!,
+            onDismiss = { voidTarget = null },
+            onConfirmVoid = { reason ->
+                onVoidDeliveryNote(
+                    voidTarget!!,
+                    reason,
+                    snapshot.allProducts.associateBy { it.id },
+                    snapshot.specialServiceInventory.associateBy { it.id }
+                )
+                voidTarget = null
+            }
+        )
+    }
+
+    if (showSpecialServiceDialog && company != null) {
+        SpecialServiceEditorDialog(
+            company = company,
+            existing = editingSpecialService,
+            existingCount = snapshot.specialServices.size,
+            availableMachinery = snapshot.machineryAssets,
+            workers = snapshot.workers,
+            clients = snapshot.clients,
+            products = snapshot.products,
+            specialInventory = snapshot.specialServiceInventory,
+            wonSalesOpportunities = snapshot.salesOpportunities.filter { it.stageEnum() == SalesStage.GANADO },
+            onDismiss = { showSpecialServiceDialog = false },
+            onSave = { existingId, code, client, loc, mapsUrl, lat, lng, desc, date, durDays, endD, sup, salesId, salesCode, transportMod, workersList, cost, billed, status, notes, machIds, machSummary, dispatchedItems ->
+                onSaveSpecialService(
+                    existingId, company, code, client, loc, mapsUrl, lat, lng, desc, date, durDays, endD,
+                    sup, salesId, salesCode, transportMod, workersList, cost, billed, status, notes,
+                    snapshot.specialServices.size, machIds, machSummary, dispatchedItems
+                )
+                showSpecialServiceDialog = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DeliveryNoteCard(
+    note: DeliveryNote,
+    onPreview: () -> Unit,
+    onCreateReturnFromNote: () -> Unit,
+    onVoid: () -> Unit
+) {
+    val parsed = note.parsedItems()
+    val isReturn = note.isReturnNote()
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                note.voided() -> CrimsonDanger.copy(alpha = 0.45f)
+                isReturn -> CyanSecondary.copy(alpha = 0.5f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+            }
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(note.controlNumber, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                StatusPill(
+                    label = when {
+                        note.voided() -> "ANULADA"
+                        isReturn -> "RETORNO (+STOCK)"
+                        else -> "EMITIDA"
+                    },
+                    containerColor = when {
+                        note.voided() -> CrimsonContainer
+                        isReturn -> CyanContainer
+                        else -> EmeraldContainer
+                    },
+                    contentColor = when {
+                        note.voided() -> CrimsonDanger
+                        isReturn -> CyanSecondary
+                        else -> EmeraldSuccess
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (note.isMixedScope()) {
+                    StatusPill("Mixto (Prod. + EPP)", AmberContainer, AmberTertiary)
+                } else if (note.isEppScope()) {
+                    StatusPill("EPP / Uniformes", AmberContainer, AmberTertiary)
+                }
+                if (note.isSpecialService()) {
+                    StatusPill("Servicio Especial", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                } else if (note.serviceModalityEnum() == ServiceModality.SERVICIO_NO_FIJO) {
+                    StatusPill("Servicio No Fijo", AmberContainer, AmberTertiary)
+                }
+                val reusableCount = parsed.count { it.isFromSpecialPool() }
+                if (reusableCount > 0) {
+                    StatusPill("Retornable ($reusableCount)", CyanContainer, CyanSecondary)
+                }
+                if (note.referenceNoteCode.isNotBlank()) {
+                    StatusPill("Ref: ${note.referenceNoteCode}", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!note.voided() && !isReturn) {
+                    val dispatchUpper = note.dispatchStatus.uppercase(Locale.ROOT)
+                    when {
+                        dispatchUpper == "ENTREGADA" -> StatusPill(note.effectiveDispatchLabel(), EmeraldContainer, EmeraldSuccess)
+                        note.hasActiveDispatch() -> StatusPill(note.effectiveDispatchLabel(), CyanContainer, CyanSecondary)
+                        dispatchUpper == "REPROGRAMAR" -> StatusPill(note.effectiveDispatchLabel(), AmberContainer, AmberTertiary)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Text(note.clientName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            if (note.isSpecialService() && note.specialServiceName.isNotBlank()) {
+                Text(
+                    text = "Trabajo: ${note.specialServiceName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (parsed.isNotEmpty()) {
+                val previewDesc = parsed.take(2).joinToString(" • ") { "${it.description.ifBlank { it.sku }} (x${formatQty(it.quantity)})" }
+                Text(
+                    text = previewDesc + if (parsed.size > 2) " +${parsed.size - 2} más" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            val workersSummary = note.formattedWorkersSummary()
+            if (workersSummary.isNotBlank()) {
+                Text(
+                    text = "Trabajadores: $workersSummary",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = (if (isReturn) "Devuelve: " else "Recibe: ") + "${note.receiverName} • ${parsed.size} ítem(s) • ${formatTimestamp(note.createdAt)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (isReturn && note.returnReason.isNotBlank()) {
+                Text(
+                    text = "Motivo retorno: ${note.returnReason}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CyanSecondary
+                )
+            }
+            if (note.voided() && note.voidReason.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Motivo anulación: ${note.voidReason}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CrimsonDanger
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(formatUsd(note.totalUsd), style = MaterialTheme.typography.titleSmall)
+                    Text(formatBs(note.totalUsd, note.bcvRateAtIssue), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = onPreview,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("delivery_pdf_${note.id}")
+                    ) {
+                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("PDF")
+                    }
+                    if (!note.voided() && !isReturn) {
+                        FilledTonalButton(
+                            onClick = onCreateReturnFromNote,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("create_return_from_${note.id}")
+                        ) {
+                            Icon(Icons.Rounded.AssignmentReturn, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Retornar")
+                        }
+                    }
+                    if (!note.voided()) {
+                        val locked = note.hasActiveDispatch()
+                        IconButton(
+                            onClick = onVoid,
+                            modifier = Modifier.testTag("void_delivery_note_${note.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.Block,
+                                contentDescription = if (locked) "Bloqueada por viaje de transporte activo" else "Anular nota",
+                                tint = if (locked) AmberTertiary else CrimsonDanger
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EmitDeliveryNoteDialog(
+    company: Company,
+    clients: List<ClientSite>,
+    products: List<Product>,
+    specialInventoryItems: List<SpecialServiceInventoryItem>,
+    workers: List<Worker>,
+    specialServices: List<SpecialService>,
+    outboundNotes: List<DeliveryNote>,
+    clientDotations: List<ClientDotationItem>,
+    bcvRate: Double,
+    preset: NoteDraftPreset,
+    onDismiss: () -> Unit,
+    onEmit: (
+        client: ClientSite?,
+        receiverName: String,
+        carrierName: String,
+        notes: String,
+        lines: List<Pair<Product, Double>>,
+        specialLines: List<Pair<SpecialServiceInventoryItem, Double>>,
+        noteType: DeliveryNoteType,
+        noteScope: DeliveryNoteScope,
+        serviceType: ServiceModality,
+        specialServiceName: String,
+        customClientName: String,
+        returnReason: String,
+        referenceNoteCode: String,
+        workerName: String,
+        workerCedula: String,
+        assignedWorkers: List<AssignedWorkerRef>,
+        specialServiceId: String,
+        specialServiceCode: String,
+        linkedSourceNoteId: String,
+        returnDestinations: Map<String, Pair<String, String>>
+    ) -> Unit
+) {
+    var noteType by remember { mutableStateOf(preset.noteType) }
+    var noteScope by remember { mutableStateOf(preset.noteScope) }
+    var serviceType by remember { mutableStateOf(preset.serviceType) }
+
+    var selectedSourceNote by remember {
+        mutableStateOf(
+            preset.sourceNote ?: if (preset.noteType == DeliveryNoteType.RETORNO) outboundNotes.firstOrNull() else null
+        )
+    }
+    var sourceNoteMenuOpen by remember { mutableStateOf(false) }
+
+    val initialClient = remember(clients, preset, selectedSourceNote) {
+        val src = selectedSourceNote ?: preset.sourceNote
+        src?.let { s -> clients.firstOrNull { it.id == s.clientId } } ?: clients.firstOrNull()
+    }
+    var selectedClient by remember { mutableStateOf(initialClient) }
+    var clientExpanded by remember { mutableStateOf(false) }
+    var clientSearch by remember { mutableStateOf("") }
+
+    var customClientName by remember { mutableStateOf(preset.customClientName.ifBlank { selectedSourceNote?.clientName.orEmpty() }) }
+    var specialServiceId by remember { mutableStateOf(preset.specialServiceId.ifBlank { selectedSourceNote?.specialServiceId.orEmpty() }) }
+    var specialServiceCode by remember { mutableStateOf(preset.specialServiceCode.ifBlank { selectedSourceNote?.specialServiceCode.orEmpty() }) }
+    var specialServiceName by remember { mutableStateOf(preset.specialServiceName.ifBlank { selectedSourceNote?.specialServiceName.orEmpty() }) }
+    var specialSvcMenuOpen by remember { mutableStateOf(false) }
+
+    val selectedWorkers = remember {
+        mutableStateListOf<AssignedWorkerRef>().apply {
+            val fromSource = preset.sourceNote?.parsedAssignedWorkers().orEmpty()
+            if (fromSource.isNotEmpty()) {
+                addAll(fromSource)
+            } else if (preset.specialServiceId.isNotBlank()) {
+                val fromSvc = specialServices.firstOrNull { it.id == preset.specialServiceId }?.parsedWorkers().orEmpty()
+                addAll(fromSvc)
+            }
+        }
+    }
+    var workerMenuOpen by remember { mutableStateOf(false) }
+    var workerSearch by remember { mutableStateOf("") }
+    var workerName by remember { mutableStateOf("") }
+    var workerCedula by remember { mutableStateOf("") }
+
+    var receiverName by remember {
+        mutableStateOf(
+            preset.sourceNote?.receiverName
+                ?: initialClient?.contactName
+                ?: ""
+        )
+    }
+    var carrierName by remember { mutableStateOf(preset.sourceNote?.carrierName?.ifBlank { "Transporte Propio" } ?: "Transporte Propio") }
+    var returnReason by remember { mutableStateOf("") }
+    var referenceNoteCode by remember { mutableStateOf(preset.referenceNoteCode.ifBlank { selectedSourceNote?.controlNumber.orEmpty() }) }
+    var notes by remember { mutableStateOf("") }
+
+    var useSpecialPool by remember { mutableStateOf(false) }
+    var productSearch by remember { mutableStateOf("") }
+    val sortedProducts = remember(products, noteScope, productSearch) {
+        val base = if (noteScope == DeliveryNoteScope.EPP_UNIFORMES) {
+            products.sortedByDescending { p ->
+                val text = "${p.category} ${p.sku} ${p.description}".lowercase(Locale.ROOT)
+                text.contains("epp") || text.contains("uniform") || text.contains("bota") ||
+                    text.contains("guante") || text.contains("camisa") || text.contains("pantal") || text.contains("kimono")
+            }
+        } else {
+            products.sortedBy { it.description.lowercase(Locale.ROOT) }
+        }
+        if (productSearch.isBlank()) base else base.filter {
+            SearchUtils.matchesNormalized(productSearch, it.description, it.sku, it.category)
+        }
+    }
+    val sortedSpecialItems = remember(specialInventoryItems, productSearch) {
+        val base = specialInventoryItems.sortedBy { it.name.lowercase(Locale.ROOT) }
+        if (productSearch.isBlank()) base else base.filter {
+            SearchUtils.matchesNormalized(productSearch, it.name, it.code, it.category, it.notes)
+        }
+    }
+    var selectedProduct by remember(sortedProducts, products) { mutableStateOf(sortedProducts.firstOrNull() ?: products.firstOrNull()) }
+    var selectedSpecialItem by remember(sortedSpecialItems, specialInventoryItems) {
+        mutableStateOf(sortedSpecialItems.firstOrNull() ?: specialInventoryItems.firstOrNull())
+    }
+    var productExpanded by remember { mutableStateOf(false) }
+    var qtyInput by remember { mutableStateOf("1") }
+
+    val productsById = remember(products) { products.associateBy { it.id } }
+    val productsBySku = remember(products) { products.associateBy { it.sku.trim().uppercase(Locale.ROOT) } }
+    val specialById = remember(specialInventoryItems) { specialInventoryItems.associateBy { it.id } }
+    val specialByCode = remember(specialInventoryItems) { specialInventoryItems.associateBy { it.code.trim().uppercase(Locale.ROOT) } }
+
+    fun extractItemsFromSourceNote(src: DeliveryNote?): List<Pair<Product, Double>> {
+        if (src == null) return emptyList()
+        return src.parsedItems()
+            .filter { !it.isFromSpecialPool() }
+            .mapNotNull { item ->
+                val prod = productsById[item.productId]
+                    ?: productsBySku[item.sku.trim().uppercase(Locale.ROOT)]
+                if (prod != null && item.quantity > 0.0) prod to item.quantity else null
+            }
+    }
+
+    fun extractSpecialFromSourceNote(src: DeliveryNote?): List<Pair<SpecialServiceInventoryItem, Double>> {
+        if (src == null) return emptyList()
+        return src.parsedItems()
+            .filter { it.isFromSpecialPool() }
+            .mapNotNull { item ->
+                val sItem = specialById[item.productId]
+                    ?: specialByCode[item.sku.trim().uppercase(Locale.ROOT)]
+                if (sItem != null && item.quantity > 0.0) sItem to item.quantity else null
+            }
+    }
+
+    val lines = remember {
+        mutableStateListOf<Pair<Product, Double>>().apply {
+            val fromSrc = extractItemsFromSourceNote(selectedSourceNote)
+            if (fromSrc.isNotEmpty()) {
+                addAll(fromSrc)
+            } else if (preset.noteType == DeliveryNoteType.ENTREGA && preset.presetDispatchedLines.isNotEmpty()) {
+                preset.presetDispatchedLines.filter { !it.isFromSpecialPool() }.forEach { line ->
+                    val prod = productsById[line.productId] ?: productsBySku[line.sku.trim().uppercase(Locale.ROOT)]
+                    if (prod != null && prod.currentStock >= line.quantity && line.quantity > 0.0) {
+                        add(prod to line.quantity)
+                    }
+                }
+            }
+        }
+    }
+    val specialLines = remember {
+        mutableStateListOf<Pair<SpecialServiceInventoryItem, Double>>().apply {
+            val fromSrc = extractSpecialFromSourceNote(selectedSourceNote)
+            if (fromSrc.isNotEmpty()) {
+                addAll(fromSrc)
+            } else if (preset.noteType == DeliveryNoteType.ENTREGA && preset.presetDispatchedLines.isNotEmpty()) {
+                preset.presetDispatchedLines.filter { it.isFromSpecialPool() }.forEach { line ->
+                    val sItem = specialById[line.productId] ?: specialByCode[line.sku.trim().uppercase(Locale.ROOT)]
+                    if (sItem != null && sItem.availableQuantity >= line.quantity && line.quantity > 0.0) {
+                        add(sItem to line.quantity)
+                    }
+                }
+            }
+        }
+    }
+    val maxReturnQtyByProductId = remember(selectedSourceNote) {
+        extractItemsFromSourceNote(selectedSourceNote).associate { (p, q) -> p.id to q }
+    }
+    val maxReturnQtyBySpecialId = remember(selectedSourceNote) {
+        extractSpecialFromSourceNote(selectedSourceNote).associate { (s, q) -> s.id to q }
+    }
+    val returnTargets = remember { mutableStateMapOf<String, String>() }
+    val itemObservations = remember { mutableStateMapOf<String, String>() }
+    var stockError by remember { mutableStateOf<String?>(null) }
+
+    val isReturn = noteType == DeliveryNoteType.RETORNO
+    val isSpecial = serviceType == ServiceModality.SERVICIO_ESPECIAL
+    val isNoFijo = serviceType == ServiceModality.SERVICIO_NO_FIJO
+
+    val totalUsd = lines.sumOf { (p, q) -> p.averageCostUsd * q } + specialLines.sumOf { (s, q) -> s.unitValueUsd * q }
+    val structuredForClient = remember(clientDotations, selectedClient?.id) {
+        val cid = selectedClient?.id.orEmpty()
+        if (cid.isBlank()) emptyList() else clientDotations.filter { it.clientId == cid }
+    }
+    val hasDotation = !isSpecial && !isReturn && selectedClient != null &&
+        (structuredForClient.isNotEmpty() || selectedClient!!.dotationSummary.contains(":"))
+
+    val previewPrefix = when {
+        isReturn && noteScope == DeliveryNoteScope.EPP_UNIFORMES -> "NR-EPP"
+        isReturn && noteScope == DeliveryNoteScope.MIXTO -> "NR-MIX"
+        isReturn -> "NR-${company.prefixNe.removePrefix("NE-").ifBlank { "GRL" }}"
+        isSpecial && noteScope == DeliveryNoteScope.MIXTO -> "SE-MIX"
+        isSpecial -> "SE-${company.prefixNe}"
+        isNoFijo -> "NF-${company.prefixNe}"
+        noteScope == DeliveryNoteScope.EPP_UNIFORMES -> "NE-EPP"
+        noteScope == DeliveryNoteScope.MIXTO -> "NE-MIX"
+        else -> company.prefixNe
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                "${if (isReturn) "Nota de Retorno" else "Nota de Entrega"} ($previewPrefix-2026-${"%04d".format(company.nextNeNumber)})"
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("1. Tipo de Documento", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DeliveryNoteType.entries.forEach { t ->
+                        FilterChip(
+                            selected = noteType == t,
+                            onClick = {
+                                noteType = t
+                                stockError = null
+                                if (t == DeliveryNoteType.RETORNO && selectedSourceNote == null && outboundNotes.isNotEmpty()) {
+                                    val firstOut = outboundNotes.first()
+                                    selectedSourceNote = firstOut
+                                    referenceNoteCode = firstOut.controlNumber
+                                    noteScope = firstOut.scopeEnum()
+                                    serviceType = firstOut.serviceModalityEnum()
+                                    customClientName = firstOut.clientName
+                                    specialServiceId = firstOut.specialServiceId
+                                    specialServiceCode = firstOut.specialServiceCode
+                                    specialServiceName = firstOut.specialServiceName
+                                    selectedClient = clients.firstOrNull { it.id == firstOut.clientId }
+                                    lines.clear()
+                                    lines.addAll(extractItemsFromSourceNote(firstOut))
+                                    specialLines.clear()
+                                    specialLines.addAll(extractSpecialFromSourceNote(firstOut))
+                                }
+                            },
+                            label = { Text(t.label) },
+                            modifier = Modifier.testTag("note_type_${t.code.lowercase()}")
+                        )
+                    }
+                }
+
+                // Mandatory source delivery note anchor when creating a Return Note
+                if (isReturn) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CyanContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Nota de Entrega Origen (Obligatoria) *", style = MaterialTheme.typography.labelLarge, color = CyanSecondary, fontWeight = FontWeight.Bold)
+                            if (outboundNotes.isEmpty()) {
+                                Text(
+                                    text = "No hay Notas de Entrega previas emitidas. Solo puedes retornar ítems previamente entregados.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CrimsonDanger
+                                )
+                            } else {
+                                OutlinedButton(
+                                    onClick = { sourceNoteMenuOpen = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("return_source_note_selector")
+                                ) {
+                                    Text(
+                                        text = selectedSourceNote?.let { "${it.controlNumber} — ${it.clientName}" } ?: "Seleccionar nota entregada...",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                DropdownMenu(expanded = sourceNoteMenuOpen, onDismissRequest = { sourceNoteMenuOpen = false }) {
+                                    outboundNotes.forEach { out ->
+                                        val clientInactive = clients.firstOrNull { it.id == out.clientId }?.active == false
+                                        val tag = when {
+                                            out.isSpecialService() -> "Serv. Especial"
+                                            out.serviceModalityEnum() == ServiceModality.SERVICIO_NO_FIJO -> "Serv. No Fijo"
+                                            clientInactive -> "Cliente Inactivo"
+                                            else -> "Serv. Fijo"
+                                        }
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text("${out.controlNumber} • ${out.clientName}", fontWeight = FontWeight.SemiBold)
+                                                    Text("$tag • ${out.parsedItems().size} ítem(s) • ${formatTimestamp(out.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            },
+                                            onClick = {
+                                                selectedSourceNote = out
+                                                referenceNoteCode = out.controlNumber
+                                                noteScope = out.scopeEnum()
+                                                serviceType = out.serviceModalityEnum()
+                                                customClientName = out.clientName
+                                                specialServiceId = out.specialServiceId
+                                                specialServiceCode = out.specialServiceCode
+                                                specialServiceName = out.specialServiceName
+                                                selectedClient = clients.firstOrNull { it.id == out.clientId }
+                                                if (receiverName.isBlank()) receiverName = out.receiverName
+                                                lines.clear()
+                                                lines.addAll(extractItemsFromSourceNote(out))
+                                                specialLines.clear()
+                                                specialLines.addAll(extractSpecialFromSourceNote(out))
+                                                stockError = null
+                                                sourceNoteMenuOpen = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text("2. Categoría de Inventario", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DeliveryNoteScope.entries.forEach { sc ->
+                        FilterChip(
+                            selected = noteScope == sc,
+                            onClick = { noteScope = sc },
+                            label = {
+                                Text(
+                                    when (sc) {
+                                        DeliveryNoteScope.MATERIALES -> "Productos/Mat."
+                                        DeliveryNoteScope.EPP_UNIFORMES -> "EPP y Uniformes"
+                                        DeliveryNoteScope.MIXTO -> "Mixto (Prod. + EPP)"
+                                    }
+                                )
+                            },
+                            modifier = Modifier.testTag("note_scope_${sc.code.lowercase()}")
+                        )
+                    }
+                }
+
+                val availableModalities = if (preset.serviceType == ServiceModality.SERVICIO_ESPECIAL) {
+                    listOf(ServiceModality.SERVICIO_ESPECIAL)
+                } else {
+                    listOf(ServiceModality.FIJO, ServiceModality.SERVICIO_NO_FIJO)
+                }
+                Text("3. Modalidad de Servicio", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    availableModalities.forEach { mod ->
+                        FilterChip(
+                            selected = serviceType == mod,
+                            onClick = {
+                                serviceType = mod
+                                if (mod == ServiceModality.SERVICIO_ESPECIAL && noteScope == DeliveryNoteScope.MATERIALES) {
+                                    noteScope = DeliveryNoteScope.MIXTO
+                                }
+                            },
+                            label = { Text(mod.label) },
+                            modifier = Modifier.testTag("note_modality_${mod.code.lowercase()}")
+                        )
+                    }
+                }
+                if (isNoFijo) {
+                    Text(
+                        text = "Servicio No Fijo: clientes de estructura o ventas eventuales de una sola vez.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberTertiary
+                    )
+                } else if (preset.serviceType != ServiceModality.SERVICIO_ESPECIAL) {
+                    Text(
+                        text = "Los Servicios Especiales se despachan y concilian desde su pestaña aparte.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (isSpecial) {
+                    if (specialServices.isNotEmpty()) {
+                        OutlinedButton(onClick = { specialSvcMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Vincular Serv. Especial: ${specialServiceName.ifBlank { "Elegir o escribir abajo" }}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        DropdownMenu(expanded = specialSvcMenuOpen, onDismissRequest = { specialSvcMenuOpen = false }) {
+                            specialServices.forEach { svc ->
+                                DropdownMenuItem(
+                                    text = { Text("${svc.serviceCode} • ${svc.clientName}") },
+                                    onClick = {
+                                        specialServiceId = svc.id
+                                        specialServiceCode = svc.serviceCode
+                                        customClientName = svc.clientName
+                                        specialServiceName = "${svc.serviceCode} — ${svc.serviceDescription}"
+                                        if (receiverName.isBlank()) receiverName = svc.supervisorName.ifBlank { svc.clientName }
+                                        if (selectedWorkers.isEmpty() && svc.parsedWorkers().isNotEmpty()) {
+                                            selectedWorkers.addAll(svc.parsedWorkers())
+                                        }
+                                        specialSvcMenuOpen = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = customClientName,
+                        onValueChange = { customClientName = it },
+                        label = { Text("Cliente Eventual *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = specialServiceName,
+                        onValueChange = { specialServiceName = it },
+                        label = { Text("Nombre / Descripción del Servicio Especial") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    if (clients.isNotEmpty()) {
+                        val filteredClients = remember(clients, clientSearch) {
+                            if (clientSearch.isBlank()) clients
+                            else clients.filter { SearchUtils.matchesNormalized(clientSearch, it.name, it.address, it.contactName) }
+                        }
+                        OutlinedTextField(
+                            value = clientSearch,
+                            onValueChange = { clientSearch = it },
+                            label = { Text("Buscar cliente de estructura (${filteredClients.size})") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("delivery_client_search_input")
+                        )
+                        OutlinedButton(
+                            onClick = { clientExpanded = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("delivery_select_client_button")
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Cliente / Sede: ${selectedClient?.name ?: if (isNoFijo) "Opcional (escribir abajo)" else "Buscar y seleccionar"}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (clientExpanded) {
+                            com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
+                                title = "Seleccionar Cliente / Sede",
+                                searchPlaceholder = "Buscar por nombre, contacto o dirección...",
+                                items = clients,
+                                selectedKey = selectedClient?.id,
+                                keyOf = { it.id },
+                                titleOf = { if (it.active) it.name else "${it.name} (Inactivo)" },
+                                subtitleOf = { listOfNotNull(it.contactName.takeIf { s -> s.isNotBlank() }, it.address.takeIf { s -> s.isNotBlank() }).joinToString(" • ").ifBlank { "Sin dirección" } },
+                                badgeOf = {
+                                    if (it.active) "Activo" to (EmeraldContainer to EmeraldSuccess)
+                                    else "Inactivo" to (AmberContainer to AmberTertiary)
+                                },
+                                searchTokensOf = { listOf(it.name, it.contactName, it.contactPhone, it.address) },
+                                onSelect = { cli ->
+                                    selectedClient = cli
+                                    customClientName = cli.name
+                                    if (receiverName.isBlank()) receiverName = cli.contactName
+                                    clientExpanded = false
+                                },
+                                onDismiss = { clientExpanded = false }
+                            )
+                        }
+                    }
+                    if (isNoFijo || clients.isEmpty()) {
+                        OutlinedTextField(
+                            value = customClientName,
+                            onValueChange = {
+                                customClientName = it
+                                if (selectedClient != null && !selectedClient!!.name.equals(it.trim(), ignoreCase = true)) {
+                                    selectedClient = null
+                                }
+                            },
+                            label = { Text("Cliente / Empresa (estructura o venta única) *") },
+                            placeholder = { Text("Ej. Clínica Ávila / Venta directa") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("delivery_custom_client_input")
+                        )
+                    }
+                }
+
+                // Multi-worker selection (available across all delivery & return scopes)
+                Text(
+                    text = "Trabajadores / Personal Asignado (${selectedWorkers.size}):",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                if (workers.isNotEmpty()) {
+                    val filteredWorkers = remember(workers, workerSearch) {
+                        if (workerSearch.isBlank()) workers
+                        else workers.filter { SearchUtils.matchesNormalized(workerSearch, it.fullName, it.cedula, it.role, it.workCenter) }
+                    }
+                    OutlinedTextField(
+                        value = workerSearch,
+                        onValueChange = { workerSearch = it },
+                        label = { Text("Buscar trabajador en nómina (${filteredWorkers.size})") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delivery_worker_search_input")
+                    )
+                    OutlinedButton(
+                        onClick = { workerMenuOpen = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delivery_add_worker_menu_button")
+                    ) {
+                        Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Buscar y añadir trabajador (${workers.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (workerMenuOpen) {
+                        com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
+                            title = "Seleccionar Trabajador",
+                            searchPlaceholder = "Buscar por nombre, cédula, cargo o sede...",
+                            items = workers,
+                            keyOf = { it.id },
+                            titleOf = { w ->
+                                val already = selectedWorkers.any { it.workerId == w.id || it.workerName.equals(w.fullName, ignoreCase = true) }
+                                "${if (already) "✓ " else ""}${w.fullName}"
+                            },
+                            subtitleOf = { "${it.cedula} • ${it.role} • ${it.workCenter}" },
+                            badgeOf = { w ->
+                                val ok = w.status.equals("ACTIVO", ignoreCase = true)
+                                w.status to (if (ok) EmeraldContainer to EmeraldSuccess else AmberContainer to AmberTertiary)
+                            },
+                            searchTokensOf = { listOf(it.fullName, it.cedula, it.role, it.workCenter) },
+                            onSelect = { w ->
+                                val already = selectedWorkers.any { it.workerId == w.id || it.workerName.equals(w.fullName, ignoreCase = true) }
+                                if (!already) {
+                                    selectedWorkers.add(
+                                        AssignedWorkerRef(workerId = w.id, workerName = w.fullName, workerCedula = w.cedula)
+                                    )
+                                    if (receiverName.isBlank()) receiverName = w.fullName
+                                } else {
+                                    selectedWorkers.removeAll { it.workerId == w.id || it.workerName.equals(w.fullName, ignoreCase = true) }
+                                }
+                                workerMenuOpen = false
+                            },
+                            onDismiss = { workerMenuOpen = false }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = workerName,
+                        onValueChange = { workerName = it },
+                        label = { Text("Nombre trabajador") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.1f)
+                    )
+                    OutlinedTextField(
+                        value = workerCedula,
+                        onValueChange = { workerCedula = it },
+                        label = { Text("Cédula") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.75f)
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            val clean = workerName.trim()
+                            if (clean.length >= 2) {
+                                selectedWorkers.add(AssignedWorkerRef(workerName = clean, workerCedula = workerCedula.trim()))
+                                if (receiverName.isBlank()) receiverName = clean
+                                workerName = ""
+                                workerCedula = ""
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    ) { Text("+") }
+                }
+                if (selectedWorkers.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        selectedWorkers.forEachIndexed { idx, w ->
+                            InputChip(
+                                selected = true,
+                                onClick = { selectedWorkers.removeAt(idx) },
+                                label = {
+                                    Text(if (w.workerCedula.isNotBlank()) "${w.workerName} (${w.workerCedula})" else w.workerName)
+                                },
+                                trailingIcon = {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Quitar trabajador", modifier = Modifier.size(14.dp))
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (hasDotation) {
+                    OutlinedButton(
+                        onClick = {
+                            stockError = null
+                            lines.clear()
+                            var skippedLowStock = 0
+                            if (structuredForClient.isNotEmpty()) {
+                                structuredForClient.forEach { dot ->
+                                    val prod = productsBySku[dot.productSku.trim().uppercase(Locale.ROOT)]
+                                    if (prod != null && dot.monthlyQuantity > 0.0) {
+                                        if (prod.currentStock >= dot.monthlyQuantity) {
+                                            lines.add(prod to dot.monthlyQuantity)
+                                        } else skippedLowStock++
+                                    }
+                                }
+                            } else {
+                                selectedClient?.dotationSummary?.split(',')?.forEach { token ->
+                                    val parts = token.trim().split(':')
+                                    if (parts.size == 2) {
+                                        val prod = productsBySku[parts[0].trim().uppercase(Locale.ROOT)]
+                                        val qty = parts[1].trim().toDoubleOrNull()
+                                        if (prod != null && qty != null && qty > 0.0) {
+                                            if (prod.currentStock >= qty) lines.add(prod to qty) else skippedLowStock++
+                                        }
+                                    }
+                                }
+                            }
+                            if (lines.isEmpty()) {
+                                stockError = "No hubo stock suficiente para cargar los ítems de la dotación del cliente."
+                            } else if (skippedLowStock > 0) {
+                                stockError = "Se omitieron $skippedLowStock ítem(s) por stock insuficiente."
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.PlaylistAddCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Cargar dotación del cliente")
+                    }
+                }
+
+                OutlinedTextField(
+                    value = receiverName,
+                    onValueChange = { receiverName = it },
+                    label = { Text(if (isReturn) "Quien Devuelve / Entrega *" else "Receptor *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = carrierName,
+                    onValueChange = { carrierName = it },
+                    label = { Text("Transporte / Chofer") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (isReturn) {
+                    OutlinedTextField(
+                        value = returnReason,
+                        onValueChange = { returnReason = it },
+                        label = { Text("Motivo del Retorno *") },
+                        placeholder = { Text("Ej. Sobrante de obra, cierre de servicio, egreso de personal") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("return_reason_input")
+                    )
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Observaciones") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                HorizontalDivider()
+                Text(
+                    if (isReturn) "Ítems a Retornar (+Stock / +Disponible)" else "Agregar Ítems (-Stock / -Disponible)",
+                    style = MaterialTheme.typography.titleSmall
+                )
+
+                if (!isReturn) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = !useSpecialPool,
+                            onClick = { useSpecialPool = false; stockError = null },
+                            leadingIcon = { Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Inventario Principal (${products.size})") },
+                            modifier = Modifier.testTag("delivery_pool_main_chip")
+                        )
+                        FilterChip(
+                            selected = useSpecialPool,
+                            onClick = { useSpecialPool = true; stockError = null },
+                            leadingIcon = { Icon(Icons.Rounded.Recycling, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Inventario Retornable (${specialInventoryItems.size})") },
+                            modifier = Modifier.testTag("delivery_pool_special_chip")
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = productSearch,
+                        onValueChange = { productSearch = it },
+                        label = {
+                            Text(
+                                if (useSpecialPool) "Buscar material o equipo retornable"
+                                else "Buscar producto por descripción o código"
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delivery_product_search_input")
+                    )
+
+                    if (!useSpecialPool) {
+                        if (products.isEmpty()) {
+                            Text("No hay productos registrados en el Inventario Principal.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            OutlinedButton(onClick = { productExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                val labelTxt = selectedProduct?.let { "${it.description} (Disp: ${formatQty(it.currentStock)} ${it.uom})" } ?: "Buscar producto del inventario..."
+                                Text(text = labelTxt, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (productExpanded) {
+                                com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
+                                    title = "Seleccionar Producto (Inv. Principal)",
+                                    searchPlaceholder = "Buscar por SKU, descripción o categoría...",
+                                    items = products,
+                                    selectedKey = selectedProduct?.id,
+                                    keyOf = { it.id },
+                                    titleOf = { it.description },
+                                    subtitleOf = { "SKU ${it.sku} • ${it.category}" },
+                                    badgeOf = { prod ->
+                                        val hasStock = prod.currentStock > 0.0
+                                        "Disp: ${formatQty(prod.currentStock)} ${prod.uom}" to (
+                                            if (hasStock) EmeraldContainer to EmeraldSuccess else CrimsonContainer to CrimsonDanger
+                                        )
+                                    },
+                                    searchTokensOf = { listOf(it.description, it.sku, it.category, it.uom) },
+                                    onSelect = { prod ->
+                                        selectedProduct = prod
+                                        productExpanded = false
+                                    },
+                                    onDismiss = { productExpanded = false }
+                                )
+                            }
+                        }
+                    } else {
+                        if (specialInventoryItems.isEmpty()) {
+                            Text(
+                                "No hay materiales cargados aún en Inventario Retornable (Serv. Esp.). Puedes crearlos desde Catálogos → Inv. Retornable.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            OutlinedButton(onClick = { productExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                val labelTxt = selectedSpecialItem?.let { "[Retornable] ${it.name} (Disp: ${formatQty(it.availableQuantity)} ${it.uom})" } ?: "Buscar material retornable..."
+                                Text(text = labelTxt, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (productExpanded) {
+                                com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
+                                    title = "Seleccionar Material (Inv. Retornable)",
+                                    searchPlaceholder = "Buscar por código, nombre o categoría...",
+                                    items = specialInventoryItems,
+                                    selectedKey = selectedSpecialItem?.id,
+                                    keyOf = { it.id },
+                                    titleOf = { "${it.name} [${it.statusEnum().label}]" },
+                                    subtitleOf = { "Cód. ${it.code} • ${it.category}" },
+                                    badgeOf = { s ->
+                                        val ok = s.availableQuantity > 0.0
+                                        "Disp: ${formatQty(s.availableQuantity)}/${formatQty(s.totalQuantity)} ${s.uom}" to (
+                                            if (ok) CyanContainer to CyanSecondary else AmberContainer to AmberTertiary
+                                        )
+                                    },
+                                    searchTokensOf = { listOf(it.name, it.code, it.category, it.uom) },
+                                    onSelect = { sItem ->
+                                        selectedSpecialItem = sItem
+                                        productExpanded = false
+                                    },
+                                    onDismiss = { productExpanded = false }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = qtyInput,
+                            onValueChange = { qtyInput = it },
+                            label = { Text("Cant.") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(onClick = {
+                            val qty = qtyInput.replace(',', '.').toDoubleOrNull() ?: 0.0
+                            if (qty <= 0.0) {
+                                stockError = "Ingresa una cantidad válida."
+                            } else if (!useSpecialPool) {
+                                val prod = selectedProduct
+                                if (prod == null) {
+                                    stockError = "Selecciona un producto del catálogo."
+                                } else if (qty > prod.currentStock) {
+                                    stockError = "Stock insuficiente (${formatQty(prod.currentStock)} ${prod.uom})."
+                                } else {
+                                    stockError = null
+                                    lines.removeAll { it.first.id == prod.id }
+                                    lines.add(prod to qty)
+                                }
+                            } else {
+                                val sItem = selectedSpecialItem
+                                if (sItem == null) {
+                                    stockError = "Selecciona un material retornable."
+                                } else if (qty > sItem.availableQuantity) {
+                                    stockError = "Disponibilidad insuficiente (${formatQty(sItem.availableQuantity)} ${sItem.uom})."
+                                } else {
+                                    stockError = null
+                                    specialLines.removeAll { it.first.id == sItem.id }
+                                    specialLines.add(sItem to qty)
+                                }
+                            }
+                        }) { Text("+ Añadir") }
+                    }
+                }
+
+                if (stockError != null) {
+                    Text(stockError!!, style = MaterialTheme.typography.bodySmall, color = CrimsonDanger)
+                }
+
+                lines.forEachIndexed { idx, (prod, qty) ->
+                    val maxAllowed = if (isReturn) maxReturnQtyByProductId[prod.id] else null
+                    val targetInv = returnTargets[prod.id] ?: "MAIN"
+                    val itemObs = itemObservations[prod.id].orEmpty()
+                    val isShortReturn = isReturn && maxAllowed != null && qty + 0.0001 < maxAllowed
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = prod.description.ifBlank { prod.sku },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Principal • Cód. ${prod.sku} • ${formatQty(qty)} ${prod.uom}" +
+                                        if (maxAllowed != null) " (Entregado: ${formatQty(maxAllowed)})" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (isReturn) {
+                                var returnQtyTxt by remember(prod.id, selectedSourceNote?.id) { mutableStateOf(formatQty(qty)) }
+                                OutlinedTextField(
+                                    value = returnQtyTxt,
+                                    onValueChange = { txt ->
+                                        returnQtyTxt = txt
+                                        val parsed = txt.replace(',', '.').toDoubleOrNull()
+                                        if (parsed != null && parsed > 0.0) {
+                                            val capped = if (maxAllowed != null) parsed.coerceAtMost(maxAllowed) else parsed
+                                            lines[idx] = prod to capped
+                                        }
+                                    },
+                                    label = { Text("Ret.") },
+                                    singleLine = true,
+                                    modifier = Modifier.width(74.dp)
+                                )
+                            }
+                            IconButton(onClick = {
+                                lines.removeAll { it.first.id == prod.id }
+                                returnTargets.remove(prod.id)
+                                itemObservations.remove(prod.id)
+                            }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar ítem")
+                            }
+                        }
+                        if (isReturn) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    "Destino:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
+                                FilterChip(
+                                    selected = targetInv == "MAIN",
+                                    onClick = { returnTargets[prod.id] = "MAIN" },
+                                    label = { Text("Principal", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("return_target_main_${prod.id}")
+                                )
+                                FilterChip(
+                                    selected = targetInv == "SPECIAL_POOL",
+                                    onClick = { returnTargets[prod.id] = "SPECIAL_POOL" },
+                                    label = { Text("Inv. Retornable", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("return_target_pool_${prod.id}")
+                                )
+                            }
+                            OutlinedTextField(
+                                value = itemObs,
+                                onValueChange = { itemObservations[prod.id] = it },
+                                label = {
+                                    Text(
+                                        if (isShortReturn) "Obs. obligatoria de faltante/estado *"
+                                        else "Obs. de este ítem (opcional)"
+                                    )
+                                },
+                                isError = isShortReturn && itemObs.trim().length < 2,
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("return_obs_${prod.id}")
+                            )
+                        }
+                        if (idx < lines.lastIndex || specialLines.isNotEmpty()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        }
+                    }
+                }
+
+                specialLines.forEachIndexed { idx, (sItem, qty) ->
+                    val maxAllowed = if (isReturn) maxReturnQtyBySpecialId[sItem.id] else null
+                    val targetInv = returnTargets[sItem.id] ?: "SPECIAL_POOL"
+                    val itemObs = itemObservations[sItem.id].orEmpty()
+                    val isShortReturn = isReturn && maxAllowed != null && qty + 0.0001 < maxAllowed
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${sItem.name} [Retornable]",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = CyanSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Inv. Retornable • Cód. ${sItem.code} • ${formatQty(qty)} ${sItem.uom}" +
+                                        if (maxAllowed != null) " (Entregado: ${formatQty(maxAllowed)})" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (isReturn) {
+                                var returnSpecialQtyTxt by remember(sItem.id, selectedSourceNote?.id) { mutableStateOf(formatQty(qty)) }
+                                OutlinedTextField(
+                                    value = returnSpecialQtyTxt,
+                                    onValueChange = { txt ->
+                                        returnSpecialQtyTxt = txt
+                                        val parsed = txt.replace(',', '.').toDoubleOrNull()
+                                        if (parsed != null && parsed > 0.0) {
+                                            val capped = if (maxAllowed != null) parsed.coerceAtMost(maxAllowed) else parsed
+                                            specialLines[idx] = sItem to capped
+                                        }
+                                    },
+                                    label = { Text("Ret.") },
+                                    singleLine = true,
+                                    modifier = Modifier.width(74.dp)
+                                )
+                            }
+                            IconButton(onClick = {
+                                specialLines.removeAll { it.first.id == sItem.id }
+                                returnTargets.remove(sItem.id)
+                                itemObservations.remove(sItem.id)
+                            }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar material retornable")
+                            }
+                        }
+                        if (isReturn) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    "Destino:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
+                                FilterChip(
+                                    selected = targetInv == "MAIN",
+                                    onClick = { returnTargets[sItem.id] = "MAIN" },
+                                    label = { Text("Principal", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("return_special_target_main_${sItem.id}")
+                                )
+                                FilterChip(
+                                    selected = targetInv == "SPECIAL_POOL",
+                                    onClick = { returnTargets[sItem.id] = "SPECIAL_POOL" },
+                                    label = { Text("Inv. Retornable", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("return_special_target_pool_${sItem.id}")
+                                )
+                            }
+                            OutlinedTextField(
+                                value = itemObs,
+                                onValueChange = { itemObservations[sItem.id] = it },
+                                label = {
+                                    Text(
+                                        if (isShortReturn) "Obs. obligatoria de faltante/estado *"
+                                        else "Obs. de este ítem (opcional)"
+                                    )
+                                },
+                                isError = isShortReturn && itemObs.trim().length < 2,
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("return_special_obs_${sItem.id}")
+                            )
+                        }
+                        if (idx < specialLines.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        }
+                    }
+                }
+
+                if (lines.isNotEmpty() || specialLines.isNotEmpty()) {
+                    Text(
+                        text = "${if (isReturn) "Valor retorno" else "Total despacho"}: ${formatUsd(totalUsd)} (${formatBs(totalUsd, bcvRate)})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            val hasClient = when {
+                isSpecial -> customClientName.trim().length >= 2
+                isNoFijo -> selectedClient != null || customClientName.trim().length >= 2
+                else -> selectedClient != null || customClientName.trim().length >= 2
+            }
+            val missingShortObs = isReturn && (
+                lines.any { (prod, qty) ->
+                    val maxAllowed = maxReturnQtyByProductId[prod.id]
+                    maxAllowed != null && qty + 0.0001 < maxAllowed && itemObservations[prod.id].orEmpty().trim().length < 2
+                } || specialLines.any { (sItem, qty) ->
+                    val maxAllowed = maxReturnQtyBySpecialId[sItem.id]
+                    maxAllowed != null && qty + 0.0001 < maxAllowed && itemObservations[sItem.id].orEmpty().trim().length < 2
+                }
+            )
+            val returnOk = !isReturn || (selectedSourceNote != null && returnReason.trim().length >= 2 && !missingShortObs)
+            Button(
+                onClick = {
+                    val typedSingle = workerName.trim().takeIf { it.length >= 2 }?.let {
+                        AssignedWorkerRef(workerName = it, workerCedula = workerCedula.trim())
+                    }
+                    val finalWorkers = (selectedWorkers.toList() + listOfNotNull(typedSingle))
+                        .distinctBy { "${it.workerId}|${it.workerName.lowercase(Locale.ROOT)}" }
+                    val primaryWorker = finalWorkers.firstOrNull()
+                    val destinationsMap = buildMap<String, Pair<String, String>> {
+                        lines.forEach { (prod, _) ->
+                            put(prod.id, (returnTargets[prod.id] ?: "MAIN") to itemObservations[prod.id].orEmpty().trim())
+                        }
+                        specialLines.forEach { (sItem, _) ->
+                            put(sItem.id, (returnTargets[sItem.id] ?: "SPECIAL_POOL") to itemObservations[sItem.id].orEmpty().trim())
+                        }
+                    }
+                    onEmit(
+                        if (isSpecial) null else selectedClient,
+                        receiverName,
+                        carrierName,
+                        notes,
+                        lines.toList(),
+                        specialLines.toList(),
+                        noteType,
+                        noteScope,
+                        serviceType,
+                        specialServiceName,
+                        customClientName,
+                        returnReason,
+                        referenceNoteCode,
+                        primaryWorker?.workerName.orEmpty(),
+                        primaryWorker?.workerCedula.orEmpty(),
+                        finalWorkers,
+                        specialServiceId,
+                        specialServiceCode,
+                        selectedSourceNote?.id.orEmpty(),
+                        destinationsMap
+                    )
+                },
+                enabled = hasClient && receiverName.trim().length >= 2 && (lines.isNotEmpty() || specialLines.isNotEmpty()) && returnOk,
+                modifier = Modifier.testTag("confirm_emit_delivery_note_button")
+            ) {
+                Text(if (isReturn) "Registrar Retorno" else "Emitir y Descontar")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun VoidDeliveryNoteDialog(
+    note: DeliveryNote,
+    onDismiss: () -> Unit,
+    onConfirmVoid: (String) -> Unit
+) {
+    var reason by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Anular ${note.controlNumber}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (note.isReturnNote()) {
+                        "Al anular esta Nota de Retorno, las unidades reingresadas se descontarán nuevamente del Kardex."
+                    } else {
+                        "Al anular esta Nota de Entrega, el stock de todos los productos se reversará automáticamente en el Kardex."
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("Motivo obligatorio de anulación *") }
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmVoid(reason) },
+                enabled = reason.trim().length >= 3,
+                colors = ButtonDefaults.buttonColors(containerColor = CrimsonDanger)
+            ) { Text("Confirmar Anulación") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } }
+    )
+}
+
+@Composable
+private fun DeliveryReceiptDialog(
+    company: Company,
+    note: DeliveryNote,
+    savedTemplateOverrides: PdfTextOverrides? = null,
+    onNotify: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val items = note.parsedItems()
+    val pdfFileName = "${note.controlNumber}.pdf"
+    val isReturn = note.isReturnNote()
+    val docTitle = if (isReturn) "Nota de Retorno" else "Nota de Entrega"
+
+    var showVisualPdfPreview by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CompanyLogoBadge(companyName = company.shortName.ifBlank { company.name }, size = 34.dp, company = company)
+                Text("$docTitle ${note.controlNumber}")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(company.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("RIF: ${company.rif} • ${company.fiscalAddress}", style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
+                Text("Cliente / Origen: ${note.clientName}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text("Categoría: ${note.scopeEnum().label} • ${note.serviceModalityEnum().label}", style = MaterialTheme.typography.bodySmall)
+                if (note.specialServiceName.isNotBlank()) {
+                    Text("Servicio Especial: ${note.specialServiceName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                val workersSummary = note.formattedWorkersSummary()
+                if (workersSummary.isNotBlank()) {
+                    Text("Trabajadores: $workersSummary", style = MaterialTheme.typography.bodySmall)
+                }
+                if (note.returnReason.isNotBlank()) {
+                    Text("Motivo retorno: ${note.returnReason}", style = MaterialTheme.typography.bodySmall, color = CyanSecondary)
+                }
+                Text("Fecha: ${formatTimestamp(note.createdAt)}", style = MaterialTheme.typography.bodySmall)
+                if (note.voided()) {
+                    StatusPill("DOCUMENTO ANULADO", CrimsonContainer, CrimsonDanger)
+                }
+                HorizontalDivider()
+                items.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.description.ifBlank { item.sku }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            Text("Cód. ${item.sku}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("${formatQty(item.quantity)} ${item.uom}", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                HorizontalDivider()
+                Text(
+                    "Valor Ref. interno: ${formatUsd(note.totalUsd)} • ${formatBs(note.totalUsd, note.bcvRateAtIssue)} (oculto por defecto en PDF)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(4.dp))
+                Text("Bloque de 3 Firmas en PDF:", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    if (isReturn) {
+                        "Devuelto por: ${workersSummary.ifBlank { note.receiverName }}\nTransportado: ${note.carrierName.ifBlank { "_______________" }}\nRecibido Almacén: ${note.dispatcherName}"
+                    } else {
+                        "Despachado: ${note.dispatcherName}\nTransportado: ${note.carrierName.ifBlank { "_______________" }}\nRecibido: ${note.receiverName}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { showVisualPdfPreview = true },
+                modifier = Modifier.testTag("share_delivery_pdf_button")
+            ) {
+                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Vista Previa PDF")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } }
+    )
+
+    if (showVisualPdfPreview) {
+        val initial = PdfTextOverrides(
+            title = savedTemplateOverrides?.title?.ifBlank { docTitle.uppercase(Locale.ROOT) } ?: docTitle.uppercase(Locale.ROOT),
+            headerNote = savedTemplateOverrides?.headerNote?.ifBlank { company.pdfHeaderNote } ?: company.pdfHeaderNote,
+            introText = savedTemplateOverrides?.introText?.ifBlank { company.pdfDeliveryIntro } ?: company.pdfDeliveryIntro,
+            observations = note.notes.ifBlank { savedTemplateOverrides?.observations.orEmpty() },
+            footerNote = savedTemplateOverrides?.footerNote?.ifBlank { company.pdfFooterNote } ?: company.pdfFooterNote
+        )
+        PdfPreviewDialog(
+            documentTitle = "$docTitle ${note.controlNumber}",
+            fileName = pdfFileName,
+            shareSubject = "$docTitle ${note.controlNumber}",
+            initialOverrides = initial,
+            initialShowPrices = false,
+            buildPdfWithPricing = { ov, show -> ErpPdfGenerator.buildDeliveryNotePdf(company, note, context, ov, showPrices = show) },
+            onNotify = onNotify,
+            onDismiss = { showVisualPdfPreview = false }
+        )
+    }
+}
+

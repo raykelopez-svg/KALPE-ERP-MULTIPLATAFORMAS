@@ -1,0 +1,1206 @@
+package com.kalpe.app.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HistoryEdu
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.kalpe.app.data.model.AccessRequestStatus
+import com.kalpe.app.data.model.AuditLogEntry
+import com.kalpe.app.data.model.ErpModuleKey
+import com.kalpe.app.data.model.ErpUserRole
+import com.kalpe.app.data.model.ProjectSecurityHelper
+import com.kalpe.app.data.model.SharedWorkspace
+import com.kalpe.app.data.model.WorkspaceAccessRequest
+import com.kalpe.app.data.model.WorkspaceInviteCode
+import com.kalpe.app.data.model.WorkspaceMemberCredential
+import com.kalpe.app.ui.components.ErpEmptyState
+import com.kalpe.app.ui.components.QrLabelDialog
+import com.kalpe.app.ui.components.StatusPill
+import com.kalpe.app.ui.components.formatTimestamp
+import com.kalpe.app.ui.theme.AmberContainer
+import com.kalpe.app.ui.theme.AmberTertiary
+import com.kalpe.app.ui.theme.CrimsonContainer
+import com.kalpe.app.ui.theme.CrimsonDanger
+import com.kalpe.app.ui.theme.CyanContainer
+import com.kalpe.app.ui.theme.CyanSecondary
+import com.kalpe.app.ui.theme.EmeraldContainer
+import com.kalpe.app.ui.theme.EmeraldSuccess
+import com.kalpe.app.ui.theme.NavyContainer
+import com.kalpe.app.ui.theme.NavyPrimary
+import com.kalpe.app.viewmodel.ErpWorkspaceSnapshot
+
+/**
+ * Dedicated Security, Team, Roles/Permissions & Audit Hub — completely separated from CxP/SENIAT.
+ * Strictly isolated to ONLY the active project's members, invite codes, blocklist, and audit logs.
+ */
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun TeamAuditScreen(
+    snapshot: ErpWorkspaceSnapshot,
+    currentUserId: String,
+    activeRole: ErpUserRole,
+    activeWorkspace: SharedWorkspace?,
+    activeWorkspaceInviteCodes: List<WorkspaceInviteCode>,
+    incomingAccessRequests: List<WorkspaceAccessRequest> = emptyList(),
+    memberCredentials: List<WorkspaceMemberCredential> = emptyList(),
+    onSelectRole: (ErpUserRole) -> Unit,
+    onCreateCustomInviteCode: (SharedWorkspace, code: String, role: ErpUserRole, label: String, maxUses: Int, areaPosition: String) -> Unit,
+    onUpdateInviteCode: (WorkspaceInviteCode, ErpUserRole, String, String, Int, Boolean) -> Unit,
+    onToggleInviteCodeActive: (WorkspaceInviteCode, Boolean) -> Unit,
+    onDeleteInviteCode: (String) -> Unit,
+    onApproveAccessRequest: (SharedWorkspace, WorkspaceAccessRequest, ErpUserRole, username: String, password: String) -> Unit = { _, _, _, _, _ -> },
+    onRejectAccessRequest: (WorkspaceAccessRequest, reason: String) -> Unit = { _, _ -> },
+    onAssignMemberCredential: (SharedWorkspace, memberUid: String, memberEmail: String, memberName: String, ErpUserRole, username: String, password: String) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUpdateMemberRole: (SharedWorkspace, memberUid: String, newRole: ErpUserRole) -> Unit,
+    onRemoveMember: (SharedWorkspace, memberUid: String) -> Unit,
+    onBlockMember: (SharedWorkspace, memberUid: String, memberEmail: String) -> Unit,
+    onUnblockUser: (SharedWorkspace, targetUid: String?, targetEmail: String?) -> Unit,
+    onUpdateRolePermissions: (SharedWorkspace, ErpUserRole, List<String>) -> Unit,
+    onOpenQrScanner: () -> Unit,
+    hasMoreAuditHistory: Boolean = false,
+    isLoadingMoreAuditHistory: Boolean = false,
+    onLoadMoreAuditHistory: () -> Unit = {},
+    onNotify: (String) -> Unit
+) {
+    val isOwner = activeWorkspace?.isOwner(currentUserId) == true
+    val companyShort = snapshot.activeCompany?.shortName ?: activeWorkspace?.name ?: "EMPRESA"
+    val pendingRequestsForWs = remember(incomingAccessRequests, activeWorkspace?.id) {
+        val wsId = activeWorkspace?.id.orEmpty()
+        incomingAccessRequests.filter {
+            it.workspaceId == wsId && it.statusEnum() == AccessRequestStatus.PENDIENTE
+        }
+    }
+    val credsByUid = remember(memberCredentials) {
+        memberCredentials.associateBy { it.memberUid }
+    }
+
+    var selectedTab by remember { mutableIntStateOf(0) } // 0=Equipo/Códigos, 1=Roles y Permisos, 2=Auditoría
+    var auditSearch by remember { mutableStateOf("") }
+    var showCreateCodeDialog by remember { mutableStateOf(false) }
+    var editingCode by remember { mutableStateOf<WorkspaceInviteCode?>(null) }
+    var qrPreviewCode by remember { mutableStateOf<WorkspaceInviteCode?>(null) }
+    var blockingTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // uid, name, email
+    var approveTargetRequest by remember { mutableStateOf<WorkspaceAccessRequest?>(null) }
+    var rejectTargetRequest by remember { mutableStateOf<WorkspaceAccessRequest?>(null) }
+    var credentialTargetMember by remember { mutableStateOf<QuadMemberTarget?>(null) }
+    var selectedRoleForMatrix by remember { mutableStateOf(ErpUserRole.ALMACEN) }
+
+    Column(modifier = Modifier.fillMaxSize().testTag("team_audit_screen")) {
+        PrimaryTabRow(selectedTabIndex = selectedTab) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = { Text("Equipo (${activeWorkspace?.memberUids?.size ?: 1})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.testTag("team_tab_members")
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                text = { Text("Roles y Áreas", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.testTag("team_tab_roles")
+            )
+            Tab(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                text = { Text("Auditoría (${snapshot.auditLogs.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.testTag("team_tab_audit")
+            )
+        }
+
+        when (selectedTab) {
+            0 -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Active Project Banner (Strictly ONLY this project)
+                    item {
+                        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Icon(Icons.Rounded.Security, contentDescription = null, tint = NavyPrimary)
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = "Proyecto: ${activeWorkspace?.name ?: "Espacio Activo"}",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Tu rol: ${activeRole.label} • ${activeWorkspace?.memberUids?.size ?: 1} miembro(s)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    StatusPill(
+                                        label = if (isOwner) "PROPIETARIO" else activeRole.shortLabel,
+                                        containerColor = EmeraldContainer,
+                                        contentColor = EmeraldSuccess
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = onOpenQrScanner,
+                                    modifier = Modifier.fillMaxWidth().testTag("team_scan_qr_button")
+                                ) {
+                                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Escanear Código QR")
+                                }
+                            }
+                        }
+                    }
+
+                    // Incoming Pending Join Requests (Owner / Gerencia approval + 1 username & password)
+                    if (activeWorkspace != null && isOwner && pendingRequestsForWs.isNotEmpty()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = AmberContainer.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth().testTag("pending_access_requests_section")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Solicitudes de Acceso Pendientes (${pendingRequestsForWs.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AmberTertiary
+                                    )
+                                    Text(
+                                        text = "Revisa el correo Google del solicitante, aprueba su ingreso y asígnale 1 usuario y clave exclusivos para este proyecto.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    pendingRequestsForWs.forEach { req ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = req.applicantName,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Text(
+                                                            text = req.applicantEmail.ifBlank { "Sin correo visible" },
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = NavyPrimary,
+                                                            fontWeight = FontWeight.Medium
+                                                        )
+                                                    }
+                                                    StatusPill(
+                                                        label = req.roleEnum().shortLabel,
+                                                        containerColor = CyanContainer,
+                                                        contentColor = CyanSecondary
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "Código usado: ${req.inviteCode}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(
+                                                        onClick = { approveTargetRequest = req },
+                                                        modifier = Modifier.weight(1f).testTag("approve_request_button_${req.applicantUid}")
+                                                    ) {
+                                                        Text("Aprobar y Asignar Clave")
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { rejectTargetRequest = req },
+                                                        modifier = Modifier.testTag("reject_request_button_${req.applicantUid}")
+                                                    ) {
+                                                        Text("Rechazar", color = CrimsonDanger)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Invite Codes scoped STRICTLY to this project
+                    if (activeWorkspace != null && isOwner) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Códigos de Acceso (${activeWorkspaceInviteCodes.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Exclusivos de '${activeWorkspace.name}'",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = { showCreateCodeDialog = true },
+                                    modifier = Modifier.testTag("team_create_code_button")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Nuevo Código")
+                                }
+                            }
+                        }
+
+                        if (activeWorkspaceInviteCodes.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "No hay códigos creados para este proyecto. Crea un código indicando el rol, área/cargo y límite de personas.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(activeWorkspaceInviteCodes, key = { it.code }) { codeDoc ->
+                                InviteCodeCard(
+                                    codeDoc = codeDoc,
+                                    onEdit = { editingCode = codeDoc },
+                                    onShowQr = { qrPreviewCode = codeDoc },
+                                    onToggleActive = { onToggleInviteCodeActive(codeDoc, it) },
+                                    onDelete = { onDeleteInviteCode(codeDoc.code) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Project Members
+                    if (activeWorkspace != null) {
+                        item {
+                            Text(
+                                text = "Miembros del Proyecto (${activeWorkspace.memberUids.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        items(activeWorkspace.memberUids, key = { it }) { memberUid ->
+                            val memberName = activeWorkspace.memberNames[memberUid].orEmpty().ifBlank { "Usuario" }
+                            val memberEmail = activeWorkspace.memberEmails[memberUid].orEmpty()
+                            val memberRole = activeWorkspace.roleForUser(memberUid)
+                            val memberIsOwner = memberUid == activeWorkspace.ownerUid
+                            val assignedCred = credsByUid[memberUid]
+                            MemberRoleCard(
+                                memberName = memberName,
+                                memberEmail = memberEmail,
+                                role = memberRole,
+                                assignedUsername = assignedCred?.username,
+                                isMemberOwner = memberIsOwner,
+                                canManage = isOwner && !memberIsOwner,
+                                onChangeRole = { newRole -> onUpdateMemberRole(activeWorkspace, memberUid, newRole) },
+                                onAssignCredential = {
+                                    credentialTargetMember = QuadMemberTarget(
+                                        uid = memberUid,
+                                        name = memberName,
+                                        email = memberEmail,
+                                        role = memberRole,
+                                        existingUsername = assignedCred?.username.orEmpty()
+                                    )
+                                },
+                                onRemove = { onRemoveMember(activeWorkspace, memberUid) },
+                                onBlock = { blockingTarget = Triple(memberUid, memberName, memberEmail) }
+                            )
+                        }
+
+                        // Blocked Users section
+                        val blockedCount = activeWorkspace.blockedUids.size + activeWorkspace.blockedEmails.size
+                        if (isOwner && blockedCount > 0) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = CrimsonContainer.copy(alpha = 0.4f),
+                                    border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth().testTag("blocked_users_section")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Rounded.Block, contentDescription = null, tint = CrimsonDanger, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Usuarios Bloqueados / Acceso Prohibido",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CrimsonDanger
+                                            )
+                                        }
+                                        Text(
+                                            text = "No pueden volver a ingresar a '${activeWorkspace.name}' incluso si tienen un código de invitación activo.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        val blockedEntries = buildList {
+                                            activeWorkspace.blockedEmails.forEach { em ->
+                                                add(em to (null as String? to em))
+                                            }
+                                            activeWorkspace.blockedUids.forEach { uid ->
+                                                val label = "UID ${uid.take(10)}..."
+                                                add(label to (uid to null))
+                                            }
+                                        }
+                                        blockedEntries.forEach { (display, pair) ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(display, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                                OutlinedButton(
+                                                    onClick = { onUnblockUser(activeWorkspace, pair.first, pair.second) }
+                                                ) {
+                                                    Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Desbloquear")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TAB 1: ROLES & MODULE ACCESS MATRIX
+            1 -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = NavyPrimary)
+                                    Spacer(Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = "Control de Roles y Accesos por Área",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Selecciona un rol para definir exactamente a qué departamentos puede entrar.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ErpUserRole.entries.forEach { role ->
+                                        FilterChip(
+                                            selected = selectedRoleForMatrix == role,
+                                            onClick = { selectedRoleForMatrix = role },
+                                            label = { Text(role.shortLabel) },
+                                            modifier = Modifier.testTag("matrix_role_${role.code.lowercase()}")
+                                        )
+                                    }
+                                }
+
+                                HorizontalDivider()
+                                Text(
+                                    text = "${selectedRoleForMatrix.label}: ${selectedRoleForMatrix.description}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NavyPrimary,
+                                    fontWeight = FontWeight.Medium
+                                )
+
+                                val currentAllowed = remember(activeWorkspace, selectedRoleForMatrix) {
+                                    activeWorkspace?.allowedModuleCodesForRole(selectedRoleForMatrix)
+                                        ?: selectedRoleForMatrix.defaultModuleCodes()
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    ErpModuleKey.entries.forEach { mod ->
+                                        val isEnabled = mod == ErpModuleKey.DASHBOARD || mod.code in currentAllowed
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isEnabled) EmeraldContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(mod.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                                    Text(mod.departmentGroup, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Switch(
+                                                    checked = isEnabled,
+                                                    enabled = isOwner && activeWorkspace != null && mod != ErpModuleKey.DASHBOARD && selectedRoleForMatrix != ErpUserRole.GERENCIA,
+                                                    onCheckedChange = { checked ->
+                                                        if (activeWorkspace != null) {
+                                                            val next = currentAllowed.toMutableSet()
+                                                            if (checked) next.add(mod.code) else next.remove(mod.code)
+                                                            next.add(ErpModuleKey.DASHBOARD.code)
+                                                            onUpdateRolePermissions(activeWorkspace, selectedRoleForMatrix, next.toList())
+                                                        }
+                                                    },
+                                                    modifier = Modifier.testTag("perm_switch_${mod.code.lowercase()}")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Role preview selector for Owner
+                    if (isOwner) {
+                        item {
+                            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("Vista previa de rol activo (Propietario)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        ErpUserRole.entries.forEach { role ->
+                                            FilterChip(
+                                                selected = activeRole == role,
+                                                onClick = { onSelectRole(role) },
+                                                label = { Text(role.shortLabel) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TAB 2: AUDIT LOG
+            else -> {
+                val filteredLogs = remember(snapshot.auditLogs, auditSearch) {
+                    val q = auditSearch.trim().lowercase()
+                    if (q.isEmpty()) snapshot.auditLogs
+                    else snapshot.auditLogs.filter {
+                        it.module.lowercase().contains(q) ||
+                            it.action.lowercase().contains(q) ||
+                            it.documentRef.lowercase().contains(q) ||
+                            it.summary.lowercase().contains(q) ||
+                            it.actorName.lowercase().contains(q)
+                    }
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.HistoryEdu, contentDescription = null, tint = CyanSecondary)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Bitácora de Auditoría (${filteredLogs.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = auditSearch,
+                            onValueChange = { auditSearch = it },
+                            label = { Text("Filtrar por módulo, acción, documento o usuario") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("audit_search_input")
+                        )
+                    }
+                    if (filteredLogs.isEmpty()) {
+                        item {
+                            ErpEmptyState(
+                                icon = Icons.Rounded.VerifiedUser,
+                                title = "Sin registros en la bitácora",
+                                subtitle = "Aprobaciones, ediciones de Gerencia, pagos CxP y anulaciones se registran automáticamente aquí."
+                            )
+                        }
+                    } else {
+                        items(filteredLogs, key = { it.id }) { entry ->
+                            TeamAuditLogCard(entry)
+                        }
+                        if (hasMoreAuditHistory || isLoadingMoreAuditHistory) {
+                            item(key = "audit_load_more_footer") {
+                                OutlinedButton(
+                                    onClick = onLoadMoreAuditHistory,
+                                    enabled = !isLoadingMoreAuditHistory,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp)
+                                        .testTag("audit_load_more_button")
+                                ) {
+                                    if (isLoadingMoreAuditHistory) {
+                                        androidx.compose.material3.CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Cargando registros de auditoría...")
+                                    } else {
+                                        Text("Cargar 40 eventos anteriores")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Create Invite Code Dialog
+    if (showCreateCodeDialog && activeWorkspace != null) {
+        InviteCodeEditorDialog(
+            existing = null,
+            workspaceName = activeWorkspace.name,
+            onDismiss = { showCreateCodeDialog = false },
+            onConfirmCreate = { code, role, label, areaPos, maxUses ->
+                onCreateCustomInviteCode(activeWorkspace, code, role, label, maxUses, areaPos)
+                showCreateCodeDialog = false
+            },
+            onConfirmUpdate = { _, _, _, _, _, _ -> }
+        )
+    }
+
+    // Edit Existing Invite Code Dialog
+    editingCode?.let { target ->
+        InviteCodeEditorDialog(
+            existing = target,
+            workspaceName = activeWorkspace?.name ?: target.workspaceName,
+            onDismiss = { editingCode = null },
+            onConfirmCreate = { _, _, _, _, _ -> },
+            onConfirmUpdate = { codeDoc, role, label, areaPos, maxUses, active ->
+                onUpdateInviteCode(codeDoc, role, label, areaPos, maxUses, active)
+                editingCode = null
+            }
+        )
+    }
+
+    // QR Preview
+    qrPreviewCode?.let { codeDoc ->
+        QrLabelDialog(
+            title = "Invitación (${codeDoc.roleEnum().label})",
+            subtitle = "${codeDoc.workspaceName} • ${codeDoc.areaPosition.ifBlank { codeDoc.label }} • Usos ${codeDoc.usedCount}/${codeDoc.maxUses}",
+            displayCode = codeDoc.code,
+            qrPayload = codeDoc.qrPayload(),
+            companyShortName = companyShort,
+            onCopied = onNotify,
+            onDismiss = { qrPreviewCode = null }
+        )
+    }
+
+    // Confirm Block User Dialog
+    blockingTarget?.let { (uid, name, email) ->
+        AlertDialog(
+            onDismissRequest = { blockingTarget = null },
+            icon = { Icon(Icons.Rounded.Block, contentDescription = null, tint = CrimsonDanger) },
+            title = { Text("Bloquear a $name") },
+            text = {
+                Text(
+                    "Esta acción removerá a $name ($email) del proyecto y le prohibirá volver a ingresar incluso con un código de invitación activo. Podrás desbloquearlo luego si lo deseas.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (activeWorkspace != null) {
+                            onBlockMember(activeWorkspace, uid, email)
+                        }
+                        blockingTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonDanger),
+                    modifier = Modifier.testTag("confirm_block_user_button")
+                ) {
+                    Text("Bloquear Usuario")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { blockingTarget = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    // Approve Request + Assign 1 Username & Password
+    approveTargetRequest?.let { req ->
+        val ws = activeWorkspace
+        if (ws != null) {
+            AssignMemberCredentialDialog(
+                title = "Aprobar Ingreso y Asignar Acceso",
+                targetName = req.applicantName,
+                targetEmail = req.applicantEmail,
+                initialRole = req.roleEnum(),
+                initialUsername = ProjectSecurityHelper.normalizeUsername(
+                    req.applicantEmail.substringBefore("@").ifBlank { req.applicantName }
+                ),
+                confirmLabel = "Aprobar y Crear Clave",
+                onDismiss = { approveTargetRequest = null },
+                onConfirm = { chosenRole, username, password ->
+                    onApproveAccessRequest(ws, req, chosenRole, username, password)
+                    approveTargetRequest = null
+                }
+            )
+        }
+    }
+
+    // Assign / Reset Username & Password for Existing Member
+    credentialTargetMember?.let { member ->
+        val ws = activeWorkspace
+        if (ws != null) {
+            AssignMemberCredentialDialog(
+                title = "Usuario y Clave del Miembro",
+                targetName = member.name,
+                targetEmail = member.email,
+                initialRole = member.role,
+                initialUsername = member.existingUsername.ifBlank {
+                    ProjectSecurityHelper.normalizeUsername(member.email.substringBefore("@").ifBlank { member.name })
+                },
+                confirmLabel = "Guardar Credencial",
+                onDismiss = { credentialTargetMember = null },
+                onConfirm = { chosenRole, username, password ->
+                    onAssignMemberCredential(
+                        ws,
+                        member.uid,
+                        member.email,
+                        member.name,
+                        chosenRole,
+                        username,
+                        password
+                    )
+                    credentialTargetMember = null
+                }
+            )
+        }
+    }
+
+    // Reject Access Request Dialog
+    rejectTargetRequest?.let { req ->
+        var reason by remember(req.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { rejectTargetRequest = null },
+            title = { Text("Rechazar Solicitud") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${req.applicantName} (${req.applicantEmail.ifBlank { "sin correo" }}) no será agregado al proyecto.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Motivo (opcional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRejectAccessRequest(req, reason)
+                        rejectTargetRequest = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonDanger)
+                ) {
+                    Text("Rechazar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { rejectTargetRequest = null }) { Text("Cancelar") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun InviteCodeCard(
+    codeDoc: WorkspaceInviteCode,
+    onEdit: () -> Unit,
+    onShowQr: () -> Unit,
+    onToggleActive: (Boolean) -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, if (codeDoc.active) EmeraldSuccess.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(codeDoc.code, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = NavyPrimary)
+                    Text(
+                        text = "Rol: ${codeDoc.roleEnum().label} • Cupos: ${codeDoc.usedCount}/${codeDoc.maxUses}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    val extra = listOf(codeDoc.areaPosition, codeDoc.label).filter { it.isNotBlank() }.joinToString(" • ")
+                    if (extra.isNotBlank()) {
+                        Text(extra, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Switch(checked = codeDoc.active, onCheckedChange = onToggleActive)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("edit_code_${codeDoc.code}")
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Editar")
+                }
+                FilledTonalButton(onClick = onShowQr) {
+                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Ver QR")
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Eliminar código ${codeDoc.code}", tint = CrimsonDanger)
+                }
+            }
+        }
+    }
+}
+
+private data class QuadMemberTarget(
+    val uid: String,
+    val name: String,
+    val email: String,
+    val role: ErpUserRole,
+    val existingUsername: String
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AssignMemberCredentialDialog(
+    title: String,
+    targetName: String,
+    targetEmail: String,
+    initialRole: ErpUserRole,
+    initialUsername: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (role: ErpUserRole, username: String, password: String) -> Unit
+) {
+    var selectedRole by remember { mutableStateOf(initialRole) }
+    var username by remember { mutableStateOf(initialUsername) }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "$targetName (${targetEmail.ifBlank { "sin correo" }})",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NavyPrimary
+                )
+                Text("Rol dentro del proyecto:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ErpUserRole.entries.forEach { role ->
+                        FilterChip(
+                            selected = selectedRole == role,
+                            onClick = { selectedRole = role },
+                            label = { Text(role.shortLabel) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = {
+                        username = it.lowercase()
+                        errorMsg = null
+                    },
+                    label = { Text("Usuario único asignado *") },
+                    placeholder = { Text("ej. maria.admin") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("assign_member_username_input")
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        errorMsg = null
+                    },
+                    label = { Text("Clave asignada (4 a 32 caract.) *") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("assign_member_password_input")
+                )
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = {
+                        confirmPassword = it
+                        errorMsg = null
+                    },
+                    label = { Text("Confirmar clave *") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("assign_member_confirm_password_input")
+                )
+                errorMsg?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.labelSmall) }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cleanUser = ProjectSecurityHelper.normalizeUsername(username)
+                    when {
+                        !ProjectSecurityHelper.isValidUsername(cleanUser) ->
+                            errorMsg = "El usuario debe tener entre 3 y 32 caracteres (minúsculas, números, punto o guion)."
+                        !ProjectSecurityHelper.isValidPassword(password) ->
+                            errorMsg = "La clave debe tener entre 4 y 32 caracteres."
+                        password != confirmPassword ->
+                            errorMsg = "Las claves no coinciden."
+                        else -> onConfirm(selectedRole, cleanUser, password)
+                    }
+                },
+                modifier = Modifier.testTag("confirm_assign_member_credential_button")
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MemberRoleCard(
+    memberName: String,
+    memberEmail: String,
+    role: ErpUserRole,
+    assignedUsername: String?,
+    isMemberOwner: Boolean,
+    canManage: Boolean,
+    onChangeRole: (ErpUserRole) -> Unit,
+    onAssignCredential: () -> Unit,
+    onRemove: () -> Unit,
+    onBlock: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isMemberOwner) "$memberName (Propietario)" else memberName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (memberEmail.isNotBlank()) {
+                        Text(memberEmail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (!isMemberOwner) {
+                        Text(
+                            text = if (!assignedUsername.isNullOrBlank()) {
+                                "Acceso asignado: @$assignedUsername"
+                            } else {
+                                "Sin usuario y clave asignado"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (!assignedUsername.isNullOrBlank()) EmeraldSuccess else AmberTertiary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                StatusPill(label = role.shortLabel, containerColor = NavyContainer, contentColor = NavyPrimary)
+            }
+            if (canManage) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ErpUserRole.entries.forEach { target ->
+                        FilterChip(
+                            selected = role == target,
+                            onClick = { if (role != target) onChangeRole(target) },
+                            label = { Text(target.shortLabel) }
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(onClick = onAssignCredential) {
+                        Text(if (assignedUsername.isNullOrBlank()) "Asignar Usuario y Clave" else "Cambiar Clave (@$assignedUsername)")
+                    }
+                    OutlinedButton(onClick = onRemove) {
+                        Text("Remover")
+                    }
+                    FilledTonalButton(
+                        onClick = onBlock,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = CrimsonContainer,
+                            contentColor = CrimsonDanger
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Bloquear")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InviteCodeEditorDialog(
+    existing: WorkspaceInviteCode?,
+    workspaceName: String,
+    onDismiss: () -> Unit,
+    onConfirmCreate: (code: String, role: ErpUserRole, label: String, areaPosition: String, maxUses: Int) -> Unit,
+    onConfirmUpdate: (codeDoc: WorkspaceInviteCode, role: ErpUserRole, label: String, areaPosition: String, maxUses: Int, active: Boolean) -> Unit
+) {
+    var code by remember { mutableStateOf(existing?.code ?: "ERP-2026") }
+    var selectedRole by remember { mutableStateOf(existing?.roleEnum() ?: ErpUserRole.ALMACEN) }
+    var areaPosition by remember { mutableStateOf(existing?.areaPosition ?: "") }
+    var label by remember { mutableStateOf(existing?.label ?: "") }
+    var maxUsesText by remember { mutableStateOf((existing?.maxUses ?: 5).toString()) }
+    var active by remember { mutableStateOf(existing?.active ?: true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Nuevo Código ($workspaceName)" else "Editar Código ${existing.code}") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { code = it.uppercase() },
+                    enabled = existing == null,
+                    label = { Text("Código (4-32 caract.)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("invite_code_input")
+                )
+                Text("Rol asignado:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ErpUserRole.entries.forEach { role ->
+                        FilterChip(
+                            selected = selectedRole == role,
+                            onClick = { selectedRole = role },
+                            label = { Text(role.shortLabel) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = areaPosition,
+                    onValueChange = { areaPosition = it },
+                    label = { Text("Área o Cargo (ej. Analista de Nómina / Líder Zona Este)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("invite_area_position_input")
+                )
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    label = { Text("Nota / Descripción (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = maxUsesText,
+                    onValueChange = { maxUsesText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Cantidad máxima de personas (1-500)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("invite_max_uses_input")
+                )
+                if (existing != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Código Activo", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = active, onCheckedChange = { active = it })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val maxUses = maxUsesText.toIntOrNull()?.coerceIn(1, 500) ?: 5
+                    if (existing == null) {
+                        onConfirmCreate(code, selectedRole, label, areaPosition, maxUses)
+                    } else {
+                        onConfirmUpdate(existing, selectedRole, label, areaPosition, maxUses, active)
+                    }
+                },
+                enabled = code.trim().length >= 4,
+                modifier = Modifier.testTag("save_invite_code_button")
+            ) {
+                Text(if (existing == null) "Crear Código" else "Guardar Cambios")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun TeamAuditLogCard(entry: AuditLogEntry) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill(label = entry.module, containerColor = CyanContainer, contentColor = NavyPrimary)
+                    Text(entry.action.replace('_', ' '), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+                StatusPill(label = entry.roleEnum().shortLabel, containerColor = EmeraldContainer.copy(alpha = 0.7f), contentColor = EmeraldSuccess)
+            }
+            Text(entry.summary, style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = "Ref: ${entry.documentRef.ifBlank { "-" }} • ${entry.actorName} • ${formatTimestamp(entry.createdAt)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

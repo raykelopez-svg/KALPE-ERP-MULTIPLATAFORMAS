@@ -1676,20 +1676,19 @@ test("v3 Security: Project PIN/rename/delete, TRANSPORTE role, and 6 new operati
   const created = pastDate(10000);
   const wsId = "ws_v3_ops";
 
-  // 1. Owner creates workspace with PIN hash and description
+  // 1. Owner creates workspace without exposing securityPinHash on shared document
   const wsRef = aliceDb.collection("workspaces").doc(wsId);
   await assertSucceeds(
     wsRef.set({
       ownerUid: ALICE_UID,
-      name: "MANSERCA V3",
+      name: "KALPE V3",
       description: "Operación Nacional",
-      ownerName: "Raykel López",
-      securityPinHash: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      ownerName: "Owner Demo",
       hasSecurityPin: true,
       memberUids: [ALICE_UID],
       memberRoles: { [ALICE_UID]: "GERENCIA" },
-      memberNames: { [ALICE_UID]: "Raykel López" },
-      memberEmails: { [ALICE_UID]: "raykelopez@gmail.com" },
+      memberNames: { [ALICE_UID]: "Owner Demo" },
+      memberEmails: { [ALICE_UID]: "owner@kalpe.app" },
       blockedUids: [],
       blockedEmails: [],
       lastJoinCode: "",
@@ -1699,17 +1698,35 @@ test("v3 Security: Project PIN/rename/delete, TRANSPORTE role, and 6 new operati
     })
   );
 
-  // Owner updates PIN hash, metadata, and adds Bob with TRANSPORTE role; non-owner Bob cannot
+  // PIN hash is stored strictly in private_security/pin (owner-only)
+  const pinRef = aliceDb.collection("workspaces").doc(wsId).collection("private_security").doc("pin");
+  await assertSucceeds(
+    pinRef.set({
+      ownerUid: ALICE_UID,
+      pinHash: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      updatedAt: created,
+    })
+  );
+
+  // Owner updates metadata and adds Bob with TRANSPORTE role; non-owner Bob cannot
   await assertSucceeds(
     wsRef.update({
-      name: "MANSERCA V3 EDITADO",
+      name: "KALPE V3 EDITADO",
       description: "Actualizado bajo PIN",
-      securityPinHash: "ff00112233445566778899aabbccddee",
       memberUids: [ALICE_UID, BOB_UID],
       memberRoles: { [ALICE_UID]: "GERENCIA", [BOB_UID]: "TRANSPORTE" },
-      memberNames: { [ALICE_UID]: "Raykel López", [BOB_UID]: "Carlos Chofer" },
-      memberEmails: { [ALICE_UID]: "raykelopez@gmail.com", [BOB_UID]: "chofer@manserca.com" },
+      memberNames: { [ALICE_UID]: "Owner Demo", [BOB_UID]: "Carlos Chofer" },
+      memberEmails: { [ALICE_UID]: "owner@kalpe.app", [BOB_UID]: "chofer@kalpe.app" },
       updatedAt: pastDate(3000),
+    })
+  );
+  // Non-owner Bob CANNOT read or write private_security/pin
+  await assertFails(bobDb.collection("workspaces").doc(wsId).collection("private_security").doc("pin").get());
+  await assertFails(
+    bobDb.collection("workspaces").doc(wsId).collection("private_security").doc("pin").set({
+      ownerUid: BOB_UID,
+      pinHash: "ff00112233445566778899aabbccddee",
+      updatedAt: pastDate(2000),
     })
   );
   await assertFails(
@@ -2443,6 +2460,1143 @@ test("Google-linked operator_profiles enforce owner-only isolation and salted SH
 
   await assertSucceeds(profileRef.delete());
 });
+
+test("v5 Rules: special_service_inventory, SERVICIO_NO_FIJO delivery notes, ADMINISTRATIVO cleaning schedules, and client/worker shifts", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "gerencia@manserca.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "operaciones@manserca.com" }).firestore();
+  const created = pastDate(10000);
+  const wsId = "ws_v5_features";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("workspaces").doc(wsId).set({
+      ownerUid: ALICE_UID,
+      name: "MANSERCA V5",
+      ownerName: "Raykel Gerencia",
+      memberUids: [ALICE_UID, BOB_UID],
+      memberRoles: { [ALICE_UID]: "GERENCIA", [BOB_UID]: "OPERACIONES" },
+      memberNames: { [ALICE_UID]: "Raykel Gerencia", [BOB_UID]: "Bob Ops" },
+      memberEmails: { [ALICE_UID]: "gerencia@manserca.com", [BOB_UID]: "operaciones@manserca.com" },
+      blockedUids: [],
+      blockedEmails: [],
+      lastJoinCode: "",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  // 1. Reusable Special Service Inventory (OPERACIONES can create/update, cross-user denied, only GERENCIA/ADMIN can delete)
+  const invRetRef = bobDb.collection("workspaces").doc(wsId).collection("special_service_inventory").doc("ret_1");
+  await assertSucceeds(
+    invRetRef.set({
+      userId: BOB_UID,
+      companyId: "comp_manserca",
+      code: "RET-PUL-01",
+      name: "Disco Abrillantador Diamante 17p",
+      category: "Abrasivos Reutilizables",
+      uom: "UND",
+      totalQuantity: 10,
+      availableQuantity: 8,
+      unitValueUsd: 24.5,
+      conditionStatus: "DISPONIBLE",
+      notes: "Stock retornable para servicios eventuales",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    invRetRef.update({
+      availableQuantity: 6,
+      conditionStatus: "EN_SERVICIO",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(bobDb.collection("workspaces").doc(wsId).collection("special_service_inventory").doc("ret_1").delete());
+  await assertSucceeds(aliceDb.collection("workspaces").doc(wsId).collection("special_service_inventory").doc("ret_1").delete());
+
+  // 2. Delivery note with SERVICIO_NO_FIJO modality + multiple assignedWorkers
+  const neRef = aliceDb.collection("workspaces").doc(wsId).collection("delivery_notes").doc("ne_nofijo_1");
+  await assertSucceeds(
+    neRef.set({
+      userId: ALICE_UID,
+      companyId: "comp_manserca",
+      controlNumber: "NE-NF-2026-0001",
+      noteType: "ENTREGA",
+      noteScope: "MIXTO",
+      serviceType: "SERVICIO_NO_FIJO",
+      assignedWorkers: ["wrk_1|V-18111222|Pedro Pérez", "wrk_2|V-19333444|Ana Gómez"],
+      clientId: "cli_1",
+      clientName: "Cliente Eventual Plaza",
+      receiverName: "Supervisor Plaza",
+      carrierName: "Camioneta 02",
+      dispatcherName: "Almacén Central",
+      notes: "Entrega única para servicio no fijo",
+      status: "EMITIDA",
+      voidReason: "",
+      items: [{ productId: "p1", sku: "CLOR-1", description: "Cloro", uom: "GAL", quantity: 4, unitCostUsd: 4.5 }],
+      totalUsd: 18.0,
+      bcvRateAtIssue: 54.0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 3. Client & Worker schedules + ADMINISTRATIVO cleaning schedule
+  const cliRef = aliceDb.collection("workspaces").doc(wsId).collection("clients").doc("cli_sched_1");
+  await assertSucceeds(
+    cliRef.set({
+      userId: ALICE_UID,
+      companyId: "comp_manserca",
+      name: "BIMBO GUARENAS",
+      address: "Zona Industrial",
+      contactName: "Ing. Ruiz",
+      contactPhone: "0414-5551122",
+      dotationSummary: "Limpieza integral",
+      workStartTime: "07:00",
+      workEndTime: "16:00",
+      workDaysPattern: "Lun-Vie",
+      isInterdiario: true,
+      visitDurationMinutes: 90,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  const clnRef = bobDb.collection("workspaces").doc(wsId).collection("cleaning_schedules").doc("cln_admin_1");
+  await assertSucceeds(
+    clnRef.set({
+      userId: BOB_UID,
+      companyId: "comp_manserca",
+      clientId: "cli_sched_1",
+      clientName: "BIMBO GUARENAS",
+      leaderName: "Líder Carlos",
+      areaName: "Oficina Operativa",
+      taskDescription: "Documentación, reporte de asistencias y papeleo mensual",
+      frequency: "SEMANAL",
+      dayOfWeek: "Lunes y Viernes",
+      shift: "Diurno",
+      assignedOperatorNames: "Líder Carlos",
+      activityType: "ADMINISTRATIVO",
+      selectedWeekdays: [1, 5],
+      weeklyFrequencyCount: 2,
+      monthlyFrequencyCount: 0,
+      scheduledTimeRange: "08:00 - 09:30",
+      estimatedTransitMinutes: 35,
+      status: "PENDIENTE",
+      notes: "Jornada administrativa",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(clnRef.delete());
+  await assertSucceeds(cliRef.delete());
+  await assertSucceeds(aliceDb.collection("workspaces").doc(wsId).delete());
+});
+
+test("6 Pillars & Transport Blindaje: 1:1 NE lock, void guard, multi-stop trip & Sunday schedule", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "raykelopez@gmail.com" }).firestore();
+  const created = pastDate(10000);
+
+  // 1. Personal /users DeliveryNote with transport lock fields + void blocked while EN_RUTA
+  const neRef = aliceDb.collection("users").doc(ALICE_UID).collection("delivery_notes").doc("ne_lock_1");
+  await assertSucceeds(
+    neRef.set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      controlNumber: "NE-2026-0099",
+      noteType: "ENTREGA",
+      noteScope: "MIXTO",
+      serviceType: "FIJO",
+      transportTripId: "",
+      transportTripCode: "",
+      dispatchStatus: "SIN_DESPACHO",
+      clientId: "cli_1",
+      clientName: "Cliente Central",
+      receiverName: "Juan Pérez",
+      carrierName: "Camión 01",
+      dispatcherName: "Almacén",
+      notes: "Test candado transporte",
+      status: "EMITIDA",
+      voidReason: "",
+      items: [{ productId: "p1", sku: "SKU-1", description: "Cloro", uom: "GAL", quantity: 2, unitCostUsd: 5.0 }],
+      totalUsd: 10.0,
+      bcvRateAtIssue: 54.0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Sync transport lock -> EN_RUTA succeeds
+  await assertSucceeds(
+    neRef.update({
+      transportTripId: "trip_ms_1",
+      transportTripCode: "VJ-2026-0009",
+      dispatchStatus: "EN_RUTA",
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Voiding while EN_RUTA MUST fail
+  await assertFails(
+    neRef.update({
+      status: "ANULADA",
+      voidReason: "Intento inválido mientras viaja",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Release lock -> REPROGRAMAR allows voiding
+  await assertSucceeds(
+    neRef.update({
+      transportTripId: "",
+      transportTripCode: "",
+      dispatchStatus: "REPROGRAMAR",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    neRef.update({
+      status: "ANULADA",
+      voidReason: "Cancelado antes de re-despacho",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 2. Multi-stop TransportTrip (PROGRAMADO -> RETORNANDO -> COMPLETADO)
+  const tripRef = aliceDb.collection("users").doc(ALICE_UID).collection("transport_trips").doc("trip_ms_1");
+  await assertSucceeds(
+    tripRef.set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      tripCode: "VJ-2026-0009",
+      driverName: "Luis Chofer",
+      vehicleName: "Hilux Blanca",
+      vehiclePlate: "AB123CD",
+      originName: "Sede Principal",
+      originAddress: "Caracas",
+      originLat: 10.4806,
+      originLng: -66.9036,
+      destinationName: "Cliente Central",
+      destinationAddress: "Guarenas",
+      destinationMapsUrl: "https://www.google.com/maps/dir/?api=1&origin=10.48,-66.90&destination=10.47,-66.61",
+      destinationLat: 10.4701,
+      destinationLng: -66.6102,
+      purpose: "Despacho multi-parada",
+      tripDate: "2026-12-18",
+      departureTime: "",
+      arrivalTime: "",
+      returnTime: "",
+      distanceKm: 32.5,
+      estimatedMinutes: 55,
+      status: "PROGRAMADO",
+      linkedDocumentRef: "NE-2026-0099",
+      linkedDeliveryNoteIds: ["ne_lock_1"],
+      stops: [{ id: "s1", orderIndex: 0, label: "Cliente Central", status: "PENDIENTE" }],
+      activeStopId: "s1",
+      odometerStartKm: 12000,
+      odometerEndKm: 0,
+      fuelCostUsd: 10,
+      tollCostUsd: 2,
+      cancelReason: "",
+      earlyReturnReason: "",
+      requestNonce: "nonce_12345",
+      notes: "Ruta programada",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(tripRef.update({ status: "RETORNANDO", updatedAt: pastDate(2000) }));
+  await assertSucceeds(tripRef.update({ status: "COMPLETADO", odometerEndKm: 12065, updatedAt: pastDate(1000) }));
+  await assertSucceeds(tripRef.delete());
+
+  // 3. Sunday (weekday 7) cleaning schedule
+  const sunRef = aliceDb.collection("users").doc(ALICE_UID).collection("cleaning_schedules").doc("cln_sunday_1");
+  await assertSucceeds(
+    sunRef.set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      clientId: "cli_1",
+      clientName: "Sede Domingo",
+      leaderName: "Supervisor Día 7",
+      areaName: "Planta",
+      taskDescription: "Inspección dominical programada",
+      frequency: "SEMANAL",
+      dayOfWeek: "Domingo",
+      shift: "Diurno",
+      assignedOperatorNames: "Supervisor Día 7",
+      activityType: "INSPECCION",
+      selectedWeekdays: [7],
+      weeklyFrequencyCount: 1,
+      monthlyFrequencyCount: 0,
+      scheduledTimeRange: "08:00 - 10:00",
+      estimatedTransitMinutes: 25,
+      status: "PENDIENTE",
+      notes: "Guardia domingo",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(sunRef.delete());
+});
+
+test("Stabilization 6-Phase Rules: custom categories, SE locks, WorkerLoan approval/rejection, Sales margins & Template layout", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "raykelopez@gmail.com" }).firestore();
+  const created = pastDate(10000);
+
+  // 1. WorkspaceSettings custom categories (create + partial update)
+  const settingsRef = aliceDb.collection("users").doc(ALICE_UID).collection("settings").doc("global");
+  await assertSucceeds(
+    settingsRef.set({
+      userId: ALICE_UID,
+      bcvRate: 54.2,
+      activeCompanyId: "comp_1",
+      seeded: true,
+      customStockCategories: ["QUI|Químicos", "HER|Herramientas"],
+      customMachineryCategories: ["PUL|Pulidora"],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    settingsRef.update({
+      customStockCategories: ["QUI|Químicos", "HER|Herramientas", "FER|Ferretería"],
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 2. SpecialService dispatchedNoteId & returnClosed lock fields
+  const seRef = aliceDb.collection("users").doc(ALICE_UID).collection("special_services").doc("se_lock_1");
+  await assertSucceeds(
+    seRef.set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      serviceCode: "SE-2026-0099",
+      clientName: "Torre Corporativa",
+      siteLocation: "Altamira, Caracas",
+      serviceDescription: "Limpieza integral post-obra",
+      scheduledDate: "2026-12-20",
+      supervisorName: "Carlos Ruiz",
+      estimatedCostUsd: 150,
+      billedAmountUsd: 350,
+      status: "PROGRAMADO",
+      dispatchedNoteId: "",
+      returnClosed: false,
+      notes: "Listo para despacho",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    seRef.update({
+      dispatchedNoteId: "ne_se_0099",
+      status: "EN_EJECUCION",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    seRef.update({
+      returnClosed: true,
+      status: "COMPLETADO",
+      missingObservation: "Todo retornado al almacén",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 3. WorkerLoan approval & rejection workflow (PENDIENTE -> ACTIVO, PENDIENTE -> RECHAZADO)
+  const loanRef = aliceDb.collection("users").doc(ALICE_UID).collection("worker_loans").doc("loan_ap_1");
+  await assertSucceeds(
+    loanRef.set({
+      userId: ALICE_UID,
+      workerId: "wrk_1",
+      workerName: "Pedro Gómez",
+      workerCedula: "V-19222333",
+      workerRole: "Operario",
+      hiringCompanyId: "comp_1",
+      hiringCompanyName: "Empresa A",
+      borrowingCompanyId: "comp_2",
+      borrowingCompanyName: "Empresa B",
+      durationType: "TEMPORAL",
+      indefiniteLoan: false,
+      targetClientName: "Cliente Norte",
+      startDate: "2026-12-19",
+      endDate: "2026-12-25",
+      status: "PENDIENTE",
+      approvedBy: "",
+      approvedAt: "",
+      rejectionReason: "",
+      notes: "Solicitud de apoyo",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    loanRef.update({
+      status: "ACTIVO",
+      approvedBy: "Raykel López",
+      approvedAt: "2026-12-19",
+      rejectionReason: "",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    loanRef.update({
+      status: "RECHAZADO",
+      approvedBy: "Raykel López",
+      approvedAt: "2026-12-19",
+      rejectionReason: "Operario asignado a servicio crítico",
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Reject invalid status
+  await assertFails(
+    loanRef.update({
+      status: "ESTADO_INVALIDO",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // 4. SalesOpportunity costBaseUsd, marginPercent, pricingMode, linkedQuoteTitle, selectedSupplierName
+  const oppRef = aliceDb.collection("users").doc(ALICE_UID).collection("sales_opportunities").doc("opp_margin_1");
+  await assertSucceeds(
+    oppRef.set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      proposalCode: "COT-2026-0099",
+      clientName: "Cliente Corporativo",
+      contactName: "María Torres",
+      contactPhone: "0412-5550100",
+      opportunityType: "VENTA_PRODUCTOS",
+      stage: "COTIZADO",
+      estimatedAmountUsd: 1300.0,
+      monthlyRecurringUsd: 0.0,
+      probabilityPercent: 70,
+      expectedCloseDate: "2026-12-30",
+      scopeDescription: "Suministro de insumos de limpieza",
+      costBaseUsd: 1000.0,
+      marginPercent: 30.0,
+      pricingMode: "AUTO_MARGIN",
+      linkedQuoteTitle: "Lote Químicos Diciembre",
+      selectedSupplierName: "Químicos Este",
+      notes: "Enviado desde Cotizador de Compras",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  // Reject invalid pricingMode
+  await assertFails(
+    oppRef.update({
+      pricingMode: "DESCONOCIDO",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // 5. NoteTemplateConfig with new types & layout options
+  const tplRef = aliceDb.collection("users").doc(ALICE_UID).collection("note_templates").doc("tpl_crono_1");
+  await assertSucceeds(
+    tplRef.set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      templateType: "CRONOGRAMA_OPERACIONES",
+      customTitle: "CRONOGRAMA OPERATIVO SEMANAL",
+      headerNote: "Control de Supervisión",
+      introText: "Programación semanal por líder y estructura.",
+      footerNote: "Documento oficial",
+      signatureLeftLabel: "Líder de Operaciones",
+      signatureRightLabel: "Gerencia General",
+      logoPosition: "CENTER",
+      logoScale: 1.15,
+      fontScale: 1.0,
+      showPrices: false,
+      showCodes: true,
+      showSignatures: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  // Reject invalid logoPosition
+  await assertFails(
+    tplRef.update({
+      logoPosition: "BOTTOM",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Nexus Market M0: market_vendors, market_listings, market_connections, competitive-blind RFQs, and market_orders", async () => {
+  const buyerUid = ALICE_UID;
+  const vendorAUid = BOB_UID;
+  const vendorBUid = "vendor_charlie_003";
+  const buyerDb = testEnv.authenticatedContext(buyerUid).firestore();
+  const vendorADb = testEnv.authenticatedContext(vendorAUid).firestore();
+  const vendorBDb = testEnv.authenticatedContext(vendorBUid).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = pastDate(8000);
+
+  // 0. Unauthenticated reads blocked on market collections
+  await assertFails(unauthDb.collection("market_vendors").get());
+  await assertFails(unauthDb.collection("market_listings").get());
+
+  // 1. market_vendors: anti-spoofing (cannot forge VERIFICADO, trustScore != 500, or PRO plan)
+  const vendorAId = "vnd_quimicos_este";
+  const vendorBId = "vnd_suministros_centro";
+  const baseVendorPayload = (ownerUid, name, rif) => ({
+    ownerUid,
+    linkedWorkspaceId: "",
+    companyName: name,
+    rif,
+    vendorType: "PRODUCTOS",
+    categories: ["Químicos de Limpieza", "Materiales e Insumos"],
+    description: "Distribuidor mayorista B2B",
+    phone: "0212-5550101",
+    emails: ["ventas@proveedor.com"],
+    address: "Zona Industrial Boleita, Caracas",
+    mapsUrl: "https://maps.google.com/?q=10.491,-66.821",
+    latitude: 10.491,
+    longitude: -66.821,
+    coverageZones: ["Gran Caracas", "Miranda"],
+    logisticsMode: "DELIVERY_GRATIS",
+    minOrderUsd: 150.0,
+    fixedFreightUsd: 0.0,
+    paymentTerms: "Crédito 15 días",
+    verifiedStatus: "PENDIENTE",
+    trustScore: 500,
+    completedOrdersCount: 0,
+    onTimeRatePercent: 100,
+    planTier: "FREE",
+    acceptedTermsAt: created,
+    active: true,
+    createdAt: created,
+    updatedAt: created,
+  });
+
+  // Spoof VERIFICADO or trustScore 999 fails
+  await assertFails(
+    vendorADb.collection("market_vendors").doc("vnd_spoof").set({
+      ...baseVendorPayload(vendorAUid, "Spoof SA", "J-99999999-1"),
+      verifiedStatus: "VERIFICADO",
+    })
+  );
+  await assertFails(
+    vendorADb.collection("market_vendors").doc("vnd_spoof2").set({
+      ...baseVendorPayload(vendorAUid, "Spoof2 SA", "J-99999999-2"),
+      trustScore: 950,
+    })
+  );
+
+  // Valid creation for Vendor A and Vendor B
+  await assertSucceeds(
+    vendorADb.collection("market_vendors").doc(vendorAId).set(
+      baseVendorPayload(vendorAUid, "Químicos del Este C.A.", "J-30445566-1")
+    )
+  );
+  await assertSucceeds(
+    vendorBDb.collection("market_vendors").doc(vendorBId).set(
+      baseVendorPayload(vendorBUid, "Suministros Centro C.A.", "J-40112233-9")
+    )
+  );
+
+  // Owner cannot self-upgrade trustScore, verifiedStatus, or planTier on update
+  await assertFails(
+    vendorADb.collection("market_vendors").doc(vendorAId).update({
+      verifiedStatus: "VERIFICADO",
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertFails(
+    vendorADb.collection("market_vendors").doc(vendorAId).update({
+      planTier: "ENTERPRISE",
+      updatedAt: pastDate(4000),
+    })
+  );
+  // Non-owner cannot edit Vendor A
+  await assertFails(
+    vendorBDb.collection("market_vendors").doc(vendorAId).update({
+      phone: "0414-0000000",
+      updatedAt: pastDate(4000),
+    })
+  );
+  // Owner valid update
+  await assertSucceeds(
+    vendorADb.collection("market_vendors").doc(vendorAId).update({
+      phone: "0212-5559999",
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // 2. market_listings: owner CRUD, anti-spoofing vendorVerified, public search read
+  const listingAId = "lst_cloro_01";
+  const listingPayload = {
+    vendorId: vendorAId,
+    ownerUid: vendorAUid,
+    vendorName: "Químicos del Este C.A.",
+    vendorVerified: false,
+    sourceWorkspaceId: "",
+    sourceProductId: "",
+    itemType: "PRODUCTO",
+    sku: "QUI-CLOR-01",
+    title: "Cloro Industrial 5.25% Bidón 20L",
+    description: "Concentrado grado industrial",
+    category: "Químicos de Limpieza",
+    uom: "BID",
+    priceMode: "PRECIO_FIJO",
+    publicPriceUsd: 18.5,
+    includesIva: false,
+    minQty: 2.0,
+    availability: "EN_STOCK",
+    coverageZones: ["Gran Caracas"],
+    searchTokens: ["cloro", "industrial", "bidon", "qui", "quimicos"],
+    priceValidUntil: "2026-12-31",
+    active: true,
+    createdAt: created,
+    updatedAt: created,
+  };
+  // Spoofing vendorVerified=true when vendor is PENDIENTE fails
+  await assertFails(
+    vendorADb.collection("market_listings").doc("lst_spoof").set({
+      ...listingPayload,
+      vendorVerified: true,
+    })
+  );
+  // Vendor B cannot publish under Vendor A's vendorId
+  await assertFails(
+    vendorBDb.collection("market_listings").doc("lst_hijack").set({
+      ...listingPayload,
+      ownerUid: vendorBUid,
+    })
+  );
+  // Valid listing creation by Vendor A
+  await assertSucceeds(
+    vendorADb.collection("market_listings").doc(listingAId).set(listingPayload)
+  );
+  // Authenticated buyer can search via array-contains on searchTokens
+  await assertSucceeds(
+    buyerDb.collection("market_listings")
+      .where("active", "==", true)
+      .where("searchTokens", "array-contains", "cloro")
+      .get()
+  );
+
+  // 3. market_connections: deterministic ID, buyer cannot self-approve VIP_APROBADO
+  const buyerWsId = buyerUid; // personal workspace mode
+  const connId = `${buyerWsId}_${vendorAId}`;
+  const connRefBuyer = buyerDb.collection("market_connections").doc(connId);
+  const connRefVendor = vendorADb.collection("market_connections").doc(connId);
+
+  // Buyer attempting to self-create VIP_APROBADO or discount > 0 MUST FAIL
+  await assertFails(
+    connRefBuyer.set({
+      buyerWorkspaceId: buyerWsId,
+      buyerName: "Empresa Compradora C.A.",
+      vendorId: vendorAId,
+      vendorOwnerUid: vendorAUid,
+      vendorName: "Químicos del Este C.A.",
+      localSupplierId: "sup_local_1",
+      status: "VIP_APROBADO",
+      vipDiscountPercent: 15.0,
+      customPrices: { [listingAId]: 14.0 },
+      approvedCreditDays: 30,
+      autoSyncPrices: true,
+      lastSyncedAt: created,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Buyer creates valid CONECTADO connection
+  await assertSucceeds(
+    connRefBuyer.set({
+      buyerWorkspaceId: buyerWsId,
+      buyerName: "Empresa Compradora C.A.",
+      vendorId: vendorAId,
+      vendorOwnerUid: vendorAUid,
+      vendorName: "Químicos del Este C.A.",
+      localSupplierId: "sup_local_1",
+      status: "CONECTADO",
+      vipDiscountPercent: 0.0,
+      customPrices: {},
+      approvedCreditDays: 0,
+      autoSyncPrices: true,
+      lastSyncedAt: created,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Buyer attempting to escalate status to VIP_APROBADO or mutate discount MUST FAIL
+  await assertFails(
+    connRefBuyer.update({
+      status: "VIP_APROBADO",
+      vipDiscountPercent: 20.0,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Buyer requests VIP (SOLICITUD_VIP) succeeds
+  await assertSucceeds(
+    connRefBuyer.update({
+      status: "SOLICITUD_VIP",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Vendor A approves VIP with custom discount & prices
+  await assertSucceeds(
+    connRefVendor.update({
+      status: "VIP_APROBADO",
+      vipDiscountPercent: 10.0,
+      customPrices: { [listingAId]: 16.25 },
+      approvedCreditDays: 15,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Unrelated Vendor B cannot read the private connection
+  await assertFails(vendorBDb.collection("market_connections").doc(connId).get());
+
+  // 4. market_rfqs + competitive blindness on /quotes/{vendorId}
+  const rfqId = "rfq_2026_001";
+  const rfqRef = buyerDb.collection("market_rfqs").doc(rfqId);
+  await assertSucceeds(
+    rfqRef.set({
+      rfqCode: "RFQ-2026-0001",
+      buyerWorkspaceId: buyerWsId,
+      buyerOwnerUid: buyerUid,
+      buyerName: "Empresa Compradora C.A.",
+      sourceModule: "COMPRAS",
+      linkedSalesOpportunityId: "",
+      title: "Lote Mensual Químicos Planta Guarenas",
+      category: "Químicos de Limpieza",
+      deliveryZone: "Guarenas",
+      requiredDate: "2026-12-28",
+      notes: "Entrega con ficha técnica",
+      items: [{ sku: "QUI-CLOR-01", description: "Cloro 20L", uom: "BID", quantity: 20 }],
+      invitedVendorIds: [vendorAId, vendorBId],
+      invitedVendorOwnerUids: [vendorAUid, vendorBUid],
+      isOpenMarket: false,
+      status: "ABIERTA",
+      awardedVendorId: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Vendor A and Vendor B both submit blind quotes
+  await assertSucceeds(
+    vendorADb.collection("market_rfqs").doc(rfqId).collection("quotes").doc(vendorAId).set({
+      rfqId,
+      vendorId: vendorAId,
+      vendorOwnerUid: vendorAUid,
+      vendorName: "Químicos del Este C.A.",
+      items: [{ sku: "QUI-CLOR-01", unitPriceUsd: 16.0, includesIva: false, subtotalUsd: 320.0 }],
+      subtotalUsd: 320.0,
+      ivaUsd: 51.2,
+      freightUsd: 0.0,
+      totalUsd: 371.2,
+      deliveryDays: 2,
+      paymentTerms: "Crédito 15d",
+      validUntil: "2026-12-31",
+      notes: "Entrega inmediata",
+      status: "ENVIADA",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    vendorBDb.collection("market_rfqs").doc(rfqId).collection("quotes").doc(vendorBId).set({
+      rfqId,
+      vendorId: vendorBId,
+      vendorOwnerUid: vendorBUid,
+      vendorName: "Suministros Centro C.A.",
+      items: [{ sku: "QUI-CLOR-01", unitPriceUsd: 17.5, includesIva: false, subtotalUsd: 350.0 }],
+      subtotalUsd: 350.0,
+      ivaUsd: 56.0,
+      freightUsd: 15.0,
+      totalUsd: 421.0,
+      deliveryDays: 3,
+      paymentTerms: "Contado",
+      validUntil: "2026-12-31",
+      notes: "Stock disponible",
+      status: "ENVIADA",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // STRICT COMPETITIVE BLINDNESS: Vendor B CANNOT read Vendor A's quote and vice-versa!
+  await assertFails(
+    vendorBDb.collection("market_rfqs").doc(rfqId).collection("quotes").doc(vendorAId).get()
+  );
+  await assertFails(
+    vendorADb.collection("market_rfqs").doc(rfqId).collection("quotes").doc(vendorBId).get()
+  );
+  // Each vendor CAN read their own quote
+  await assertSucceeds(
+    vendorADb.collection("market_rfqs").doc(rfqId).collection("quotes").doc(vendorAId).get()
+  );
+  // Vendor CANNOT self-award quote
+  await assertFails(
+    vendorADb.collection("market_rfqs").doc(rfqId).collection("quotes").doc(vendorAId).update({
+      status: "SELECCIONADA",
+      updatedAt: pastDate(1500),
+    })
+  );
+  // Buyer CAN read all quotes and award Vendor A
+  await assertSucceeds(buyerDb.collection("market_rfqs").doc(rfqId).collection("quotes").get());
+  await assertSucceeds(
+    buyerDb.collection("market_rfqs").doc(rfqId).collection("quotes").doc(vendorAId).update({
+      status: "SELECCIONADA",
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertSucceeds(
+    buyerDb.collection("market_rfqs").doc(rfqId).collection("quotes").doc(vendorBId).update({
+      status: "NO_SELECCIONADA",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // 5. market_orders: strict role-gated state machine & no delete
+  const orderId = "ord_mkt_2026_001";
+  const orderBuyerRef = buyerDb.collection("market_orders").doc(orderId);
+  const orderVendorRef = vendorADb.collection("market_orders").doc(orderId);
+  await assertSucceeds(
+    orderBuyerRef.set({
+      orderCode: "MKT-2026-0001",
+      buyerWorkspaceId: buyerWsId,
+      buyerName: "Empresa Compradora C.A.",
+      buyerRif: "J-12345678-0",
+      buyerPurchaseRequestId: "pr_001",
+      vendorId: vendorAId,
+      vendorOwnerUid: vendorAUid,
+      vendorWorkspaceId: "",
+      vendorName: "Químicos del Este C.A.",
+      sourceRfqId: rfqId,
+      items: [{ sku: "QUI-CLOR-01", description: "Cloro 20L", qty: 20, unitPriceUsd: 16.0 }],
+      subtotalUsd: 320.0,
+      ivaUsd: 51.2,
+      freightUsd: 0.0,
+      totalUsd: 371.2,
+      deliveryAddress: "Planta Guarenas",
+      deliveryMapsUrl: "",
+      paymentTerms: "Crédito 15d",
+      status: "ENVIADA",
+      vendorInvoiceNumber: "",
+      vendorControlNumber: "",
+      notes: "Adjudicada desde RFQ-2026-0001",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Buyer CANNOT accept on behalf of vendor
+  await assertFails(
+    orderBuyerRef.update({ status: "ACEPTADA_PROVEEDOR", updatedAt: pastDate(1200) })
+  );
+  // Vendor B (unrelated) CANNOT read order
+  await assertFails(vendorBDb.collection("market_orders").doc(orderId).get());
+
+  // Vendor A transitions: ENVIADA -> ACEPTADA_PROVEEDOR -> EN_DESPACHO
+  await assertSucceeds(
+    orderVendorRef.update({ status: "ACEPTADA_PROVEEDOR", updatedAt: pastDate(1200) })
+  );
+  await assertSucceeds(
+    orderVendorRef.update({ status: "EN_DESPACHO", updatedAt: pastDate(1000) })
+  );
+  // Buyer confirms delivery: EN_DESPACHO -> ENTREGADA
+  await assertSucceeds(
+    orderBuyerRef.update({
+      status: "ENTREGADA",
+      buyerConfirmedAt: pastDate(800),
+      buyerRatingDeliveredOnTime: true,
+      updatedAt: pastDate(800),
+    })
+  );
+  // Vendor A invoices: ENTREGADA -> FACTURADA
+  await assertSucceeds(
+    orderVendorRef.update({
+      status: "FACTURADA",
+      vendorInvoiceNumber: "FAC-00981",
+      vendorControlNumber: "00-001122",
+      updatedAt: pastDate(500),
+    })
+  );
+  // Delete is strictly forbidden
+  await assertFails(orderBuyerRef.delete());
+  await assertFails(orderVendorRef.delete());
+});
+
+test("Fase P2.1 Hardening: private PIN isolation, blocked-user defense, vendor_invoice financial integrity, and invite_codes containment", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "owner@kalpe.app" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@kalpe.app" }).firestore();
+  const strangerDb = testEnv.authenticatedContext("stranger_999", { email: "stranger@kalpe.app" }).firestore();
+  const created = pastDate(10000);
+  const wsId = "ws_kalpe_p21";
+
+  // 1. Writing non-empty securityPinHash directly on shared workspace doc MUST FAIL
+  await assertFails(
+    aliceDb.collection("workspaces").doc("ws_bad_pin").set({
+      ownerUid: ALICE_UID,
+      name: "Bad PIN Workspace",
+      ownerName: "Owner",
+      securityPinHash: "leaked_hash_1234567890",
+      hasSecurityPin: true,
+      memberUids: [ALICE_UID],
+      memberRoles: { [ALICE_UID]: "GERENCIA" },
+      memberNames: { [ALICE_UID]: "Owner" },
+      memberEmails: { [ALICE_UID]: "owner@kalpe.app" },
+      lastJoinCode: "",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Create valid workspace + add Bob + owner-only private_security/pin
+  const wsRef = aliceDb.collection("workspaces").doc(wsId);
+  await assertSucceeds(
+    wsRef.set({
+      ownerUid: ALICE_UID,
+      name: "Kálpe Corporativo",
+      ownerName: "Owner",
+      hasSecurityPin: true,
+      memberUids: [ALICE_UID],
+      memberRoles: { [ALICE_UID]: "GERENCIA" },
+      memberNames: { [ALICE_UID]: "Owner" },
+      memberEmails: { [ALICE_UID]: "owner@kalpe.app" },
+      blockedUids: [],
+      blockedEmails: [],
+      lastJoinCode: "",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    wsRef.update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberRoles: { [ALICE_UID]: "GERENCIA", [BOB_UID]: "ALMACEN" },
+      memberNames: { [ALICE_UID]: "Owner", [BOB_UID]: "Bob" },
+      memberEmails: { [ALICE_UID]: "owner@kalpe.app", [BOB_UID]: "bob@kalpe.app" },
+      updatedAt: pastDate(5000),
+    })
+  );
+  const pinRef = aliceDb.collection("workspaces").doc(wsId).collection("private_security").doc("pin");
+  await assertSucceeds(
+    pinRef.set({
+      ownerUid: ALICE_UID,
+      pinHash: "0123456789abcdef0123456789abcdef",
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(pinRef.get());
+  await assertFails(bobDb.collection("workspaces").doc(wsId).collection("private_security").doc("pin").get());
+  await assertFails(aliceDb.collection("workspaces").doc(wsId).collection("private_security").get());
+
+  // 2. Invite code anti-exhaustion: stranger CANNOT bump usedCount on Alice's invite code
+  const code = "KALPE-TEAM01";
+  const codeRef = aliceDb.collection("invite_codes").doc(code);
+  await assertSucceeds(
+    codeRef.set({
+      code,
+      workspaceId: wsId,
+      workspaceName: "Kálpe Corporativo",
+      ownerUid: ALICE_UID,
+      assignedRole: "ALMACEN",
+      label: "Almacén",
+      active: true,
+      maxUses: 5,
+      usedCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    strangerDb.collection("invite_codes").doc(code).update({
+      usedCount: 1,
+      updatedAt: pastDate(2000),
+    })
+  );
+  // Owner CAN increment usedCount during approval flow
+  await assertSucceeds(
+    codeRef.update({
+      usedCount: 1,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // 3. vendor_invoices financial consistency: PAGADA with paidUsd < netPayableUsd or ABONADA with paidUsd == 0 MUST FAIL
+  const invBase = {
+    userId: ALICE_UID,
+    companyId: "comp_1",
+    purchaseRequestId: "pr_1",
+    purchaseRequestCode: "OC-0001",
+    supplierId: "sup_1",
+    supplierName: "Proveedor Demo",
+    supplierRif: "J-00001001-1",
+    invoiceNumber: "FAC-001",
+    controlNumber: "00-0001",
+    issueDate: "2026-12-01",
+    dueDate: "2026-12-15",
+    subtotalUsd: 100,
+    ivaUsd: 16,
+    withholdingPercent: 0,
+    withholdingUsd: 0,
+    withholdingVoucherNo: "",
+    netPayableUsd: 116,
+    bcvRate: 52.0,
+    lastPaymentRef: "",
+    notes: "",
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertFails(
+    aliceDb.collection("workspaces").doc(wsId).collection("vendor_invoices").doc("inv_bad_pagada").set({
+      ...invBase,
+      paidUsd: 10,
+      status: "PAGADA",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("workspaces").doc(wsId).collection("vendor_invoices").doc("inv_bad_abonada").set({
+      ...invBase,
+      paidUsd: 0,
+      status: "ABONADA",
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("workspaces").doc(wsId).collection("vendor_invoices").doc("inv_good_pagada").set({
+      ...invBase,
+      paidUsd: 116,
+      status: "PAGADA",
+    })
+  );
+
+  // 4. Consistent blocking: once Bob is blocked, Bob CANNOT read workspace, subcollections, or member_credentials
+  await assertSucceeds(
+    wsRef.update({
+      blockedUids: [BOB_UID],
+      blockedEmails: ["bob@kalpe.app"],
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(bobDb.collection("workspaces").doc(wsId).get());
+  await assertFails(bobDb.collection("workspaces").doc(wsId).collection("vendor_invoices").get());
+  await assertFails(bobDb.collection("workspaces").doc(wsId).collection("member_credentials").doc(BOB_UID).get());
+});
+
+test("Fase P3/P4 Backend & SaaS Security: fcm_tokens isolation, server-only counters/platform_config, superAdmin claim audit logs, and planTier lock", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "owner@kalpe.app" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@kalpe.app" }).firestore();
+  const superAdminDb = testEnv
+    .authenticatedContext("kalpe_admin_01", { email: "admin@kalpe.app", kalpeSuperAdmin: true })
+    .firestore();
+  const created = pastDate(8000);
+
+  // 1. FCM token CRUD strictly owner-only
+  const tokenRef = aliceDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").doc("dev_01");
+  await assertSucceeds(
+    tokenRef.set({
+      userId: ALICE_UID,
+      token: "fcm_token_abcdef1234567890_valid_device",
+      platform: "ANDROID",
+      deviceModel: "Pixel 8",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(tokenRef.get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").doc("dev_01").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("fcm_tokens").doc("dev_01").update({
+      active: false,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    tokenRef.update({
+      active: false,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // 2. Atomic counters are server-write-only
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("counters").doc("DELIVERY_NOTE").set({
+      seq: 999,
+      updatedAt: created,
+    })
+  );
+
+  // 3. platform_config/bcv_rate: client write denied, authenticated get allowed
+  await assertFails(
+    aliceDb.collection("platform_config").doc("bcv_rate").set({
+      rate: 999.99,
+      updatedAt: created,
+    })
+  );
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("platform_config").doc("bcv_rate").set({
+      rate: 54.12,
+      currency: "USD_VES",
+      effectiveDate: "2026-12-19",
+      updatedAt: created,
+    });
+    await ctx.firestore().collection("platform_audit_logs").doc("log_01").set({
+      action: "ADMIN_VERIFY_VENDOR",
+      adminUid: "kalpe_admin_01",
+      targetId: "vendor_1",
+      createdAt: created,
+    });
+  });
+  await assertSucceeds(aliceDb.collection("platform_config").doc("bcv_rate").get());
+  await assertFails(aliceDb.collection("platform_config").get());
+
+  // 4. platform_audit_logs strictly gated by kalpeSuperAdmin custom claim
+  await assertFails(aliceDb.collection("platform_audit_logs").doc("log_01").get());
+  await assertFails(aliceDb.collection("platform_audit_logs").get());
+  await assertSucceeds(superAdminDb.collection("platform_audit_logs").doc("log_01").get());
+  await assertSucceeds(superAdminDb.collection("platform_audit_logs").get());
+  await assertFails(
+    superAdminDb.collection("platform_audit_logs").doc("log_02").set({
+      action: "FORGED",
+      createdAt: created,
+    })
+  );
+
+  // 5. Workspace owner CANNOT self-upgrade planTier directly from client
+  const wsRef = aliceDb.collection("workspaces").doc("ws_plan_lock");
+  await assertSucceeds(
+    wsRef.set({
+      ownerUid: ALICE_UID,
+      name: "Plan Lock Org",
+      ownerName: "Owner",
+      hasSecurityPin: false,
+      memberUids: [ALICE_UID],
+      memberRoles: { [ALICE_UID]: "GERENCIA" },
+      memberNames: { [ALICE_UID]: "Owner" },
+      memberEmails: { [ALICE_UID]: "owner@kalpe.app" },
+      blockedUids: [],
+      blockedEmails: [],
+      lastJoinCode: "",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    wsRef.update({
+      planTier: "ENTERPRISE",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+
+
+
+
 
 
 

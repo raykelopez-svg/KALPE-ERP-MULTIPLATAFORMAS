@@ -1,0 +1,59 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function wsDoc(workspaceId) {
+      return firestore.get(/databases/ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777/documents/workspaces/$(workspaceId)).data;
+    }
+
+    function isActiveWorkspaceMember(workspaceId) {
+      return isSignedIn() &&
+        (request.auth.uid in wsDoc(workspaceId).memberUids) &&
+        !(request.auth.uid in wsDoc(workspaceId).get('blockedUids', []));
+    }
+
+    function isMarketVendorOwner(vendorId) {
+      return isSignedIn() &&
+        firestore.get(/databases/ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777/documents/market_vendors/$(vendorId)).data.ownerUid == request.auth.uid;
+    }
+
+    // Workspace private files: company logos, delivery/transport/maintenance photos, signatures, PDFs
+    match /workspaces/{workspaceId}/{allPaths=**} {
+      allow read: if isActiveWorkspaceMember(workspaceId);
+      allow write: if isActiveWorkspaceMember(workspaceId) &&
+        request.resource != null &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*|application/pdf');
+      allow delete: if isActiveWorkspaceMember(workspaceId);
+    }
+
+    // Personal workspace private files
+    match /users/{userId}/{allPaths=**} {
+      allow read, delete: if isSignedIn() && request.auth.uid == userId;
+      allow write: if isSignedIn() &&
+        request.auth.uid == userId &&
+        request.resource != null &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*|application/pdf');
+    }
+
+    // Kálpe Market vendor public listing images & brand logos
+    match /market/{vendorId}/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isMarketVendorOwner(vendorId) &&
+        request.resource != null &&
+        request.resource.size <= 3 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+      allow delete: if isMarketVendorOwner(vendorId);
+    }
+
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

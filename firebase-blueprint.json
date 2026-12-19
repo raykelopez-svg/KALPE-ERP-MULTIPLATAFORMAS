@@ -10,6 +10,8 @@
         "activeCompanyId": { "type": "string", "description": "Currently selected company document ID." },
         "seeded": { "type": "boolean", "description": "Whether initial master catalogs have been initialized." },
         "dataVersion": { "type": "string", "description": "Optional dataset version identifier (e.g. archivo1_v23 or blank_v1)." },
+        "customStockCategories": { "type": "array", "items": { "type": "string" }, "description": "Custom inventory categories in PREFIX|Name format." },
+        "customMachineryCategories": { "type": "array", "items": { "type": "string" }, "description": "Custom machinery categories in PREFIX|Name format." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
@@ -25,6 +27,9 @@
         "shortName": { "type": "string" },
         "rif": { "type": "string" },
         "fiscalAddress": { "type": "string" },
+        "mapsUrl": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
         "withholdingAgent": { "type": "boolean" },
         "withholdingPercent": { "type": "integer", "enum": [0, 75, 100] },
         "warehouseName": { "type": "string" },
@@ -141,17 +146,71 @@
         "totalUsd": { "type": "number" },
         "bcvRateAtIssue": { "type": "number" },
         "noteType": { "type": "string", "enum": ["ENTREGA", "RETORNO"] },
-        "noteScope": { "type": "string", "enum": ["MATERIALES", "EPP_UNIFORMES"] },
+        "noteScope": { "type": "string", "enum": ["MATERIALES", "EPP_UNIFORMES", "MIXTO"] },
+        "serviceType": { "type": "string", "enum": ["FIJO", "SERVICIO_NO_FIJO", "SERVICIO_ESPECIAL"] },
         "serviceModality": { "type": "string", "enum": ["FIJO", "ESPECIAL"] },
         "specialServiceId": { "type": "string" },
+        "specialServiceCode": { "type": "string" },
+        "specialServiceName": { "type": "string" },
         "specialServiceTitle": { "type": "string" },
+        "referenceNoteCode": { "type": "string" },
+        "linkedSourceNoteId": { "type": "string" },
+        "transportTripId": { "type": "string" },
+        "transportTripCode": { "type": "string" },
+        "dispatchStatus": { "type": "string", "enum": ["SIN_DESPACHO", "PROGRAMADA", "EN_RUTA", "ENTREGADA", "REPROGRAMAR"] },
         "workerCedula": { "type": "string" },
         "workerName": { "type": "string" },
+        "assignedWorkers": { "type": "array" },
         "returnReason": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "companyId", "controlNumber", "clientId", "clientName", "receiverName", "carrierName", "dispatcherName", "notes", "status", "voidReason", "items", "totalUsd", "bcvRateAtIssue", "createdAt", "updatedAt"]
+    },
+    "TransportTrip": {
+      "title": "TransportTrip",
+      "description": "Multi-stop transport trip with sequential state machine, 1:1 delivery note locking, odometer/cost tracking, and idempotency nonce.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "tripCode": { "type": "string" },
+        "driverName": { "type": "string" },
+        "vehicleName": { "type": "string" },
+        "vehiclePlate": { "type": "string" },
+        "originName": { "type": "string" },
+        "originAddress": { "type": "string" },
+        "originLat": { "type": "number" },
+        "originLng": { "type": "number" },
+        "destinationName": { "type": "string" },
+        "destinationAddress": { "type": "string" },
+        "destinationMapsUrl": { "type": "string" },
+        "destinationLat": { "type": "number" },
+        "destinationLng": { "type": "number" },
+        "purpose": { "type": "string" },
+        "tripDate": { "type": "string" },
+        "departureTime": { "type": "string" },
+        "arrivalTime": { "type": "string" },
+        "returnTime": { "type": "string" },
+        "distanceKm": { "type": "number" },
+        "estimatedMinutes": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PROGRAMADO", "EN_RUTA", "LLEGO", "RETORNANDO", "COMPLETADO", "CANCELADO"] },
+        "linkedDocumentRef": { "type": "string" },
+        "linkedDeliveryNoteIds": { "type": "array" },
+        "stops": { "type": "array" },
+        "activeStopId": { "type": "string" },
+        "odometerStartKm": { "type": "number" },
+        "odometerEndKm": { "type": "number" },
+        "fuelCostUsd": { "type": "number" },
+        "tollCostUsd": { "type": "number" },
+        "cancelReason": { "type": "string" },
+        "earlyReturnReason": { "type": "string" },
+        "requestNonce": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "tripCode", "driverName", "vehicleName", "vehiclePlate", "originName", "originAddress", "originLat", "originLng", "destinationName", "destinationAddress", "destinationMapsUrl", "destinationLat", "destinationLng", "purpose", "departureTime", "arrivalTime", "returnTime", "distanceKm", "status", "notes", "createdAt", "updatedAt"]
     },
     "PurchaseRequest": {
       "title": "PurchaseRequest",
@@ -224,6 +283,7 @@
         "productDescription": { "type": "string" },
         "monthlyQuantity": { "type": "number" },
         "frequency": { "type": "string", "enum": ["MENSUAL", "BIMESTRAL", "TRIMESTRAL", "CUATRIMESTRAL", "SEMESTRAL", "ANUAL"] },
+        "nextDeliveryDate": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
@@ -402,7 +462,9 @@
         "supervisorName": { "type": "string" },
         "estimatedBudgetUsd": { "type": "number" },
         "actualMaterialsCostUsd": { "type": "number" },
-        "status": { "type": "string", "enum": ["PROGRAMADO", "EN_EJECUCION", "COMPLETADO", "CANCELADO"] },
+        "status": { "type": "string", "enum": ["COTIZADO", "PROGRAMADO", "EN_EJECUCION", "COMPLETADO", "FACTURADO", "CANCELADO"] },
+        "dispatchedNoteId": { "type": "string", "description": "Linked dispatched delivery note ID locking duplicate material dispatch." },
+        "returnClosed": { "type": "boolean", "description": "True once material reconciliation and return note have been closed." },
         "notes": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -483,7 +545,10 @@
         "targetClientName": { "type": "string" },
         "startDate": { "type": "string" },
         "endDate": { "type": "string" },
-        "status": { "type": "string", "enum": ["ACTIVO", "FINALIZADO"] },
+        "status": { "type": "string", "enum": ["PENDIENTE", "ACTIVO", "RECHAZADO", "FINALIZADO"] },
+        "approvedBy": { "type": "string" },
+        "approvedAt": { "type": "string" },
+        "rejectionReason": { "type": "string" },
         "notes": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -512,12 +577,203 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "requestCode", "requestingCompanyId", "sourceCompanyId", "status", "items", "createdAt", "updatedAt"]
+    },
+    "ClientInvoice": {
+      "title": "ClientInvoice",
+      "description": "Accounts receivable client invoice generated from Sales or standalone Administration billing.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "clientName": { "type": "string" },
+        "totalUsd": { "type": "number" },
+        "collectedUsd": { "type": "number" },
+        "status": { "type": "string", "enum": ["EMITIDA", "ABONADA", "COBRADA", "ANULADA"] }
+      },
+      "required": ["userId", "companyId", "invoiceNumber", "clientName", "totalUsd", "status", "createdAt", "updatedAt"]
+    },
+    "WorkspaceAccessRequest": {
+      "title": "WorkspaceAccessRequest",
+      "description": "Pending request submitted by a user scanning a QR/invite code, awaiting Gerencia approval and username/password assignment.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "applicantUid": { "type": "string" },
+        "applicantEmail": { "type": "string" },
+        "applicantName": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "requestedRole": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDIENTE", "APROBADA", "RECHAZADA"] }
+      },
+      "required": ["workspaceId", "ownerUid", "applicantUid", "applicantEmail", "inviteCode", "requestedRole", "status"]
+    },
+    "WorkspaceMemberCredential": {
+      "title": "WorkspaceMemberCredential",
+      "description": "Gerencia-assigned single internal username and salted SHA-256 password hash for an approved workspace member.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "username": { "type": "string" },
+        "passwordSalt": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "assignedRole": { "type": "string" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["workspaceId", "memberUid", "username", "passwordSalt", "passwordHash", "assignedRole", "active"]
+    },
+    "SalesOpportunity": {
+      "title": "SalesOpportunity",
+      "description": "Commercial proposal and CRM pipeline opportunity with purchase-cost base, margin engine, and linked quotation metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "proposalCode": { "type": "string" },
+        "clientName": { "type": "string" },
+        "opportunityType": { "type": "string", "enum": ["SERVICIO_FIJO", "SERVICIO_ESPECIAL", "LICITACION", "VENTA_PRODUCTOS"] },
+        "stage": { "type": "string", "enum": ["PROSPECTO", "COTIZADO", "NEGOCIACION", "GANADO", "PERDIDO"] },
+        "estimatedAmountUsd": { "type": "number" },
+        "costBaseUsd": { "type": "number" },
+        "marginPercent": { "type": "number" },
+        "pricingMode": { "type": "string", "enum": ["AUTO_MARGIN", "MANUAL_PRICE"] },
+        "linkedQuoteTitle": { "type": "string" },
+        "selectedSupplierName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "proposalCode", "clientName", "opportunityType", "stage", "estimatedAmountUsd", "createdAt", "updatedAt"]
+    },
+    "NoteTemplateConfig": {
+      "title": "NoteTemplateConfig",
+      "description": "Customizable corporate PDF template configuration including logo placement, font scale, and column visibility.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "templateType": { "type": "string" },
+        "customTitle": { "type": "string" },
+        "headerNote": { "type": "string" },
+        "introText": { "type": "string" },
+        "footerNote": { "type": "string" },
+        "signatureLeftLabel": { "type": "string" },
+        "signatureRightLabel": { "type": "string" },
+        "logoPosition": { "type": "string", "enum": ["LEFT", "CENTER", "RIGHT"] },
+        "logoScale": { "type": "number" },
+        "fontScale": { "type": "number" },
+        "showPrices": { "type": "boolean" },
+        "showCodes": { "type": "boolean" },
+        "showSignatures": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "templateType", "customTitle", "createdAt", "updatedAt"]
+    },
+    "MarketVendor": {
+      "title": "MarketVendor",
+      "description": "Public B2B supplier commercial profile in Nexus Market with optional link to private ERP workspace.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "linkedWorkspaceId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "rif": { "type": "string" },
+        "vendorType": { "type": "string", "enum": ["PRODUCTOS", "SERVICIOS", "MAQUINARIA", "MIXTO"] },
+        "categories": { "type": "array", "items": { "type": "string" } },
+        "logisticsMode": { "type": "string", "enum": ["DELIVERY_GRATIS", "RETIRO_PROPIO", "FLETE_FIJO", "A_CONVENIR"] },
+        "verifiedStatus": { "type": "string", "enum": ["PENDIENTE", "VERIFICADO", "SUSPENDIDO"] },
+        "trustScore": { "type": "integer" },
+        "planTier": { "type": "string", "enum": ["FREE", "PRO", "ENTERPRISE"] },
+        "active": { "type": "boolean" }
+      },
+      "required": ["ownerUid", "companyName", "rif", "vendorType", "logisticsMode", "verifiedStatus", "trustScore", "planTier", "acceptedTermsAt", "active", "createdAt", "updatedAt"]
+    },
+    "MarketListing": {
+      "title": "MarketListing",
+      "description": "Public marketplace catalog offering (products, services, machinery rental) with normalized searchTokens.",
+      "type": "object",
+      "properties": {
+        "vendorId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["PRODUCTO", "SERVICIO", "ALQUILER_MAQUINARIA"] },
+        "sku": { "type": "string" },
+        "title": { "type": "string" },
+        "priceMode": { "type": "string", "enum": ["PRECIO_FIJO", "SOLO_COTIZAR"] },
+        "publicPriceUsd": { "type": "number" },
+        "availability": { "type": "string", "enum": ["EN_STOCK", "BAJO_PEDIDO", "AGOTADO"] },
+        "searchTokens": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["vendorId", "ownerUid", "vendorName", "itemType", "sku", "title", "category", "uom", "priceMode", "publicPriceUsd", "minQty", "availability", "active", "createdAt", "updatedAt"]
+    },
+    "MarketConnection": {
+      "title": "MarketConnection",
+      "description": "Buyer workspace to Nexus Market vendor link with optional vendor-approved VIP discounts and custom prices.",
+      "type": "object",
+      "properties": {
+        "buyerWorkspaceId": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "vendorOwnerUid": { "type": "string" },
+        "localSupplierId": { "type": "string" },
+        "status": { "type": "string", "enum": ["CONECTADO", "SOLICITUD_VIP", "VIP_APROBADO", "BLOQUEADO"] },
+        "vipDiscountPercent": { "type": "number" },
+        "approvedCreditDays": { "type": "integer" }
+      },
+      "required": ["buyerWorkspaceId", "buyerName", "vendorId", "vendorOwnerUid", "vendorName", "status", "vipDiscountPercent", "approvedCreditDays", "autoSyncPrices", "createdAt", "updatedAt"]
+    },
+    "MarketRfq": {
+      "title": "MarketRfq",
+      "description": "B2B Request for Quotation emitted from Purchasing or Sales to invited vendors or open market.",
+      "type": "object",
+      "properties": {
+        "rfqCode": { "type": "string" },
+        "buyerWorkspaceId": { "type": "string" },
+        "sourceModule": { "type": "string", "enum": ["COMPRAS", "VENTAS"] },
+        "isOpenMarket": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ABIERTA", "EN_EVALUACION", "ADJUDICADA", "CANCELADA"] }
+      },
+      "required": ["rfqCode", "buyerWorkspaceId", "buyerOwnerUid", "buyerName", "sourceModule", "title", "category", "items", "isOpenMarket", "status", "createdAt", "updatedAt"]
+    },
+    "MarketQuote": {
+      "title": "MarketQuote",
+      "description": "Competitor-blind vendor quote submitted under market_rfqs/{rfqId}/quotes/{vendorId}.",
+      "type": "object",
+      "properties": {
+        "rfqId": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "vendorOwnerUid": { "type": "string" },
+        "totalUsd": { "type": "number" },
+        "status": { "type": "string", "enum": ["ENVIADA", "SELECCIONADA", "NO_SELECCIONADA"] }
+      },
+      "required": ["rfqId", "vendorId", "vendorOwnerUid", "vendorName", "items", "subtotalUsd", "ivaUsd", "freightUsd", "totalUsd", "deliveryDays", "status", "createdAt", "updatedAt"]
+    },
+    "MarketOrder": {
+      "title": "MarketOrder",
+      "description": "ERP-to-ERP synchronized purchase/sales order between buyer workspace and Nexus Market vendor.",
+      "type": "object",
+      "properties": {
+        "orderCode": { "type": "string" },
+        "buyerWorkspaceId": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "vendorOwnerUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["ENVIADA", "ACEPTADA_PROVEEDOR", "RECHAZADA_PROVEEDOR", "EN_DESPACHO", "ENTREGADA", "FACTURADA", "CANCELADA"] }
+      },
+      "required": ["orderCode", "buyerWorkspaceId", "buyerName", "vendorId", "vendorOwnerUid", "vendorName", "items", "subtotalUsd", "ivaUsd", "freightUsd", "totalUsd", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/workspaces/{workspaceId}": {
       "schema": { "$ref": "#/entities/SharedWorkspace" },
       "description": "Shared multi-user ERP team workspace metadata and RBAC member map."
+    },
+    "/workspace_access_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/WorkspaceAccessRequest" },
+      "description": "Pending QR/code workspace join requests requiring Gerencia approval and credentials."
+    },
+    "/workspaces/{workspaceId}/member_credentials/{memberUid}": {
+      "schema": { "$ref": "#/entities/WorkspaceMemberCredential" },
+      "description": "Single assigned username/password credential per approved member."
     },
     "/invite_codes/{code}": {
       "schema": { "$ref": "#/entities/WorkspaceInviteCode" },
@@ -603,6 +859,14 @@
       "schema": { "$ref": "#/entities/InterCompanyStockRequest" },
       "description": "Shared workspace inter-company stock transfer requests."
     },
+    "/workspaces/{workspaceId}/client_invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/ClientInvoice" },
+      "description": "Shared workspace client invoices (CxC / Facturación)."
+    },
+    "/workspaces/{workspaceId}/transport_trips/{tripId}": {
+      "schema": { "$ref": "#/entities/TransportTrip" },
+      "description": "Shared workspace multi-stop transport trips with 1:1 delivery note locking."
+    },
     "/users/{userId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/WorkspaceSettings" },
       "description": "Global ERP workspace preferences (BCV rate and active company)."
@@ -682,6 +946,82 @@
     "/users/{userId}/inter_company_requests/{reqId}": {
       "schema": { "$ref": "#/entities/InterCompanyStockRequest" },
       "description": "Personal workspace inter-company stock transfer requests."
+    },
+    "/users/{userId}/client_invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/ClientInvoice" },
+      "description": "Personal workspace client invoices (CxC / Facturación)."
+    },
+    "/users/{userId}/transport_trips/{tripId}": {
+      "schema": { "$ref": "#/entities/TransportTrip" },
+      "description": "Personal workspace multi-stop transport trips with 1:1 delivery note locking."
+    },
+    "/workspaces/{workspaceId}/private_security/{docId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "ownerUid": { "type": "string" },
+          "pinHash": { "type": "string" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["ownerUid", "pinHash", "updatedAt"]
+      },
+      "description": "Owner-only private security PIN hash isolated from shared workspace metadata."
+    },
+    "/market_vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/MarketVendor" },
+      "description": "Federated public Kálpe Market vendor directory."
+    },
+    "/market_listings/{listingId}": {
+      "schema": { "$ref": "#/entities/MarketListing" },
+      "description": "Federated public Kálpe Market product, service, and machinery rental catalog."
+    },
+    "/market_connections/{connectionId}": {
+      "schema": { "$ref": "#/entities/MarketConnection" },
+      "description": "Buyer workspace to vendor connection with VIP negotiated pricing."
+    },
+    "/market_rfqs/{rfqId}": {
+      "schema": { "$ref": "#/entities/MarketRfq" },
+      "description": "B2B Requests for Quotation (targeted or open market)."
+    },
+    "/market_rfqs/{rfqId}/quotes/{vendorId}": {
+      "schema": { "$ref": "#/entities/MarketQuote" },
+      "description": "Competitor-blind vendor bids for an RFQ."
+    },
+    "/market_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/MarketOrder" },
+      "description": "Synchronized ERP-to-ERP purchase and sales orders."
+    },
+    "/users/{userId}/fcm_tokens/{deviceId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "userId": { "type": "string" },
+          "token": { "type": "string" },
+          "platform": { "type": "string", "enum": ["ANDROID", "IOS", "WEB"] },
+          "deviceModel": { "type": "string" },
+          "active": { "type": "boolean" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["userId", "token", "platform", "active", "createdAt", "updatedAt"]
+      },
+      "description": "Owner-only FCM push registration tokens for Android devices."
+    },
+    "/users/{userId}/counters/{docType}": {
+      "schema": { "type": "object" },
+      "description": "Server-managed atomic document correlative counters (read-only for owner)."
+    },
+    "/workspaces/{workspaceId}/counters/{docType}": {
+      "schema": { "type": "object" },
+      "description": "Server-managed atomic document correlative counters per shared workspace (read-only for members)."
+    },
+    "/platform_config/{docId}": {
+      "schema": { "type": "object" },
+      "description": "Global platform configuration synced by Cloud Functions (e.g., daily official BCV rate)."
+    },
+    "/platform_audit_logs/{logId}": {
+      "schema": { "type": "object" },
+      "description": "Immutable Super-Admin audit log readable strictly via kalpeSuperAdmin custom claim."
     }
   }
 }

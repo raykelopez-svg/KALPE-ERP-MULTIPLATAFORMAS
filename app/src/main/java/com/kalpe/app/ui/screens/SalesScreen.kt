@@ -1,0 +1,1365 @@
+package com.kalpe.app.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.ShoppingCartCheckout
+import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import com.kalpe.app.data.exporter.ExportFormat
+import com.kalpe.app.data.exporter.UniversalExporter
+import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.ErpLineItem
+import com.kalpe.app.data.model.NoteTemplateType
+import com.kalpe.app.data.model.PdfTextOverrides
+import com.kalpe.app.data.model.Product
+import com.kalpe.app.data.model.ProductRubro
+import com.kalpe.app.data.model.SalesOpportunity
+import com.kalpe.app.data.model.SalesOpportunityType
+import com.kalpe.app.data.model.SalesStage
+import com.kalpe.app.data.pdf.DepartmentPdfGenerator
+import com.kalpe.app.data.pdf.ErpPdfGenerator
+import com.kalpe.app.data.util.SearchUtils
+import com.kalpe.app.ui.components.ErpEmptyState
+import com.kalpe.app.ui.components.ExportFormatDialog
+import com.kalpe.app.ui.components.ExportPreviewDialog
+import com.kalpe.app.ui.components.ExportPreviewPayload
+import com.kalpe.app.ui.components.ExportPreviewSheet
+import com.kalpe.app.ui.components.KpiCard
+import com.kalpe.app.ui.components.PdfPreviewDialog
+import com.kalpe.app.ui.components.StatusPill
+import com.kalpe.app.ui.components.formatBs
+import com.kalpe.app.ui.components.formatQty
+import com.kalpe.app.ui.components.formatUsd
+import com.kalpe.app.ui.theme.AmberContainer
+import com.kalpe.app.ui.theme.AmberTertiary
+import com.kalpe.app.ui.theme.CrimsonContainer
+import com.kalpe.app.ui.theme.CrimsonDanger
+import com.kalpe.app.ui.theme.CyanContainer
+import com.kalpe.app.ui.theme.CyanSecondary
+import com.kalpe.app.ui.theme.EmeraldContainer
+import com.kalpe.app.ui.theme.EmeraldSuccess
+import com.kalpe.app.ui.theme.NavyContainer
+import com.kalpe.app.ui.theme.NavyPrimary
+import com.kalpe.app.viewmodel.ErpWorkspaceSnapshot
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SalesScreen(
+    snapshot: ErpWorkspaceSnapshot,
+    onSaveOpportunity: (
+        existingId: String?,
+        companyId: String,
+        proposalCode: String,
+        clientName: String,
+        contactName: String,
+        contactPhone: String,
+        opportunityType: SalesOpportunityType,
+        stage: SalesStage,
+        estimatedAmountUsd: Double,
+        monthlyRecurringUsd: Double,
+        probabilityPercent: Int,
+        expectedCloseDate: String,
+        scopeDescription: String,
+        notes: String,
+        items: List<ErpLineItem>,
+        linkedRfqId: String,
+        linkedRfqCode: String,
+        costBaseUsd: Double,
+        marginPercent: Double,
+        pricingMode: String,
+        linkedQuoteTitle: String,
+        selectedSupplierName: String
+    ) -> Unit,
+    onCreateSalesRfq: (Company, SalesOpportunity, List<ErpLineItem>, String) -> Unit = { _, _, _, _ -> },
+    onExecuteWonAutomation: (Company, SalesOpportunity, ErpWorkspaceSnapshot) -> Unit = { _, _, _ -> },
+    onOpenMarketRfqFromOpportunity: ((SalesOpportunity) -> Unit)? = null,
+    onDeleteOpportunity: (String) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val company = snapshot.activeCompany
+    val bcv = snapshot.settings.bcvRate
+    val productsById = remember(snapshot.products) { snapshot.products.associateBy { it.id } }
+    val productsBySku = remember(snapshot.products) { snapshot.products.associateBy { it.sku.trim().uppercase(java.util.Locale.ROOT) } }
+    val savedProposalTemplate = remember(snapshot.noteTemplates) {
+        snapshot.noteTemplates.firstOrNull { it.typeEnum() == NoteTemplateType.PROPUESTA_VENTAS }
+    }
+
+    var stageFilter by remember { mutableStateOf<SalesStage?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var editingOpp by remember { mutableStateOf<SalesOpportunity?>(null) }
+    var showDialog by remember { mutableStateOf(false) }
+    var pdfOpp by remember { mutableStateOf<SalesOpportunity?>(null) }
+    var rfqTarget by remember { mutableStateOf<Pair<SalesOpportunity, List<ErpLineItem>>?>(null) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportPreviewPayload by remember { mutableStateOf<ExportPreviewPayload?>(null) }
+    var pdfTablePreview by remember { mutableStateOf<Triple<String, String, Pair<List<String>, List<List<String>>>>?>(null) }
+
+    val opps = snapshot.salesOpportunities
+    val filtered = remember(opps, stageFilter, searchQuery) {
+        opps.filter {
+            (stageFilter == null || it.stageEnum() == stageFilter) &&
+                SearchUtils.matchesNormalized(searchQuery, it.proposalCode, it.clientName, it.contactName, it.scopeDescription, it.notes, it.linkedRfqCode)
+        }
+    }
+    val weightedPipeline = opps.filter { it.stageEnum() != SalesStage.PERDIDO }.sumOf { it.weightedUsd() }
+    val wonTotal = opps.filter { it.stageEnum() == SalesStage.GANADO }.sumOf { it.estimatedAmountUsd }
+
+    Scaffold(
+        floatingActionButton = {
+            if (company != null) {
+                FloatingActionButton(
+                    onClick = {
+                        editingOpp = null
+                        showDialog = true
+                    },
+                    containerColor = NavyPrimary,
+                    contentColor = Color.White,
+                    modifier = Modifier.testTag("sales_add_fab")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Nueva oportunidad comercial")
+                }
+            }
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .testTag("sales_screen"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Ventas, Inventario y Licitaciones",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${company?.shortName ?: "Empresa"} • Catálogo completo por rubro, Stock 0 a Compras y flujo post-cierre",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton(
+                        onClick = { showExportDialog = true },
+                        enabled = opps.isNotEmpty(),
+                        modifier = Modifier.testTag("sales_export_history_button")
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Historial")
+                    }
+                }
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KpiCard(
+                        title = "Pipeline Ponderado",
+                        value = formatUsd(weightedPipeline),
+                        subtitle = formatBs(weightedPipeline, bcv),
+                        icon = Icons.Rounded.TrendingUp,
+                        accentColor = CyanSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    KpiCard(
+                        title = "Negocios Ganados",
+                        value = formatUsd(wonTotal),
+                        subtitle = "${opps.count { it.stageEnum() == SalesStage.GANADO }} cierres exitosos",
+                        icon = Icons.Rounded.Handshake,
+                        accentColor = EmeraldSuccess,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Buscar por cliente, código, contacto o alcance...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sales_search_input")
+                )
+            }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(selected = stageFilter == null, onClick = { stageFilter = null }, label = { Text("Todas (${opps.size})") })
+                    SalesStage.entries.forEach { st ->
+                        FilterChip(
+                            selected = stageFilter == st,
+                            onClick = { stageFilter = if (stageFilter == st) null else st },
+                            label = { Text(st.label) }
+                        )
+                    }
+                }
+            }
+            if (filtered.isEmpty()) {
+                item {
+                    ErpEmptyState(
+                        icon = Icons.Rounded.Handshake,
+                        title = "Sin oportunidades en esta etapa",
+                        subtitle = "Pulsa + para armar propuestas con ítems de inventario, solicitar faltantes a Compras (RFQ) y emitir PDF con vista previa."
+                    )
+                }
+            } else {
+                items(filtered, key = { it.id }) { opp ->
+                    val oppItems = remember(opp.items) { opp.parsedItems() }
+                    val missingItems = remember(oppItems, productsById, productsBySku) {
+                        oppItems.filter { item ->
+                            val catalogProduct = productsById[item.productId]
+                                ?: productsBySku[item.sku.trim().uppercase(java.util.Locale.ROOT)]
+                            item.productId.isBlank() || catalogProduct == null || catalogProduct.currentStock <= 0.0 || item.quantity > catalogProduct.currentStock
+                        }
+                    }
+                    SalesOpportunityCard(
+                        opportunity = opp,
+                        items = oppItems,
+                        missingItems = missingItems,
+                        productsById = productsById,
+                        productsBySku = productsBySku,
+                        bcvRate = bcv,
+                        onEdit = {
+                            editingOpp = opp
+                            showDialog = true
+                        },
+                        onRequestRfq = { rfqTarget = opp to missingItems },
+                        onTriggerWonAutomation = {
+                            if (company != null) onExecuteWonAutomation(company, opp, snapshot)
+                        },
+                        onLaunchMarketRfq = if (onOpenMarketRfqFromOpportunity != null) {
+                            { onOpenMarketRfqFromOpportunity(opp) }
+                        } else null,
+                        onPdf = { pdfOpp = opp },
+                        onDelete = { onDeleteOpportunity(opp.id) }
+                    )
+                }
+            }
+            item { Spacer(Modifier.height(72.dp)) }
+        }
+    }
+
+    if (showDialog && company != null) {
+        SalesOpportunityDialog(
+            existing = editingOpp,
+            existingCount = opps.size,
+            products = snapshot.products,
+            supplierPrices = snapshot.supplierPrices,
+            bcvRate = bcv,
+            onDismiss = { showDialog = false },
+            onSave = { id, code, client, contact, phone, type, stage, est, mrr, prob, close, scope, notes, items, rfqId, rfqCode, costBase, marginPct, pricingMode, linkedQuote, supName ->
+                onSaveOpportunity(
+                    id, company.id, code, client, contact, phone, type, stage, est, mrr, prob, close, scope, notes, items,
+                    rfqId, rfqCode, costBase, marginPct, pricingMode, linkedQuote, supName
+                )
+                if (stage == SalesStage.GANADO && editingOpp != null && !editingOpp!!.billingNotified) {
+                    val updatedOpp = editingOpp!!.copy(
+                        proposalCode = code,
+                        clientName = client,
+                        contactName = contact,
+                        contactPhone = phone,
+                        opportunityType = type.code,
+                        stage = stage.code,
+                        estimatedAmountUsd = est,
+                        monthlyRecurringUsd = mrr,
+                        probabilityPercent = 100,
+                        expectedCloseDate = close,
+                        scopeDescription = scope,
+                        notes = notes,
+                        items = items.map { it.toMap() },
+                        linkedRfqId = rfqId,
+                        linkedRfqCode = rfqCode,
+                        costBaseUsd = costBase,
+                        marginPercent = marginPct,
+                        pricingMode = pricingMode,
+                        linkedQuoteTitle = linkedQuote,
+                        selectedSupplierName = supName
+                    )
+                    onExecuteWonAutomation(company, updatedOpp, snapshot)
+                }
+                showDialog = false
+            }
+        )
+    }
+
+    if (showExportDialog && company != null) {
+        val headers = listOf(
+            "Código", "Cliente", "Contacto", "Modalidad", "Etapa", "Prob %",
+            "Monto USD", "Bs. BCV", "Mensual USD", "Cierre Est.", "Ítems", "RFQ", "Flujo Post-Cierre"
+        )
+        val rows = opps.map { o ->
+            val flowSummary = listOfNotNull(
+                if (o.billingNotified) "Admin" else null,
+                if (o.warehouseNotified) "Almacén" else null,
+                if (o.transportNotified) "Transp/Recep" else null,
+                if (o.recruitmentNotified) "RRHH" else null
+            ).joinToString("+").ifBlank { "Pendiente" }
+            listOf(
+                o.proposalCode,
+                o.clientName,
+                o.contactName,
+                o.typeEnum().label,
+                o.stageEnum().label,
+                "${o.probabilityPercent}%",
+                String.format(java.util.Locale.US, "%.2f", o.estimatedAmountUsd),
+                String.format(java.util.Locale.US, "%.2f", o.estimatedAmountUsd * bcv),
+                String.format(java.util.Locale.US, "%.2f", o.monthlyRecurringUsd),
+                o.expectedCloseDate,
+                "${o.parsedItems().size}",
+                o.linkedRfqCode.ifBlank { "-" },
+                flowSummary
+            )
+        }
+        val title = "Historial Comercial y Licitaciones — ${company.shortName}"
+        val subtitle = "Tasa BCV: Bs. ${String.format(java.util.Locale.US, "%.2f", bcv)} • ${rows.size} oportunidades"
+        val baseName = "Historial_Ventas_${company.shortName}".replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+
+        ExportFormatDialog(
+            title = "Exportar Historial de Ventas",
+            subtitle = "Previsualiza el registro histórico (${opps.size} registros) antes de guardar o compartir:",
+            onDismiss = { showExportDialog = false },
+            onPreview = { fmt ->
+                showExportDialog = false
+                if (fmt == ExportFormat.PDF) {
+                    pdfTablePreview = Triple(title, baseName, headers to rows)
+                } else {
+                    val bytes = UniversalExporter.buildExportBytes(
+                        format = fmt,
+                        title = title,
+                        subtitle = subtitle,
+                        company = company,
+                        headers = headers,
+                        rows = rows,
+                        context = context
+                    )
+                    exportPreviewPayload = ExportPreviewPayload(
+                        title = title,
+                        subtitle = subtitle,
+                        fileName = "$baseName.${fmt.ext}",
+                        mimeType = fmt.mimeType,
+                        bytes = bytes,
+                        sheets = listOf(ExportPreviewSheet("Historial Ventas", headers, rows)),
+                        rawTextPreview = if (fmt == ExportFormat.JSON || fmt == ExportFormat.TXT) {
+                            bytes.toString(Charsets.UTF_8).take(14_000)
+                        } else null,
+                        onShare = {
+                            runCatching {
+                                UniversalExporter.shareBytes(
+                                    context = context,
+                                    bytes = bytes,
+                                    fileBaseName = baseName,
+                                    format = fmt,
+                                    chooserTitle = "Compartir Historial de Ventas"
+                                )
+                            }.onFailure { onNotify(it.localizedMessage ?: "No se pudo compartir.") }
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    exportPreviewPayload?.let { payload ->
+        ExportPreviewDialog(
+            title = payload.title,
+            subtitle = payload.subtitle,
+            fileName = payload.fileName,
+            mimeType = payload.mimeType,
+            bytes = payload.bytes,
+            sheets = payload.sheets,
+            rawTextPreview = payload.rawTextPreview,
+            onShare = payload.onShare,
+            onNotify = onNotify,
+            onDismiss = { exportPreviewPayload = null }
+        )
+    }
+
+    pdfTablePreview?.let { (docTitle, baseName, table) ->
+        if (company != null) {
+            PdfPreviewDialog(
+                documentTitle = docTitle,
+                fileName = "$baseName.pdf",
+                shareSubject = docTitle,
+                initialOverrides = PdfTextOverrides(
+                    title = docTitle,
+                    subtitle = "Tasa BCV: Bs. ${String.format(java.util.Locale.US, "%.2f", bcv)} • ${table.second.size} oportunidades",
+                    headerNote = company.pdfHeaderNote,
+                    footerNote = company.pdfFooterNote
+                ),
+                buildPdf = { ov ->
+                    DepartmentPdfGenerator.buildGenericTablePdf(
+                        title = ov?.title?.ifBlank { docTitle } ?: docTitle,
+                        subtitle = ov?.subtitle?.ifBlank { "${table.second.size} oportunidades" } ?: "${table.second.size} oportunidades",
+                        company = company,
+                        headers = table.first,
+                        rows = table.second,
+                        context = context,
+                        overrides = ov
+                    )
+                },
+                onNotify = onNotify,
+                onDismiss = { pdfTablePreview = null }
+            )
+        }
+    }
+
+    rfqTarget?.let { (opp, missing) ->
+        if (company != null) {
+            var justification by remember(opp.id) {
+                mutableStateOf("Solicitud desde Ventas (${opp.proposalCode} - ${opp.clientName}) para cotizar ítems no catalogados o con stock insuficiente y agregarlos al inventario.")
+            }
+            AlertDialog(
+                onDismissRequest = { rfqTarget = null },
+                title = { Text("Solicitar Cotización a Compras (RFQ)") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Se enviará una Solicitud de Cotización al módulo de Compras con ${missing.size} ítem(s) faltante(s) o sin stock suficiente:",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        missing.forEach { item ->
+                            val statusTag = if (item.productId.isBlank()) "Fuera de catálogo" else "Stock insuficiente"
+                            Text(
+                                "• ${item.description.ifBlank { item.sku }} — Cant: ${formatQty(item.quantity)} ${item.uom} ($statusTag)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        OutlinedTextField(
+                            value = justification,
+                            onValueChange = { justification = it },
+                            label = { Text("Justificación para Compras") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onCreateSalesRfq(company, opp, missing, justification.trim())
+                            rfqTarget = null
+                        },
+                        modifier = Modifier.testTag("confirm_sales_rfq_button")
+                    ) { Text("Enviar RFQ a Compras") }
+                },
+                dismissButton = { TextButton(onClick = { rfqTarget = null }) { Text("Cancelar") } }
+            )
+        }
+    }
+
+    pdfOpp?.let { opp ->
+        if (company != null) {
+            val baseOverrides = savedProposalTemplate?.toOverrides()
+            PdfPreviewDialog(
+                documentTitle = "Vista Previa — Propuesta ${opp.proposalCode}",
+                fileName = "Propuesta_${opp.proposalCode}_${opp.clientName.take(20).replace(' ', '_')}.pdf",
+                shareSubject = "Propuesta Comercial ${opp.proposalCode} — ${opp.clientName}",
+                initialOverrides = PdfTextOverrides(
+                    title = baseOverrides?.title?.ifBlank { "PROPUESTA COMERCIAL Y DE SERVICIOS" } ?: "PROPUESTA COMERCIAL Y DE SERVICIOS",
+                    subtitle = "${opp.proposalCode} • ${opp.clientName}",
+                    headerNote = baseOverrides?.headerNote?.ifBlank { company.pdfHeaderNote } ?: company.pdfHeaderNote,
+                    introText = baseOverrides?.introText?.ifBlank {
+                        "Por medio de la presente sometemos a su distinguida consideración nuestra propuesta técnica y económica para el servicio solicitado:"
+                    } ?: "Por medio de la presente sometemos a su distinguida consideración nuestra propuesta técnica y económica para el servicio solicitado:",
+                    observations = opp.notes.ifBlank { baseOverrides?.observations.orEmpty() },
+                    footerNote = baseOverrides?.footerNote?.ifBlank {
+                        company.pdfFooterNote.ifBlank { "${company.name} • Propuesta Comercial" }
+                    } ?: company.pdfFooterNote.ifBlank { "${company.name} • Propuesta Comercial" }
+                ),
+                buildPdf = { overrides ->
+                    DepartmentPdfGenerator.buildSalesProposalPdf(company, opp, bcv, context, overrides)
+                },
+                onDismiss = { pdfOpp = null },
+                onNotify = onNotify
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SalesOpportunityCard(
+    opportunity: SalesOpportunity,
+    items: List<ErpLineItem>,
+    missingItems: List<ErpLineItem>,
+    productsById: Map<String, Product>,
+    productsBySku: Map<String, Product>,
+    bcvRate: Double,
+    onEdit: () -> Unit,
+    onRequestRfq: () -> Unit,
+    onTriggerWonAutomation: () -> Unit,
+    onLaunchMarketRfq: (() -> Unit)? = null,
+    onPdf: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val st = opportunity.stageEnum()
+    val (bg, fg) = when (st) {
+        SalesStage.GANADO -> EmeraldContainer to EmeraldSuccess
+        SalesStage.NEGOCIACION -> CyanContainer to CyanSecondary
+        SalesStage.PERDIDO -> CrimsonContainer to CrimsonDanger
+        else -> AmberContainer to AmberTertiary
+    }
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        StatusPill(label = opportunity.proposalCode, containerColor = NavyContainer, contentColor = NavyPrimary)
+                        StatusPill(label = opportunity.typeEnum().label, containerColor = CyanContainer, contentColor = CyanSecondary)
+                        if (opportunity.linkedRfqCode.isNotBlank()) {
+                            StatusPill(label = "RFQ ${opportunity.linkedRfqCode}", containerColor = EmeraldContainer, contentColor = EmeraldSuccess)
+                        }
+                        if (opportunity.linkedQuoteTitle.isNotBlank()) {
+                            StatusPill(label = "Desde Compras", containerColor = CyanContainer, contentColor = CyanSecondary)
+                        }
+                    }
+                    Text(opportunity.clientName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Contacto: ${opportunity.contactName.ifBlank { "-" }} • ${opportunity.contactPhone.ifBlank { "-" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                StatusPill(label = "${st.label} (${opportunity.probabilityPercent}%)", containerColor = bg, contentColor = fg)
+            }
+            if (opportunity.scopeDescription.isNotBlank()) {
+                Text(opportunity.scopeDescription, style = MaterialTheme.typography.bodySmall)
+            }
+
+            if (items.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Ítems cotizados (${items.size}):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        items.take(5).forEach { line ->
+                            val prod = productsById[line.productId]
+                                ?: productsBySku[line.sku.trim().uppercase(java.util.Locale.ROOT)]
+                            val stockBadge = when {
+                                line.productId.isBlank() || prod == null -> "Sin catalogar"
+                                prod.currentStock <= 0.0 -> "Stock 0 -> Compras"
+                                line.quantity > prod.currentStock -> "Stock: ${formatQty(prod.currentStock)}"
+                                else -> "Stock OK"
+                            }
+                            val badgeColor = if (stockBadge == "Stock OK") EmeraldSuccess else AmberTertiary
+                            val modeTag = if (line.operationMode.equals("ALQUILER", ignoreCase = true)) "ALQUILER" else "VENTA"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "[$modeTag] ${line.description.ifBlank { line.sku }} • ${formatQty(line.quantity)} ${line.uom}" +
+                                        if (line.rentalDepreciationUsd > 0.0) " (+Deprec: ${formatUsd(line.rentalDepreciationUsd)})" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    "$stockBadge • ${formatUsd(line.lineTotalWithDepreciationUsd())}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeColor,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (items.size > 5) {
+                            Text("+ ${items.size - 5} ítems más", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            if (st == SalesStage.GANADO) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = EmeraldContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Automatización Post-Cierre (Servicio Ganado)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccess
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            StatusPill(
+                                label = if (opportunity.billingNotified) "Admin/Fact. ✓" else "Admin Pendiente",
+                                containerColor = if (opportunity.billingNotified) EmeraldContainer else AmberContainer,
+                                contentColor = if (opportunity.billingNotified) EmeraldSuccess else AmberTertiary
+                            )
+                            StatusPill(
+                                label = if (opportunity.warehouseNotified) "Almacén/Compras ✓" else "Almacén Pend.",
+                                containerColor = if (opportunity.warehouseNotified) EmeraldContainer else AmberContainer,
+                                contentColor = if (opportunity.warehouseNotified) EmeraldSuccess else AmberTertiary
+                            )
+                            StatusPill(
+                                label = if (opportunity.transportNotified) "Chofer/Recep. ✓" else "Ruta Pend.",
+                                containerColor = if (opportunity.transportNotified) EmeraldContainer else AmberContainer,
+                                contentColor = if (opportunity.transportNotified) EmeraldSuccess else AmberTertiary
+                            )
+                            if (opportunity.typeEnum() == SalesOpportunityType.SERVICIO_FIJO) {
+                                StatusPill(
+                                    label = if (opportunity.recruitmentNotified) "RRHH Búsqueda ✓" else "RRHH Verif.",
+                                    containerColor = CyanContainer,
+                                    contentColor = CyanSecondary
+                                )
+                            }
+                        }
+                        if (!opportunity.billingNotified || !opportunity.warehouseNotified || !opportunity.transportNotified) {
+                            Button(
+                                onClick = onTriggerWonAutomation,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("sales_trigger_won_flow_${opportunity.id}")
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Disparar Flujo: Admin, Compras/Almacén, Chofer y RRHH")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (missingItems.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = AmberContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberTertiary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "${missingItems.size} ítem(s) en Stock 0 o fuera de catálogo.",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        FilledTonalButton(
+                            onClick = onRequestRfq,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("sales_request_rfq_${opportunity.id}")
+                        ) {
+                            Icon(Icons.Rounded.ShoppingCartCheckout, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (opportunity.linkedRfqCode.isBlank()) "Solicitar RFQ" else "Re-enviar RFQ")
+                        }
+                    }
+                }
+            }
+
+            val effCost = opportunity.effectiveCostUsd()
+            if (effCost > 0.0) {
+                val profit = opportunity.profitUsd()
+                val realMargin = opportunity.effectiveMarginPercent()
+                val isLoss = profit < -0.01
+                val isLowMargin = !isLoss && realMargin < 15.0
+                val mBg = when {
+                    isLoss -> CrimsonContainer.copy(alpha = 0.7f)
+                    isLowMargin -> AmberContainer.copy(alpha = 0.65f)
+                    else -> EmeraldContainer.copy(alpha = 0.55f)
+                }
+                val mFg = when {
+                    isLoss -> CrimsonDanger
+                    isLowMargin -> AmberTertiary
+                    else -> EmeraldSuccess
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = mBg,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Costo Base: ${formatUsd(effCost)}" +
+                                    if (opportunity.selectedSupplierName.isNotBlank()) " • ${opportunity.selectedSupplierName.take(24)}" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (isLoss) {
+                                    "⚠ Pérdida ${formatUsd(profit)} (${String.format(java.util.Locale.US, "%.1f", realMargin)}%)"
+                                } else {
+                                    "Ganancia: +${formatUsd(profit)} • Margen: ${String.format(java.util.Locale.US, "%.1f", realMargin)}%"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = mFg
+                            )
+                        }
+                        StatusPill(
+                            label = if (opportunity.pricingMode == "MANUAL_PRICE") "Manual" else "Auto %",
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            contentColor = NavyPrimary
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Precio Venta: ${formatUsd(opportunity.estimatedAmountUsd)} (${formatBs(opportunity.estimatedAmountUsd, bcvRate)})" +
+                    if (opportunity.monthlyRecurringUsd > 0) " • Mensual: ${formatUsd(opportunity.monthlyRecurringUsd)}" else "",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = NavyPrimary
+            )
+            if (onLaunchMarketRfq != null && items.isNotEmpty()) {
+                FilledTonalButton(
+                    onClick = onLaunchMarketRfq,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sales_launch_market_rfq_${opportunity.id}")
+                ) {
+                    Icon(Icons.Rounded.ShoppingCartCheckout, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Licitar Ítems en Kálpe Market (RFQ)")
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalButton(onClick = onPdf, modifier = Modifier.testTag("sales_pdf_${opportunity.id}")) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Vista Previa PDF")
+                }
+                OutlinedButton(onClick = onEdit, modifier = Modifier.testTag("sales_edit_${opportunity.id}")) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Editar")
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar oportunidad", tint = CrimsonDanger)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SalesOpportunityDialog(
+    existing: SalesOpportunity?,
+    existingCount: Int,
+    products: List<Product>,
+    supplierPrices: List<com.kalpe.app.data.model.SupplierPriceEntry> = emptyList(),
+    bcvRate: Double = 1.0,
+    onDismiss: () -> Unit,
+    onSave: (
+        String?, String, String, String, String,
+        SalesOpportunityType, SalesStage, Double, Double, Int,
+        String, String, String, List<ErpLineItem>, String, String,
+        Double, Double, String, String, String
+    ) -> Unit
+) {
+    var proposalCode by remember { mutableStateOf(existing?.proposalCode ?: "PROP-2026-%03d".format(existingCount + 1)) }
+    var clientName by remember { mutableStateOf(existing?.clientName ?: "") }
+    var contactName by remember { mutableStateOf(existing?.contactName ?: "") }
+    var contactPhone by remember { mutableStateOf(existing?.contactPhone ?: "") }
+    var type by remember { mutableStateOf(existing?.typeEnum() ?: SalesOpportunityType.SERVICIO_FIJO) }
+    var stage by remember { mutableStateOf(existing?.stageEnum() ?: SalesStage.PROSPECTO) }
+    var pricingMode by remember { mutableStateOf(existing?.pricingMode?.ifBlank { "AUTO_MARGIN" } ?: "AUTO_MARGIN") }
+    var costBaseText by remember {
+        mutableStateOf(
+            existing?.effectiveCostUsd()?.takeIf { it > 0.0 }?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: ""
+        )
+    }
+    var marginText by remember {
+        mutableStateOf(
+            String.format(java.util.Locale.US, "%.1f", existing?.effectiveMarginPercent() ?: 30.0)
+        )
+    }
+    var amountText by remember { mutableStateOf(existing?.estimatedAmountUsd?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "") }
+    var mrrText by remember { mutableStateOf(existing?.monthlyRecurringUsd?.takeIf { it > 0 }?.toString() ?: "") }
+    var probText by remember { mutableStateOf((existing?.probabilityPercent ?: 50).toString()) }
+    var closeDate by remember { mutableStateOf(existing?.expectedCloseDate ?: "") }
+    var scope by remember { mutableStateOf(existing?.scopeDescription ?: "") }
+    var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var selectedSupplierName by remember { mutableStateOf(existing?.selectedSupplierName ?: "") }
+    val pricesBySku = remember(supplierPrices) {
+        supplierPrices.groupBy { it.productSku.trim().uppercase(java.util.Locale.ROOT) }
+    }
+
+    val lineItems = remember {
+        mutableStateListOf<ErpLineItem>().apply {
+            existing?.parsedItems()?.let { addAll(it) }
+        }
+    }
+    var showCatalogPicker by remember { mutableStateOf(false) }
+
+    var showCustomItemForm by remember { mutableStateOf(false) }
+    var customDesc by remember { mutableStateOf("") }
+    var customUom by remember { mutableStateOf("UND") }
+    var customQtyText by remember { mutableStateOf("1") }
+    var customPriceText by remember { mutableStateOf("") }
+    var customRubro by remember { mutableStateOf(ProductRubro.MATERIALES_LIMPIEZA) }
+    var customOpMode by remember { mutableStateOf("VENTA") }
+    var customIncludeDep by remember { mutableStateOf(false) }
+    var customAcqValText by remember { mutableStateOf("") }
+    var customCyclesText by remember { mutableStateOf("180") }
+    var customRentalDaysText by remember { mutableStateOf("30") }
+    var customDepPctText by remember { mutableStateOf("") }
+
+    fun syncTotalFromItems() {
+        val sumCost = lineItems.sumOf { it.lineTotalWithDepreciationUsd() }
+        if (sumCost > 0.0) {
+            costBaseText = String.format(java.util.Locale.US, "%.2f", sumCost)
+            if (pricingMode == "AUTO_MARGIN") {
+                val m = marginText.replace(',', '.').toDoubleOrNull() ?: 30.0
+                amountText = String.format(java.util.Locale.US, "%.2f", sumCost * (1.0 + m / 100.0))
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Nueva Oportunidad / Propuesta" else "Editar ${existing.proposalCode}") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = proposalCode, onValueChange = { proposalCode = it }, label = { Text("Código") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = closeDate, onValueChange = { closeDate = it }, label = { Text("Cierre Est.") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                OutlinedTextField(value = clientName, onValueChange = { clientName = it }, label = { Text("Cliente / Prospecto *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = contactName, onValueChange = { contactName = it }, label = { Text("Contacto") }, singleLine = true, modifier = Modifier.weight(1.2f))
+                    OutlinedTextField(value = contactPhone, onValueChange = { contactPhone = it }, label = { Text("Teléfono") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Text("Modalidad:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SalesOpportunityType.entries.forEach { t ->
+                        FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) })
+                    }
+                }
+                Text("Etapa:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SalesStage.entries.forEach { st ->
+                        FilterChip(selected = stage == st, onClick = { stage = st }, label = { Text(st.label) })
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Ítems de Venta (${lineItems.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = { showCustomItemForm = !showCustomItemForm }) {
+                        Text(if (showCustomItemForm) "Ocultar manual" else "+ No catalogado")
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = { showCatalogPicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sales_open_full_catalog_button")
+                ) {
+                    Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Explorar Catálogo Completo (${products.size} ítems • 4 Rubros)")
+                }
+
+                if (showCustomItemForm) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = AmberContainer.copy(alpha = 0.4f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "Ítem fuera de catálogo (podrás enviar RFQ a Compras)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = AmberTertiary
+                            )
+                            OutlinedTextField(value = customDesc, onValueChange = { customDesc = it }, label = { Text("Descripción del producto / servicio *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ProductRubro.entries.forEach { r ->
+                                    FilterChip(
+                                        selected = customRubro == r,
+                                        onClick = {
+                                            customRubro = r
+                                            if (!r.allowsRental) customOpMode = "VENTA"
+                                        },
+                                        label = { Text(r.label) }
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(selected = customOpMode == "VENTA", onClick = { customOpMode = "VENTA" }, label = { Text("Venta Fija") })
+                                FilterChip(
+                                    selected = customOpMode == "ALQUILER" && customRubro.allowsRental,
+                                    onClick = {
+                                        if (customRubro.allowsRental) {
+                                            customOpMode = "ALQUILER"
+                                            customIncludeDep = true
+                                        }
+                                    },
+                                    enabled = customRubro.allowsRental,
+                                    label = { Text(if (customRubro.allowsRental) "Alquiler" else "Alquiler N/A") }
+                                )
+                                FilterChip(
+                                    selected = (customOpMode == "ALQUILER" && customRubro.allowsRental) || customIncludeDep,
+                                    onClick = { customIncludeDep = !customIncludeDep },
+                                    label = { Text("Deprec. Maquinaria") }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(value = customQtyText, onValueChange = { customQtyText = it }, label = { Text("Cant.") }, singleLine = true, modifier = Modifier.weight(0.8f))
+                                OutlinedTextField(value = customUom, onValueChange = { customUom = it }, label = { Text("Und.") }, singleLine = true, modifier = Modifier.weight(0.8f))
+                                OutlinedTextField(
+                                    value = customPriceText,
+                                    onValueChange = { customPriceText = it },
+                                    label = { Text(if (customOpMode == "ALQUILER") "Material USD" else "Est. USD") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            val showCustomDep = (customRubro.allowsRental && customOpMode == "ALQUILER") || customIncludeDep
+                            if (showCustomDep) {
+                                val cQty = customQtyText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.1) ?: 1.0
+                                val cAcq = customAcqValText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                                val cCycles = customCyclesText.toIntOrNull()?.coerceAtLeast(1) ?: 180
+                                val cDays = customRentalDaysText.toIntOrNull()?.coerceAtLeast(1) ?: 30
+                                val cPct = customDepPctText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                                val cLiveDep = ErpLineItem.calculateRentalDepreciation(cAcq, cCycles, cDays, cPct, cQty)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(value = customAcqValText, onValueChange = { customAcqValText = it }, label = { Text("Valor Equipo ($)") }, singleLine = true, modifier = Modifier.weight(1.1f))
+                                    OutlinedTextField(value = customCyclesText, onValueChange = { customCyclesText = it.filter { c -> c.isDigit() } }, label = { Text("Vida Útil (d)") }, singleLine = true, modifier = Modifier.weight(0.9f))
+                                    OutlinedTextField(value = customRentalDaysText, onValueChange = { customRentalDaysText = it.filter { c -> c.isDigit() } }, label = { Text("Días Alq.") }, singleLine = true, modifier = Modifier.weight(0.8f))
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(value = customDepPctText, onValueChange = { customDepPctText = it }, label = { Text("% Deprec. (auto)") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    Text(
+                                        "Deprec.: ${formatUsd(cLiveDep)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldSuccess,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    if (customDesc.trim().length >= 2) {
+                                        val qty = customQtyText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.1) ?: 1.0
+                                        val price = customPriceText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                                        val finalMode = if (customRubro.allowsRental && customOpMode == "ALQUILER") "ALQUILER" else "VENTA"
+                                        val includeDep = (finalMode == "ALQUILER") || customIncludeDep
+                                        val acqVal = if (includeDep) customAcqValText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 else 0.0
+                                        val cyclesVal = if (includeDep && acqVal > 0.0) customCyclesText.toIntOrNull()?.coerceAtLeast(1) ?: 180 else 0
+                                        val daysVal = if (includeDep && acqVal > 0.0) customRentalDaysText.toIntOrNull()?.coerceAtLeast(1) ?: 30 else 0
+                                        val depPctVal = if (includeDep && acqVal > 0.0) customDepPctText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 else 0.0
+                                        val depUsd = if (includeDep && acqVal > 0.0) {
+                                            ErpLineItem.calculateRentalDepreciation(acqVal, cyclesVal, daysVal, depPctVal, qty)
+                                        } else 0.0
+                                        lineItems.add(
+                                            ErpLineItem(
+                                                productId = "",
+                                                sku = "NEW-${lineItems.size + 1}",
+                                                description = customDesc.trim(),
+                                                uom = customUom.trim().ifBlank { "UND" },
+                                                quantity = qty,
+                                                unitCostUsd = price,
+                                                rubro = customRubro.label,
+                                                operationMode = finalMode,
+                                                acquisitionValueUsd = acqVal,
+                                                usefulLifeCycles = cyclesVal,
+                                                rentalDays = daysVal,
+                                                depreciationPercent = depPctVal,
+                                                rentalDepreciationUsd = depUsd
+                                            )
+                                        )
+                                        customDesc = ""
+                                        customQtyText = "1"
+                                        customPriceText = ""
+                                        customAcqValText = ""
+                                        customDepPctText = ""
+                                        customIncludeDep = false
+                                        showCustomItemForm = false
+                                        syncTotalFromItems()
+                                    }
+                                },
+                                enabled = customDesc.trim().length >= 2,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Agregar Ítem No Catalogado") }
+                        }
+                    }
+                }
+
+                lineItems.forEachIndexed { idx, line ->
+                    val modeBadge = if (line.operationMode.equals("ALQUILER", ignoreCase = true)) "ALQUILER" else "VENTA"
+                    val skuOffers = pricesBySku[line.sku.trim().uppercase(java.util.Locale.ROOT)].orEmpty()
+                        .sortedBy { it.netBasePriceUsd(16) }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("[$modeBadge] ${line.description.ifBlank { line.sku }}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${formatQty(line.quantity)} ${line.uom} × ${formatUsd(line.unitCostUsd)}" +
+                                            (if (line.rentalDepreciationUsd > 0.0) " + Deprec. ${formatUsd(line.rentalDepreciationUsd)}" else "") +
+                                            " = ${formatUsd(line.lineTotalWithDepreciationUsd())}" +
+                                            if (line.productId.isBlank()) " • Requiere RFQ" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (line.productId.isBlank()) AmberTertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val nextQ = (line.quantity - 1.0).coerceAtLeast(1.0)
+                                        lineItems[idx] = line.copy(quantity = nextQ)
+                                        syncTotalFromItems()
+                                    }
+                                ) { Text("−") }
+                                TextButton(
+                                    onClick = {
+                                        lineItems[idx] = line.copy(quantity = line.quantity + 1.0)
+                                        syncTotalFromItems()
+                                    }
+                                ) { Text("+") }
+                                IconButton(onClick = {
+                                    lineItems.removeAt(idx)
+                                    syncTotalFromItems()
+                                }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Quitar ítem")
+                                }
+                            }
+                            if (skuOffers.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    skuOffers.take(4).forEach { offer ->
+                                        val net = offer.netBasePriceUsd(16)
+                                        val active = kotlin.math.abs(line.unitCostUsd - net) < 0.01
+                                        FilterChip(
+                                            selected = active,
+                                            onClick = {
+                                                lineItems[idx] = line.copy(unitCostUsd = net)
+                                                selectedSupplierName = offer.supplierName
+                                                syncTotalFromItems()
+                                            },
+                                            label = { Text("${offer.supplierName.take(12)} ${formatUsd(net)}", style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showCatalogPicker) {
+                    SalesFullCatalogPickerDialog(
+                        products = products,
+                        onDismiss = { showCatalogPicker = false },
+                        onAddLineItem = { item ->
+                            lineItems.add(item)
+                            syncTotalFromItems()
+                            showCatalogPicker = false
+                        }
+                    )
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                // Motor de Precio de Venta vs Costo de Compra
+                val liveCost = costBaseText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0)
+                    ?: lineItems.sumOf { it.lineTotalWithDepreciationUsd() }
+                val liveSale = if (pricingMode == "AUTO_MARGIN") {
+                    val m = marginText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                    if (liveCost > 0.0) liveCost * (1.0 + m / 100.0)
+                    else amountText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                } else {
+                    amountText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                }
+                val liveProfit = liveSale - liveCost
+                val liveRealMargin = if (liveCost > 0.0) ((liveSale - liveCost) / liveCost) * 100.0 else (marginText.replace(',', '.').toDoubleOrNull() ?: 0.0)
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Motor de Precio de Venta vs. Costo de Compra",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = NavyPrimary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = pricingMode == "AUTO_MARGIN",
+                                onClick = {
+                                    pricingMode = "AUTO_MARGIN"
+                                    val c = costBaseText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                                    val m = marginText.replace(',', '.').toDoubleOrNull() ?: 30.0
+                                    if (c > 0.0) amountText = String.format(java.util.Locale.US, "%.2f", c * (1.0 + m / 100.0))
+                                },
+                                label = { Text("Automático (% Ganancia)") },
+                                modifier = Modifier.testTag("sales_pricing_auto_chip")
+                            )
+                            FilterChip(
+                                selected = pricingMode == "MANUAL_PRICE",
+                                onClick = { pricingMode = "MANUAL_PRICE" },
+                                label = { Text("Precio Manual Cliente") },
+                                modifier = Modifier.testTag("sales_pricing_manual_chip")
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = costBaseText,
+                                onValueChange = { next ->
+                                    costBaseText = next
+                                    if (pricingMode == "AUTO_MARGIN") {
+                                        val c = next.replace(',', '.').toDoubleOrNull() ?: 0.0
+                                        val m = marginText.replace(',', '.').toDoubleOrNull() ?: 30.0
+                                        if (c > 0.0) amountText = String.format(java.util.Locale.US, "%.2f", c * (1.0 + m / 100.0))
+                                    }
+                                },
+                                label = { Text("Costo Base USD") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (pricingMode == "AUTO_MARGIN") {
+                                OutlinedTextField(
+                                    value = marginText,
+                                    onValueChange = { next ->
+                                        marginText = next
+                                        val c = costBaseText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                                        val m = next.replace(',', '.').toDoubleOrNull() ?: 0.0
+                                        if (c > 0.0) amountText = String.format(java.util.Locale.US, "%.2f", c * (1.0 + m / 100.0))
+                                    },
+                                    label = { Text("% Ganancia") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .testTag("sales_margin_percent_input")
+                                )
+                            } else {
+                                OutlinedTextField(
+                                    value = amountText,
+                                    onValueChange = { next ->
+                                        amountText = next
+                                        val c = costBaseText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                                        val s = next.replace(',', '.').toDoubleOrNull() ?: 0.0
+                                        if (c > 0.0) {
+                                            marginText = String.format(java.util.Locale.US, "%.1f", ((s - c) / c) * 100.0)
+                                        }
+                                    },
+                                    label = { Text("Precio Venta USD") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sales_manual_price_input")
+                                )
+                            }
+                        }
+                        if (pricingMode == "AUTO_MARGIN") {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("15", "25", "35", "50").forEach { pct ->
+                                    FilterChip(
+                                        selected = marginText.trim().removeSuffix(".0") == pct,
+                                        onClick = {
+                                            marginText = pct
+                                            val c = costBaseText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                                            if (c > 0.0) amountText = String.format(java.util.Locale.US, "%.2f", c * (1.0 + pct.toDouble() / 100.0))
+                                        },
+                                        label = { Text("$pct%") }
+                                    )
+                                }
+                            }
+                        }
+                        val isBelowCost = liveCost > 0.0 && liveProfit < -0.01
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isBelowCost) CrimsonContainer else EmeraldContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Precio Cliente: ${formatUsd(liveSale)} (${formatBs(liveSale, bcvRate)})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isBelowCost) CrimsonDanger else NavyPrimary
+                                )
+                                Text(
+                                    text = if (isBelowCost) {
+                                        "⚠ Precio por debajo del costo base (pérdida de ${formatUsd(kotlin.math.abs(liveProfit))} • ${String.format(java.util.Locale.US, "%.1f", liveRealMargin)}%)"
+                                    } else {
+                                        "Ganancia Real: +${formatUsd(liveProfit)} • Margen Real: ${String.format(java.util.Locale.US, "%.1f", liveRealMargin)}%"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isBelowCost) CrimsonDanger else EmeraldSuccess
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = mrrText, onValueChange = { mrrText = it }, label = { Text("Mensual USD") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = probText, onValueChange = { probText = it.filter { c -> c.isDigit() }.take(3) }, label = { Text("Prob %") }, singleLine = true, modifier = Modifier.weight(0.75f))
+                }
+                OutlinedTextField(value = scope, onValueChange = { scope = it }, label = { Text("Alcance técnico y comercial") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Condiciones / Observaciones") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val computedCost = costBaseText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0)
+                        ?: lineItems.sumOf { it.lineTotalWithDepreciationUsd() }
+                    val finalMargin = marginText.replace(',', '.').toDoubleOrNull() ?: 30.0
+                    val finalSale = if (pricingMode == "AUTO_MARGIN" && computedCost > 0.0) {
+                        computedCost * (1.0 + finalMargin / 100.0)
+                    } else {
+                        amountText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: computedCost
+                    }
+                    val realComputedMargin = if (computedCost > 0.0) ((finalSale - computedCost) / computedCost) * 100.0 else finalMargin
+                    onSave(
+                        existing?.id,
+                        proposalCode,
+                        clientName,
+                        contactName,
+                        contactPhone,
+                        type,
+                        stage,
+                        finalSale,
+                        mrrText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+                        probText.toIntOrNull()?.coerceIn(0, 100) ?: 50,
+                        closeDate,
+                        scope,
+                        notes,
+                        lineItems.toList(),
+                        existing?.linkedRfqId.orEmpty(),
+                        existing?.linkedRfqCode.orEmpty(),
+                        computedCost,
+                        realComputedMargin,
+                        pricingMode,
+                        existing?.linkedQuoteTitle.orEmpty(),
+                        selectedSupplierName
+                    )
+                },
+                enabled = clientName.trim().length >= 2
+            ) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}

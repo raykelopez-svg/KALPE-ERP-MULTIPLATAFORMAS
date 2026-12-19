@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "NexusERP"
+rootProject.name = "Kalpe"
 
 include(":app")
