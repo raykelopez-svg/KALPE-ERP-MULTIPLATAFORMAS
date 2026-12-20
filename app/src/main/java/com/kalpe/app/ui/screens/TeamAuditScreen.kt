@@ -135,16 +135,30 @@ fun TeamAuditScreen(
     onNotify: (String) -> Unit
 ) {
     val isOwner = activeWorkspace?.isOwner(currentUserId) == true
-    val companyShort = snapshot.activeCompany?.shortName ?: activeWorkspace?.name ?: "EMPRESA"
+    val activeCompany = snapshot.activeCompany
+    val activeCompanyId = activeCompany?.id.orEmpty()
+    val activeCompanyLabel = activeCompany?.shortName?.ifBlank { activeCompany.name } ?: activeWorkspace?.name ?: "EMPRESA"
+    val companyShort = activeCompanyLabel
     val roleOptions = remember(activeWorkspace) {
         activeWorkspace?.allRoleOptions() ?: ErpUserRole.entries.map {
             RoleOption(it.code, it.label, it.description, isCustom = false)
         }
     }
-    val pendingRequestsForWs = remember(incomingAccessRequests, activeWorkspace?.id) {
+    val pendingRequestsForWs = remember(incomingAccessRequests, activeWorkspace?.id, activeCompanyId) {
         val wsId = activeWorkspace?.id.orEmpty()
         incomingAccessRequests.filter {
-            it.workspaceId == wsId && it.statusEnum() == AccessRequestStatus.PENDIENTE
+            it.workspaceId == wsId &&
+                it.statusEnum() == AccessRequestStatus.PENDIENTE &&
+                (activeCompanyId.isBlank() || it.companyId.isBlank() || it.companyId == activeCompanyId)
+        }
+    }
+    val membersForActiveCompany = remember(activeWorkspace, activeCompanyId) {
+        val ws = activeWorkspace ?: return@remember emptyList()
+        ws.memberUids.filter { uid ->
+            uid == ws.ownerUid ||
+                activeCompanyId.isBlank() ||
+                ws.companyIdForUser(uid).isBlank() ||
+                ws.companyIdForUser(uid) == activeCompanyId
         }
     }
     val credsByUid = remember(memberCredentials) {
@@ -178,7 +192,7 @@ fun TeamAuditScreen(
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("Equipo (${activeWorkspace?.memberUids?.size ?: 1})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                text = { Text("Equipo (${membersForActiveCompany.size.coerceAtLeast(1)})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 modifier = Modifier.testTag("team_tab_members")
             )
             Tab(
@@ -202,7 +216,7 @@ fun TeamAuditScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Active Project Banner (Strictly ONLY this project)
+                    // Active Company & Project Banner (Strictly ONLY the active company)
                     item {
                         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
@@ -219,12 +233,12 @@ fun TeamAuditScreen(
                                         Spacer(Modifier.width(8.dp))
                                         Column {
                                             Text(
-                                                text = "Proyecto: ${activeWorkspace?.name ?: "Espacio Activo"}",
+                                                text = "Empresa activa: $activeCompanyLabel",
                                                 style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "Tu rol: $activeRoleLabel • ${activeWorkspace?.memberUids?.size ?: 1} miembro(s)",
+                                                text = "Proyecto: ${activeWorkspace?.name ?: "Espacio Activo"} • ${membersForActiveCompany.size.coerceAtLeast(1)} miembro(s)",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -337,34 +351,34 @@ fun TeamAuditScreen(
                         }
                     }
 
-                    // Per-Company Unique Irrepeatable Access Code + QR + Scoped History Cards
-                    if (activeWorkspace != null && snapshot.companies.isNotEmpty()) {
-                        item {
+                    // Strictly ONLY the Active Company's Unique Irrepeatable Access Code + QR + Scoped History
+                    if (activeWorkspace != null && activeCompany != null) {
+                        val codesForActiveCompany = activeWorkspaceInviteCodes.filter { it.companyId == activeCompany.id }
+                        val activeCompanyCode = codesForActiveCompany.firstOrNull { it.active }
+                        item(key = "active_company_code_header") {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "Códigos de Acceso por Empresa (${snapshot.companies.size})",
+                                    text = "Código de Acceso — $activeCompanyLabel",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Cada empresa agrupa su código único, código QR, códigos personalizados e historial propio.",
+                                    text = "Exclusivo de ${activeCompany.name}. Las demás empresas permanecen aisladas; cambia de empresa arriba si necesitas gestionar otra.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                        items(snapshot.companies, key = { "company_code_${it.id}" }) { comp ->
-                            val codesForCompany = activeWorkspaceInviteCodes.filter { it.companyId == comp.id }
-                            val activeCompanyCode = codesForCompany.firstOrNull { it.active }
+                        item(key = "company_code_${activeCompany.id}") {
                             CompanyAccessCodeCard(
-                                company = comp,
+                                company = activeCompany,
                                 activeCode = activeCompanyCode,
-                                companyCodes = codesForCompany,
+                                companyCodes = codesForActiveCompany,
                                 workspace = activeWorkspace,
                                 isOwner = isOwner,
-                                onGenerateOrRotate = { companyCodeTarget = comp },
+                                onGenerateOrRotate = { companyCodeTarget = activeCompany },
                                 onCreateCustomCode = {
-                                    customCodeTargetCompany = comp
+                                    customCodeTargetCompany = activeCompany
                                     showCreateCodeDialog = true
                                 },
                                 onEditCode = { editingCode = it },
@@ -429,16 +443,16 @@ fun TeamAuditScreen(
                         }
                     }
 
-                    // Project Members
+                    // Members of Active Company (Owner + members scoped to activeCompanyId)
                     if (activeWorkspace != null) {
                         item {
                             Text(
-                                text = "Miembros del Proyecto (${activeWorkspace.memberUids.size})",
+                                text = "Miembros de $activeCompanyLabel (${membersForActiveCompany.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        items(activeWorkspace.memberUids, key = { it }) { memberUid ->
+                        items(membersForActiveCompany, key = { it }) { memberUid ->
                             val memberName = activeWorkspace.memberNames[memberUid].orEmpty().ifBlank { "Usuario" }
                             val memberEmail = activeWorkspace.memberEmails[memberUid].orEmpty()
                             val memberRoleCode = activeWorkspace.roleCodeForUser(memberUid)

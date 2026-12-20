@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -400,6 +401,7 @@ fun ErpAppShell(
     var importerInitialEntity by remember { mutableStateOf<ImportEntityType?>(null) }
     var pendingCatalogTab by remember { mutableStateOf<com.kalpe.app.ui.screens.CatalogSubTab?>(null) }
     var directPreviewNote by remember { mutableStateOf<com.kalpe.app.data.model.DeliveryNote?>(null) }
+    var pendingCompanySwitch by remember { mutableStateOf<com.kalpe.app.data.model.Company?>(null) }
 
     // If role permissions change and current destination is no longer permitted, fall back safely
     LaunchedEffect(allowedDestinations, destination) {
@@ -429,12 +431,29 @@ fun ErpAppShell(
     }
 
     val snapshot = (workspaceState as? DataLoadState.Success)?.data
-    val pendingRequestsForActiveWs = remember(incomingAccessRequests, activeSharedWorkspace?.id, activeSharedWorkspace?.ownerUid) {
+    val requestCompanySwitch: (String) -> Unit = { targetCompanyId ->
+        val target = snapshot?.companies?.firstOrNull { it.id == targetCompanyId }
+        if (target != null && target.id != snapshot?.activeCompany?.id) {
+            pendingCompanySwitch = target
+        }
+    }
+    val activeCompanyId = snapshot?.activeCompany?.id.orEmpty()
+    val activeCompanyPrimaryInviteCode = remember(activeWorkspaceInviteCodes, activeCompanyId) {
+        if (activeCompanyId.isBlank()) null
+        else activeWorkspaceInviteCodes.firstOrNull { it.active && it.companyId == activeCompanyId }?.code
+    }
+    val pendingRequestsForActiveWs = remember(
+        incomingAccessRequests,
+        activeSharedWorkspace?.id,
+        activeSharedWorkspace?.ownerUid,
+        activeCompanyId
+    ) {
         val ws = activeSharedWorkspace
         if (ws != null && ws.isOwner(viewModel.currentUserId)) {
             incomingAccessRequests.filter {
                 it.workspaceId == ws.id &&
-                    it.status == com.kalpe.app.data.model.AccessRequestStatus.PENDIENTE.code
+                    it.status == com.kalpe.app.data.model.AccessRequestStatus.PENDIENTE.code &&
+                    (activeCompanyId.isBlank() || it.companyId.isBlank() || it.companyId == activeCompanyId)
             }
         } else {
             emptyList()
@@ -517,6 +536,7 @@ fun ErpAppShell(
                                 onDismissRequest = { companyMenuExpanded = false }
                             ) {
                                 snapshot?.companies?.forEach { comp ->
+                                    val isCurrentComp = comp.id == snapshot.activeCompany?.id
                                     DropdownMenuItem(
                                         leadingIcon = {
                                             CompanyLogoBadge(
@@ -527,13 +547,19 @@ fun ErpAppShell(
                                         },
                                         text = {
                                             Column {
-                                                Text(comp.shortName, fontWeight = FontWeight.SemiBold)
+                                                Text(
+                                                    text = if (isCurrentComp) "${comp.shortName} (Activa)" else comp.shortName,
+                                                    fontWeight = if (isCurrentComp) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                    color = if (isCurrentComp) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                )
                                                 Text(comp.rif, style = MaterialTheme.typography.labelSmall)
                                             }
                                         },
                                         onClick = {
                                             companyMenuExpanded = false
-                                            viewModel.selectCompany(comp.id)
+                                            if (!isCurrentComp) {
+                                                requestCompanySwitch(comp.id)
+                                            }
                                         }
                                     )
                                 }
@@ -977,7 +1003,15 @@ fun ErpAppShell(
                                         onDeleteSupplierPrice = viewModel::deleteSupplierPrice,
                                         onCreateCompany = viewModel::createCompany,
                                         onUpdateCompany = viewModel::updateCompany,
-                                        onSelectCompany = viewModel::selectCompany,
+                                        onSelectCompany = requestCompanySwitch,
+                                        activeCompanyInviteCode = activeCompanyPrimaryInviteCode,
+                                        onOpenCompanyAccessCodes = {
+                                            if (ErpDestination.TEAM_AUDIT in allowedDestinations) {
+                                                viewModel.selectDestination(ErpDestination.TEAM_AUDIT)
+                                            } else {
+                                                viewModel.notifyMessage("Solo Gerencia/Equipo tiene acceso a los códigos de invitación.")
+                                            }
+                                        },
                                         onSaveSpecialServiceInventoryItem = viewModel::saveSpecialServiceInventoryItem,
                                         onDeleteSpecialServiceInventoryItem = viewModel::deleteSpecialServiceInventoryItem,
                                         onUpdateCustomStockCategories = { cats -> viewModel.updateCustomCategories(customStockCategories = cats) },
@@ -2007,6 +2041,96 @@ fun ErpAppShell(
         } else {
             directPreviewNote = null
         }
+    }
+
+    pendingCompanySwitch?.let { targetComp ->
+        val currentComp = snapshot?.activeCompany
+        val currentLabel = currentComp?.shortName?.ifBlank { currentComp.name } ?: "la empresa actual"
+        val targetLabel = targetComp.shortName.ifBlank { targetComp.name }
+        AlertDialog(
+            onDismissRequest = { pendingCompanySwitch = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.SwapHoriz,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = "¿Seguro que deseas cambiar de empresa?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.testTag("company_switch_confirm_dialog")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CompanyLogoBadge(
+                                companyName = targetLabel,
+                                size = 38.dp,
+                                company = targetComp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "$currentLabel  →  $targetLabel",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "${targetComp.name} • RIF ${targetComp.rif.ifBlank { "S/N" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Cada empresa mantiene completamente separados sus inventarios, personal, códigos de acceso, notas y finanzas (solo se vinculan mediante Préstamos del Grupo).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingCompanySwitch = null
+                        viewModel.selectCompany(targetComp.id)
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_company_switch_button")
+                ) {
+                    Text("Sí, cambiar a $targetLabel")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingCompanySwitch = null },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cancel_company_switch_button")
+                ) {
+                    Text("Quedarme en $currentLabel")
+                }
+            }
+        )
     }
 
     if (showTutorialOverlay) {

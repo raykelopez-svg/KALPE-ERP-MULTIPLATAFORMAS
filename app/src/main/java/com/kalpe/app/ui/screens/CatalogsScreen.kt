@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.PriceChange
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Sync
@@ -140,6 +142,8 @@ fun CatalogsScreen(
     onUpdateCompany: (String, String, String, String, String, String, Boolean, Int, String, String, String, String?, String?, String?, String?, String?) -> Unit =
         { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onSelectCompany: (String) -> Unit,
+    activeCompanyInviteCode: String? = null,
+    onOpenCompanyAccessCodes: () -> Unit = {},
     onSaveSpecialServiceInventoryItem: (String?, String, String, String, String, String, Double, Double, Double, SpecialInventoryStatus, String) -> Unit =
         { _, _, _, _, _, _, _, _, _, _, _ -> },
     onDeleteSpecialServiceInventoryItem: (String) -> Unit = {},
@@ -715,22 +719,74 @@ fun CatalogsScreen(
                         val filtered = snapshot.companies.filter {
                             SearchUtils.matchesNormalized(searchQuery, it.name, it.shortName, it.rif, it.fiscalAddress)
                         }
-                        items(filtered, key = { it.id }) { comp ->
-                            CompanyCard(
-                                company = comp,
-                                active = comp.id == companyId,
-                                onActivate = { onSelectCompany(comp.id) },
-                                onEdit = { editingCompany = comp; showCompanyDialog = true },
-                                onOpenMaps = {
-                                    GeoDistanceHelper.openGoogleMapsLocation(
-                                        context = context,
-                                        mapsUrl = comp.mapsUrl,
-                                        address = comp.fiscalAddress,
-                                        lat = comp.latitude,
-                                        lng = comp.longitude
+                        val activeCompList = filtered.filter { it.id == companyId }
+                        val otherCompList = filtered.filter { it.id != companyId }
+                        if (activeCompList.isNotEmpty()) {
+                            item(key = "active_company_section_header") {
+                                Text(
+                                    text = "Empresa Activa",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            items(activeCompList, key = { it.id }) { comp ->
+                                CompanyCard(
+                                    company = comp,
+                                    active = true,
+                                    activeAccessCode = activeCompanyInviteCode,
+                                    onOpenAccessCodes = onOpenCompanyAccessCodes,
+                                    onActivate = { onSelectCompany(comp.id) },
+                                    onEdit = { editingCompany = comp; showCompanyDialog = true },
+                                    onOpenMaps = {
+                                        GeoDistanceHelper.openGoogleMapsLocation(
+                                            context = context,
+                                            mapsUrl = comp.mapsUrl,
+                                            address = comp.fiscalAddress,
+                                            lat = comp.latitude,
+                                            lng = comp.longitude
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                        if (otherCompList.isNotEmpty()) {
+                            item(key = "other_companies_section_header") {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(top = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Otras Empresas del Proyecto (${otherCompList.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Sus datos y códigos están aislados. Al pulsar Activar se pedirá confirmación antes de cambiar.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            )
+                            }
+                            items(otherCompList, key = { it.id }) { comp ->
+                                CompanyCard(
+                                    company = comp,
+                                    active = false,
+                                    activeAccessCode = null,
+                                    onOpenAccessCodes = {},
+                                    onActivate = { onSelectCompany(comp.id) },
+                                    onEdit = { editingCompany = comp; showCompanyDialog = true },
+                                    onOpenMaps = {
+                                        GeoDistanceHelper.openGoogleMapsLocation(
+                                            context = context,
+                                            mapsUrl = comp.mapsUrl,
+                                            address = comp.fiscalAddress,
+                                            lat = comp.latitude,
+                                            lng = comp.longitude
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1484,6 +1540,8 @@ private fun ClientCard(
 private fun CompanyCard(
     company: Company,
     active: Boolean,
+    activeAccessCode: String? = null,
+    onOpenAccessCodes: () -> Unit = {},
     onActivate: () -> Unit,
     onEdit: () -> Unit,
     onOpenMaps: () -> Unit
@@ -1494,7 +1552,7 @@ private fun CompanyCard(
         border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CompanyLogoBadge(
                     companyName = company.shortName.ifBlank { company.name },
@@ -1510,18 +1568,25 @@ private fun CompanyCard(
                 if (active) {
                     StatusPill("Activa", kalpeColors.successContainer, kalpeColors.success)
                 } else {
-                    TextButton(onClick = onActivate) { Text("Activar") }
+                    TextButton(
+                        onClick = onActivate,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("activate_company_${company.id}")
+                    ) { Text("Activar") }
                 }
                 if (company.mapsUrl.isNotBlank() || company.fiscalAddress.isNotBlank() || GeoDistanceHelper.hasValidCoords(company.latitude, company.longitude)) {
                     IconButton(onClick = onOpenMaps) {
                         Icon(Icons.Rounded.Map, contentDescription = "Abrir empresa en Google Maps", tint = kalpeColors.slate)
                     }
                 }
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier.testTag("edit_company_${company.id}")
-                ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Editar empresa ${company.shortName}")
+                if (active) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.testTag("edit_company_${company.id}")
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "Editar empresa ${company.shortName}")
+                    }
                 }
             }
             if (company.fiscalAddress.isNotBlank()) {
@@ -1552,6 +1617,33 @@ private fun CompanyCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (active) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusPill(
+                        label = if (!activeAccessCode.isNullOrBlank()) {
+                            "Código: $activeAccessCode"
+                        } else {
+                            "Sin código de acceso"
+                        },
+                        containerColor = if (!activeAccessCode.isNullOrBlank()) kalpeColors.successContainer else kalpeColors.warningContainer,
+                        contentColor = if (!activeAccessCode.isNullOrBlank()) kalpeColors.success else kalpeColors.warning
+                    )
+                    FilledTonalButton(
+                        onClick = onOpenAccessCodes,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("active_company_access_code_button")
+                    ) {
+                        Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Código y QR")
+                    }
+                }
             }
         }
     }

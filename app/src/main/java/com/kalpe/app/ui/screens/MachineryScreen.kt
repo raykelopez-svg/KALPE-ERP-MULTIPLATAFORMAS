@@ -935,9 +935,18 @@ fun MachineryScreen(
     }
 
     if (showTechniciansDialog && company != null) {
+        val loanedIds = remember(snapshot.workerLoans, company.id) {
+            snapshot.workerLoans
+                .filter { it.isCurrentlyActive() && it.borrowingCompanyId == company.id }
+                .map { it.workerId }
+                .toSet()
+        }
+        val scopedWorkers = remember(snapshot.workers, snapshot.allWorkers, loanedIds) {
+            (snapshot.workers + snapshot.allWorkers.filter { it.id in loanedIds }).distinctBy { it.id }
+        }
         TechniciansManagerDialog(
             technicians = snapshot.machineryTechnicians,
-            workers = (snapshot.workers + snapshot.allWorkers).distinctBy { it.id },
+            workers = scopedWorkers,
             onDismiss = { showTechniciansDialog = false },
             onSave = { existingId, fullName, phone, specialty, zone, active, availableWeekdays, allowWeekends, printSymbol ->
                 onSaveTechnician(existingId, company.id, fullName, phone, specialty, zone, active, availableWeekdays, allowWeekends, printSymbol)

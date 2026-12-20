@@ -512,8 +512,8 @@ fun CleaningScheduleEditorDialog(
     val filteredOps = remember(availableStaff, opSearch) {
         availableStaff.filter { SearchUtils.matchesNormalized(opSearch, it.fullName, it.cedula, it.role, it.workCenter) }
     }
-    val filteredBackups = remember(allWorkers, backupSearch) {
-        allWorkers.filter { it.isActive() && SearchUtils.matchesNormalized(backupSearch, it.fullName, it.cedula, it.role, it.companyName) }
+    val filteredBackups = remember(availableStaff, backupSearch) {
+        availableStaff.filter { SearchUtils.matchesNormalized(backupSearch, it.fullName, it.cedula, it.role, it.companyName) }
     }
     val filteredDrivers = remember(choferesPool, driverSearch) {
         choferesPool.filter { SearchUtils.matchesNormalized(driverSearch, it) }

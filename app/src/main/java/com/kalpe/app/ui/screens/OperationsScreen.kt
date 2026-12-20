@@ -206,17 +206,20 @@ fun OperationsScreen(
     }
     val criticalCount = reports.count { it.statusEnum() == SupervisionStatus.NOVEDAD_CRITICA }
 
-    val hiredLeadersPool = remember(snapshot.workers, snapshot.allWorkers, snapshot.workerLoans, company?.id) {
+    val companyAndLoanedWorkers = remember(snapshot.workers, snapshot.allWorkers, snapshot.workerLoans, company?.id) {
+        val cid = company?.id.orEmpty()
         val loanedIds = snapshot.workerLoans
-            .filter { it.isCurrentlyActive() && it.borrowingCompanyId == company?.id }
+            .filter { it.isCurrentlyActive() && it.borrowingCompanyId == cid }
             .map { it.workerId }
             .toSet()
-        val combined = (
-            snapshot.workers.filter { it.isActive() && it.isLeaderOrSupervisor() } +
-                snapshot.allWorkers.filter { it.isActive() && it.isLeaderOrSupervisor() && it.id in loanedIds }
-            ).distinctBy { it.id }
-        if (combined.isNotEmpty()) combined.sortedBy { it.fullName }
-        else snapshot.allWorkers.filter { it.isActive() && it.isLeaderOrSupervisor() }.sortedBy { it.fullName }
+        (snapshot.workers.filter { it.isActive() } +
+            snapshot.allWorkers.filter { it.isActive() && it.id in loanedIds })
+            .distinctBy { it.id }
+            .sortedBy { it.fullName }
+    }
+
+    val hiredLeadersPool = remember(companyAndLoanedWorkers) {
+        companyAndLoanedWorkers.filter { it.isLeaderOrSupervisor() }.sortedBy { it.fullName }
     }
 
     Scaffold(
@@ -684,7 +687,7 @@ fun OperationsScreen(
             existing = editingAttendance,
             clients = snapshot.clients,
             companyWorkers = snapshot.workers.filter { it.isActive() },
-            allProjectWorkers = snapshot.allWorkers.filter { it.isActive() },
+            allProjectWorkers = companyAndLoanedWorkers,
             defaultCompanyName = company.shortName,
             onDismiss = { showAttendanceDialog = false },
             onSave = { id, wId, wCed, wName, hiringCo, isBackup, cId, cName, leader, date, inT, outT, st, notes ->
@@ -700,7 +703,7 @@ fun OperationsScreen(
             activeCompanyId = company.id,
             clients = snapshot.clients,
             companyWorkers = snapshot.workers,
-            allWorkers = snapshot.allWorkers,
+            allWorkers = companyAndLoanedWorkers,
             workerLoans = snapshot.workerLoans,
             allTransportTrips = snapshot.allTransportTrips,
             onDismiss = { showCleaningDialog = false },
@@ -718,7 +721,7 @@ fun OperationsScreen(
             activeCompanyId = company.id,
             initialYearMonth = currentYm,
             clients = snapshot.clients,
-            workers = (snapshot.workers + snapshot.allWorkers).distinctBy { it.id },
+            workers = companyAndLoanedWorkers,
             workerLoans = snapshot.workerLoans,
             allTransportTrips = snapshot.allTransportTrips,
             existingSchedules = snapshot.cleaningSchedules,
