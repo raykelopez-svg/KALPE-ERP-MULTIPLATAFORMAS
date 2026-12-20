@@ -98,6 +98,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kalpe.app.data.firebase.OperatorAccessManager
@@ -203,15 +204,15 @@ private val DEPARTMENT_GROUPS = listOf(
         items = listOf(
             Triple(ErpDestination.PURCHASES, "Compras, Cotizador y RFQ", "Lotes, solicitudes desde Ventas, IA, pagos y aprobaciones"),
             Triple(ErpDestination.MARKET, "Kálpe Market B2B", "Explora proveedores verificados, sincroniza precios y gestiona tu Portal"),
-            Triple(ErpDestination.FINANCE, "Admin. / CxP / Facturación", "CxP, Facturación Clientes, SENIAT y Libro Contable")
+            Triple(ErpDestination.FINANCE, "Administración y Contabilidad", "Cuentas por Pagar, Facturación Clientes, SENIAT, Contabilidad y Mobiliario")
         )
     ),
     DepartmentGroup(
         title = "Operaciones, EPP y Flota",
         items = listOf(
-            Triple(ErpDestination.OPERATIONS, "Operaciones, Asistencia y Limpieza", "Líderes contratados, entradas/salidas y cronograma de limpieza"),
-            Triple(ErpDestination.EPP, "EPP y Uniformes", "Actas LOPCYMAT, filtros anuales/mensuales y personal"),
-            Triple(ErpDestination.MACHINERY, "Maquinarias y Cronograma", "Flota completa, técnicos editables, calendario y TR/RT")
+            Triple(ErpDestination.OPERATIONS, "Operaciones, Asistencia y Limpieza", "Líderes contratados, entradas y salidas, y cronograma de limpieza"),
+            Triple(ErpDestination.EPP, "Equipos de Protección Personal y Uniformes", "Actas LOPCYMAT, filtros anuales y mensuales, y personal"),
+            Triple(ErpDestination.MACHINERY, "Maquinarias y Cronograma", "Flota completa, técnicos editables, calendario, traslados y retiros")
         )
     ),
     DepartmentGroup(
@@ -347,6 +348,10 @@ fun ErpAppShell(
     val destination by viewModel.selectedDestination.collectAsStateWithLifecycle()
     val allowedDestinations by viewModel.allowedDestinations.collectAsStateWithLifecycle()
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
+    val activeRoleCode by viewModel.activeRoleCode.collectAsStateWithLifecycle()
+    val activeRoleLabel by viewModel.activeRoleLabel.collectAsStateWithLifecycle()
+    val canApprovePurchases by viewModel.canApprovePurchases.collectAsStateWithLifecycle()
+    val canPayInvoices by viewModel.canPayInvoices.collectAsStateWithLifecycle()
     val activeSharedWorkspace by viewModel.activeSharedWorkspace.collectAsStateWithLifecycle()
     val activeWorkspaceInviteCodes by viewModel.activeWorkspaceInviteCodes.collectAsStateWithLifecycle()
     val incomingAccessRequests by viewModel.incomingAccessRequests.collectAsStateWithLifecycle()
@@ -363,6 +368,10 @@ fun ErpAppShell(
     val completedTourModules by viewModel.completedTourModules.collectAsStateWithLifecycle()
     val analyzingRequestId by viewModel.analyzingRequestId.collectAsStateWithLifecycle()
     val quoteDraftLines by viewModel.quoteDraftLines.collectAsStateWithLifecycle()
+    val activeQuoteDraftId by viewModel.activeQuoteDraftId.collectAsStateWithLifecycle()
+    val activeQuoteCode by viewModel.activeQuoteCode.collectAsStateWithLifecycle()
+    val activeQuoteDraftStatus by viewModel.activeQuoteDraftStatus.collectAsStateWithLifecycle()
+    val activeQuoteObservation by viewModel.activeQuoteObservation.collectAsStateWithLifecycle()
     val quoteBatchMode by viewModel.quoteBatchMode.collectAsStateWithLifecycle()
     val quoteBatchTitle by viewModel.quoteBatchTitle.collectAsStateWithLifecycle()
     val quoteRespectMinOrder by viewModel.quoteRespectMinOrder.collectAsStateWithLifecycle()
@@ -423,8 +432,15 @@ fun ErpAppShell(
             emptyList()
         }
     }
-    val dailyAlerts = remember(snapshot, allowedDestinations, activeRole, pendingRequestsForActiveWs) {
-        ErpAlertsEngine.compute(snapshot, allowedDestinations, activeRole, pendingRequestsForActiveWs)
+    val dailyAlerts = remember(snapshot, allowedDestinations, activeRole, pendingRequestsForActiveWs, canApprovePurchases, canPayInvoices) {
+        ErpAlertsEngine.compute(
+            snapshot = snapshot,
+            allowedDestinations = allowedDestinations,
+            activeRole = activeRole,
+            pendingAccessRequests = pendingRequestsForActiveWs,
+            canApprovePurchases = canApprovePurchases,
+            canPayInvoices = canPayInvoices
+        )
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -472,7 +488,7 @@ fun ErpAppShell(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${activeSharedWorkspace?.name ?: "Proyecto"} • ${activeRole.shortLabel}",
+                                            text = "${activeSharedWorkspace?.name ?: "Proyecto"} • $activeRoleLabel",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                             maxLines = 1,
@@ -655,15 +671,31 @@ fun ErpAppShell(
                                 selected = destination == dest,
                                 onClick = { viewModel.selectDestination(dest) },
                                 icon = { Icon(dest.icon(), contentDescription = dest.label) },
-                                label = { Text(dest.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                label = {
+                                    Text(
+                                        text = dest.label,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_${dest.name.lowercase()}")
                             )
                         }
                         NavigationBarItem(
                             selected = inDeptSheetDest || showDepartmentsSheet,
                             onClick = { showDepartmentsSheet = true },
-                            icon = { Icon(Icons.Rounded.Apps, contentDescription = "Departamentos") },
-                            label = { Text("Deptos.", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            icon = { Icon(Icons.Rounded.Apps, contentDescription = "Módulos y Departamentos") },
+                            label = {
+                                Text(
+                                    text = "Módulos",
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             modifier = Modifier.testTag("nav_departments_hub")
                         )
                     }
@@ -692,7 +724,14 @@ fun ErpAppShell(
                                         selected = destination == dest,
                                         onClick = { viewModel.selectDestination(dest) },
                                         icon = { Icon(dest.icon(), contentDescription = dest.label) },
-                                        label = { Text(dest.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        label = {
+                                            Text(
+                                                text = dest.label,
+                                                fontSize = 10.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                         modifier = Modifier.testTag("rail_${dest.name.lowercase()}")
                                     )
                                 }
@@ -982,9 +1021,24 @@ fun ErpAppShell(
                                         onReceiveRequest = viewModel::receivePurchaseRequest,
                                         onAddQuoteProductsBatch = { items, obs -> viewModel.addProductsBatchToQuote(items, obs, data) },
                                         onImportQuoteBatchUri = { ctx, uri -> viewModel.importSpotQuoteBatchFromUri(ctx, uri, data) },
-                                        onLoadSampleSpotLot = { viewModel.loadArchivo2SampleSpotLot(data) },
+                                        onLoadLowStock = { viewModel.loadLowStockProductsToQuote(data) },
                                         onUpdateQuoteQty = viewModel::updateQuoteLineQty,
                                         onAssignQuoteSupplier = viewModel::assignQuoteLineSupplier,
+                                        onAssignQuoteSupplierAndSavePrice = { sku, supplier, priceUsd, includesIva, presentation, packUnits, saveToMatrix ->
+                                            viewModel.assignQuoteLineSupplierAndSavePrice(
+                                                productSku = sku,
+                                                supplier = supplier,
+                                                enteredPriceUsd = priceUsd,
+                                                includesIva = includesIva,
+                                                presentation = presentation,
+                                                packUnits = packUnits,
+                                                saveToMasterMatrix = saveToMatrix,
+                                                existingPrices = data.supplierPrices
+                                            )
+                                        },
+                                        onAssignAllQuoteLinesToSupplier = { supplier ->
+                                            viewModel.assignAllQuoteLinesToSupplier(supplier, data)
+                                        },
                                         onAutoAssignLowest = { viewModel.autoAssignLowestPrices(data) },
                                         onRemoveQuoteLine = viewModel::removeQuoteLine,
                                         onClearQuoteDraft = viewModel::clearQuoteDraft,
@@ -994,6 +1048,20 @@ fun ErpAppShell(
                                         },
                                         onRecordPaymentAndRefund = viewModel::recordPurchasePaymentAndRefund,
                                         activeRole = activeRole,
+                                        canApprovePurchases = canApprovePurchases,
+                                        activeQuoteDraftId = activeQuoteDraftId,
+                                        activeQuoteCode = activeQuoteCode,
+                                        activeQuoteStatus = activeQuoteDraftStatus,
+                                        activeQuoteObservation = activeQuoteObservation,
+                                        onSetActiveQuoteObservation = viewModel::setActiveQuoteObservation,
+                                        onStartNewQuote = { viewModel.startNewQuoteDraft(data.activeCompany?.shortName.orEmpty()) },
+                                        onSaveQuoteDraft = { targetStatus -> viewModel.saveCurrentQuoteDraft(data, targetStatus) },
+                                        onLoadQuoteDraft = { draft -> viewModel.loadQuoteDraftIntoEditor(draft, data) },
+                                        onDecideQuoteDraft = viewModel::decideQuoteDraft,
+                                        onReopenQuoteDraft = viewModel::reopenQuoteDraftToProcess,
+                                        onCancelQuoteDraft = viewModel::cancelQuoteDraft,
+                                        onDuplicateQuoteDraft = { draft -> viewModel.duplicateQuoteDraft(draft, data) },
+                                        onDeleteQuoteDraft = viewModel::deleteQuoteDraft,
                                         onGerenciaEditRequest = viewModel::gerenciaUpdatePurchaseRequest,
                                         onGerenciaDeleteRequest = viewModel::gerenciaDeletePurchaseRequest,
                                         onQuickCatalogProduct = { cid, sku, desc, cat, uom, cost ->
@@ -1049,6 +1117,7 @@ fun ErpAppShell(
                                     ErpDestination.FINANCE -> FinancePayablesScreen(
                                         snapshot = data,
                                         activeRole = activeRole,
+                                        canPayInvoices = canPayInvoices,
                                         onCreateInvoice = viewModel::createVendorInvoice,
                                         onSubmitPaymentRequest = viewModel::submitInvoicePaymentRequest,
                                         onRegisterPayment = viewModel::registerInvoicePayment,
@@ -1061,6 +1130,8 @@ fun ErpAppShell(
                                         onDeleteClientInvoice = viewModel::deleteClientInvoice,
                                         onSaveAccountingEntry = viewModel::saveAccountingEntry,
                                         onDeleteAccountingEntry = viewModel::deleteAccountingEntry,
+                                        onSaveFixedAsset = viewModel::saveCompanyFixedAsset,
+                                        onDeleteFixedAsset = viewModel::deleteCompanyFixedAsset,
                                         onNotify = viewModel::notifyMessage
                                     )
 
@@ -1276,6 +1347,17 @@ fun ErpAppShell(
                                                     uom = line.uom,
                                                     quantity = line.quantity
                                                 )
+                                            }.ifEmpty {
+                                                listOf(
+                                                    MarketRfqItem(
+                                                        sku = opp.proposalCode.ifBlank { "SERVICIO" },
+                                                        description = opp.scopeDescription.ifBlank {
+                                                            "Cotización comercial ${opp.proposalCode} para ${opp.clientName}"
+                                                        }.take(140),
+                                                        uom = "SERVICIO",
+                                                        quantity = 1.0
+                                                    )
+                                                )
                                             }
                                             pendingMarketRfqDraft = MarketRfqDraftRequest(
                                                 sourceModule = "VENTAS",
@@ -1315,20 +1397,25 @@ fun ErpAppShell(
 
                                     ErpDestination.NOTE_EDITOR -> NoteTemplateStudioScreen(
                                         snapshot = data,
-                                        onSaveTemplate = { id, cid, type, title, header, intro, footer, sigL, sigR, logoPos, logoScale, fontScale, showPrices, showCodes, showSigs ->
+                                        onSaveTemplate = { id, cid, type, title, subtitle, header, intro, clause, footer, sigL, sigC, sigR, logoPos, logoScale, fontScale, primaryHex, accentHex, showPrices, showCodes, showSigs ->
                                             viewModel.saveNoteTemplate(
                                                 existingId = id,
                                                 companyId = cid,
                                                 templateType = type,
                                                 customTitle = title,
+                                                customSubtitle = subtitle,
                                                 headerNote = header,
                                                 introParagraph = intro,
+                                                legalClause = clause,
                                                 footerNote = footer,
                                                 signatureLeftLabel = sigL,
+                                                signatureCenterLabel = sigC,
                                                 signatureRightLabel = sigR,
                                                 logoPosition = logoPos,
                                                 logoScale = logoScale,
                                                 fontScale = fontScale,
+                                                primaryColorHex = primaryHex,
+                                                accentColorHex = accentHex,
                                                 showPrices = showPrices,
                                                 showCodes = showCodes,
                                                 showSignatures = showSigs
@@ -1352,7 +1439,7 @@ fun ErpAppShell(
                                                 buyerWorkspaceId = resolvedBuyerWorkspaceId,
                                                 isPersonalWorkspace = isPersonalBuyerWorkspace,
                                                 actorName = viewModel.currentUserName,
-                                                actorRoleCode = activeRole.code,
+                                                actorRoleCode = activeRoleCode,
                                                 marketViewModel = marketViewModel,
                                                 onOpenVendorPortal = { showInErpVendorPortal = true },
                                                 onNotify = viewModel::notifyMessage
@@ -1363,24 +1450,38 @@ fun ErpAppShell(
                                     ErpDestination.TEAM_AUDIT -> TeamAuditScreen(
                                         snapshot = data,
                                         currentUserId = viewModel.currentUserId,
-                                        activeRole = activeRole,
+                                        activeRoleCode = activeRoleCode,
+                                        activeRoleLabel = activeRoleLabel,
                                         activeWorkspace = activeSharedWorkspace,
                                         activeWorkspaceInviteCodes = activeWorkspaceInviteCodes,
                                         incomingAccessRequests = incomingAccessRequests,
                                         memberCredentials = activeMemberCredentials,
-                                        onSelectRole = viewModel::selectUserRole,
-                                        onCreateCustomInviteCode = viewModel::createCustomInviteCode,
-                                        onUpdateInviteCode = viewModel::updateInviteCode,
+                                        onSelectRoleCode = viewModel::selectUserRoleCode,
+                                        onGenerateOrRotateCompanyInviteCode = viewModel::generateOrRotateCompanyInviteCode,
+                                        onCreateCustomInviteCode = { ws, code, roleCode, label, maxUses, areaPos, compId, compName ->
+                                            viewModel.createCustomInviteCode(ws, code, roleCode, label, maxUses, areaPos, compId, compName)
+                                        },
+                                        onUpdateInviteCode = { codeDoc, roleCode, label, areaPos, maxUses, active ->
+                                            viewModel.updateInviteCode(codeDoc, roleCode, label, areaPos, maxUses, active)
+                                        },
                                         onToggleInviteCodeActive = viewModel::toggleInviteCodeActive,
                                         onDeleteInviteCode = viewModel::deleteInviteCode,
-                                        onApproveAccessRequest = viewModel::approveAccessRequest,
+                                        onApproveAccessRequest = { ws, req, roleCode, username, password ->
+                                            viewModel.approveAccessRequest(ws, req, roleCode, username, password)
+                                        },
                                         onRejectAccessRequest = viewModel::rejectAccessRequest,
-                                        onAssignMemberCredential = viewModel::assignOrResetMemberCredential,
-                                        onUpdateMemberRole = viewModel::updateTeamMemberRole,
+                                        onAssignMemberCredential = { ws, memberUid, memberEmail, memberName, roleCode, username, password ->
+                                            viewModel.assignOrResetMemberCredential(ws, memberUid, memberEmail, memberName, roleCode, username, password)
+                                        },
+                                        onUpdateMemberRole = { ws, memberUid, newRoleCode ->
+                                            viewModel.updateTeamMemberRole(ws, memberUid, newRoleCode)
+                                        },
                                         onRemoveMember = viewModel::removeTeamMember,
                                         onBlockMember = viewModel::blockTeamMember,
                                         onUnblockUser = viewModel::unblockTeamUser,
                                         onUpdateRolePermissions = viewModel::updateRolePermissions,
+                                        onSaveCustomRole = viewModel::saveCustomRole,
+                                        onDeleteCustomRole = viewModel::deleteCustomRole,
                                         onOpenQrScanner = { showQrScanner = true },
                                         hasMoreAuditHistory = paginationState.auditLogsHasMore && data.auditLogs.size >= 40,
                                         isLoadingMoreAuditHistory = paginationState.auditLogsLoadingMore,
@@ -1424,7 +1525,7 @@ fun ErpAppShell(
                             color = NavyPrimary
                         )
                         Text(
-                            text = "Rol activo: ${activeRole.label} • ${allowedDestinations.size} módulos habilitados",
+                            text = "Rol activo: $activeRoleLabel • ${allowedDestinations.size} módulos habilitados",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1656,7 +1757,7 @@ fun ErpAppShell(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(prod.description, fontWeight = FontWeight.Bold)
-                    Text("Rubro: ${prod.category} • UDM: ${prod.uom}")
+                    Text("Rubro: ${prod.category} • Unidad de Medida: ${prod.uom}")
                     Text("Stock actual: ${formatQty(prod.currentStock)} (Mínimo: ${formatQty(prod.minStock)})")
                     Text("Costo promedio: ${formatUsd(prod.averageCostUsd)} (${formatBs(prod.averageCostUsd, bcv)})")
                 }

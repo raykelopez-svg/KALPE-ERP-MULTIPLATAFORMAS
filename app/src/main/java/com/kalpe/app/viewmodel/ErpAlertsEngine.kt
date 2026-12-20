@@ -27,9 +27,9 @@ enum class ErpAlertSeverity(val rank: Int, val label: String) {
 enum class ErpAlertCategory(val label: String) {
     TODAS("Todas"),
     CRITICAS("Críticas"),
-    COMPRAS_CXP("Compras y CxP"),
+    COMPRAS_CXP("Compras y Cuentas por Pagar"),
     OPERACIONES_STOCK("Operaciones y Stock"),
-    RRHH_FLOTA("RRHH y Flota")
+    RRHH_FLOTA("Talento Humano y Flota")
 }
 
 data class ErpAlertItem(
@@ -50,7 +50,9 @@ object ErpAlertsEngine {
         snapshot: ErpWorkspaceSnapshot?,
         allowedDestinations: Set<ErpDestination>,
         activeRole: ErpUserRole,
-        pendingAccessRequests: List<WorkspaceAccessRequest> = emptyList()
+        pendingAccessRequests: List<WorkspaceAccessRequest> = emptyList(),
+        canApprovePurchases: Boolean = activeRole == ErpUserRole.GERENCIA,
+        canPayInvoices: Boolean = activeRole.canPayInvoices
     ): List<ErpAlertItem> {
         if (snapshot == null) return emptyList()
         val companyName = snapshot.activeCompany?.shortName
@@ -108,23 +110,45 @@ object ErpAlertsEngine {
             )
         }
 
-        // 2. Órdenes de Compra pendientes de aprobación (exclusiva de GERENCIA)
+        // 2. Cotizaciones en espera de aprobación
+        val pendingQuotes = snapshot.quoteDrafts.filter {
+            it.statusEnum() == com.kalpe.app.data.model.QuoteDraftStatus.POR_APROBACION
+        }
+        if (pendingQuotes.isNotEmpty() && ErpDestination.PURCHASES in allowedDestinations) {
+            alerts += ErpAlertItem(
+                id = "alert_quotes_approval",
+                severity = if (canApprovePurchases) ErpAlertSeverity.CRITICA else ErpAlertSeverity.ALTA,
+                category = ErpAlertCategory.COMPRAS_CXP,
+                title = "${pendingQuotes.size} cotización(es) por aprobación",
+                detail = if (canApprovePurchases) {
+                    "Revisa las cotizaciones guardadas en revisión para aprobar, rechazar o devolver a proceso."
+                } else {
+                    "Cotizaciones enviadas a revisión en espera de aprobación."
+                },
+                companyName = companyName,
+                targetDestination = ErpDestination.PURCHASES,
+                targetPurchasesSubTab = 1,
+                actionLabel = "Revisar Cotizaciones"
+            )
+        }
+
+        // 2B. Órdenes de Compra pendientes de aprobación
         val pendingPos = snapshot.purchaseRequests.filter { it.statusEnum() == PurchaseStatus.PENDIENTE }
         if (pendingPos.isNotEmpty() && ErpDestination.PURCHASES in allowedDestinations) {
             alerts += ErpAlertItem(
                 id = "alert_po_approval",
-                severity = if (activeRole == ErpUserRole.GERENCIA) ErpAlertSeverity.CRITICA else ErpAlertSeverity.ALTA,
+                severity = if (canApprovePurchases) ErpAlertSeverity.CRITICA else ErpAlertSeverity.ALTA,
                 category = ErpAlertCategory.COMPRAS_CXP,
                 title = "${pendingPos.size} Orden(es) de Compra por aprobar",
-                detail = if (activeRole == ErpUserRole.GERENCIA) {
-                    "Gerencia General debe revisar el comparativo de proveedores y aprobar o rechazar."
+                detail = if (canApprovePurchases) {
+                    "Revisa el comparativo de proveedores y aprueba o rechaza la solicitud."
                 } else {
-                    "En espera de firma y aprobación exclusiva de Gerencia General."
+                    "En espera de firma y aprobación de Gerencia o rol autorizado."
                 },
                 companyName = companyName,
                 targetDestination = ErpDestination.PURCHASES,
                 targetPurchasesSubTab = 0,
-                actionLabel = "Revisar OC"
+                actionLabel = "Revisar Orden"
             )
         }
 
@@ -149,10 +173,10 @@ object ErpAlertsEngine {
                     severity = ErpAlertSeverity.CRITICA,
                     category = ErpAlertCategory.COMPRAS_CXP,
                     title = "${overdueInvoices.size} factura(s) de proveedor vencidas o vencen hoy",
-                    detail = "Revisar saldo pendiente en CxP para evitar retraso con proveedores.",
+                    detail = "Revisar saldo pendiente en Cuentas por Pagar para evitar retraso con proveedores.",
                     companyName = companyName,
                     targetDestination = ErpDestination.FINANCE,
-                    actionLabel = "Abrir CxP"
+                    actionLabel = "Abrir Cuentas por Pagar"
                 )
             }
             if (loadedByCompras.isNotEmpty()) {
@@ -161,7 +185,7 @@ object ErpAlertsEngine {
                     severity = ErpAlertSeverity.ALTA,
                     category = ErpAlertCategory.COMPRAS_CXP,
                     title = "${loadedByCompras.size} factura(s) cargadas esperan Solicitud de Pago",
-                    detail = "Administración debe generar la solicitud de pago en Bs. (con o sin retención) hacia Gerencia.",
+                    detail = "Administración debe generar la solicitud de pago en bolívares (con o sin retención) hacia Gerencia.",
                     companyName = companyName,
                     targetDestination = ErpDestination.FINANCE,
                     actionLabel = "Generar Solicitud"
@@ -170,10 +194,10 @@ object ErpAlertsEngine {
             if (awaitingGerenciaPay.isNotEmpty()) {
                 alerts += ErpAlertItem(
                     id = "alert_cxp_gerencia_pay",
-                    severity = if (activeRole == ErpUserRole.GERENCIA) ErpAlertSeverity.CRITICA else ErpAlertSeverity.ALTA,
+                    severity = if (canPayInvoices) ErpAlertSeverity.CRITICA else ErpAlertSeverity.ALTA,
                     category = ErpAlertCategory.COMPRAS_CXP,
-                    title = "${awaitingGerenciaPay.size} pago(s) a proveedores esperan comprobante de Gerencia",
-                    detail = "Gerencia debe cargar el comprobante de pago para liberar retención y notificación.",
+                    title = "${awaitingGerenciaPay.size} pago(s) a proveedores esperan comprobante de pago",
+                    detail = "Gerencia o Tesorería debe cargar el comprobante de pago para liberar retención y notificación.",
                     companyName = companyName,
                     targetDestination = ErpDestination.FINANCE,
                     actionLabel = "Cargar Pago"
@@ -185,7 +209,7 @@ object ErpAlertsEngine {
                     severity = ErpAlertSeverity.ALTA,
                     category = ErpAlertCategory.COMPRAS_CXP,
                     title = "${pendingRetentionEmail.size} retención(es)/comprobante listos para enviar",
-                    detail = "Administración debe emitir el comprobante SENIAT y enviarlo a los correos del proveedor.",
+                    detail = "Administración debe emitir el comprobante de retención y enviarlo a los correos del proveedor.",
                     companyName = companyName,
                     targetDestination = ErpDestination.FINANCE,
                     actionLabel = "Enviar Correos"
@@ -352,7 +376,7 @@ object ErpAlertsEngine {
                     severity = ErpAlertSeverity.INFO,
                     category = ErpAlertCategory.RRHH_FLOTA,
                     title = "${selectedNoUniformReq.size} candidato(s) listos sin solicitud de uniforme",
-                    detail = "Envía las tallas reales probadas (UN24/UM24) a Almacén para emitir nota de entrega.",
+                    detail = "Envía las tallas reales probadas (uniformes nuevos o usados) a Almacén para emitir nota de entrega.",
                     companyName = companyName,
                     targetDestination = ErpDestination.HR_PAYROLL,
                     actionLabel = "Ir a Selección"

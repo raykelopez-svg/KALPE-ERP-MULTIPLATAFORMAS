@@ -168,7 +168,7 @@ fun LazyListScope.vendorRfqsTabContent(
                             StatusPill(rfq.deliveryZone, NavyContainer, NavyPrimary)
                         }
                         if (rfq.requiredDate.isNotBlank()) {
-                            StatusPill("Req. ${rfq.requiredDate}", AmberContainer, AmberTertiary)
+                            StatusPill("Requerido ${rfq.requiredDate}", AmberContainer, AmberTertiary)
                         }
                     }
 
@@ -591,8 +591,8 @@ private fun VendorOrderCard(
 
             if (order.vendorInvoiceNumber.isNotBlank()) {
                 StatusPill(
-                    label = "Fact. ${order.vendorInvoiceNumber}" +
-                        if (order.vendorControlNumber.isNotBlank()) " • Ctrl ${order.vendorControlNumber}" else "",
+                    label = "Factura ${order.vendorInvoiceNumber}" +
+                        if (order.vendorControlNumber.isNotBlank()) " • Control ${order.vendorControlNumber}" else "",
                     containerColor = EmeraldContainer,
                     contentColor = EmeraldSuccess
                 )
@@ -682,7 +682,7 @@ fun VendorInvoiceOrderDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Al facturar, el comprador verá los datos fiscales en tiempo real para cargar su CxP.",
+                    text = "Al facturar, el comprador verá los datos fiscales en tiempo real para cargar su Cuenta por Pagar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

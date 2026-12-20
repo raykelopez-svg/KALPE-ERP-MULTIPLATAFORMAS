@@ -1193,14 +1193,14 @@ private fun InterCompanyStockRequestDialog(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(prod.description, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${prod.sku} • Disp: ${formatQty(prod.currentStock)} ${prod.uom}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${prod.sku} • Disponible: ${formatQty(prod.currentStock)} ${prod.uom}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (isSelected) {
                                     Spacer(Modifier.width(6.dp))
                                     OutlinedTextField(
                                         value = selectedQtys[prod.id] ?: "1",
                                         onValueChange = { selectedQtys[prod.id] = it },
-                                        label = { Text("Cant.") },
+                                        label = { Text("Cantidad") },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         modifier = Modifier.width(84.dp)

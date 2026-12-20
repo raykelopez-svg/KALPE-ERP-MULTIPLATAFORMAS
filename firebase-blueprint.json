@@ -646,23 +646,50 @@
       },
       "required": ["userId", "companyId", "proposalCode", "clientName", "opportunityType", "stage", "estimatedAmountUsd", "createdAt", "updatedAt"]
     },
+    "CompanyFixedAsset": {
+      "title": "CompanyFixedAsset",
+      "description": "Corporate furniture and equipment asset inventory scoped per company with correlative code, location, responsible person, cost, and operational status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "assetCode": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "locationArea": { "type": "string" },
+        "assignedResponsible": { "type": "string" },
+        "brandModelSerial": { "type": "string" },
+        "acquisitionDate": { "type": "string" },
+        "acquisitionCostUsd": { "type": "number" },
+        "status": { "type": "string", "enum": ["OPERATIVO", "EN_MANTENIMIENTO", "EN_RESGUARDO", "DESINCORPORADO"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "companyId", "assetCode", "name", "category", "locationArea", "acquisitionCostUsd", "status", "createdAt", "updatedAt"]
+    },
     "NoteTemplateConfig": {
       "title": "NoteTemplateConfig",
-      "description": "Customizable corporate PDF template configuration including logo placement, font scale, and column visibility.",
+      "description": "Customizable corporate PDF template configuration including logo placement, font scale, column visibility, legal clause, and brand colors.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "companyId": { "type": "string" },
         "templateType": { "type": "string" },
         "customTitle": { "type": "string" },
+        "customSubtitle": { "type": "string" },
         "headerNote": { "type": "string" },
         "introText": { "type": "string" },
+        "legalClause": { "type": "string" },
         "footerNote": { "type": "string" },
         "signatureLeftLabel": { "type": "string" },
+        "signatureCenterLabel": { "type": "string" },
         "signatureRightLabel": { "type": "string" },
         "logoPosition": { "type": "string", "enum": ["LEFT", "CENTER", "RIGHT"] },
         "logoScale": { "type": "number" },
         "fontScale": { "type": "number" },
+        "primaryColorHex": { "type": "string" },
+        "accentColorHex": { "type": "string" },
         "showPrices": { "type": "boolean" },
         "showCodes": { "type": "boolean" },
         "showSignatures": { "type": "boolean" },
@@ -867,6 +894,10 @@
       "schema": { "$ref": "#/entities/TransportTrip" },
       "description": "Shared workspace multi-stop transport trips with 1:1 delivery note locking."
     },
+    "/workspaces/{workspaceId}/company_fixed_assets/{assetId}": {
+      "schema": { "$ref": "#/entities/CompanyFixedAsset" },
+      "description": "Shared workspace furniture and equipment inventory per company."
+    },
     "/users/{userId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/WorkspaceSettings" },
       "description": "Global ERP workspace preferences (BCV rate and active company)."
@@ -954,6 +985,10 @@
     "/users/{userId}/transport_trips/{tripId}": {
       "schema": { "$ref": "#/entities/TransportTrip" },
       "description": "Personal workspace multi-stop transport trips with 1:1 delivery note locking."
+    },
+    "/users/{userId}/company_fixed_assets/{assetId}": {
+      "schema": { "$ref": "#/entities/CompanyFixedAsset" },
+      "description": "Personal workspace furniture and equipment inventory per company."
     },
     "/workspaces/{workspaceId}/private_security/{docId}": {
       "schema": {

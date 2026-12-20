@@ -16,7 +16,7 @@ enum class ErpModuleKey(val code: String, val label: String, val departmentGroup
     MACHINERY("MACHINERY", "Maquinarias y Cronograma", "Operaciones y Flota"),
     TRANSPORT("TRANSPORT", "Transporte y Choferes", "Operaciones y Flota"),
     GROUP_LOANS("GROUP_LOANS", "Préstamos y Grupo", "Grupo Empresarial"),
-    FINANCE("FINANCE", "Admin., CxP y Contabilidad", "Compras y Finanzas"),
+    FINANCE("FINANCE", "Administración, Cuentas por Pagar y Contabilidad", "Compras y Finanzas"),
     CATALOGS("CATALOGS", "Catálogos y Estructuras", "General"),
     HR_PAYROLL("HR_PAYROLL", "Nómina, Selección y Recepción", "Talento Humano"),
     OPERATIONS("OPERATIONS", "Operaciones y Líderes", "Operaciones y Flota"),
@@ -67,13 +67,34 @@ data class PdfTextOverrides(
     val introText: String = "",
     val observations: String = "",
     val footerNote: String = "",
+    val signatureLeftLabel: String = "",
+    val signatureCenterLabel: String = "",
+    val signatureRightLabel: String = "",
     val logoPosition: String = "LEFT",
     val logoScale: Float = 1.0f,
     val fontScale: Float = 1.0f,
+    val primaryColorHex: String = "",
+    val accentColorHex: String = "",
     val showPrices: Boolean = true,
     val showCodes: Boolean = true,
     val showSignatures: Boolean = true
-)
+) {
+    fun mergedWith(
+        fallbackTitle: String = "",
+        fallbackSubtitle: String = "",
+        fallbackHeaderNote: String = "",
+        fallbackIntroText: String = "",
+        fallbackObservations: String = "",
+        fallbackFooterNote: String = ""
+    ): PdfTextOverrides = copy(
+        title = title.ifBlank { fallbackTitle },
+        subtitle = subtitle.ifBlank { fallbackSubtitle },
+        headerNote = headerNote.ifBlank { fallbackHeaderNote },
+        introText = introText.ifBlank { fallbackIntroText },
+        observations = observations.ifBlank { fallbackObservations },
+        footerNote = footerNote.ifBlank { fallbackFooterNote }
+    )
+}
 
 // --- DEPARTMENT 1: NOMINA, RECLUTAMIENTO Y SELECCION (RRHH) ---
 
@@ -187,7 +208,7 @@ data class RecruitmentCandidate(
     val fittedShirtSize: String = "",
     val fittedPantsSize: String = "",
     val fittedBootSize: String = "",
-    val uniformCondition: String = "UN24",
+    val uniformCondition: String = "NUEVO",
     val uniformRequestedToWarehouse: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -390,3 +411,39 @@ data class ClientInvoice(
     fun remainingUsd(): Double = (totalUsd - collectedUsd).coerceAtLeast(0.0)
     fun totalBs(): Double = totalUsd * bcvRate
 }
+
+enum class FixedAssetStatus(val code: String, val label: String) {
+    OPERATIVO("OPERATIVO", "Operativo"),
+    EN_MANTENIMIENTO("EN_MANTENIMIENTO", "En Mantenimiento"),
+    EN_RESGUARDO("EN_RESGUARDO", "En Resguardo"),
+    DESINCORPORADO("DESINCORPORADO", "Desincorporado");
+
+    companion object {
+        fun fromCode(raw: String?): FixedAssetStatus =
+            entries.firstOrNull { it.code.equals(raw?.trim(), ignoreCase = true) } ?: OPERATIVO
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CompanyFixedAsset(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val companyId: String = "",
+    val assetCode: String = "",
+    val name: String = "",
+    val category: String = "Mobiliario de Oficina",
+    val locationArea: String = "Oficina Principal",
+    val assignedResponsible: String = "",
+    val brandModelSerial: String = "",
+    val acquisitionDate: String = "",
+    val acquisitionCostUsd: Double = 0.0,
+    val status: String = FixedAssetStatus.OPERATIVO.code,
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun statusEnum(): FixedAssetStatus = FixedAssetStatus.fromCode(status)
+    fun costBs(bcvRate: Double): Double = acquisitionCostUsd * bcvRate.coerceAtLeast(1.0)
+}
+

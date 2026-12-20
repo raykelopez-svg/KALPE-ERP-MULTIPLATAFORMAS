@@ -447,12 +447,12 @@ object SpreadsheetParser {
             val sheetHint = sheetName.lowercase(Locale.ROOT)
             val combinedHint = "$rawCat $sku $desc $rawCond $sheetHint".lowercase(Locale.ROOT)
             val cat = when {
-                rawCat.contains("um24", ignoreCase = true) || combinedHint.contains("um24") || combinedHint.contains("uniforme usado") -> "Uniformes UM24"
-                rawCat.contains("un24", ignoreCase = true) || combinedHint.contains("un24") || combinedHint.contains("uniforme nuevo") -> "Uniformes UN24"
+                rawCat.contains("um24", ignoreCase = true) || combinedHint.contains("um24") || combinedHint.contains("uniforme usado") -> "Uniformes Usados"
+                rawCat.contains("un24", ignoreCase = true) || combinedHint.contains("un24") || combinedHint.contains("uniforme nuevo") -> "Uniformes Nuevos"
                 rawCat.contains("oficina", ignoreCase = true) || sheetHint.contains("oficina") -> "Oficina"
                 rawCat.contains("epp", ignoreCase = true) || sheetHint.contains("epp") -> "EPP"
                 rawCat.isNotBlank() -> rawCat.take(60)
-                else -> "Materiales"
+                else -> "Productos y Materiales"
             }
             val uom = idxUom?.let { row.getOrNull(it) }.orEmpty().trim().ifBlank { "UND" }.uppercase(Locale.ROOT).take(16)
             val cost = idxCost?.let { parseDouble(row.getOrNull(it)) }?.coerceAtLeast(0.0) ?: 0.0
@@ -465,8 +465,8 @@ object SpreadsheetParser {
             }
             val baseSpecs = idxSpecs?.let { row.getOrNull(it) }.orEmpty().trim()
             val specs = buildList {
-                if (cat == "Uniformes UN24") add("UN24")
-                if (cat == "Uniformes UM24") add("UM24")
+                if (cat == "Uniformes Nuevos") add("NUEVO")
+                if (cat == "Uniformes Usados") add("USADO")
                 if (rawSize.isNotBlank()) add("Talla $rawSize")
                 if (rawCond.isNotBlank()) add(rawCond)
                 if (baseSpecs.isNotBlank()) add(baseSpecs)

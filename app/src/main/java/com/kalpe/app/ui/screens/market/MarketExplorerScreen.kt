@@ -536,7 +536,7 @@ fun MarketExplorerScreen(
                                 onComplete = onNotify
                             )
                         } else {
-                            onNotify("Selecciona una empresa activa para registrar la factura en CxP.")
+                            onNotify("Selecciona una empresa activa para registrar la factura en Cuentas por Pagar.")
                         }
                     },
                     onCancelOrderClick = {

@@ -79,7 +79,9 @@ import androidx.compose.ui.unit.dp
 import com.kalpe.app.data.model.LogisticsMode
 import com.kalpe.app.data.model.Product
 import com.kalpe.app.data.model.QuoteBatchMode
+import com.kalpe.app.data.model.QuoteDraftDocument
 import com.kalpe.app.data.model.QuoteDraftLine
+import com.kalpe.app.data.model.QuoteDraftStatus
 import com.kalpe.app.data.model.Supplier
 import com.kalpe.app.data.model.SupplierCorridorPlan
 import com.kalpe.app.data.model.SupplierPriceEntry
@@ -125,9 +127,11 @@ fun QuoterPanel(
     onSetProximityWeight: (Double) -> Unit,
     onAddProductsBatch: (List<Pair<Product, Double>>, String) -> Unit,
     onImportBatchUri: (Context, Uri) -> Unit,
-    onLoadSampleSpotLot: () -> Unit,
+    onLoadLowStock: () -> Unit,
     onUpdateQty: (String, Double) -> Unit,
     onAssignSupplier: (String, String, Double, String, Double) -> Unit,
+    onAssignSupplierAndSavePrice: (String, Supplier, Double, Boolean, String, Double, Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
+    onAssignAllToSupplier: (Supplier) -> Unit = {},
     onAutoAssignLowest: () -> Unit,
     onRemoveLine: (String) -> Unit,
     onClearDraft: () -> Unit,
@@ -135,6 +139,20 @@ fun QuoterPanel(
     onGenerateOrders: (titlePrefix: String, comparisonNotes: String, selectedSupplierReason: String) -> Unit,
     onSendToSales: (clientName: String, marginPercent: Double, quoteTitle: String) -> Unit = { _, _, _ -> },
     onOpenMarketRfqFromQuoter: (() -> Unit)? = null,
+    activeQuoteDraftId: String? = null,
+    activeQuoteCode: String = "",
+    activeQuoteStatus: QuoteDraftStatus = QuoteDraftStatus.EN_PROCESO,
+    activeQuoteObservation: String = "",
+    canApprovePurchases: Boolean = false,
+    onSetActiveQuoteObservation: (String) -> Unit = {},
+    onStartNewQuote: () -> Unit = {},
+    onSaveQuoteDraft: (QuoteDraftStatus) -> Unit = {},
+    onLoadQuoteDraft: (QuoteDraftDocument) -> Unit = {},
+    onDecideQuoteDraft: (QuoteDraftDocument, Boolean, String) -> Unit = { _, _, _ -> },
+    onReopenQuoteDraft: (QuoteDraftDocument, String) -> Unit = { _, _ -> },
+    onCancelQuoteDraft: (String?, String, String) -> Unit = { _, _, _ -> },
+    onDuplicateQuoteDraft: (QuoteDraftDocument) -> Unit = {},
+    onDeleteQuoteDraft: (QuoteDraftDocument) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -143,6 +161,11 @@ fun QuoterPanel(
     var showRoutePlannerDialog by remember { mutableStateOf(false) }
     var showSendToSalesDialog by remember { mutableStateOf(false) }
     var showQuotePdfPreview by remember { mutableStateOf(false) }
+    var showAssignAllSupplierDialog by remember { mutableStateOf(false) }
+    var manualPriceTargetLine by remember { mutableStateOf<QuoteDraftLine?>(null) }
+    var decisionDraftTarget by remember { mutableStateOf<Pair<QuoteDraftDocument, Boolean>?>(null) }
+    var cancelDraftTarget by remember { mutableStateOf<Pair<String?, String>?>(null) }
+    var deleteDraftTarget by remember { mutableStateOf<QuoteDraftDocument?>(null) }
     val company = snapshot.activeCompany
     val bcv = snapshot.settings.bcvRate
     val savedQuoteTemplate = remember(snapshot.noteTemplates) {
@@ -232,6 +255,23 @@ fun QuoterPanel(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Saved Quotes Hub (Multiple quotes & lifecycle states)
+        item {
+            SavedQuotesHubCard(
+                drafts = snapshot.quoteDrafts,
+                activeDraftId = activeQuoteDraftId,
+                bcvRate = bcv,
+                canApprovePurchases = canApprovePurchases,
+                onNewQuote = onStartNewQuote,
+                onLoadDraft = onLoadQuoteDraft,
+                onDecideDraft = { draft, approve -> decisionDraftTarget = draft to approve },
+                onReopenDraft = { draft -> onReopenQuoteDraft(draft, "") },
+                onCancelDraft = { draft -> cancelDraftTarget = draft.id to draft.quoteCode },
+                onDuplicateDraft = onDuplicateQuoteDraft,
+                onDeleteDraft = { draft -> deleteDraftTarget = draft }
+            )
+        }
+
         // Batch Spot Quoter Header & Rules
         item {
             Surface(
@@ -244,6 +284,18 @@ fun QuoterPanel(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    ActiveQuoteStatusBanner(
+                        activeQuoteCode = activeQuoteCode,
+                        activeQuoteStatus = activeQuoteStatus,
+                        activeQuoteObservation = activeQuoteObservation,
+                        hasItems = draftLines.isNotEmpty(),
+                        isSaved = !activeQuoteDraftId.isNullOrBlank(),
+                        onObservationChange = onSetActiveQuoteObservation,
+                        onSaveInProcess = { onSaveQuoteDraft(QuoteDraftStatus.EN_PROCESO) },
+                        onSendToApproval = { onSaveQuoteDraft(QuoteDraftStatus.POR_APROBACION) },
+                        onCancelCurrent = { cancelDraftTarget = activeQuoteDraftId to activeQuoteCode.ifBlank { "Borrador actual" } },
+                        onNewQuote = onStartNewQuote
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -251,21 +303,21 @@ fun QuoterPanel(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Cotizador por Lotes (Puntual / MRP)",
+                                text = "Cotizador por Lotes (Puntual y Planificación)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "${company?.shortName ?: "Empresa"} • ${
-                                    if (company?.withholdingAgent == true) "Agente Ret. IVA (${company.withholdingPercent}%)"
-                                    else "NO Agente Ret. IVA (0%)"
+                                    if (company?.withholdingAgent == true) "Agente de Retención IVA (${company.withholdingPercent}%)"
+                                    else "No Agente de Retención IVA (0%)"
                                 }",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (company?.withholdingAgent == true) MaterialTheme.colorScheme.primary else AmberTertiary
                             )
                         }
                         StatusPill(
-                            label = "${draftLines.size} ítem(s)",
+                            label = "${draftLines.size} artículo(s)",
                             containerColor = CyanContainer,
                             contentColor = CyanSecondary
                         )
@@ -353,14 +405,14 @@ fun QuoterPanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = onLoadSampleSpotLot,
+                            onClick = onLoadLowStock,
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("quoter_load_sample_lot_button")
+                                .testTag("quoter_load_low_stock_button")
                         ) {
                             Icon(Icons.Rounded.PlaylistAddCheck, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Lote Ejemplo (10)")
+                            Text("Stock Bajo Real")
                         }
                         OutlinedButton(
                             onClick = onAutoAssignLowest,
@@ -371,7 +423,20 @@ fun QuoterPanel(
                         ) {
                             Icon(Icons.Rounded.PriceCheck, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Auto-Optimizar")
+                            Text("Optimizar Precios")
+                        }
+                    }
+
+                    if (draftLines.isNotEmpty() && snapshot.suppliers.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { showAssignAllSupplierDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quoter_assign_all_supplier_button")
+                        ) {
+                            Icon(Icons.Rounded.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Asignar todo a un Proveedor Único")
                         }
                     }
                 }
@@ -382,8 +447,8 @@ fun QuoterPanel(
             item {
                 ErpEmptyState(
                     icon = Icons.Rounded.ShoppingCartCheckout,
-                    title = "Cotizador Puntual por Lotes vacío",
-                    subtitle = "Añade uno o varios productos en lote, importa un archivo CSV/Excel de requerimientos, carga el Lote Ejemplo de 10 ítems o envía necesidades desde Proyección MRP."
+                    title = "Cotizador por Lotes vacío",
+                    subtitle = "Añade artículos de todo tu catálogo sin límite, importa una lista CSV o Excel, carga tu Stock Bajo Real o retoma una cotización guardada arriba."
                 )
             }
         } else {
@@ -411,7 +476,7 @@ fun QuoterPanel(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             SummaryMiniKpi(
-                                title = "Total c/Logística",
+                                title = "Total con Logística",
                                 value = formatUsd(grandTotalWithLogistics),
                                 subtitle = formatBs(grandTotalWithLogistics, bcv),
                                 modifier = Modifier.weight(1f)
@@ -419,7 +484,7 @@ fun QuoterPanel(
                             SummaryMiniKpi(
                                 title = "Neto a Pagar",
                                 value = formatUsd(grandNetUsd),
-                                subtitle = if (withholdingUsd > 0.01) "Ret. IVA -${formatUsd(withholdingUsd)}" else "Sin retención IVA",
+                                subtitle = if (withholdingUsd > 0.01) "Retención IVA -${formatUsd(withholdingUsd)}" else "Sin retención IVA",
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -431,13 +496,13 @@ fun QuoterPanel(
                             SummaryMiniKpi(
                                 title = "Transporte Real",
                                 value = formatUsd(transportRealUsd),
-                                subtitle = if (logisticsSavingsUsd > 0.01) "Ahorro ${formatUsd(logisticsSavingsUsd)}" else "Corredores Boleíta",
+                                subtitle = if (logisticsSavingsUsd > 0.01) "Ahorro ${formatUsd(logisticsSavingsUsd)}" else "Corredores de entrega",
                                 modifier = Modifier.weight(1f)
                             )
                             SummaryMiniKpi(
-                                title = "Ahorro vs. Mercado",
+                                title = "Ahorro contra Mercado",
                                 value = formatUsd(marketSavingsUsd),
-                                subtitle = "vs. promedio ofertas",
+                                subtitle = "contra promedio de ofertas",
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -583,6 +648,7 @@ fun QuoterPanel(
                     onAssignSupplier = { supId, price, pres, pack ->
                         onAssignSupplier(line.product.sku, supId, price, pres, pack)
                     },
+                    onOpenManualSupplierDialog = { manualPriceTargetLine = line },
                     onRemove = { onRemoveLine(line.product.sku) }
                 )
             }
@@ -726,7 +792,7 @@ fun QuoterPanel(
                             ) {
                                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Generar ${corridorPlans.size} OC")
+                                Text("Generar ${corridorPlans.size} Órdenes")
                             }
                         }
                     }
@@ -960,6 +1026,104 @@ fun QuoterPanel(
             onNotify = onNotify
         )
     }
+
+    val manualTarget = manualPriceTargetLine
+    if (manualTarget != null) {
+        val skuKey = manualTarget.product.sku.trim().uppercase(Locale.ROOT)
+        ManualSupplierPriceDialog(
+            line = manualTarget,
+            suppliers = snapshot.suppliers,
+            existingPrices = pricesBySku[skuKey].orEmpty(),
+            onDismiss = { manualPriceTargetLine = null },
+            onConfirm = { supplier, priceUsd, includesIva, presentation, packUnits, saveToMatrix ->
+                onAssignSupplierAndSavePrice(
+                    manualTarget.product.sku,
+                    supplier,
+                    priceUsd,
+                    includesIva,
+                    presentation,
+                    packUnits,
+                    saveToMatrix
+                )
+                manualPriceTargetLine = null
+            }
+        )
+    }
+
+    if (showAssignAllSupplierDialog) {
+        AssignAllSupplierDialog(
+            suppliers = snapshot.suppliers,
+            lineCount = draftLines.size,
+            onDismiss = { showAssignAllSupplierDialog = false },
+            onAssignAll = { supplier ->
+                onAssignAllToSupplier(supplier)
+                showAssignAllSupplierDialog = false
+            }
+        )
+    }
+
+    val decidePair = decisionDraftTarget
+    if (decidePair != null) {
+        val (draft, approve) = decidePair
+        QuoteDraftReasonDialog(
+            title = if (approve) "Aprobar Cotización ${draft.quoteCode}" else "Rechazar Cotización ${draft.quoteCode}",
+            description = if (approve) {
+                "La cotización quedará marcada como Aprobada para generar Órdenes de Compra."
+            } else {
+                "Indica el motivo del rechazo para que el equipo pueda corregirla o reabrirla."
+            },
+            label = if (approve) "Nota de aprobación (opcional)" else "Motivo del rechazo *",
+            confirmLabel = if (approve) "Aprobar" else "Rechazar",
+            requireReason = !approve,
+            isDestructive = !approve,
+            onDismiss = { decisionDraftTarget = null },
+            onConfirm = { reason ->
+                onDecideQuoteDraft(draft, approve, reason)
+                decisionDraftTarget = null
+            }
+        )
+    }
+
+    val cancelPair = cancelDraftTarget
+    if (cancelPair != null) {
+        val (draftId, quoteCode) = cancelPair
+        QuoteDraftReasonDialog(
+            title = "Cancelar Cotización $quoteCode",
+            description = if (draftId.isNullOrBlank()) {
+                "Se descartará este borrador que estás armando en pantalla."
+            } else {
+                "La cotización quedará en estado Cancelada y podrás consultarla o reabrirla luego."
+            },
+            label = "Motivo de cancelación (opcional)",
+            confirmLabel = "Cancelar Cotización",
+            requireReason = false,
+            isDestructive = true,
+            onDismiss = { cancelDraftTarget = null },
+            onConfirm = { reason ->
+                onCancelQuoteDraft(draftId, quoteCode, reason)
+                cancelDraftTarget = null
+            }
+        )
+    }
+
+    val delDraft = deleteDraftTarget
+    if (delDraft != null) {
+        AlertDialog(
+            onDismissRequest = { deleteDraftTarget = null },
+            title = { Text("Eliminar Cotización ${delDraft.quoteCode}") },
+            text = { Text("Esta acción eliminará permanentemente la cotización guardada «${delDraft.title}».") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteQuoteDraft(delDraft)
+                        deleteDraftTarget = null
+                    },
+                    modifier = Modifier.testTag("confirm_delete_quote_draft_button")
+                ) { Text("Eliminar") }
+            },
+            dismissButton = { TextButton(onClick = { deleteDraftTarget = null }) { Text("Volver") } }
+        )
+    }
 }
 
 @Composable
@@ -1013,7 +1177,7 @@ private fun ExecutiveComparisonMatrixCard(
                     )
                 }
                 StatusPill(
-                    label = "${participatingSuppliers.size} prov.",
+                    label = "${participatingSuppliers.size} proveedor(es)",
                     containerColor = EmeraldContainer,
                     contentColor = EmeraldSuccess
                 )
@@ -1028,7 +1192,7 @@ private fun ExecutiveComparisonMatrixCard(
                 // Header Row
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "Ítem / Cant.",
+                        text = "Ítem / Cantidad",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.width(136.dp)
@@ -1209,11 +1373,12 @@ private fun QuoteLineCard(
     allSuppliers: List<Supplier>,
     onUpdateQty: (Double) -> Unit,
     onAssignSupplier: (String, Double, String, Double) -> Unit,
+    onOpenManualSupplierDialog: () -> Unit,
     onRemove: () -> Unit
 ) {
     var qtyInput by remember(line.quantity) { mutableStateOf(formatQty(line.quantity)) }
-    var manualSupExpanded by remember { mutableStateOf(false) }
     val lowestNet = offers.firstOrNull()?.netBasePriceUsd(line.product.ivaPercent)
+    val chosenSupplierName = allSuppliers.firstOrNull { it.id == line.selectedSupplierId }?.name ?: "Sin proveedor asignado"
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -1227,15 +1392,22 @@ private fun QuoteLineCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(line.product.sku, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         StatusPill(
-                            label = if (line.isManualSelection) "MANUAL" else "AUTO",
+                            label = if (line.isManualSelection) "MANUAL" else "AUTOMÁTICO",
                             containerColor = if (line.isManualSelection) AmberContainer else EmeraldContainer,
                             contentColor = if (line.isManualSelection) AmberTertiary else EmeraldSuccess
                         )
                     }
                     Text(line.product.description, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "Proveedor actual: $chosenSupplierName • ${formatUsd(line.unitBasePriceUsd)} por unidad",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     if (line.observation.isNotBlank()) {
                         Text(
-                            text = line.observation,
+                            text = "Observación: ${line.observation}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1266,7 +1438,7 @@ private fun QuoteLineCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Empaque ${line.presentation}: comprar ${line.packsToBuy} emp. = ${formatQty(line.realQuantity)} ${line.product.uom} real (excedente: ${formatQty(line.excessUnits)})",
+                        text = "Empaque ${line.presentation}: comprar ${line.packsToBuy} empaque(s) = ${formatQty(line.realQuantity)} ${line.product.uom} real (excedente: ${formatQty(line.excessUnits)})",
                         style = MaterialTheme.typography.labelSmall,
                         color = AmberTertiary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -1275,7 +1447,7 @@ private fun QuoteLineCard(
             }
 
             if (offers.isNotEmpty()) {
-                Text("Ofertas de la matriz (${offers.size} proveedor(es), base neta sin IVA):", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Ofertas registradas (${offers.size} proveedor(es), base neta sin IVA):", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(offers, key = { it.id }) { offer ->
                         val net = offer.netBasePriceUsd(line.product.ivaPercent)
@@ -1289,40 +1461,27 @@ private fun QuoteLineCard(
                             },
                             label = {
                                 Text(
-                                    text = "${if (isLowest) "★ " else ""}${offer.supplierName.take(16)} • ${formatUsd(net)}$packLabel",
-                                    style = MaterialTheme.typography.labelSmall
+                                    text = "${if (isLowest) "★ " else ""}${offer.supplierName} • ${formatUsd(net)}$packLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         )
                     }
                 }
-            } else {
-                val chosenName = allSuppliers.firstOrNull { it.id == line.selectedSupplierId }?.name ?: "Seleccionar proveedor"
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(onClick = { manualSupExpanded = true }) {
-                        Text("Prov: ${chosenName.take(24)}")
-                    }
-                    DropdownMenu(expanded = manualSupExpanded, onDismissRequest = { manualSupExpanded = false }) {
-                        allSuppliers.forEach { sup ->
-                            DropdownMenuItem(
-                                text = { Text(sup.name) },
-                                onClick = {
-                                    onAssignSupplier(sup.id, line.unitBasePriceUsd, line.product.uom, 1.0)
-                                    manualSupExpanded = false
-                                }
-                            )
-                        }
-                    }
-                    Text(
-                        text = "${formatUsd(line.unitBasePriceUsd)} c/u",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenManualSupplierDialog,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("manual_supplier_button_${line.product.sku}")
+            ) {
+                Icon(Icons.Rounded.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Elegir otro proveedor / Precio manual")
             }
 
             Row(
@@ -1332,7 +1491,7 @@ private fun QuoteLineCard(
             ) {
                 if (line.marketSavingsUsd > 0.01) {
                     StatusPill(
-                        label = "Ahorro ${formatUsd(line.marketSavingsUsd)} vs. mercado",
+                        label = "Ahorro ${formatUsd(line.marketSavingsUsd)} contra mercado",
                         containerColor = EmeraldContainer,
                         contentColor = EmeraldSuccess
                     )
@@ -1440,7 +1599,7 @@ private fun CorridorPlanCard(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Base: ${formatUsd(plan.subtotalUsd)}", style = MaterialTheme.typography.labelSmall)
                         Text("IVA: ${formatUsd(plan.ivaUsd)}", style = MaterialTheme.typography.labelSmall)
-                        Text("Ret: -${formatUsd(plan.withholdingUsd)}", style = MaterialTheme.typography.labelSmall)
+                        Text("Retención: -${formatUsd(plan.withholdingUsd)}", style = MaterialTheme.typography.labelSmall)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1482,28 +1641,35 @@ private fun BatchSelectQuoteProductsDialog(
     onConfirmBatch: (List<Pair<Product, Double>>, String) -> Unit
 ) {
     var search by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
     var batchObservation by remember { mutableStateOf("") }
     val selectedQtyBySku = remember { mutableStateMapOf<String, String>() }
 
-    val filtered = remember(catalog, search) {
+    val categories = remember(catalog) {
+        catalog.map { it.category.trim().ifBlank { "General" } }.distinct().sorted()
+    }
+
+    val filtered = remember(catalog, search, selectedCategory) {
         val q = search.trim().lowercase(Locale.ROOT)
-        if (q.isBlank()) catalog.take(120)
-        else catalog.filter {
-            it.sku.lowercase(Locale.ROOT).contains(q) ||
-                it.description.lowercase(Locale.ROOT).contains(q) ||
-                it.category.lowercase(Locale.ROOT).contains(q)
-        }.take(120)
+        catalog.filter { item ->
+            val catMatch = selectedCategory == null || item.category.trim().ifBlank { "General" } == selectedCategory
+            val qMatch = q.isBlank() ||
+                item.sku.lowercase(Locale.ROOT).contains(q) ||
+                item.description.lowercase(Locale.ROOT).contains(q) ||
+                item.category.lowercase(Locale.ROOT).contains(q)
+            catMatch && qMatch
+        }
     }
 
     val selectedCount = selectedQtyBySku.count { (_, txt) -> (txt.replace(',', '.').toDoubleOrNull() ?: 0.0) > 0.0 }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Seleccionar Ítems en Lote ($selectedCount)") },
+        title = { Text("Seleccionar Artículos ($selectedCount)") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Marca uno o varios artículos del catálogo maestro (${catalog.size} códigos) y define la cantidad a cotizar.",
+                    text = "Mostrando ${filtered.size} de ${catalog.size} artículos disponibles (sin límite de lista).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1511,12 +1677,52 @@ private fun BatchSelectQuoteProductsDialog(
                     value = search,
                     onValueChange = { search = it },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    label = { Text("Buscar por código o descripción") },
+                    label = { Text("Buscar por código, descripción o categoría") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("batch_picker_search")
                 )
+                if (categories.size > 1) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item {
+                            FilterChip(
+                                selected = selectedCategory == null,
+                                onClick = { selectedCategory = null },
+                                label = { Text("Todas (${catalog.size})") }
+                            )
+                        }
+                        items(categories) { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+                                label = { Text(cat) }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            filtered.forEach { prod ->
+                                val key = prod.sku.uppercase(Locale.ROOT)
+                                if (key !in selectedQtyBySku) selectedQtyBySku[key] = "1"
+                            }
+                        },
+                        modifier = Modifier.testTag("batch_picker_select_visible")
+                    ) {
+                        Text("Seleccionar visibles (${filtered.size})")
+                    }
+                    if (selectedQtyBySku.isNotEmpty()) {
+                        TextButton(onClick = { selectedQtyBySku.clear() }) {
+                            Text("Limpiar")
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = batchObservation,
                     onValueChange = { batchObservation = it },
@@ -1549,7 +1755,7 @@ private fun BatchSelectQuoteProductsDialog(
                                 Checkbox(
                                     checked = isChecked,
                                     onCheckedChange = { checked ->
-                                        if (checked) selectedQtyBySku[skuKey] = "5"
+                                        if (checked) selectedQtyBySku[skuKey] = "1"
                                         else selectedQtyBySku.remove(skuKey)
                                     }
                                 )
@@ -1562,7 +1768,7 @@ private fun BatchSelectQuoteProductsDialog(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${prod.sku}${if (skuKey in alreadyInDraft) " (en lote)" else ""} • $offersCount oferta(s) • ${prod.uom}",
+                                        text = "${prod.sku}${if (skuKey in alreadyInDraft) " (en lote)" else ""} • $offersCount oferta(s) • ${prod.uom} • Stock: ${formatQty(prod.currentStock)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1571,7 +1777,7 @@ private fun BatchSelectQuoteProductsDialog(
                                     OutlinedTextField(
                                         value = selectedQtyBySku[skuKey].orEmpty(),
                                         onValueChange = { selectedQtyBySku[skuKey] = it },
-                                        label = { Text("Cant.") },
+                                        label = { Text("Cantidad") },
                                         singleLine = true,
                                         modifier = Modifier.width(78.dp)
                                     )

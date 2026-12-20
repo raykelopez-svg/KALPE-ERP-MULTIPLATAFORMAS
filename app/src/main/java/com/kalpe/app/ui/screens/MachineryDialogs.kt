@@ -149,7 +149,7 @@ fun MachineryAssetDialog(
                     OutlinedTextField(
                         value = previousCode,
                         onValueChange = { previousCode = it },
-                        label = { Text("Cód. Anterior") },
+                        label = { Text("Código Anterior") },
                         singleLine = true,
                         modifier = Modifier.weight(0.85f)
                     )
@@ -196,7 +196,7 @@ fun MachineryAssetDialog(
                     OutlinedTextField(
                         value = qtyText,
                         onValueChange = { qtyText = it },
-                        label = { Text("Cant.") },
+                        label = { Text("Cantidad") },
                         singleLine = true,
                         modifier = Modifier.width(82.dp)
                     )

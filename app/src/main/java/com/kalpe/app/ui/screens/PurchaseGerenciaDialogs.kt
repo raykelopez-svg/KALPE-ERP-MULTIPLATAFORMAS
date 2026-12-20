@@ -183,7 +183,7 @@ internal fun GerenciaEditPurchaseDialog(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(line.description.ifBlank { line.sku }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text("Cód. ${line.sku} • ${line.uom}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Código ${line.sku} • ${line.uom}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (editableItems.size > 1) {
                                     IconButton(onClick = { editableItems.removeAt(idx) }) {
@@ -201,7 +201,7 @@ internal fun GerenciaEditPurchaseDialog(
                                             editableItems[idx] = editableItems[idx].copy(quantity = q)
                                         }
                                     },
-                                    label = { Text("Cant.") },
+                                    label = { Text("Cantidad") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )

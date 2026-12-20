@@ -65,13 +65,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kalpe.app.data.model.AccessRequestStatus
 import com.kalpe.app.data.model.AuditLogEntry
+import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.CustomRoleDefinition
+import com.kalpe.app.data.model.ErpActionPermission
 import com.kalpe.app.data.model.ErpModuleKey
 import com.kalpe.app.data.model.ErpUserRole
 import com.kalpe.app.data.model.ProjectSecurityHelper
+import com.kalpe.app.data.model.RoleOption
 import com.kalpe.app.data.model.SharedWorkspace
 import com.kalpe.app.data.model.WorkspaceAccessRequest
 import com.kalpe.app.data.model.WorkspaceInviteCode
 import com.kalpe.app.data.model.WorkspaceMemberCredential
+import java.util.Locale
 import com.kalpe.app.ui.components.ErpEmptyState
 import com.kalpe.app.ui.components.QrLabelDialog
 import com.kalpe.app.ui.components.StatusPill
@@ -97,24 +102,28 @@ import com.kalpe.app.viewmodel.ErpWorkspaceSnapshot
 fun TeamAuditScreen(
     snapshot: ErpWorkspaceSnapshot,
     currentUserId: String,
-    activeRole: ErpUserRole,
+    activeRoleCode: String,
+    activeRoleLabel: String,
     activeWorkspace: SharedWorkspace?,
     activeWorkspaceInviteCodes: List<WorkspaceInviteCode>,
     incomingAccessRequests: List<WorkspaceAccessRequest> = emptyList(),
     memberCredentials: List<WorkspaceMemberCredential> = emptyList(),
-    onSelectRole: (ErpUserRole) -> Unit,
-    onCreateCustomInviteCode: (SharedWorkspace, code: String, role: ErpUserRole, label: String, maxUses: Int, areaPosition: String) -> Unit,
-    onUpdateInviteCode: (WorkspaceInviteCode, ErpUserRole, String, String, Int, Boolean) -> Unit,
+    onSelectRoleCode: (String) -> Unit,
+    onGenerateOrRotateCompanyInviteCode: (SharedWorkspace, Company, roleCode: String, maxUses: Int, areaPosition: String, label: String) -> Unit = { _, _, _, _, _, _ -> },
+    onCreateCustomInviteCode: (SharedWorkspace, code: String, roleCode: String, label: String, maxUses: Int, areaPosition: String, companyId: String, companyName: String) -> Unit,
+    onUpdateInviteCode: (WorkspaceInviteCode, roleCode: String, String, String, Int, Boolean) -> Unit,
     onToggleInviteCodeActive: (WorkspaceInviteCode, Boolean) -> Unit,
     onDeleteInviteCode: (String) -> Unit,
-    onApproveAccessRequest: (SharedWorkspace, WorkspaceAccessRequest, ErpUserRole, username: String, password: String) -> Unit = { _, _, _, _, _ -> },
+    onApproveAccessRequest: (SharedWorkspace, WorkspaceAccessRequest, roleCode: String, username: String, password: String) -> Unit = { _, _, _, _, _ -> },
     onRejectAccessRequest: (WorkspaceAccessRequest, reason: String) -> Unit = { _, _ -> },
-    onAssignMemberCredential: (SharedWorkspace, memberUid: String, memberEmail: String, memberName: String, ErpUserRole, username: String, password: String) -> Unit = { _, _, _, _, _, _, _ -> },
-    onUpdateMemberRole: (SharedWorkspace, memberUid: String, newRole: ErpUserRole) -> Unit,
+    onAssignMemberCredential: (SharedWorkspace, memberUid: String, memberEmail: String, memberName: String, roleCode: String, username: String, password: String) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUpdateMemberRole: (SharedWorkspace, memberUid: String, newRoleCode: String) -> Unit,
     onRemoveMember: (SharedWorkspace, memberUid: String) -> Unit,
     onBlockMember: (SharedWorkspace, memberUid: String, memberEmail: String) -> Unit,
     onUnblockUser: (SharedWorkspace, targetUid: String?, targetEmail: String?) -> Unit,
-    onUpdateRolePermissions: (SharedWorkspace, ErpUserRole, List<String>) -> Unit,
+    onUpdateRolePermissions: (SharedWorkspace, roleCode: String, List<String>) -> Unit,
+    onSaveCustomRole: (SharedWorkspace, CustomRoleDefinition) -> Unit = { _, _ -> },
+    onDeleteCustomRole: (SharedWorkspace, roleCode: String) -> Unit = { _, _ -> },
     onOpenQrScanner: () -> Unit,
     hasMoreAuditHistory: Boolean = false,
     isLoadingMoreAuditHistory: Boolean = false,
@@ -123,6 +132,11 @@ fun TeamAuditScreen(
 ) {
     val isOwner = activeWorkspace?.isOwner(currentUserId) == true
     val companyShort = snapshot.activeCompany?.shortName ?: activeWorkspace?.name ?: "EMPRESA"
+    val roleOptions = remember(activeWorkspace) {
+        activeWorkspace?.allRoleOptions() ?: ErpUserRole.entries.map {
+            RoleOption(it.code, it.label, it.description, isCustom = false)
+        }
+    }
     val pendingRequestsForWs = remember(incomingAccessRequests, activeWorkspace?.id) {
         val wsId = activeWorkspace?.id.orEmpty()
         incomingAccessRequests.filter {
@@ -133,16 +147,20 @@ fun TeamAuditScreen(
         memberCredentials.associateBy { it.memberUid }
     }
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Equipo/Códigos, 1=Roles y Permisos, 2=Auditoría
+    var selectedTab by remember { mutableIntStateOf(0) }
     var auditSearch by remember { mutableStateOf("") }
     var showCreateCodeDialog by remember { mutableStateOf(false) }
+    var companyCodeTarget by remember { mutableStateOf<Company?>(null) }
     var editingCode by remember { mutableStateOf<WorkspaceInviteCode?>(null) }
     var qrPreviewCode by remember { mutableStateOf<WorkspaceInviteCode?>(null) }
-    var blockingTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // uid, name, email
+    var blockingTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var approveTargetRequest by remember { mutableStateOf<WorkspaceAccessRequest?>(null) }
     var rejectTargetRequest by remember { mutableStateOf<WorkspaceAccessRequest?>(null) }
     var credentialTargetMember by remember { mutableStateOf<QuadMemberTarget?>(null) }
-    var selectedRoleForMatrix by remember { mutableStateOf(ErpUserRole.ALMACEN) }
+    var selectedRoleCodeForMatrix by remember { mutableStateOf(ErpUserRole.ALMACEN.code) }
+    var showCustomRoleDialog by remember { mutableStateOf(false) }
+    var editingCustomRole by remember { mutableStateOf<CustomRoleDefinition?>(null) }
+    var deletingCustomRole by remember { mutableStateOf<CustomRoleDefinition?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().testTag("team_audit_screen")) {
         PrimaryTabRow(selectedTabIndex = selectedTab) {
@@ -195,14 +213,14 @@ fun TeamAuditScreen(
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "Tu rol: ${activeRole.label} • ${activeWorkspace?.memberUids?.size ?: 1} miembro(s)",
+                                                text = "Tu rol: $activeRoleLabel • ${activeWorkspace?.memberUids?.size ?: 1} miembro(s)",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
                                     StatusPill(
-                                        label = if (isOwner) "PROPIETARIO" else activeRole.shortLabel,
+                                        label = if (isOwner) "PROPIETARIO" else activeRoleLabel,
                                         containerColor = EmeraldContainer,
                                         contentColor = EmeraldSuccess
                                     )
@@ -273,7 +291,7 @@ fun TeamAuditScreen(
                                                         )
                                                     }
                                                     StatusPill(
-                                                        label = req.roleEnum().shortLabel,
+                                                        label = activeWorkspace.roleLabelForCode(req.requestedRole),
                                                         containerColor = CyanContainer,
                                                         contentColor = CyanSecondary
                                                     )
@@ -305,7 +323,39 @@ fun TeamAuditScreen(
                         }
                     }
 
-                    // Invite Codes scoped STRICTLY to this project
+                    // Per-Company Unique Irrepeatable Access Code + QR Cards
+                    if (activeWorkspace != null && snapshot.companies.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Código Único por Empresa (${snapshot.companies.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Cada empresa tiene su propio código único e irrepetible con código QR y cupo de empleados.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        items(snapshot.companies, key = { "company_code_${it.id}" }) { comp ->
+                            val activeCompanyCode = activeWorkspaceInviteCodes.firstOrNull {
+                                it.active && it.companyId == comp.id
+                            }
+                            CompanyAccessCodeCard(
+                                company = comp,
+                                activeCode = activeCompanyCode,
+                                workspace = activeWorkspace,
+                                isOwner = isOwner,
+                                onGenerateOrRotate = { companyCodeTarget = comp },
+                                onEditCode = { editingCode = it },
+                                onShowQr = { qrPreviewCode = it }
+                            )
+                        }
+                    }
+
+                    // Invite Codes History / Other Codes scoped to this project
                     if (activeWorkspace != null && isOwner) {
                         item {
                             Row(
@@ -315,7 +365,7 @@ fun TeamAuditScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Códigos de Acceso (${activeWorkspaceInviteCodes.size})",
+                                        text = "Historial de Códigos (${activeWorkspaceInviteCodes.size})",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -325,13 +375,13 @@ fun TeamAuditScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Button(
+                                OutlinedButton(
                                     onClick = { showCreateCodeDialog = true },
                                     modifier = Modifier.testTag("team_create_code_button")
                                 ) {
                                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Nuevo Código")
+                                    Text("Personalizado")
                                 }
                             }
                         }
@@ -344,7 +394,7 @@ fun TeamAuditScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "No hay códigos creados para este proyecto. Crea un código indicando el rol, área/cargo y límite de personas.",
+                                        text = "No hay códigos creados para este proyecto. Pulsa Generar Código Único en tu empresa o crea uno personalizado.",
                                         style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.padding(12.dp)
                                     )
@@ -354,6 +404,7 @@ fun TeamAuditScreen(
                             items(activeWorkspaceInviteCodes, key = { it.code }) { codeDoc ->
                                 InviteCodeCard(
                                     codeDoc = codeDoc,
+                                    roleLabel = activeWorkspace.roleLabelForCode(codeDoc.assignedRole),
                                     onEdit = { editingCode = codeDoc },
                                     onShowQr = { qrPreviewCode = codeDoc },
                                     onToggleActive = { onToggleInviteCodeActive(codeDoc, it) },
@@ -375,23 +426,26 @@ fun TeamAuditScreen(
                         items(activeWorkspace.memberUids, key = { it }) { memberUid ->
                             val memberName = activeWorkspace.memberNames[memberUid].orEmpty().ifBlank { "Usuario" }
                             val memberEmail = activeWorkspace.memberEmails[memberUid].orEmpty()
-                            val memberRole = activeWorkspace.roleForUser(memberUid)
+                            val memberRoleCode = activeWorkspace.roleCodeForUser(memberUid)
+                            val memberRoleLabel = activeWorkspace.roleLabelForCode(memberRoleCode)
                             val memberIsOwner = memberUid == activeWorkspace.ownerUid
                             val assignedCred = credsByUid[memberUid]
                             MemberRoleCard(
                                 memberName = memberName,
                                 memberEmail = memberEmail,
-                                role = memberRole,
+                                roleCode = memberRoleCode,
+                                roleLabel = memberRoleLabel,
+                                roleOptions = roleOptions,
                                 assignedUsername = assignedCred?.username,
                                 isMemberOwner = memberIsOwner,
                                 canManage = isOwner && !memberIsOwner,
-                                onChangeRole = { newRole -> onUpdateMemberRole(activeWorkspace, memberUid, newRole) },
+                                onChangeRole = { newRoleCode -> onUpdateMemberRole(activeWorkspace, memberUid, newRoleCode) },
                                 onAssignCredential = {
                                     credentialTargetMember = QuadMemberTarget(
                                         uid = memberUid,
                                         name = memberName,
                                         email = memberEmail,
-                                        role = memberRole,
+                                        roleCode = memberRoleCode,
                                         existingUsername = assignedCred?.username.orEmpty()
                                     )
                                 },
@@ -462,8 +516,12 @@ fun TeamAuditScreen(
                 }
             }
 
-            // TAB 1: ROLES & MODULE ACCESS MATRIX
+            // TAB 1: ROLES, CUSTOM ROLES CONSTRUCTOR & MODULE ACCESS MATRIX
             1 -> {
+                val activeSelectedRole = roleOptions.firstOrNull { it.code.equals(selectedRoleCodeForMatrix, ignoreCase = true) }
+                    ?: roleOptions.first()
+                val activeCustomDef = activeWorkspace?.customRoleForCode(activeSelectedRole.code)
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
@@ -475,20 +533,40 @@ fun TeamAuditScreen(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = NavyPrimary)
-                                    Spacer(Modifier.width(8.dp))
-                                    Column {
-                                        Text(
-                                            text = "Control de Roles y Accesos por Área",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "Selecciona un rol para definir exactamente a qué departamentos puede entrar.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = NavyPrimary)
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = "Control de Roles y Permisos",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Configura módulos visibles y acciones o crea tus propios roles.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (isOwner && activeWorkspace != null) {
+                                    Button(
+                                        onClick = {
+                                            editingCustomRole = null
+                                            showCustomRoleDialog = true
+                                        },
+                                        modifier = Modifier.fillMaxWidth().testTag("create_custom_role_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Crear Rol Personalizado")
                                     }
                                 }
 
@@ -496,29 +574,56 @@ fun TeamAuditScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    ErpUserRole.entries.forEach { role ->
+                                    roleOptions.forEach { option ->
                                         FilterChip(
-                                            selected = selectedRoleForMatrix == role,
-                                            onClick = { selectedRoleForMatrix = role },
-                                            label = { Text(role.shortLabel) },
-                                            modifier = Modifier.testTag("matrix_role_${role.code.lowercase()}")
+                                            selected = activeSelectedRole.code == option.code,
+                                            onClick = { selectedRoleCodeForMatrix = option.code },
+                                            label = {
+                                                Text(if (option.isCustom) "★ ${option.label}" else option.label)
+                                            },
+                                            modifier = Modifier.testTag("matrix_role_${option.code.lowercase(Locale.ROOT)}")
                                         )
                                     }
                                 }
 
                                 HorizontalDivider()
-                                Text(
-                                    text = "${selectedRoleForMatrix.label}: ${selectedRoleForMatrix.description}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = NavyPrimary,
-                                    fontWeight = FontWeight.Medium
-                                )
-
-                                val currentAllowed = remember(activeWorkspace, selectedRoleForMatrix) {
-                                    activeWorkspace?.allowedModuleCodesForRole(selectedRoleForMatrix)
-                                        ?: selectedRoleForMatrix.defaultModuleCodes()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${activeSelectedRole.label}: ${activeSelectedRole.description}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NavyPrimary,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isOwner && activeCustomDef != null) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            IconButton(onClick = {
+                                                editingCustomRole = activeCustomDef
+                                                showCustomRoleDialog = true
+                                            }) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = "Editar rol personalizado", tint = NavyPrimary)
+                                            }
+                                            IconButton(onClick = { deletingCustomRole = activeCustomDef }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Eliminar rol personalizado", tint = CrimsonDanger)
+                                            }
+                                        }
+                                    }
                                 }
 
+                                val currentAllowed = remember(activeWorkspace, activeSelectedRole.code) {
+                                    activeWorkspace?.allowedModuleCodesForRoleCode(activeSelectedRole.code)
+                                        ?: ErpUserRole.fromCode(activeSelectedRole.code).defaultModuleCodes().toSet()
+                                }
+
+                                Text(
+                                    text = "Módulos visibles",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     ErpModuleKey.entries.forEach { mod ->
                                         val isEnabled = mod == ErpModuleKey.DASHBOARD || mod.code in currentAllowed
@@ -538,16 +643,46 @@ fun TeamAuditScreen(
                                                 }
                                                 Switch(
                                                     checked = isEnabled,
-                                                    enabled = isOwner && activeWorkspace != null && mod != ErpModuleKey.DASHBOARD && selectedRoleForMatrix != ErpUserRole.GERENCIA,
+                                                    enabled = isOwner && activeWorkspace != null && mod != ErpModuleKey.DASHBOARD && activeSelectedRole.code != ErpUserRole.GERENCIA.code,
                                                     onCheckedChange = { checked ->
                                                         if (activeWorkspace != null) {
                                                             val next = currentAllowed.toMutableSet()
                                                             if (checked) next.add(mod.code) else next.remove(mod.code)
                                                             next.add(ErpModuleKey.DASHBOARD.code)
-                                                            onUpdateRolePermissions(activeWorkspace, selectedRoleForMatrix, next.toList())
+                                                            if (activeCustomDef != null) {
+                                                                onSaveCustomRole(activeWorkspace, activeCustomDef.copy(allowedModules = next.toList().sorted()))
+                                                            } else {
+                                                                onUpdateRolePermissions(activeWorkspace, activeSelectedRole.code, next.toList())
+                                                            }
                                                         }
                                                     },
-                                                    modifier = Modifier.testTag("perm_switch_${mod.code.lowercase()}")
+                                                    modifier = Modifier.testTag("perm_switch_${mod.code.lowercase(Locale.ROOT)}")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (activeCustomDef != null) {
+                                    HorizontalDivider()
+                                    Text(
+                                        text = "Acciones permitidas (${activeCustomDef.grantedActions().size} activas)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        ErpActionPermission.entries.forEach { action ->
+                                            val granted = activeCustomDef.hasAction(action)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(action.label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                                StatusPill(
+                                                    label = if (granted) "Permitido" else "Bloqueado",
+                                                    containerColor = if (granted) EmeraldContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                                    contentColor = if (granted) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         }
@@ -570,11 +705,11 @@ fun TeamAuditScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        ErpUserRole.entries.forEach { role ->
+                                        roleOptions.forEach { option ->
                                             FilterChip(
-                                                selected = activeRole == role,
-                                                onClick = { onSelectRole(role) },
-                                                label = { Text(role.shortLabel) }
+                                                selected = activeRoleCode.equals(option.code, ignoreCase = true),
+                                                onClick = { onSelectRoleCode(option.code) },
+                                                label = { Text(option.label) }
                                             )
                                         }
                                     }
@@ -628,7 +763,7 @@ fun TeamAuditScreen(
                             ErpEmptyState(
                                 icon = Icons.Rounded.VerifiedUser,
                                 title = "Sin registros en la bitácora",
-                                subtitle = "Aprobaciones, ediciones de Gerencia, pagos CxP y anulaciones se registran automáticamente aquí."
+                                subtitle = "Aprobaciones, ediciones de Gerencia, pagos de Cuentas por Pagar y anulaciones se registran automáticamente aquí."
                             )
                         }
                     } else {
@@ -664,14 +799,72 @@ fun TeamAuditScreen(
         }
     }
 
+    // Generate / Rotate Unique Company Access Code Dialog
+    val targetCompany = companyCodeTarget
+    if (targetCompany != null && activeWorkspace != null) {
+        val hasExisting = activeWorkspaceInviteCodes.any { it.active && it.companyId == targetCompany.id }
+        CompanyUniqueCodeDialog(
+            company = targetCompany,
+            roleOptions = roleOptions,
+            hasExistingCode = hasExisting,
+            onDismiss = { companyCodeTarget = null },
+            onConfirm = { roleCode, maxUses, areaPosition, label ->
+                onGenerateOrRotateCompanyInviteCode(activeWorkspace, targetCompany, roleCode, maxUses, areaPosition, label)
+                companyCodeTarget = null
+            }
+        )
+    }
+
+    // Create / Edit Custom Role Dialog
+    if (showCustomRoleDialog && activeWorkspace != null) {
+        CustomRoleConstructorDialog(
+            existing = editingCustomRole,
+            onDismiss = {
+                showCustomRoleDialog = false
+                editingCustomRole = null
+            },
+            onSave = { roleDef ->
+                onSaveCustomRole(activeWorkspace, roleDef)
+                selectedRoleCodeForMatrix = roleDef.code
+                showCustomRoleDialog = false
+                editingCustomRole = null
+            }
+        )
+    }
+
+    deletingCustomRole?.let { target ->
+        if (activeWorkspace != null) {
+            AlertDialog(
+                onDismissRequest = { deletingCustomRole = null },
+                title = { Text("Eliminar Rol «${target.label}»") },
+                text = { Text("Los miembros con este rol volverán al rol de Almacén hasta que les asignes otro rol.") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onDeleteCustomRole(activeWorkspace, target.code)
+                            if (selectedRoleCodeForMatrix == target.code) {
+                                selectedRoleCodeForMatrix = ErpUserRole.ALMACEN.code
+                            }
+                            deletingCustomRole = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CrimsonDanger)
+                    ) { Text("Eliminar") }
+                },
+                dismissButton = { TextButton(onClick = { deletingCustomRole = null }) { Text("Cancelar") } }
+            )
+        }
+    }
+
     // Create Invite Code Dialog
     if (showCreateCodeDialog && activeWorkspace != null) {
         InviteCodeEditorDialog(
             existing = null,
             workspaceName = activeWorkspace.name,
+            roleOptions = roleOptions,
+            defaultCompany = snapshot.activeCompany,
             onDismiss = { showCreateCodeDialog = false },
-            onConfirmCreate = { code, role, label, areaPos, maxUses ->
-                onCreateCustomInviteCode(activeWorkspace, code, role, label, maxUses, areaPos)
+            onConfirmCreate = { code, roleCode, label, areaPos, maxUses, compId, compName ->
+                onCreateCustomInviteCode(activeWorkspace, code, roleCode, label, maxUses, areaPos, compId, compName)
                 showCreateCodeDialog = false
             },
             onConfirmUpdate = { _, _, _, _, _, _ -> }
@@ -683,10 +876,12 @@ fun TeamAuditScreen(
         InviteCodeEditorDialog(
             existing = target,
             workspaceName = activeWorkspace?.name ?: target.workspaceName,
+            roleOptions = roleOptions,
+            defaultCompany = snapshot.companies.firstOrNull { it.id == target.companyId },
             onDismiss = { editingCode = null },
-            onConfirmCreate = { _, _, _, _, _ -> },
-            onConfirmUpdate = { codeDoc, role, label, areaPos, maxUses, active ->
-                onUpdateInviteCode(codeDoc, role, label, areaPos, maxUses, active)
+            onConfirmCreate = { _, _, _, _, _, _, _ -> },
+            onConfirmUpdate = { codeDoc, roleCode, label, areaPos, maxUses, active ->
+                onUpdateInviteCode(codeDoc, roleCode, label, areaPos, maxUses, active)
                 editingCode = null
             }
         )
@@ -694,12 +889,13 @@ fun TeamAuditScreen(
 
     // QR Preview
     qrPreviewCode?.let { codeDoc ->
+        val roleTitle = activeWorkspace?.roleLabelForCode(codeDoc.assignedRole) ?: codeDoc.roleEnum().label
         QrLabelDialog(
-            title = "Invitación (${codeDoc.roleEnum().label})",
-            subtitle = "${codeDoc.workspaceName} • ${codeDoc.areaPosition.ifBlank { codeDoc.label }} • Usos ${codeDoc.usedCount}/${codeDoc.maxUses}",
+            title = "Invitación ($roleTitle)",
+            subtitle = "${codeDoc.companyName.ifBlank { codeDoc.workspaceName }} • ${codeDoc.areaPosition.ifBlank { codeDoc.label }} • Usos ${codeDoc.usedCount}/${codeDoc.maxUses}",
             displayCode = codeDoc.code,
             qrPayload = codeDoc.qrPayload(),
-            companyShortName = companyShort,
+            companyShortName = codeDoc.companyName.ifBlank { companyShort },
             onCopied = onNotify,
             onDismiss = { qrPreviewCode = null }
         )
@@ -745,14 +941,15 @@ fun TeamAuditScreen(
                 title = "Aprobar Ingreso y Asignar Acceso",
                 targetName = req.applicantName,
                 targetEmail = req.applicantEmail,
-                initialRole = req.roleEnum(),
+                initialRoleCode = req.requestedRole.ifBlank { ErpUserRole.ALMACEN.code },
+                roleOptions = roleOptions,
                 initialUsername = ProjectSecurityHelper.normalizeUsername(
                     req.applicantEmail.substringBefore("@").ifBlank { req.applicantName }
                 ),
                 confirmLabel = "Aprobar y Crear Clave",
                 onDismiss = { approveTargetRequest = null },
-                onConfirm = { chosenRole, username, password ->
-                    onApproveAccessRequest(ws, req, chosenRole, username, password)
+                onConfirm = { chosenRoleCode, username, password ->
+                    onApproveAccessRequest(ws, req, chosenRoleCode, username, password)
                     approveTargetRequest = null
                 }
             )
@@ -767,19 +964,20 @@ fun TeamAuditScreen(
                 title = "Usuario y Clave del Miembro",
                 targetName = member.name,
                 targetEmail = member.email,
-                initialRole = member.role,
+                initialRoleCode = member.roleCode,
+                roleOptions = roleOptions,
                 initialUsername = member.existingUsername.ifBlank {
                     ProjectSecurityHelper.normalizeUsername(member.email.substringBefore("@").ifBlank { member.name })
                 },
                 confirmLabel = "Guardar Credencial",
                 onDismiss = { credentialTargetMember = null },
-                onConfirm = { chosenRole, username, password ->
+                onConfirm = { chosenRoleCode, username, password ->
                     onAssignMemberCredential(
                         ws,
                         member.uid,
                         member.email,
                         member.name,
-                        chosenRole,
+                        chosenRoleCode,
                         username,
                         password
                     )
@@ -831,6 +1029,7 @@ fun TeamAuditScreen(
 @Composable
 private fun InviteCodeCard(
     codeDoc: WorkspaceInviteCode,
+    roleLabel: String,
     onEdit: () -> Unit,
     onShowQr: () -> Unit,
     onToggleActive: (Boolean) -> Unit,
@@ -852,10 +1051,10 @@ private fun InviteCodeCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(codeDoc.code, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = NavyPrimary)
                     Text(
-                        text = "Rol: ${codeDoc.roleEnum().label} • Cupos: ${codeDoc.usedCount}/${codeDoc.maxUses}",
+                        text = "Rol: $roleLabel • Cupos: ${codeDoc.usedCount}/${codeDoc.maxUses}",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    val extra = listOf(codeDoc.areaPosition, codeDoc.label).filter { it.isNotBlank() }.joinToString(" • ")
+                    val extra = listOf(codeDoc.companyName, codeDoc.areaPosition, codeDoc.label).filter { it.isNotBlank() }.joinToString(" • ")
                     if (extra.isNotBlank()) {
                         Text(extra, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -889,7 +1088,7 @@ private data class QuadMemberTarget(
     val uid: String,
     val name: String,
     val email: String,
-    val role: ErpUserRole,
+    val roleCode: String,
     val existingUsername: String
 )
 
@@ -899,13 +1098,14 @@ private fun AssignMemberCredentialDialog(
     title: String,
     targetName: String,
     targetEmail: String,
-    initialRole: ErpUserRole,
+    initialRoleCode: String,
+    roleOptions: List<RoleOption>,
     initialUsername: String,
     confirmLabel: String,
     onDismiss: () -> Unit,
-    onConfirm: (role: ErpUserRole, username: String, password: String) -> Unit
+    onConfirm: (roleCode: String, username: String, password: String) -> Unit
 ) {
-    var selectedRole by remember { mutableStateOf(initialRole) }
+    var selectedRoleCode by remember { mutableStateOf(initialRoleCode) }
     var username by remember { mutableStateOf(initialUsername) }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
@@ -927,22 +1127,22 @@ private fun AssignMemberCredentialDialog(
                 )
                 Text("Rol dentro del proyecto:", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ErpUserRole.entries.forEach { role ->
+                    roleOptions.forEach { option ->
                         FilterChip(
-                            selected = selectedRole == role,
-                            onClick = { selectedRole = role },
-                            label = { Text(role.shortLabel) }
+                            selected = selectedRoleCode.equals(option.code, ignoreCase = true),
+                            onClick = { selectedRoleCode = option.code },
+                            label = { Text(option.label) }
                         )
                     }
                 }
                 OutlinedTextField(
                     value = username,
                     onValueChange = {
-                        username = it.lowercase()
+                        username = it.lowercase(Locale.ROOT)
                         errorMsg = null
                     },
                     label = { Text("Usuario único asignado *") },
-                    placeholder = { Text("ej. maria.admin") },
+                    placeholder = { Text("ejemplo: maria.administracion") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("assign_member_username_input")
                 )
@@ -952,7 +1152,7 @@ private fun AssignMemberCredentialDialog(
                         password = it
                         errorMsg = null
                     },
-                    label = { Text("Clave asignada (4 a 32 caract.) *") },
+                    label = { Text("Clave asignada (4 a 32 caracteres) *") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("assign_member_password_input")
@@ -982,7 +1182,7 @@ private fun AssignMemberCredentialDialog(
                             errorMsg = "La clave debe tener entre 4 y 32 caracteres."
                         password != confirmPassword ->
                             errorMsg = "Las claves no coinciden."
-                        else -> onConfirm(selectedRole, cleanUser, password)
+                        else -> onConfirm(selectedRoleCode, cleanUser, password)
                     }
                 },
                 modifier = Modifier.testTag("confirm_assign_member_credential_button")
@@ -1001,11 +1201,13 @@ private fun AssignMemberCredentialDialog(
 private fun MemberRoleCard(
     memberName: String,
     memberEmail: String,
-    role: ErpUserRole,
+    roleCode: String,
+    roleLabel: String,
+    roleOptions: List<RoleOption>,
     assignedUsername: String?,
     isMemberOwner: Boolean,
     canManage: Boolean,
-    onChangeRole: (ErpUserRole) -> Unit,
+    onChangeRole: (String) -> Unit,
     onAssignCredential: () -> Unit,
     onRemove: () -> Unit,
     onBlock: () -> Unit
@@ -1044,15 +1246,15 @@ private fun MemberRoleCard(
                         )
                     }
                 }
-                StatusPill(label = role.shortLabel, containerColor = NavyContainer, contentColor = NavyPrimary)
+                StatusPill(label = roleLabel, containerColor = NavyContainer, contentColor = NavyPrimary)
             }
             if (canManage) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ErpUserRole.entries.forEach { target ->
+                    roleOptions.forEach { option ->
                         FilterChip(
-                            selected = role == target,
-                            onClick = { if (role != target) onChangeRole(target) },
-                            label = { Text(target.shortLabel) }
+                            selected = roleCode.equals(option.code, ignoreCase = true),
+                            onClick = { if (!roleCode.equals(option.code, ignoreCase = true)) onChangeRole(option.code) },
+                            label = { Text(option.label) }
                         )
                     }
                 }
@@ -1085,12 +1287,14 @@ private fun MemberRoleCard(
 private fun InviteCodeEditorDialog(
     existing: WorkspaceInviteCode?,
     workspaceName: String,
+    roleOptions: List<RoleOption>,
+    defaultCompany: Company?,
     onDismiss: () -> Unit,
-    onConfirmCreate: (code: String, role: ErpUserRole, label: String, areaPosition: String, maxUses: Int) -> Unit,
-    onConfirmUpdate: (codeDoc: WorkspaceInviteCode, role: ErpUserRole, label: String, areaPosition: String, maxUses: Int, active: Boolean) -> Unit
+    onConfirmCreate: (code: String, roleCode: String, label: String, areaPosition: String, maxUses: Int, companyId: String, companyName: String) -> Unit,
+    onConfirmUpdate: (codeDoc: WorkspaceInviteCode, roleCode: String, label: String, areaPosition: String, maxUses: Int, active: Boolean) -> Unit
 ) {
-    var code by remember { mutableStateOf(existing?.code ?: "ERP-2026") }
-    var selectedRole by remember { mutableStateOf(existing?.roleEnum() ?: ErpUserRole.ALMACEN) }
+    var code by remember { mutableStateOf(existing?.code ?: "") }
+    var selectedRoleCode by remember { mutableStateOf(existing?.assignedRole?.ifBlank { ErpUserRole.ALMACEN.code } ?: ErpUserRole.ALMACEN.code) }
     var areaPosition by remember { mutableStateOf(existing?.areaPosition ?: "") }
     var label by remember { mutableStateOf(existing?.label ?: "") }
     var maxUsesText by remember { mutableStateOf((existing?.maxUses ?: 5).toString()) }
@@ -1098,7 +1302,7 @@ private fun InviteCodeEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Nuevo Código ($workspaceName)" else "Editar Código ${existing.code}") },
+        title = { Text(if (existing == null) "Código Personalizado ($workspaceName)" else "Editar Código ${existing.code}") },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -1106,40 +1310,40 @@ private fun InviteCodeEditorDialog(
             ) {
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { code = it.uppercase() },
+                    onValueChange = { code = it.uppercase(Locale.ROOT) },
                     enabled = existing == null,
-                    label = { Text("Código (4-32 caract.)") },
+                    label = { Text("Código (4 a 32 caracteres)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("invite_code_input")
                 )
                 Text("Rol asignado:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ErpUserRole.entries.forEach { role ->
+                    roleOptions.forEach { option ->
                         FilterChip(
-                            selected = selectedRole == role,
-                            onClick = { selectedRole = role },
-                            label = { Text(role.shortLabel) }
+                            selected = selectedRoleCode.equals(option.code, ignoreCase = true),
+                            onClick = { selectedRoleCode = option.code },
+                            label = { Text(option.label) }
                         )
                     }
                 }
                 OutlinedTextField(
                     value = areaPosition,
                     onValueChange = { areaPosition = it },
-                    label = { Text("Área o Cargo (ej. Analista de Nómina / Líder Zona Este)") },
+                    label = { Text("Área o Cargo (ejemplo: Analista de Nómina)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("invite_area_position_input")
                 )
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
-                    label = { Text("Nota / Descripción (opcional)") },
+                    label = { Text("Nota o Descripción (opcional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = maxUsesText,
                     onValueChange = { maxUsesText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Cantidad máxima de personas (1-500)") },
+                    label = { Text("Cantidad máxima de personas (1 a 500)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("invite_max_uses_input")
                 )
@@ -1160,9 +1364,17 @@ private fun InviteCodeEditorDialog(
                 onClick = {
                     val maxUses = maxUsesText.toIntOrNull()?.coerceIn(1, 500) ?: 5
                     if (existing == null) {
-                        onConfirmCreate(code, selectedRole, label, areaPosition, maxUses)
+                        onConfirmCreate(
+                            code,
+                            selectedRoleCode,
+                            label,
+                            areaPosition,
+                            maxUses,
+                            defaultCompany?.id.orEmpty(),
+                            defaultCompany?.shortName.orEmpty()
+                        )
                     } else {
-                        onConfirmUpdate(existing, selectedRole, label, areaPosition, maxUses, active)
+                        onConfirmUpdate(existing, selectedRoleCode, label, areaPosition, maxUses, active)
                     }
                 },
                 enabled = code.trim().length >= 4,
@@ -1193,11 +1405,11 @@ private fun TeamAuditLogCard(entry: AuditLogEntry) {
                     StatusPill(label = entry.module, containerColor = CyanContainer, contentColor = NavyPrimary)
                     Text(entry.action.replace('_', ' '), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 }
-                StatusPill(label = entry.roleEnum().shortLabel, containerColor = EmeraldContainer.copy(alpha = 0.7f), contentColor = EmeraldSuccess)
+                StatusPill(label = entry.roleEnum().label, containerColor = EmeraldContainer.copy(alpha = 0.7f), contentColor = EmeraldSuccess)
             }
             Text(entry.summary, style = MaterialTheme.typography.bodySmall)
             Text(
-                text = "Ref: ${entry.documentRef.ifBlank { "-" }} • ${entry.actorName} • ${formatTimestamp(entry.createdAt)}",
+                text = "Referencia: ${entry.documentRef.ifBlank { "-" }} • ${entry.actorName} • ${formatTimestamp(entry.createdAt)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

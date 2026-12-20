@@ -407,7 +407,7 @@ fun EppControlScreen(
                         when (activeTab) {
                             0 -> "Buscar cédula, nombre, centro de trabajo o cargo..."
                             1 -> "Buscar N° Control, cédula, trabajador o equipo..."
-                            else -> "Filtrar por equipo, código (UN24 / UM24) o talla..."
+                            else -> "Filtrar por equipo, código o talla..."
                         }
                     )
                 },
@@ -654,8 +654,16 @@ fun EppControlScreen(
                         }
 
                         val totalUnits = inventoryRows.sumOf { it.totalQty }
-                        val un24Units = inventoryRows.filter { it.itemCode.equals("UN24", ignoreCase = true) }.sumOf { it.totalQty }
-                        val um24Units = inventoryRows.filter { it.itemCode.equals("UM24", ignoreCase = true) }.sumOf { it.totalQty }
+                        val nuevosUnits = inventoryRows.filter {
+                            it.itemCode.equals("NUEVO", ignoreCase = true) ||
+                                it.itemCode.startsWith("UNIFN", ignoreCase = true) ||
+                                it.itemCode.equals("UN24", ignoreCase = true)
+                        }.sumOf { it.totalQty }
+                        val usadosUnits = inventoryRows.filter {
+                            it.itemCode.equals("USADO", ignoreCase = true) ||
+                                it.itemCode.startsWith("UNIFU", ignoreCase = true) ||
+                                it.itemCode.equals("UM24", ignoreCase = true)
+                        }.sumOf { it.totalQty }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -685,9 +693,9 @@ fun EppControlScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
-                                    Text("UN24 / UM24", style = MaterialTheme.typography.labelSmall, color = CyanSecondary)
+                                    Text("Nuevos / Usados", style = MaterialTheme.typography.labelSmall, color = CyanSecondary)
                                     Text(
-                                        "${formatQty(un24Units)} / ${formatQty(um24Units)}",
+                                        "${formatQty(nuevosUnits)} / ${formatQty(usadosUnits)}",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = CyanSecondary
@@ -876,27 +884,29 @@ fun EppControlScreen(
     val activePdfNote = pdfEditorNote
     if (activePdfNote != null && company != null) {
         val eppTpl = snapshot.noteTemplates.firstOrNull { it.typeEnum() == NoteTemplateType.ACTA_EPP }
-        val defaultTitle = if (activePdfNote.isDelivery) {
-            eppTpl?.customTitle?.ifBlank { "EQUIPOS DE PROTECCIÓN PERSONAL — NOTA DE ENTREGA" }
-                ?: "EQUIPOS DE PROTECCIÓN PERSONAL — NOTA DE ENTREGA"
-        } else {
-            "EQUIPOS DE PROTECCIÓN PERSONAL — REGISTRO DE RETORNO"
-        }
+        val baseEppOverrides = (eppTpl?.toOverrides() ?: PdfTextOverrides()).mergedWith(
+            fallbackHeaderNote = company.pdfHeaderNote,
+            fallbackFooterNote = company.pdfFooterNote.ifBlank { "${company.shortName} • Control de Equipos de Protección Personal" }
+        )
+        val initialEppOverrides = baseEppOverrides.copy(
+            title = if (activePdfNote.isDelivery) {
+                baseEppOverrides.title.ifBlank { "EQUIPOS DE PROTECCIÓN PERSONAL — NOTA DE ENTREGA" }
+            } else {
+                "EQUIPOS DE PROTECCIÓN PERSONAL — REGISTRO DE RETORNO"
+            },
+            subtitle = baseEppOverrides.subtitle.ifBlank {
+                if (activePdfNote.isDelivery) "NUEVA ENTREGA" else "RETORNO"
+            },
+            observations = activePdfNote.lines.firstOrNull()?.notes.orEmpty().ifBlank { baseEppOverrides.observations }
+        )
         val kind = if (activePdfNote.isDelivery) "NOTA_EPP" else "RETORNO_EPP"
         val cleanCtrl = activePdfNote.controlNumber.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         val fileName = "${kind}_${cleanCtrl}_${company.shortName.replace(" ", "_")}.pdf"
         PdfPreviewDialog(
-            documentTitle = "Acta LOPCYMAT N° ${activePdfNote.controlNumber}",
+            documentTitle = "Acta LOPCYMAT Número ${activePdfNote.controlNumber}",
             fileName = fileName,
-            shareSubject = "Nota EPP N° ${activePdfNote.controlNumber} — ${activePdfNote.workerName}",
-            initialOverrides = PdfTextOverrides(
-                title = defaultTitle,
-                subtitle = if (activePdfNote.isDelivery) "NUEVA ENTREGA" else "RETORNO",
-                headerNote = eppTpl?.headerNote?.ifBlank { company.pdfHeaderNote } ?: company.pdfHeaderNote,
-                observations = activePdfNote.lines.firstOrNull()?.notes.orEmpty(),
-                footerNote = eppTpl?.footerNote?.ifBlank { company.pdfFooterNote.ifBlank { "${company.shortName} • Control EPP LOPCYMAT" } }
-                    ?: company.pdfFooterNote.ifBlank { "${company.shortName} • Control EPP LOPCYMAT" }
-            ),
+            shareSubject = "Nota Equipos de Protección Personal Número ${activePdfNote.controlNumber} — ${activePdfNote.workerName}",
+            initialOverrides = initialEppOverrides,
             buildPdf = { ov -> ErpPdfGenerator.buildEppDeliveryPdf(company, activePdfNote.lines, context, ov) },
             onNotify = onNotify,
             onDismiss = { pdfEditorNote = null }

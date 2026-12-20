@@ -256,7 +256,7 @@ fun SpecialServicesTabContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         KpiCard(
-                            title = "En Ejecución / Prog.",
+                            title = "En Ejecución o Programados",
                             value = activeCount.toString(),
                             subtitle = "${services.size} registrados (pestaña aparte)",
                             icon = Icons.Rounded.Handyman,
@@ -274,7 +274,7 @@ fun SpecialServicesTabContent(
                     }
                 }
 
-                // Compact read-only Inventario Retornable summary redirecting to Catálogos -> Inv. Retornable
+                // Compact read-only Inventario Retornable summary redirecting to Catálogos -> Inventario Retornable
                 item {
                     val availCount = specialInventory.count { it.statusEnum() == SpecialInventoryStatus.DISPONIBLE && it.availableQuantity > 0.0 }
                     val inSvcCount = specialInventory.count { it.inServiceQuantity() > 0.0 || it.statusEnum() == SpecialInventoryStatus.EN_SERVICIO }
@@ -290,13 +290,13 @@ fun SpecialServicesTabContent(
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Icon(Icons.Rounded.Recycling, contentDescription = null, tint = CyanSecondary, modifier = Modifier.size(18.dp))
-                                    Text("Inv. Retornable (${specialInventory.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                                    Text("Inventario Retornable (${specialInventory.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
                                 }
                                 Text("Abrir en Catálogos →", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = CyanSecondary)
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 StatusPill("Disponible: $availCount", EmeraldContainer, EmeraldSuccess)
-                                StatusPill("En Serv.: $inSvcCount", CyanContainer, NavyPrimary)
+                                StatusPill("En Servicio: $inSvcCount", CyanContainer, NavyPrimary)
                                 StatusPill("Revisión: $reviewCount", AmberContainer, AmberTertiary)
                             }
                         }
@@ -453,156 +453,6 @@ private fun SpecialInventoryItemCard(
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SpecialInventoryItemDialog(
-    existing: SpecialServiceInventoryItem?,
-    existingCount: Int,
-    onDismiss: () -> Unit,
-    onSave: (
-        existingId: String?,
-        code: String,
-        name: String,
-        category: String,
-        uom: String,
-        totalQuantity: Double,
-        availableQuantity: Double,
-        unitValueUsd: Double,
-        conditionStatus: SpecialInventoryStatus,
-        notes: String
-    ) -> Unit
-) {
-    var code by remember {
-        mutableStateOf(
-            existing?.code?.ifBlank { String.format(Locale.US, "RET-%04d", existingCount + 1) }
-                ?: String.format(Locale.US, "RET-%04d", existingCount + 1)
-        )
-    }
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var category by remember { mutableStateOf(existing?.category?.ifBlank { "Equipos y Materiales" } ?: "Equipos y Materiales") }
-    var uom by remember { mutableStateOf(existing?.uom?.ifBlank { "UND" } ?: "UND") }
-    var totalQtyText by remember { mutableStateOf(existing?.totalQuantity?.let { formatQty(it) } ?: "1") }
-    var availQtyText by remember { mutableStateOf(existing?.availableQuantity?.let { formatQty(it) } ?: "1") }
-    var unitValText by remember { mutableStateOf(existing?.unitValueUsd?.takeIf { it > 0.0 }?.toString() ?: "") }
-    var conditionStatus by remember { mutableStateOf(existing?.statusEnum() ?: SpecialInventoryStatus.DISPONIBLE) }
-    var notes by remember { mutableStateOf(existing?.notes ?: "") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Nuevo Material Retornable" else "Editar Material Retornable") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it },
-                    label = { Text("Código *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nombre del material o equipo reutilizable *") },
-                    placeholder = { Text("Ej. Extensión eléctrica 25m / Escalera aluminio") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("special_inventory_name_input")
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = category,
-                        onValueChange = { category = it },
-                        label = { Text("Categoría") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1.3f)
-                    )
-                    OutlinedTextField(
-                        value = uom,
-                        onValueChange = { uom = it },
-                        label = { Text("Unidad") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.7f)
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = totalQtyText,
-                        onValueChange = { txt ->
-                            totalQtyText = txt
-                            if (existing == null) availQtyText = txt
-                        },
-                        label = { Text("Cant. Total *") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = availQtyText,
-                        onValueChange = { availQtyText = it },
-                        label = { Text("Disponible *") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                OutlinedTextField(
-                    value = unitValText,
-                    onValueChange = { unitValText = it },
-                    label = { Text("Valor Unitario Referencial (USD)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Estado Operativo:", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SpecialInventoryStatus.entries.forEach { st ->
-                        FilterChip(
-                            selected = conditionStatus == st,
-                            onClick = { conditionStatus = st },
-                            label = { Text(st.label) }
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Observaciones / Condiciones de retorno") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            val totalQ = totalQtyText.replace(',', '.').toDoubleOrNull() ?: 0.0
-            val availQ = (availQtyText.replace(',', '.').toDoubleOrNull() ?: totalQ).coerceIn(0.0, totalQ.coerceAtLeast(0.0))
-            Button(
-                onClick = {
-                    onSave(
-                        existing?.id,
-                        code,
-                        name,
-                        category,
-                        uom,
-                        totalQ,
-                        availQ,
-                        unitValText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-                        conditionStatus,
-                        notes
-                    )
-                },
-                enabled = name.trim().length >= 2 && totalQ >= 0.0,
-                modifier = Modifier.testTag("save_special_inventory_item_button")
-            ) {
-                Text("Guardar Material")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
-    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -826,7 +676,7 @@ private fun SpecialServiceCard(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Rounded.Warning, contentDescription = null, modifier = Modifier.size(14.dp), tint = CrimsonDanger)
                                 Text(
-                                    text = "Obs. faltantes: ${service.missingObservation}",
+                                    text = "Observación de faltantes: ${service.missingObservation}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = CrimsonDanger,
                                     fontWeight = FontWeight.SemiBold
@@ -840,7 +690,7 @@ private fun SpecialServiceCard(
             if (service.estimatedCostUsd > 0.0 || service.billedAmountUsd > 0.0) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Ref. Ventas/Admin: Est. ${formatUsd(service.estimatedCostUsd)} • Venta ${formatUsd(service.billedAmountUsd)} (${formatBs(service.billedAmountUsd, bcvRate)})",
+                    text = "Referencia Ventas / Administración: Estimado ${formatUsd(service.estimatedCostUsd)} • Venta ${formatUsd(service.billedAmountUsd)} (${formatBs(service.billedAmountUsd, bcvRate)})",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1178,7 +1028,7 @@ private fun SpecialServiceReturnReconcileDialog(
                                         modifier = Modifier.width(88.dp)
                                     )
                                 }
-                                // Per-item destination inventory selector (Principal vs Inv. Retornable)
+                                // Per-item destination inventory selector (Principal vs Inventario Retornable)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("Destino:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                                     FilterChip(
@@ -1189,7 +1039,7 @@ private fun SpecialServiceReturnReconcileDialog(
                                     FilterChip(
                                         selected = targetPool == "SPECIAL_POOL",
                                         onClick = { returnTargets[idx] = "SPECIAL_POOL" },
-                                        label = { Text("Inv. Retornable", style = MaterialTheme.typography.labelSmall) }
+                                        label = { Text("Inventario Retornable", style = MaterialTheme.typography.labelSmall) }
                                     )
                                 }
                                 // Inline per-item observation right beside/under the item
@@ -1198,8 +1048,8 @@ private fun SpecialServiceReturnReconcileDialog(
                                     onValueChange = { txt -> itemObservations[idx] = txt },
                                     label = {
                                         Text(
-                                            if (isShort) "Obs. del faltante (obligatoria, mín. 3 car.) *"
-                                            else "Obs. de este ítem (opcional)"
+                                            if (isShort) "Observación del faltante (obligatoria) *"
+                                            else "Observación de este ítem (opcional)"
                                         )
                                     },
                                     placeholder = { Text("Ej. Consumido en obra / dañado / quedó en cliente") },
@@ -1731,19 +1581,19 @@ fun SpecialServiceEditorDialog(
                         selected = !itemUseSpecialPool,
                         onClick = { itemUseSpecialPool = false },
                         leadingIcon = { Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                        label = { Text("Inv. Principal (${products.size})") }
+                        label = { Text("Inventario Principal (${products.size})") }
                     )
                     FilterChip(
                         selected = itemUseSpecialPool,
                         onClick = { itemUseSpecialPool = true },
                         leadingIcon = { Icon(Icons.Rounded.Recycling, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                        label = { Text("Inv. Retornable (${specialInventory.size})") }
+                        label = { Text("Inventario Retornable (${specialInventory.size})") }
                     )
                 }
                 OutlinedTextField(
                     value = itemSearch,
                     onValueChange = { itemSearch = it },
-                    label = { Text(if (itemUseSpecialPool) "Buscar material retornable" else "Buscar producto") },
+                    label = { Text(if (itemUseSpecialPool) "Buscar artículo retornable" else "Buscar producto") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1755,19 +1605,19 @@ fun SpecialServiceEditorDialog(
                     DropdownMenu(expanded = itemMenuOpen, onDismissRequest = { itemMenuOpen = false }) {
                         filteredMainProducts.take(40).forEach { prod ->
                             DropdownMenuItem(
-                                text = { Text("${prod.description} • Cód. ${prod.sku} (${formatQty(prod.currentStock)} ${prod.uom})") },
+                                text = { Text("${prod.description} • Código ${prod.sku} (${formatQty(prod.currentStock)} ${prod.uom})") },
                                 onClick = { pickedProduct = prod; itemMenuOpen = false }
                             )
                         }
                     }
                 } else if (itemUseSpecialPool && specialInventory.isNotEmpty()) {
                     OutlinedButton(onClick = { itemMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(pickedSpecialItem?.let { "[Retornable] ${it.name} (${formatQty(it.availableQuantity)} ${it.uom})" } ?: "Seleccionar material", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(pickedSpecialItem?.let { "[Retornable] ${it.name} (${formatQty(it.availableQuantity)} ${it.uom})" } ?: "Seleccionar artículo", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     DropdownMenu(expanded = itemMenuOpen, onDismissRequest = { itemMenuOpen = false }) {
                         filteredSpecialInventory.take(40).forEach { sItem ->
                             DropdownMenuItem(
-                                text = { Text("${sItem.name} • Cód. ${sItem.code} (${formatQty(sItem.availableQuantity)} ${sItem.uom})") },
+                                text = { Text("${sItem.name} • Código ${sItem.code} (${formatQty(sItem.availableQuantity)} ${sItem.uom})") },
                                 onClick = { pickedSpecialItem = sItem; itemMenuOpen = false }
                             )
                         }
@@ -1777,7 +1627,7 @@ fun SpecialServiceEditorDialog(
                     OutlinedTextField(
                         value = itemQtyText,
                         onValueChange = { itemQtyText = it },
-                        label = { Text("Cant.") },
+                        label = { Text("Cantidad") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )

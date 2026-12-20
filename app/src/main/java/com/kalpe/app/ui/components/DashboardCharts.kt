@@ -113,13 +113,13 @@ fun DashboardChartsSection(
                 FilterChip(
                     selected = selectedChart == 1,
                     onClick = { selectedChart = 1 },
-                    label = { Text("CxP / SENIAT") },
+                    label = { Text("Cuentas por Pagar") },
                     modifier = Modifier.testTag("chart_tab_cxp")
                 )
                 FilterChip(
                     selected = selectedChart == 2,
                     onClick = { selectedChart = 2 },
-                    label = { Text("Flota & Mantto") },
+                    label = { Text("Flota y Mantenimiento") },
                     modifier = Modifier.testTag("chart_tab_fleet")
                 )
             }
@@ -246,7 +246,7 @@ private fun PayablesDonutChart(snapshot: ErpWorkspaceSnapshot) {
 
     val segments = listOf(
         Triple("Pagado", paid, EmeraldSuccess),
-        Triple("Saldo CxP", pending, AmberTertiary),
+        Triple("Saldo Pendiente", pending, AmberTertiary),
         Triple("IVA Retenido", seniat, CyanSecondary)
     )
 

@@ -75,10 +75,17 @@ import com.kalpe.app.ui.theme.NavyContainer
 import com.kalpe.app.ui.theme.NavyPrimary
 import com.kalpe.app.viewmodel.ErpWorkspaceSnapshot
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import com.kalpe.app.ui.components.PdfColorPaletteSelector
+import com.kalpe.app.ui.components.PdfColorPresets
+
 /**
- * Dedicated Note Editor Studio ("Centro de Notas y Plantillas PDF").
- * Allows editing titles, headers, intro wording, footer, and signature labels for all 10
- * exportable ERP documents per company, with live visual PDF preview before saving or sharing.
+ * Dedicated Note Editor Studio ("Centro de Edición de Notas y Plantillas PDF").
+ * Allows editing titles, subtitles, headers, intro wording, legal clauses/observations, footer,
+ * signature labels, and corporate colors for all exportable ERP documents per company,
+ * with live visual PDF preview before saving or sharing.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -89,14 +96,19 @@ fun NoteTemplateStudioScreen(
         companyId: String,
         templateType: NoteTemplateType,
         customTitle: String,
+        customSubtitle: String,
         headerNote: String,
         introParagraph: String,
+        legalClause: String,
         footerNote: String,
         signatureLeftLabel: String,
+        signatureCenterLabel: String,
         signatureRightLabel: String,
         logoPosition: String,
         logoScale: Double,
         fontScale: Double,
+        primaryColorHex: String,
+        accentColorHex: String,
         showPrices: Boolean,
         showCodes: Boolean,
         showSignatures: Boolean
@@ -207,15 +219,15 @@ fun NoteTemplateStudioScreen(
                         val posLbl = when (saved.logoPosition.uppercase()) {
                             "CENTER" -> "Logo Centro"
                             "RIGHT" -> "Logo Derecha"
-                            else -> "Logo Izq."
+                            else -> "Logo Izquierda"
                         }
                         val visTags = listOfNotNull(
                             posLbl,
                             "Escala ${(saved.logoScale * 100).toInt()}%",
                             "Letra ${(saved.fontScale * 100).toInt()}%",
-                            if (saved.showPrices) "Precios ✓" else "Sin Precios",
-                            if (saved.showCodes) "Códigos ✓" else "Sin Códigos",
-                            if (saved.showSignatures) "Firmas ✓" else "Sin Firmas"
+                            if (saved.showPrices) "Con precios" else "Sin precios",
+                            if (saved.showCodes) "Con códigos" else "Sin códigos",
+                            if (saved.showSignatures) "Con firmas" else "Sin firmas"
                         ).joinToString(" • ")
                         Text(
                             text = visTags,
@@ -223,10 +235,34 @@ fun NoteTemplateStudioScreen(
                             color = CyanSecondary,
                             fontWeight = FontWeight.Medium
                         )
+                        if (saved.primaryColorHex.isNotBlank() || saved.accentColorHex.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Colores:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (PdfColorPresets.isValidHex(saved.primaryColorHex)) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(android.graphics.Color.parseColor(saved.primaryColorHex)),
+                                        modifier = Modifier.size(14.dp)
+                                    ) {}
+                                }
+                                if (PdfColorPresets.isValidHex(saved.accentColorHex)) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(android.graphics.Color.parseColor(saved.accentColorHex)),
+                                        modifier = Modifier.size(14.dp)
+                                    ) {}
+                                }
+                            }
+                        }
                         val previewSummary = listOfNotNull(
+                            saved.customSubtitle.takeIf { it.isNotBlank() }?.let { "Subtítulo: $it" },
                             saved.headerNote.takeIf { it.isNotBlank() }?.let { "Cabecera: $it" },
-                            saved.introText.takeIf { it.isNotBlank() }?.let { "Intro: ${it.take(80)}" },
-                            saved.footerNote.takeIf { it.isNotBlank() }?.let { "Pie: $it" }
+                            saved.introText.takeIf { it.isNotBlank() }?.let { "Introducción: ${it.take(80)}" },
+                            saved.legalClause.takeIf { it.isNotBlank() }?.let { "Cláusula: ${it.take(80)}" },
+                            saved.footerNote.takeIf { it.isNotBlank() }?.let { "Pie de página: $it" }
                         ).joinToString("\n")
                         if (previewSummary.isNotBlank()) {
                             Text(
@@ -279,20 +315,25 @@ fun NoteTemplateStudioScreen(
             existing = existing,
             onDismiss = { editingType = null },
             onPreview = { ov -> previewRequest = activeEditType to ov },
-            onSave = { title, header, intro, footer, sigLeft, sigRight, logoPos, logoScale, fontScale, showPrices, showCodes, showSigs ->
+            onSave = { title, subtitle, header, intro, clause, footer, sigLeft, sigCenter, sigRight, logoPos, logoScale, fontScale, primaryHex, accentHex, showPrices, showCodes, showSigs ->
                 onSaveTemplate(
                     existing?.id,
                     company.id,
                     activeEditType,
                     title,
+                    subtitle,
                     header,
                     intro,
+                    clause,
                     footer,
                     sigLeft,
+                    sigCenter,
                     sigRight,
                     logoPos,
                     logoScale,
                     fontScale,
+                    primaryHex,
+                    accentHex,
                     showPrices,
                     showCodes,
                     showSigs
@@ -351,14 +392,19 @@ private fun TemplateEditorDialog(
     onPreview: (PdfTextOverrides) -> Unit,
     onSave: (
         title: String,
+        subtitle: String,
         header: String,
         intro: String,
+        legalClause: String,
         footer: String,
         sigLeft: String,
+        sigCenter: String,
         sigRight: String,
         logoPosition: String,
         logoScale: Double,
         fontScale: Double,
+        primaryColorHex: String,
+        accentColorHex: String,
         showPrices: Boolean,
         showCodes: Boolean,
         showSignatures: Boolean
@@ -368,17 +414,26 @@ private fun TemplateEditorDialog(
     var customTitle by remember(existing, templateType) {
         mutableStateOf(existing?.customTitle?.ifBlank { defaultOv.title } ?: defaultOv.title)
     }
+    var customSubtitle by remember(existing, templateType) {
+        mutableStateOf(existing?.customSubtitle ?: "")
+    }
     var headerNote by remember(existing, templateType) {
         mutableStateOf(existing?.headerNote?.ifBlank { defaultOv.headerNote } ?: defaultOv.headerNote)
     }
     var introText by remember(existing, templateType) {
         mutableStateOf(existing?.introText?.ifBlank { defaultOv.introText } ?: defaultOv.introText)
     }
+    var legalClause by remember(existing, templateType) {
+        mutableStateOf(existing?.legalClause ?: "")
+    }
     var footerNote by remember(existing, templateType) {
         mutableStateOf(existing?.footerNote?.ifBlank { defaultOv.footerNote } ?: defaultOv.footerNote)
     }
     var sigLeft by remember(existing, templateType) {
         mutableStateOf(existing?.signatureLeftLabel?.ifBlank { "ENTREGADO POR" } ?: "ENTREGADO POR")
+    }
+    var sigCenter by remember(existing, templateType) {
+        mutableStateOf(existing?.signatureCenterLabel?.ifBlank { "TRANSPORTADO POR" } ?: "TRANSPORTADO POR")
     }
     var sigRight by remember(existing, templateType) {
         mutableStateOf(existing?.signatureRightLabel?.ifBlank { "RECIBIDO POR" } ?: "RECIBIDO POR")
@@ -391,6 +446,12 @@ private fun TemplateEditorDialog(
     }
     var fontScale by remember(existing, templateType) {
         mutableStateOf(existing?.fontScale ?: 1.0)
+    }
+    var primaryColorHex by remember(existing, templateType) {
+        mutableStateOf(existing?.primaryColorHex ?: "")
+    }
+    var accentColorHex by remember(existing, templateType) {
+        mutableStateOf(existing?.accentColorHex ?: "")
     }
     var showPrices by remember(existing, templateType) {
         mutableStateOf(existing?.showPrices ?: true)
@@ -414,7 +475,7 @@ private fun TemplateEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    "Personaliza textos, logo, tamaño de letra y columnas visibles para ${company.shortName}.",
+                    "Personaliza textos, colores, logotipo, firmas, tamaño de letra y columnas visibles para ${company.shortName}.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -424,6 +485,13 @@ private fun TemplateEditorDialog(
                     label = { Text("Título Principal del Documento") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("studio_title_input")
+                )
+                OutlinedTextField(
+                    value = customSubtitle,
+                    onValueChange = { customSubtitle = it },
+                    label = { Text("Subtítulo / Referencia Corporativa") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("studio_subtitle_input")
                 )
                 OutlinedTextField(
                     value = headerNote,
@@ -441,11 +509,32 @@ private fun TemplateEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
+                    value = legalClause,
+                    onValueChange = { legalClause = it },
+                    label = { Text("Cláusula Legal / Observaciones Fijas") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth().testTag("studio_clause_input")
+                )
+                OutlinedTextField(
                     value = footerNote,
                     onValueChange = { footerNote = it },
                     label = { Text("Pie de Página Oficial") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
+                )
+                HorizontalDivider()
+                PdfColorPaletteSelector(
+                    label = "Color Principal de la Nota",
+                    selectedHex = primaryColorHex,
+                    onHexSelected = { primaryColorHex = it },
+                    testTagPrefix = "studio_primary_color"
+                )
+                PdfColorPaletteSelector(
+                    label = "Color de Acento / Resaltado",
+                    selectedHex = accentColorHex,
+                    onHexSelected = { accentColorHex = it },
+                    testTagPrefix = "studio_accent_color"
                 )
                 HorizontalDivider()
                 Text("Posición y Escala del Logotipo", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -460,7 +549,7 @@ private fun TemplateEditorDialog(
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(0.8 to "Logo Compacto", 1.0 to "Logo Estándar", 1.25 to "Logo Grande").forEach { (sc, lbl) ->
+                    listOf(0.8 to "Logotipo Compacto", 1.0 to "Logotipo Estándar", 1.25 to "Logotipo Grande").forEach { (sc, lbl) ->
                         FilterChip(
                             selected = kotlin.math.abs(logoScale - sc) < 0.05,
                             onClick = { logoScale = sc },
@@ -489,7 +578,7 @@ private fun TemplateEditorDialog(
                     FilterChip(
                         selected = showCodes,
                         onClick = { showCodes = !showCodes },
-                        label = { Text(if (showCodes) "Códigos/SKU: Sí" else "Códigos: No") },
+                        label = { Text(if (showCodes) "Códigos SKU: Sí" else "Códigos: No") },
                         modifier = Modifier.testTag("studio_toggle_codes")
                     )
                     FilterChip(
@@ -500,34 +589,47 @@ private fun TemplateEditorDialog(
                     )
                 }
                 HorizontalDivider()
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = sigLeft,
-                        onValueChange = { sigLeft = it },
-                        label = { Text("Firma Izquierda") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = sigRight,
-                        onValueChange = { sigRight = it },
-                        label = { Text("Firma Derecha") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                Text("Etiquetas de Firmas en el Documento", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = sigLeft,
+                    onValueChange = { sigLeft = it },
+                    label = { Text("Firma Izquierda") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = sigCenter,
+                    onValueChange = { sigCenter = it },
+                    label = { Text("Firma Central") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("studio_sig_center_input")
+                )
+                OutlinedTextField(
+                    value = sigRight,
+                    onValueChange = { sigRight = it },
+                    label = { Text("Firma Derecha") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(Modifier.height(4.dp))
                 OutlinedButton(
                     onClick = {
                         onPreview(
                             PdfTextOverrides(
                                 title = customTitle.trim(),
+                                subtitle = customSubtitle.trim(),
                                 headerNote = headerNote.trim(),
                                 introText = introText.trim(),
+                                observations = legalClause.trim(),
                                 footerNote = footerNote.trim(),
+                                signatureLeftLabel = sigLeft.trim(),
+                                signatureCenterLabel = sigCenter.trim(),
+                                signatureRightLabel = sigRight.trim(),
                                 logoPosition = logoPosition,
                                 logoScale = logoScale.toFloat(),
                                 fontScale = fontScale.toFloat(),
+                                primaryColorHex = primaryColorHex,
+                                accentColorHex = accentColorHex,
                                 showPrices = showPrices,
                                 showCodes = showCodes,
                                 showSignatures = showSignatures
@@ -547,14 +649,19 @@ private fun TemplateEditorDialog(
                 onClick = {
                     onSave(
                         customTitle.trim(),
+                        customSubtitle.trim(),
                         headerNote.trim(),
                         introText.trim(),
+                        legalClause.trim(),
                         footerNote.trim(),
                         sigLeft.trim(),
+                        sigCenter.trim(),
                         sigRight.trim(),
                         logoPosition,
                         logoScale,
                         fontScale,
+                        primaryColorHex,
+                        accentColorHex,
                         showPrices,
                         showCodes,
                         showSignatures

@@ -1032,7 +1032,7 @@ class MarketViewModel(
                 _snackbarMessage.value = msg
                 onComplete(msg)
             }.onFailure { err ->
-                val msg = err.message ?: "No se pudo cargar la factura en CxP."
+                val msg = err.message ?: "No se pudo cargar la factura en Cuentas por Pagar."
                 _snackbarMessage.value = msg
                 onComplete(msg)
             }

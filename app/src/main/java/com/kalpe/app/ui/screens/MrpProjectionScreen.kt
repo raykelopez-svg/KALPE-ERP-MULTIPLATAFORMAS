@@ -274,7 +274,7 @@ fun MrpProjectionScreen(
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                     Text(
-                                        text = "Est. ${formatUsd(estimatedInvestmentUsd)} • ${formatBs(estimatedInvestmentUsd, bcv)}",
+                                        text = "Estimado ${formatUsd(estimatedInvestmentUsd)} • ${formatBs(estimatedInvestmentUsd, bcv)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -516,7 +516,7 @@ private fun DotationItemCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(dotation.clientName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = "${dotation.productDescription.ifBlank { dotation.productSku }} • Cód. ${dotation.productSku}",
+                    text = "${dotation.productDescription.ifBlank { dotation.productSku }} • Código ${dotation.productSku}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,

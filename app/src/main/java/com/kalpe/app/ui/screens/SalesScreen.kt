@@ -70,6 +70,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import com.kalpe.app.data.exporter.ExportFormat
 import com.kalpe.app.data.exporter.UniversalExporter
+import com.kalpe.app.data.model.ClientSite
 import com.kalpe.app.data.model.Company
 import com.kalpe.app.data.model.ErpLineItem
 import com.kalpe.app.data.model.NoteTemplateType
@@ -83,6 +84,7 @@ import com.kalpe.app.data.pdf.DepartmentPdfGenerator
 import com.kalpe.app.data.pdf.ErpPdfGenerator
 import com.kalpe.app.data.util.SearchUtils
 import com.kalpe.app.ui.components.ErpEmptyState
+import com.kalpe.app.ui.components.ErpSearchableSelectorDialog
 import com.kalpe.app.ui.components.ExportFormatDialog
 import com.kalpe.app.ui.components.ExportPreviewDialog
 import com.kalpe.app.ui.components.ExportPreviewPayload
@@ -303,7 +305,32 @@ fun SalesScreen(
                             editingOpp = opp
                             showDialog = true
                         },
-                        onRequestRfq = { rfqTarget = opp to missingItems },
+                        onApproveSale = {
+                            if (company != null) {
+                                val approvedOpp = opp.copy(
+                                    stage = SalesStage.GANADO.code,
+                                    probabilityPercent = 100
+                                )
+                                onExecuteWonAutomation(company, approvedOpp, snapshot)
+                            }
+                        },
+                        onRequestRfq = {
+                            val targetRfqItems = missingItems.ifEmpty { oppItems }.ifEmpty {
+                                listOf(
+                                    ErpLineItem(
+                                        productId = "",
+                                        sku = opp.proposalCode.ifBlank { "SERVICIO" },
+                                        description = opp.scopeDescription.ifBlank {
+                                            "Requerimiento comercial ${opp.proposalCode} para ${opp.clientName}"
+                                        }.take(140),
+                                        uom = "SERVICIO",
+                                        quantity = 1.0,
+                                        unitCostUsd = opp.effectiveCostUsd()
+                                    )
+                                )
+                            }
+                            rfqTarget = opp to targetRfqItems
+                        },
                         onTriggerWonAutomation = {
                             if (company != null) onExecuteWonAutomation(company, opp, snapshot)
                         },
@@ -324,6 +351,7 @@ fun SalesScreen(
             existing = editingOpp,
             existingCount = opps.size,
             products = snapshot.products,
+            clients = snapshot.clients,
             supplierPrices = snapshot.supplierPrices,
             bcvRate = bcv,
             onDismiss = { showDialog = false },
@@ -364,16 +392,16 @@ fun SalesScreen(
 
     if (showExportDialog && company != null) {
         val headers = listOf(
-            "Código", "Cliente", "Contacto", "Modalidad", "Etapa", "Prob %",
-            "Monto USD", "Bs. BCV", "Mensual USD", "Cierre Est.", "Ítems", "RFQ", "Flujo Post-Cierre"
+            "Código", "Cliente", "Contacto", "Modalidad", "Etapa", "Probabilidad %",
+            "Monto USD", "Bolívares BCV", "Mensual USD", "Cierre Estimado", "Ítems", "Solicitud RFQ", "Flujo Post-Cierre"
         )
         val rows = opps.map { o ->
             val flowSummary = listOfNotNull(
-                if (o.billingNotified) "Admin" else null,
+                if (o.billingNotified) "Administración" else null,
                 if (o.warehouseNotified) "Almacén" else null,
-                if (o.transportNotified) "Transp/Recep" else null,
-                if (o.recruitmentNotified) "RRHH" else null
-            ).joinToString("+").ifBlank { "Pendiente" }
+                if (o.transportNotified) "Transporte y Recepción" else null,
+                if (o.recruitmentNotified) "Talento Humano" else null
+            ).joinToString(" + ").ifBlank { "Pendiente" }
             listOf(
                 o.proposalCode,
                 o.clientName,
@@ -483,45 +511,75 @@ fun SalesScreen(
         }
     }
 
-    rfqTarget?.let { (opp, missing) ->
+    rfqTarget?.let { (opp, targetItems) ->
         if (company != null) {
             var justification by remember(opp.id) {
-                mutableStateOf("Solicitud desde Ventas (${opp.proposalCode} - ${opp.clientName}) para cotizar ítems no catalogados o con stock insuficiente y agregarlos al inventario.")
+                mutableStateOf(
+                    "Solicitud desde Ventas (${opp.proposalCode} - ${opp.clientName}) para cotizar o licitar ${targetItems.size} ítem(s) con proveedores."
+                )
             }
             AlertDialog(
                 onDismissRequest = { rfqTarget = null },
-                title = { Text("Solicitar Cotización a Compras (RFQ)") },
+                title = { Text("Enviar a Solicitud de Cotización") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            "Se enviará una Solicitud de Cotización al módulo de Compras con ${missing.size} ítem(s) faltante(s) o sin stock suficiente:",
+                            "Elige si deseas enviar estos ${targetItems.size} ítem(s) al departamento de Compras interno o publicarlos como licitación en Kálpe Market:",
                             style = MaterialTheme.typography.bodySmall
                         )
-                        missing.forEach { item ->
-                            val statusTag = if (item.productId.isBlank()) "Fuera de catálogo" else "Stock insuficiente"
+                        targetItems.take(8).forEach { item ->
+                            val statusTag = when {
+                                item.productId.isBlank() -> "Fuera de catálogo"
+                                else -> "Disponible para cotizar"
+                            }
                             Text(
-                                "• ${item.description.ifBlank { item.sku }} — Cant: ${formatQty(item.quantity)} ${item.uom} ($statusTag)",
+                                "• ${item.description.ifBlank { item.sku }} — Cantidad: ${formatQty(item.quantity)} ${item.uom} ($statusTag)",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (targetItems.size > 8) {
+                            Text(
+                                "• y ${targetItems.size - 8} ítem(s) adicionales...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         OutlinedTextField(
                             value = justification,
                             onValueChange = { justification = it },
-                            label = { Text("Justificación para Compras") },
+                            label = { Text("Justificación u observaciones para cotización") },
                             minLines = 2,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (onOpenMarketRfqFromOpportunity != null) {
+                            FilledTonalButton(
+                                onClick = {
+                                    rfqTarget = null
+                                    onOpenMarketRfqFromOpportunity(opp)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("sales_rfq_dialog_market_button")
+                            ) {
+                                Icon(Icons.Rounded.ShoppingCartCheckout, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Publicar Licitación en Kálpe Market")
+                            }
+                        }
                     }
                 },
                 confirmButton = {
                     Button(
                         onClick = {
-                            onCreateSalesRfq(company, opp, missing, justification.trim())
+                            onCreateSalesRfq(company, opp, targetItems, justification.trim())
                             rfqTarget = null
                         },
                         modifier = Modifier.testTag("confirm_sales_rfq_button")
-                    ) { Text("Enviar RFQ a Compras") }
+                    ) { Text("Enviar a Compras (Interno)") }
                 },
                 dismissButton = { TextButton(onClick = { rfqTarget = null }) { Text("Cancelar") } }
             )
@@ -530,23 +588,20 @@ fun SalesScreen(
 
     pdfOpp?.let { opp ->
         if (company != null) {
-            val baseOverrides = savedProposalTemplate?.toOverrides()
+            val initialOverrides = (savedProposalTemplate?.toOverrides() ?: PdfTextOverrides()).mergedWith(
+                fallbackTitle = "PROPUESTA COMERCIAL Y DE SERVICIOS",
+                fallbackSubtitle = "${opp.proposalCode} • ${opp.clientName}",
+                fallbackHeaderNote = company.pdfHeaderNote,
+                fallbackIntroText = "Por medio de la presente sometemos a su distinguida consideración nuestra propuesta técnica y económica para el servicio solicitado:",
+                fallbackFooterNote = company.pdfFooterNote.ifBlank { "${company.name} • Propuesta Comercial" }
+            ).let { base ->
+                if (opp.notes.isNotBlank()) base.copy(observations = opp.notes) else base
+            }
             PdfPreviewDialog(
                 documentTitle = "Vista Previa — Propuesta ${opp.proposalCode}",
                 fileName = "Propuesta_${opp.proposalCode}_${opp.clientName.take(20).replace(' ', '_')}.pdf",
                 shareSubject = "Propuesta Comercial ${opp.proposalCode} — ${opp.clientName}",
-                initialOverrides = PdfTextOverrides(
-                    title = baseOverrides?.title?.ifBlank { "PROPUESTA COMERCIAL Y DE SERVICIOS" } ?: "PROPUESTA COMERCIAL Y DE SERVICIOS",
-                    subtitle = "${opp.proposalCode} • ${opp.clientName}",
-                    headerNote = baseOverrides?.headerNote?.ifBlank { company.pdfHeaderNote } ?: company.pdfHeaderNote,
-                    introText = baseOverrides?.introText?.ifBlank {
-                        "Por medio de la presente sometemos a su distinguida consideración nuestra propuesta técnica y económica para el servicio solicitado:"
-                    } ?: "Por medio de la presente sometemos a su distinguida consideración nuestra propuesta técnica y económica para el servicio solicitado:",
-                    observations = opp.notes.ifBlank { baseOverrides?.observations.orEmpty() },
-                    footerNote = baseOverrides?.footerNote?.ifBlank {
-                        company.pdfFooterNote.ifBlank { "${company.name} • Propuesta Comercial" }
-                    } ?: company.pdfFooterNote.ifBlank { "${company.name} • Propuesta Comercial" }
-                ),
+                initialOverrides = initialOverrides,
                 buildPdf = { overrides ->
                     DepartmentPdfGenerator.buildSalesProposalPdf(company, opp, bcv, context, overrides)
                 },
@@ -567,6 +622,7 @@ private fun SalesOpportunityCard(
     productsBySku: Map<String, Product>,
     bcvRate: Double,
     onEdit: () -> Unit,
+    onApproveSale: () -> Unit,
     onRequestRfq: () -> Unit,
     onTriggerWonAutomation: () -> Unit,
     onLaunchMarketRfq: (() -> Unit)? = null,
@@ -588,7 +644,7 @@ private fun SalesOpportunityCard(
                         StatusPill(label = opportunity.proposalCode, containerColor = NavyContainer, contentColor = NavyPrimary)
                         StatusPill(label = opportunity.typeEnum().label, containerColor = CyanContainer, contentColor = CyanSecondary)
                         if (opportunity.linkedRfqCode.isNotBlank()) {
-                            StatusPill(label = "RFQ ${opportunity.linkedRfqCode}", containerColor = EmeraldContainer, contentColor = EmeraldSuccess)
+                            StatusPill(label = "Solicitud ${opportunity.linkedRfqCode}", containerColor = EmeraldContainer, contentColor = EmeraldSuccess)
                         }
                         if (opportunity.linkedQuoteTitle.isNotBlank()) {
                             StatusPill(label = "Desde Compras", containerColor = CyanContainer, contentColor = CyanSecondary)
@@ -603,6 +659,20 @@ private fun SalesOpportunityCard(
                 }
                 Spacer(Modifier.width(8.dp))
                 StatusPill(label = "${st.label} (${opportunity.probabilityPercent}%)", containerColor = bg, contentColor = fg)
+            }
+            if (opportunity.linkedQuoteTitle.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = CyanContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Orden enviada por Compras (${opportunity.linkedQuoteTitle}). Puedes editar ítems y montos, aprobar la venta o enviarla a solicitud de cotización.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NavyPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
             }
             if (opportunity.scopeDescription.isNotBlank()) {
                 Text(opportunity.scopeDescription, style = MaterialTheme.typography.bodySmall)
@@ -625,11 +695,11 @@ private fun SalesOpportunityCard(
                                 ?: productsBySku[line.sku.trim().uppercase(java.util.Locale.ROOT)]
                             val stockBadge = when {
                                 line.productId.isBlank() || prod == null -> "Sin catalogar"
-                                prod.currentStock <= 0.0 -> "Stock 0 -> Compras"
-                                line.quantity > prod.currentStock -> "Stock: ${formatQty(prod.currentStock)}"
-                                else -> "Stock OK"
+                                prod.currentStock <= 0.0 -> "Sin existencia en almacén"
+                                line.quantity > prod.currentStock -> "Existencia: ${formatQty(prod.currentStock)}"
+                                else -> "Disponible"
                             }
-                            val badgeColor = if (stockBadge == "Stock OK") EmeraldSuccess else AmberTertiary
+                            val badgeColor = if (stockBadge == "Disponible") EmeraldSuccess else AmberTertiary
                             val modeTag = if (line.operationMode.equals("ALQUILER", ignoreCase = true)) "ALQUILER" else "VENTA"
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -638,7 +708,7 @@ private fun SalesOpportunityCard(
                             ) {
                                 Text(
                                     "[$modeTag] ${line.description.ifBlank { line.sku }} • ${formatQty(line.quantity)} ${line.uom}" +
-                                        if (line.rentalDepreciationUsd > 0.0) " (+Deprec: ${formatUsd(line.rentalDepreciationUsd)})" else "",
+                                        if (line.rentalDepreciationUsd > 0.0) " (+Depreciación: ${formatUsd(line.rentalDepreciationUsd)})" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -673,23 +743,23 @@ private fun SalesOpportunityCard(
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             StatusPill(
-                                label = if (opportunity.billingNotified) "Admin/Fact. ✓" else "Admin Pendiente",
+                                label = if (opportunity.billingNotified) "Administración y Facturación Listo" else "Administración Pendiente",
                                 containerColor = if (opportunity.billingNotified) EmeraldContainer else AmberContainer,
                                 contentColor = if (opportunity.billingNotified) EmeraldSuccess else AmberTertiary
                             )
                             StatusPill(
-                                label = if (opportunity.warehouseNotified) "Almacén/Compras ✓" else "Almacén Pend.",
+                                label = if (opportunity.warehouseNotified) "Almacén y Compras Listo" else "Almacén Pendiente",
                                 containerColor = if (opportunity.warehouseNotified) EmeraldContainer else AmberContainer,
                                 contentColor = if (opportunity.warehouseNotified) EmeraldSuccess else AmberTertiary
                             )
                             StatusPill(
-                                label = if (opportunity.transportNotified) "Chofer/Recep. ✓" else "Ruta Pend.",
+                                label = if (opportunity.transportNotified) "Chofer y Recepción Listo" else "Ruta Pendiente",
                                 containerColor = if (opportunity.transportNotified) EmeraldContainer else AmberContainer,
                                 contentColor = if (opportunity.transportNotified) EmeraldSuccess else AmberTertiary
                             )
                             if (opportunity.typeEnum() == SalesOpportunityType.SERVICIO_FIJO) {
                                 StatusPill(
-                                    label = if (opportunity.recruitmentNotified) "RRHH Búsqueda ✓" else "RRHH Verif.",
+                                    label = if (opportunity.recruitmentNotified) "Talento Humano en Búsqueda" else "Talento Humano por Verificar",
                                     containerColor = CyanContainer,
                                     contentColor = CyanSecondary
                                 )
@@ -704,7 +774,7 @@ private fun SalesOpportunityCard(
                             ) {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Disparar Flujo: Admin, Compras/Almacén, Chofer y RRHH")
+                                Text("Activar Flujo: Administración, Compras, Almacén, Chofer y Talento Humano")
                             }
                         }
                     }
@@ -727,7 +797,7 @@ private fun SalesOpportunityCard(
                             Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberTertiary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "${missingItems.size} ítem(s) en Stock 0 o fuera de catálogo.",
+                                text = "${missingItems.size} ítem(s) sin existencia o fuera de catálogo.",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Medium
                             )
@@ -735,12 +805,12 @@ private fun SalesOpportunityCard(
                         Spacer(Modifier.width(6.dp))
                         FilledTonalButton(
                             onClick = onRequestRfq,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("sales_request_rfq_${opportunity.id}")
                         ) {
                             Icon(Icons.Rounded.ShoppingCartCheckout, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (opportunity.linkedRfqCode.isBlank()) "Solicitar RFQ" else "Re-enviar RFQ")
+                            Text(if (opportunity.linkedRfqCode.isBlank()) "Enviar a Solicitud" else "Reenviar Solicitud")
                         }
                     }
                 }
@@ -781,7 +851,7 @@ private fun SalesOpportunityCard(
                             )
                             Text(
                                 text = if (isLoss) {
-                                    "⚠ Pérdida ${formatUsd(profit)} (${String.format(java.util.Locale.US, "%.1f", realMargin)}%)"
+                                    "Pérdida ${formatUsd(profit)} (${String.format(java.util.Locale.US, "%.1f", realMargin)}%)"
                                 } else {
                                     "Ganancia: +${formatUsd(profit)} • Margen: ${String.format(java.util.Locale.US, "%.1f", realMargin)}%"
                                 },
@@ -791,7 +861,7 @@ private fun SalesOpportunityCard(
                             )
                         }
                         StatusPill(
-                            label = if (opportunity.pricingMode == "MANUAL_PRICE") "Manual" else "Auto %",
+                            label = if (opportunity.pricingMode == "MANUAL_PRICE") "Manual" else "Automático %",
                             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                             contentColor = NavyPrimary
                         )
@@ -806,30 +876,41 @@ private fun SalesOpportunityCard(
                 fontWeight = FontWeight.Bold,
                 color = NavyPrimary
             )
-            if (onLaunchMarketRfq != null && items.isNotEmpty()) {
-                FilledTonalButton(
-                    onClick = onLaunchMarketRfq,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("sales_launch_market_rfq_${opportunity.id}")
-                ) {
-                    Icon(Icons.Rounded.ShoppingCartCheckout, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Licitar Ítems en Kálpe Market (RFQ)")
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(onClick = onPdf, modifier = Modifier.testTag("sales_pdf_${opportunity.id}")) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Vista Previa PDF")
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (st != SalesStage.GANADO) {
+                    Button(
+                        onClick = onApproveSale,
+                        modifier = Modifier.testTag("sales_approve_${opportunity.id}")
+                    ) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Aprobar Venta")
+                    }
                 }
                 OutlinedButton(onClick = onEdit, modifier = Modifier.testTag("sales_edit_${opportunity.id}")) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Editar")
                 }
-                Spacer(Modifier.weight(1f))
+                if (st != SalesStage.PERDIDO) {
+                    FilledTonalButton(
+                        onClick = onRequestRfq,
+                        modifier = Modifier.testTag("sales_send_rfq_action_${opportunity.id}")
+                    ) {
+                        Icon(Icons.Rounded.ShoppingCartCheckout, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Enviar a Solicitud RFQ")
+                    }
+                }
+                FilledTonalButton(onClick = onPdf, modifier = Modifier.testTag("sales_pdf_${opportunity.id}")) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Vista Previa PDF")
+                }
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar oportunidad", tint = CrimsonDanger)
                 }
@@ -844,6 +925,7 @@ private fun SalesOpportunityDialog(
     existing: SalesOpportunity?,
     existingCount: Int,
     products: List<Product>,
+    clients: List<ClientSite> = emptyList(),
     supplierPrices: List<com.kalpe.app.data.model.SupplierPriceEntry> = emptyList(),
     bcvRate: Double = 1.0,
     onDismiss: () -> Unit,
@@ -888,6 +970,8 @@ private fun SalesOpportunityDialog(
         }
     }
     var showCatalogPicker by remember { mutableStateOf(false) }
+    var showFixedClientPicker by remember { mutableStateOf(false) }
+    var editingLineIndex by remember { mutableStateOf<Int?>(null) }
 
     var showCustomItemForm by remember { mutableStateOf(false) }
     var customDesc by remember { mutableStateOf("") }
@@ -923,9 +1007,35 @@ private fun SalesOpportunityDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (existing?.linkedQuoteTitle?.isNotBlank() == true) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CyanContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Orden recibida desde Compras: ${existing.linkedQuoteTitle}. Puedes modificar descripciones, cantidades, costos unitarios y margen comercial antes de aprobar o enviar a solicitud.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NavyPrimary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = proposalCode, onValueChange = { proposalCode = it }, label = { Text("Código") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = closeDate, onValueChange = { closeDate = it }, label = { Text("Cierre Est.") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = closeDate, onValueChange = { closeDate = it }, label = { Text("Cierre Estimado") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                if (clients.isNotEmpty()) {
+                    FilledTonalButton(
+                        onClick = { showFixedClientPicker = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sales_pick_fixed_client_button")
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Seleccionar Cliente de Servicio Fijo (${clients.size})")
+                    }
                 }
                 OutlinedTextField(value = clientName, onValueChange = { clientName = it }, label = { Text("Cliente / Prospecto *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1009,21 +1119,21 @@ private fun SalesOpportunityDialog(
                                         }
                                     },
                                     enabled = customRubro.allowsRental,
-                                    label = { Text(if (customRubro.allowsRental) "Alquiler" else "Alquiler N/A") }
+                                    label = { Text(if (customRubro.allowsRental) "Alquiler" else "Alquiler No Aplica") }
                                 )
                                 FilterChip(
                                     selected = (customOpMode == "ALQUILER" && customRubro.allowsRental) || customIncludeDep,
                                     onClick = { customIncludeDep = !customIncludeDep },
-                                    label = { Text("Deprec. Maquinaria") }
+                                    label = { Text("Depreciación de Maquinaria") }
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedTextField(value = customQtyText, onValueChange = { customQtyText = it }, label = { Text("Cant.") }, singleLine = true, modifier = Modifier.weight(0.8f))
-                                OutlinedTextField(value = customUom, onValueChange = { customUom = it }, label = { Text("Und.") }, singleLine = true, modifier = Modifier.weight(0.8f))
+                                OutlinedTextField(value = customQtyText, onValueChange = { customQtyText = it }, label = { Text("Cantidad") }, singleLine = true, modifier = Modifier.weight(0.8f))
+                                OutlinedTextField(value = customUom, onValueChange = { customUom = it }, label = { Text("Unidad") }, singleLine = true, modifier = Modifier.weight(0.8f))
                                 OutlinedTextField(
                                     value = customPriceText,
                                     onValueChange = { customPriceText = it },
-                                    label = { Text(if (customOpMode == "ALQUILER") "Material USD" else "Est. USD") },
+                                    label = { Text(if (customOpMode == "ALQUILER") "Material USD" else "Estimado USD") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1037,14 +1147,14 @@ private fun SalesOpportunityDialog(
                                 val cPct = customDepPctText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
                                 val cLiveDep = ErpLineItem.calculateRentalDepreciation(cAcq, cCycles, cDays, cPct, cQty)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    OutlinedTextField(value = customAcqValText, onValueChange = { customAcqValText = it }, label = { Text("Valor Equipo ($)") }, singleLine = true, modifier = Modifier.weight(1.1f))
-                                    OutlinedTextField(value = customCyclesText, onValueChange = { customCyclesText = it.filter { c -> c.isDigit() } }, label = { Text("Vida Útil (d)") }, singleLine = true, modifier = Modifier.weight(0.9f))
-                                    OutlinedTextField(value = customRentalDaysText, onValueChange = { customRentalDaysText = it.filter { c -> c.isDigit() } }, label = { Text("Días Alq.") }, singleLine = true, modifier = Modifier.weight(0.8f))
+                                    OutlinedTextField(value = customAcqValText, onValueChange = { customAcqValText = it }, label = { Text("Valor Equipo USD") }, singleLine = true, modifier = Modifier.weight(1.1f))
+                                    OutlinedTextField(value = customCyclesText, onValueChange = { customCyclesText = it.filter { c -> c.isDigit() } }, label = { Text("Vida Útil (días)") }, singleLine = true, modifier = Modifier.weight(0.9f))
+                                    OutlinedTextField(value = customRentalDaysText, onValueChange = { customRentalDaysText = it.filter { c -> c.isDigit() } }, label = { Text("Días Alquiler") }, singleLine = true, modifier = Modifier.weight(0.8f))
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(value = customDepPctText, onValueChange = { customDepPctText = it }, label = { Text("% Deprec. (auto)") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    OutlinedTextField(value = customDepPctText, onValueChange = { customDepPctText = it }, label = { Text("% Depreciación") }, singleLine = true, modifier = Modifier.weight(1f))
                                     Text(
-                                        "Deprec.: ${formatUsd(cLiveDep)}",
+                                        "Depreciación: ${formatUsd(cLiveDep)}",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = EmeraldSuccess,
@@ -1115,26 +1225,32 @@ private fun SalesOpportunityDialog(
                                     Text("[$modeBadge] ${line.description.ifBlank { line.sku }}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                     Text(
                                         "${formatQty(line.quantity)} ${line.uom} × ${formatUsd(line.unitCostUsd)}" +
-                                            (if (line.rentalDepreciationUsd > 0.0) " + Deprec. ${formatUsd(line.rentalDepreciationUsd)}" else "") +
+                                            (if (line.rentalDepreciationUsd > 0.0) " + Depreciación ${formatUsd(line.rentalDepreciationUsd)}" else "") +
                                             " = ${formatUsd(line.lineTotalWithDepreciationUsd())}" +
-                                            if (line.productId.isBlank()) " • Requiere RFQ" else "",
+                                            if (line.productId.isBlank()) " • Requiere Solicitud" else "",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (line.productId.isBlank()) AmberTertiary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                TextButton(
+                                IconButton(
+                                    onClick = { editingLineIndex = idx },
+                                    modifier = Modifier.testTag("sales_edit_line_$idx")
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Editar ítem")
+                                }
+                                IconButton(
                                     onClick = {
                                         val nextQ = (line.quantity - 1.0).coerceAtLeast(1.0)
                                         lineItems[idx] = line.copy(quantity = nextQ)
                                         syncTotalFromItems()
                                     }
-                                ) { Text("−") }
-                                TextButton(
+                                ) { Text("−", fontWeight = FontWeight.Bold) }
+                                IconButton(
                                     onClick = {
                                         lineItems[idx] = line.copy(quantity = line.quantity + 1.0)
                                         syncTotalFromItems()
                                     }
-                                ) { Text("+") }
+                                ) { Text("+", fontWeight = FontWeight.Bold) }
                                 IconButton(onClick = {
                                     lineItems.removeAt(idx)
                                     syncTotalFromItems()
@@ -1154,7 +1270,7 @@ private fun SalesOpportunityDialog(
                                                 selectedSupplierName = offer.supplierName
                                                 syncTotalFromItems()
                                             },
-                                            label = { Text("${offer.supplierName.take(12)} ${formatUsd(net)}", style = MaterialTheme.typography.labelSmall) }
+                                            label = { Text("${offer.supplierName.take(16)} ${formatUsd(net)}", style = MaterialTheme.typography.labelSmall) }
                                         )
                                     }
                                 }
@@ -1173,6 +1289,117 @@ private fun SalesOpportunityDialog(
                             showCatalogPicker = false
                         }
                     )
+                }
+
+                if (showFixedClientPicker) {
+                    ErpSearchableSelectorDialog(
+                        title = "Clientes de Servicio Fijo",
+                        items = clients.sortedByDescending { it.active },
+                        keyOf = { it.id },
+                        titleOf = { it.name },
+                        subtitleOf = { c ->
+                            listOfNotNull(
+                                c.contactName.takeIf { it.isNotBlank() }?.let { "Contacto: $it" },
+                                c.address.takeIf { it.isNotBlank() }
+                            ).joinToString(" • ").ifBlank { c.workDaysPattern }
+                        },
+                        badgeOf = { c ->
+                            val label = if (c.active) "Activo • ${c.totalStaffCount()} personas" else "Inactivo"
+                            val colors = if (c.active) EmeraldContainer to EmeraldSuccess else CrimsonContainer to CrimsonDanger
+                            label to colors
+                        },
+                        searchTokensOf = { c -> listOf(c.name, c.contactName, c.contactPhone, c.address) },
+                        emptyMessage = "No hay clientes de servicio fijo registrados aún.",
+                        searchPlaceholder = "Buscar cliente fijo o contacto...",
+                        onSelect = { c ->
+                            clientName = c.name
+                            if (c.contactName.isNotBlank()) contactName = c.contactName
+                            if (c.contactPhone.isNotBlank()) contactPhone = c.contactPhone
+                            type = SalesOpportunityType.SERVICIO_FIJO
+                            if (scope.isBlank()) {
+                                scope = "Cotización adicional de servicio o suministros para cliente fijo: ${c.name}"
+                            }
+                            showFixedClientPicker = false
+                        },
+                        onDismiss = { showFixedClientPicker = false }
+                    )
+                }
+
+                editingLineIndex?.let { editIdx ->
+                    val targetLine = lineItems.getOrNull(editIdx)
+                    if (targetLine != null) {
+                        var editDesc by remember(editIdx, targetLine) { mutableStateOf(targetLine.description) }
+                        var editQty by remember(editIdx, targetLine) { mutableStateOf(formatQty(targetLine.quantity)) }
+                        var editUom by remember(editIdx, targetLine) { mutableStateOf(targetLine.uom) }
+                        var editPrice by remember(editIdx, targetLine) {
+                            mutableStateOf(String.format(java.util.Locale.US, "%.2f", targetLine.unitCostUsd))
+                        }
+                        var editMode by remember(editIdx, targetLine) {
+                            mutableStateOf(if (targetLine.operationMode.equals("ALQUILER", ignoreCase = true)) "ALQUILER" else "VENTA")
+                        }
+                        AlertDialog(
+                            onDismissRequest = { editingLineIndex = null },
+                            title = { Text("Editar Ítem de Cotización") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = editDesc,
+                                        onValueChange = { editDesc = it },
+                                        label = { Text("Descripción *") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = editQty,
+                                            onValueChange = { editQty = it },
+                                            label = { Text("Cantidad") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = editUom,
+                                            onValueChange = { editUom = it },
+                                            label = { Text("Unidad") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = editPrice,
+                                        onValueChange = { editPrice = it },
+                                        label = { Text("Precio / Costo Unitario USD") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(selected = editMode == "VENTA", onClick = { editMode = "VENTA" }, label = { Text("Venta") })
+                                        FilterChip(selected = editMode == "ALQUILER", onClick = { editMode = "ALQUILER" }, label = { Text("Alquiler") })
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        val nextQty = editQty.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.01) ?: targetLine.quantity
+                                        val nextPrice = editPrice.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: targetLine.unitCostUsd
+                                        lineItems[editIdx] = targetLine.copy(
+                                            description = editDesc.trim().ifBlank { targetLine.description },
+                                            quantity = nextQty,
+                                            uom = editUom.trim().ifBlank { targetLine.uom },
+                                            unitCostUsd = nextPrice,
+                                            operationMode = editMode
+                                        )
+                                        syncTotalFromItems()
+                                        editingLineIndex = null
+                                    },
+                                    enabled = editDesc.trim().length >= 2,
+                                    modifier = Modifier.testTag("sales_save_edited_line_button")
+                                ) { Text("Aplicar Cambios") }
+                            },
+                            dismissButton = { TextButton(onClick = { editingLineIndex = null }) { Text("Cancelar") } }
+                        )
+                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -1314,8 +1541,8 @@ private fun SalesOpportunityDialog(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = mrrText, onValueChange = { mrrText = it }, label = { Text("Mensual USD") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = probText, onValueChange = { probText = it.filter { c -> c.isDigit() }.take(3) }, label = { Text("Prob %") }, singleLine = true, modifier = Modifier.weight(0.75f))
+                    OutlinedTextField(value = mrrText, onValueChange = { mrrText = it }, label = { Text("Mensualidad USD") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = probText, onValueChange = { probText = it.filter { c -> c.isDigit() }.take(3) }, label = { Text("Probabilidad %") }, singleLine = true, modifier = Modifier.weight(0.75f))
                 }
                 OutlinedTextField(value = scope, onValueChange = { scope = it }, label = { Text("Alcance técnico y comercial") }, minLines = 2, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Condiciones / Observaciones") }, maxLines = 2, modifier = Modifier.fillMaxWidth())

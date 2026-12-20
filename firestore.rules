@@ -582,7 +582,7 @@ optStr(data,'declaredBootSize',12) &&
 optStr(data,'fittedShirtSize',12) &&
 optStr(data,'fittedPantsSize',12) &&
 optStr(data,'fittedBootSize',12) &&
-(!('uniformCondition' in data) || (data.uniformCondition is string && data.uniformCondition in ['UN24', 'UM24'])) &&
+(!('uniformCondition' in data) || (data.uniformCondition is string && data.uniformCondition in ['NUEVO', 'USADO', 'UN24', 'UM24'])) &&
 optBool(data,'uniformRequestedToWarehouse') &&
 isNonNegNumber(data.salaryExpectationUsd) && data.salaryExpectationUsd <= 1000000 &&
 hasTs(data);
@@ -645,6 +645,21 @@ isStr(data.paymentMethod,0,40) &&
 isPosNumber(data.amountUsd) && data.amountUsd <= 100000000 &&
 isPosNumber(data.bcvRate) && data.bcvRate <= 1000000 &&
 isStr(data.linkedServiceId,0,128) &&
+isStr(data.notes,0,300) &&
+hasTs(data);
+}
+function isValidCompanyFixedAsset(data, userId) {
+return isValidOwnerField(data, userId) &&
+isValidId(data.companyId) &&
+isStr(data.assetCode,2,40) &&
+isStr(data.name,2,160) &&
+isStr(data.category,2,80) &&
+isStr(data.locationArea,1,120) &&
+isStr(data.assignedResponsible,0,120) &&
+optStr(data,'brandModelSerial',160) &&
+optStr(data,'acquisitionDate',30) &&
+isNonNegNumber(data.acquisitionCostUsd) && data.acquisitionCostUsd <= 100000000 &&
+data.status is string && data.status in ['OPERATIVO', 'EN_MANTENIMIENTO', 'EN_RESGUARDO', 'DESINCORPORADO'] &&
 isStr(data.notes,0,300) &&
 hasTs(data);
 }
@@ -759,14 +774,19 @@ return isValidOwnerField(data, userId) &&
 isValidId(data.companyId) &&
 isStr(data.templateType,2,50) &&
 isStr(data.customTitle,0,140) &&
+optStr(data,'customSubtitle',160) &&
 isStr(data.headerNote,0,400) &&
 isStr(data.introText,0,1000) &&
+optStr(data,'legalClause',600) &&
 isStr(data.footerNote,0,500) &&
 isStr(data.signatureLeftLabel,0,100) &&
+optStr(data,'signatureCenterLabel',100) &&
 isStr(data.signatureRightLabel,0,100) &&
 (!('logoPosition' in data) || (data.logoPosition is string && data.logoPosition in ['LEFT', 'CENTER', 'RIGHT'])) &&
 optNum(data,'logoScale',0.5,2.0) &&
 optNum(data,'fontScale',0.7,1.5) &&
+optStr(data,'primaryColorHex',12) &&
+optStr(data,'accentColorHex',12) &&
 optBool(data,'showPrices') &&
 optBool(data,'showCodes') &&
 optBool(data,'showSignatures') &&
@@ -1246,6 +1266,13 @@ allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(entryId) && isValidAccountingEntry(incoming(), userId);
 allow update: if isOwner(userId) && isValidId(entryId) && isValidAccountingEntry(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
 allow delete: if isOwner(userId) && isValidId(entryId);
+}
+match /company_fixed_assets/{assetId} {
+allow get: if isOwner(userId) && isValidId(assetId);
+allow list: if isOwner(userId);
+allow create: if isOwner(userId) && isValidId(assetId) && isValidCompanyFixedAsset(incoming(), userId);
+allow update: if isOwner(userId) && isValidId(assetId) && isValidCompanyFixedAsset(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow delete: if isOwner(userId) && isValidId(assetId);
 }
 match /worker_attendance/{entryId} {
 allow get: if isOwner(userId) && isValidId(entryId);
@@ -1836,6 +1863,17 @@ allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &
 isValidId(entryId) && isValidAccountingEntry(incoming(), '') &&
 incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(entryId);
+}
+match /company_fixed_assets/{assetId} {
+allow get: if isWorkspaceMember(workspaceId) && isValidId(assetId);
+allow list: if isWorkspaceMember(workspaceId);
+allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+isValidId(assetId) && incoming().userId == request.auth.uid &&
+isValidCompanyFixedAsset(incoming(), '');
+allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+isValidId(assetId) && isValidCompanyFixedAsset(incoming(), '') &&
+incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(assetId);
 }
 match /worker_attendance/{entryId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(entryId);

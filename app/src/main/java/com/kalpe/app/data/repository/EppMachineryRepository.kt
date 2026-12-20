@@ -358,7 +358,7 @@ class EppMachineryRepository private constructor(
 
             lines.forEach { line ->
                 val linked = line.linkedProduct
-                val cleanCode = (linked?.sku ?: line.itemCode).trim().uppercase(Locale.ROOT).ifBlank { "UN24" }.take(40)
+                val cleanCode = (linked?.sku ?: line.itemCode).trim().uppercase(Locale.ROOT).ifBlank { "NUEVO" }.take(40)
                 val cleanDesc = (linked?.description ?: line.itemDescription).trim().take(160)
                 val cleanSize = line.size.trim().ifBlank { "U" }.uppercase(Locale.ROOT).take(16)
                 val cleanReason = line.reason.trim().take(120)

@@ -88,7 +88,9 @@ import com.kalpe.app.data.model.PurchaseRequest
 import com.kalpe.app.data.model.PurchaseStatus
 import com.kalpe.app.data.model.PurchaseUrgency
 import com.kalpe.app.data.model.QuoteBatchMode
+import com.kalpe.app.data.model.QuoteDraftDocument
 import com.kalpe.app.data.model.QuoteDraftLine
+import com.kalpe.app.data.model.QuoteDraftStatus
 import com.kalpe.app.data.model.Supplier
 import com.kalpe.app.data.model.SupplierCorridorPlan
 import com.kalpe.app.data.model.NoteTemplateType
@@ -140,9 +142,11 @@ fun PurchaseApprovalsScreen(
     onReceiveRequest: (PurchaseRequest, Map<String, Product>) -> Unit,
     onAddQuoteProductsBatch: (List<Pair<Product, Double>>, String) -> Unit,
     onImportQuoteBatchUri: (Context, Uri) -> Unit,
-    onLoadSampleSpotLot: () -> Unit,
+    onLoadLowStock: () -> Unit,
     onUpdateQuoteQty: (String, Double) -> Unit,
     onAssignQuoteSupplier: (String, String, Double, String, Double) -> Unit,
+    onAssignQuoteSupplierAndSavePrice: (String, Supplier, Double, Boolean, String, Double, Boolean) -> Unit = { _, _, _, _, _, _, _ -> },
+    onAssignAllQuoteLinesToSupplier: (Supplier) -> Unit = {},
     onAutoAssignLowest: () -> Unit,
     onRemoveQuoteLine: (String) -> Unit,
     onClearQuoteDraft: () -> Unit,
@@ -150,6 +154,20 @@ fun PurchaseApprovalsScreen(
     onGenerateQuoteOrders: (String, String, String) -> Unit,
     onRecordPaymentAndRefund: (PurchaseRequest, PaymentInstrument?, String, String, String, Double, Double, String, String, String) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     activeRole: ErpUserRole = ErpUserRole.GERENCIA,
+    canApprovePurchases: Boolean = activeRole == ErpUserRole.GERENCIA,
+    activeQuoteDraftId: String? = null,
+    activeQuoteCode: String = "",
+    activeQuoteStatus: QuoteDraftStatus = QuoteDraftStatus.EN_PROCESO,
+    activeQuoteObservation: String = "",
+    onSetActiveQuoteObservation: (String) -> Unit = {},
+    onStartNewQuote: () -> Unit = {},
+    onSaveQuoteDraft: (QuoteDraftStatus) -> Unit = {},
+    onLoadQuoteDraft: (QuoteDraftDocument) -> Unit = {},
+    onDecideQuoteDraft: (QuoteDraftDocument, Boolean, String) -> Unit = { _, _, _ -> },
+    onReopenQuoteDraft: (QuoteDraftDocument, String) -> Unit = { _, _ -> },
+    onCancelQuoteDraft: (String?, String, String) -> Unit = { _, _, _ -> },
+    onDuplicateQuoteDraft: (QuoteDraftDocument) -> Unit = {},
+    onDeleteQuoteDraft: (QuoteDraftDocument) -> Unit = {},
     onGerenciaEditRequest: (PurchaseRequest, Company, String, Supplier?, PurchaseUrgency, String, List<ErpLineItem>, String) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onGerenciaDeleteRequest: (PurchaseRequest, String) -> Unit = { _, _ -> },
     onQuickCatalogProduct: (companyId: String, sku: String, description: String, category: String, uom: String, unitCostUsd: Double) -> Unit = { _, _, _, _, _, _ -> },
@@ -263,9 +281,11 @@ fun PurchaseApprovalsScreen(
                     onSetProximityWeight = onSetQuoteProximityWeight,
                     onAddProductsBatch = onAddQuoteProductsBatch,
                     onImportBatchUri = onImportQuoteBatchUri,
-                    onLoadSampleSpotLot = onLoadSampleSpotLot,
+                    onLoadLowStock = onLoadLowStock,
                     onUpdateQty = onUpdateQuoteQty,
                     onAssignSupplier = onAssignQuoteSupplier,
+                    onAssignSupplierAndSavePrice = onAssignQuoteSupplierAndSavePrice,
+                    onAssignAllToSupplier = onAssignAllQuoteLinesToSupplier,
                     onAutoAssignLowest = onAutoAssignLowest,
                     onRemoveLine = onRemoveQuoteLine,
                     onClearDraft = onClearQuoteDraft,
@@ -273,6 +293,20 @@ fun PurchaseApprovalsScreen(
                     onGenerateOrders = onGenerateQuoteOrders,
                     onSendToSales = onSendQuoteToSales,
                     onOpenMarketRfqFromQuoter = onOpenMarketRfqFromQuoter,
+                    activeQuoteDraftId = activeQuoteDraftId,
+                    activeQuoteCode = activeQuoteCode,
+                    activeQuoteStatus = activeQuoteStatus,
+                    activeQuoteObservation = activeQuoteObservation,
+                    canApprovePurchases = canApprovePurchases,
+                    onSetActiveQuoteObservation = onSetActiveQuoteObservation,
+                    onStartNewQuote = onStartNewQuote,
+                    onSaveQuoteDraft = onSaveQuoteDraft,
+                    onLoadQuoteDraft = onLoadQuoteDraft,
+                    onDecideQuoteDraft = onDecideQuoteDraft,
+                    onReopenQuoteDraft = onReopenQuoteDraft,
+                    onCancelQuoteDraft = onCancelQuoteDraft,
+                    onDuplicateQuoteDraft = onDuplicateQuoteDraft,
+                    onDeleteQuoteDraft = onDeleteQuoteDraft,
                     onNotify = onNotify
                 )
             } else {
@@ -394,7 +428,7 @@ fun PurchaseApprovalsScreen(
                                 onReceive = { onReceiveRequest(req, snapshot.allProducts.associateBy { it.id }) },
                                 onEditPayment = { paymentTarget = req to false },
                                 onEditRefund = { paymentTarget = req to true },
-                                isGerencia = activeRole == ErpUserRole.GERENCIA,
+                                isGerencia = canApprovePurchases,
                                 onGerenciaEdit = { gerenciaEditTarget = req },
                                 onGerenciaDelete = { gerenciaDeleteTarget = req },
                                 onSharePdf = { pdfEditorTarget = req to true },
@@ -483,16 +517,16 @@ fun PurchaseApprovalsScreen(
     val pdfTarget = pdfEditorTarget
     if (pdfTarget != null && company != null) {
         val (req, _) = pdfTarget
-        val base = savedPoTemplate?.toOverrides()
+        val initialOverrides = (savedPoTemplate?.toOverrides() ?: PdfTextOverrides()).mergedWith(
+            fallbackTitle = "ORDEN DE COMPRA",
+            fallbackHeaderNote = company.pdfHeaderNote,
+            fallbackFooterNote = company.pdfFooterNote
+        )
         PdfPreviewDialog(
-            documentTitle = "Vista Previa OC — ${req.requestCode}",
+            documentTitle = "Vista Previa Orden de Compra — ${req.requestCode}",
             fileName = "${req.requestCode}.pdf",
             shareSubject = "Orden de Compra ${req.requestCode}",
-            initialOverrides = PdfTextOverrides(
-                title = base?.title?.ifBlank { "ORDEN DE COMPRA" } ?: "ORDEN DE COMPRA",
-                headerNote = base?.headerNote?.ifBlank { company.pdfHeaderNote } ?: company.pdfHeaderNote,
-                footerNote = base?.footerNote?.ifBlank { company.pdfFooterNote } ?: company.pdfFooterNote
-            ),
+            initialOverrides = initialOverrides,
             buildPdf = { overrides ->
                 val sup = suppliersById[req.supplierId]
                 ErpPdfGenerator.buildPurchaseOrderPdf(company, req, sup, bcv, context, overrides)
@@ -695,7 +729,7 @@ private fun PurchaseRequestCard(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Subtotal: ${formatUsd(request.subtotalUsd)}", style = MaterialTheme.typography.labelSmall)
                         Text("IVA: ${formatUsd(request.ivaUsd)}", style = MaterialTheme.typography.labelSmall)
-                        Text("Ret. SENIAT: -${formatUsd(request.withholdingUsd)}", style = MaterialTheme.typography.labelSmall)
+                        Text("Retención SENIAT: -${formatUsd(request.withholdingUsd)}", style = MaterialTheme.typography.labelSmall)
                     }
                     Spacer(Modifier.height(4.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1235,7 +1269,7 @@ private fun CreatePurchaseRequestDialog(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(qtyText, { qtyText = it }, label = { Text("Cant.") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(qtyText, { qtyText = it }, label = { Text("Cantidad") }, singleLine = true, modifier = Modifier.weight(1f))
                     Button(onClick = {
                         val qty = qtyText.replace(',', '.').toDoubleOrNull() ?: 0.0
                         if (qty > 0.0) {

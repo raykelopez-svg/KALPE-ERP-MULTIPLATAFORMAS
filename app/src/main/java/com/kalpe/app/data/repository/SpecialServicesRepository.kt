@@ -358,7 +358,7 @@ class SpecialServicesRepository(
                                 "companyId" to svc.companyId,
                                 "sku" to cleanSku,
                                 "description" to cleanName,
-                                "category" to "Materiales",
+                                "category" to "Productos y Materiales",
                                 "uom" to item.uom.ifBlank { "UND" }.take(20),
                                 "specs" to "Ingresado desde retorno ${svc.serviceCode}".take(160),
                                 "currentStock" to delta,
@@ -466,7 +466,7 @@ class SpecialServicesRepository(
                         "quantity" to quantity,
                         "unitCostUsd" to product.averageCostUsd,
                         "resultingStock" to nextStock,
-                        "notes" to "Transferencia a Inventario Retornable (Serv. Esp.)${if (cleanNote.isNotBlank()) " • $cleanNote" else ""}".take(240),
+                        "notes" to "Transferencia a Inventario Retornable (Servicio Especial)${if (cleanNote.isNotBlank()) " • $cleanNote" else ""}".take(240),
                         "actorName" to actorName.ifBlank { "Usuario ERP" }.take(100),
                         "createdAt" to ts
                     ))
@@ -505,7 +505,7 @@ class SpecialServicesRepository(
                             "quantity" to quantity,
                             "unitCostUsd" to specialItem.unitValueUsd,
                             "resultingStock" to nextStock,
-                            "notes" to "Transferencia desde Inv. Retornable -> Principal${if (cleanNote.isNotBlank()) " • $cleanNote" else ""}".take(240),
+                            "notes" to "Transferencia desde Inventario Retornable hacia Inventario Principal${if (cleanNote.isNotBlank()) " • $cleanNote" else ""}".take(240),
                             "actorName" to actorName.ifBlank { "Usuario ERP" }.take(100),
                             "createdAt" to ts
                         ))
@@ -516,9 +516,9 @@ class SpecialServicesRepository(
                             "companyId" to companyId,
                             "sku" to specialItem.code.uppercase(Locale.ROOT).take(40),
                             "description" to specialItem.name.take(160),
-                            "category" to specialItem.category.ifBlank { "Materiales" }.take(60),
+                            "category" to specialItem.category.ifBlank { "Productos y Materiales" }.take(60),
                             "uom" to specialItem.uom.ifBlank { "UND" }.take(20),
-                            "specs" to "Desde Inv. Retornable".take(160),
+                            "specs" to "Desde Inventario Retornable".take(160),
                             "currentStock" to quantity,
                             "minStock" to 1.0,
                             "averageCostUsd" to specialItem.unitValueUsd,

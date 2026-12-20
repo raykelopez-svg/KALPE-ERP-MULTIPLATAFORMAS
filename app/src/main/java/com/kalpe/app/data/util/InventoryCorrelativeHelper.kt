@@ -20,9 +20,9 @@ object InventoryCorrelativeHelper {
     }
 
     val BASE_STOCK_CATEGORIES: List<CategoryDef> = listOf(
-        CategoryDef("MAT", "Materiales"),
-        CategoryDef("UN24", "Uniformes Nuevos (UN24)"),
-        CategoryDef("UM24", "Uniformes Usados (UM24)"),
+        CategoryDef("MAT", "Productos y Materiales"),
+        CategoryDef("UNIFN", "Uniformes Nuevos"),
+        CategoryDef("UNIFU", "Uniformes Usados"),
         CategoryDef("EPP", "EPP"),
         CategoryDef("OFI", "Materiales de Oficina")
     )
@@ -92,13 +92,13 @@ object InventoryCorrelativeHelper {
         }?.let { return it.prefix }
 
         return when {
-            lower.contains("un24") || (lower.contains("uniforme") && lower.contains("nuev")) -> "UN24"
-            lower.contains("um24") || (lower.contains("uniforme") && lower.contains("usad")) -> "UM24"
+            lower.contains("unifn") || lower.contains("un24") || (lower.contains("uniforme") && lower.contains("nuev")) -> "UNIFN"
+            lower.contains("unifu") || lower.contains("um24") || (lower.contains("uniforme") && lower.contains("usad")) -> "UNIFU"
             lower.contains("epp") || lower.contains("seguridad") || lower.contains("dotac") -> "EPP"
             lower.contains("oficina") || lower.contains("papeler") -> "OFI"
             lower.contains("quim") || lower.contains("limpie") -> "QUI"
             lower.contains("herram") -> "HER"
-            lower.contains("material") || lower.isBlank() -> "MAT"
+            lower.contains("material") || lower.contains("producto") || lower.isBlank() -> "MAT"
             else -> sanitizePrefix("", clean)
         }
     }

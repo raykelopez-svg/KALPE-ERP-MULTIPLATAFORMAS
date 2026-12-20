@@ -73,6 +73,8 @@ object ErpPdfGenerator {
         var canvas = page.canvas
         var pageNum = 1
 
+        val primaryColor = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
+        val accentColor = parseHexColorOr(overrides?.accentColorHex, CompanyBrandHelper.secondaryBrandColorInt(company))
         val effectiveTitle = overrides?.title?.takeIf { it.isNotBlank() } ?: "ORDEN DE COMPRA"
         var y = drawHeaderBanner(
             canvas = canvas,
@@ -93,17 +95,19 @@ object ErpPdfGenerator {
             leftTitle = "DATOS DEL PROVEEDOR",
             leftLines = listOf(
                 request.supplierName.ifBlank { "Proveedor por definir" },
-                "RIF: ${supplier?.rif ?: "No registrado"}  •  Tel: ${supplier?.phone?.ifBlank { "-" } ?: "-"}",
+                "RIF: ${supplier?.rif ?: "No registrado"}  •  Teléfono: ${supplier?.phone?.ifBlank { "-" } ?: "-"}",
                 "Pago: ${supplier?.paymentTerms ?: "Contado"}  •  Logística: ${supplier?.logisticsEnum()?.label ?: "-"}",
                 "Corredor: ${supplier?.corridor?.ifBlank { "Sin corredor asignado" } ?: "-"}"
             ),
             rightTitle = "CONDICIONES FISCALES Y BCV",
             rightLines = listOf(
                 "Almacén destino: ${company.warehouseName}",
-                "SENIAT: ${if (company.withholdingAgent) "Agente Ret. IVA (${company.withholdingPercent}%)" else "No Agente de Retención"}",
-                "Tasa BCV Ref.: Bs. ${String.format(Locale.US, "%.2f", bcvRate)} / USD",
+                "SENIAT: ${if (company.withholdingAgent) "Agente Retención IVA (${company.withholdingPercent}%)" else "No Agente de Retención"}",
+                "Tasa BCV Referencia: Bs. ${String.format(Locale.US, "%.2f", bcvRate)} / USD",
                 "Solicitante: ${request.requesterName} (${request.urgency})"
-            )
+            ),
+            primaryColor = primaryColor,
+            accentColor = accentColor
         )
 
         // Concept / Justification
@@ -116,23 +120,26 @@ object ErpPdfGenerator {
             canvas.drawText("Observaciones: ${effectiveObs.take(105)}", MARGIN, y + 4f, bodyPaint)
             y += 16f
         }
+        val showCodes = overrides?.showCodes != false
 
         // Line Items Table
         y = drawTableHeader(
             canvas = canvas,
             y = y + 4f,
-            headers = listOf("CÓD. SKU", "DESCRIPCIÓN DEL ARTÍCULO", "UDM", "CANT.", "P. UNIT USD", "TOTAL USD"),
-            colOffsets = floatArrayOf(0f, 88f, 326f, 368f, 418f, 480f)
+            headers = listOf(if (showCodes) "CÓDIGO SKU" else "N°", "DESCRIPCIÓN DEL ARTÍCULO", "UNIDAD", "CANTIDAD", "PRECIO USD", "TOTAL USD"),
+            colOffsets = floatArrayOf(0f, 88f, 326f, 368f, 418f, 480f),
+            primaryColor = primaryColor
         )
 
-        val monoPaint = textPaint(8.5f, colorNavy, bold = true, mono = true)
+        val monoPaint = textPaint(8.5f, primaryColor, bold = true, mono = true)
         val numPaint = textPaint(8.5f, Color.BLACK, bold = false, mono = true)
         val descPaint = textPaint(8.5f, Color.BLACK, bold = false)
         val linePaint = Paint().apply { color = colorBorder; strokeWidth = 0.6f }
+        val customFooter = overrides?.footerNote?.takeIf { it.isNotBlank() }
 
         items.forEachIndexed { idx, item ->
             if (y > PAGE_HEIGHT - 190f) {
-                drawFooter(canvas, pageNum, company.shortName)
+                drawFooter(canvas, pageNum, customFooter ?: company.shortName, customFooter != null)
                 doc.finishPage(page)
                 pageNum++
                 page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
@@ -141,8 +148,9 @@ object ErpPdfGenerator {
                 y = drawTableHeader(
                     canvas = canvas,
                     y = y,
-                    headers = listOf("CÓD. SKU", "DESCRIPCIÓN DEL ARTÍCULO", "UDM", "CANT.", "P. UNIT USD", "TOTAL USD"),
-                    colOffsets = floatArrayOf(0f, 88f, 326f, 368f, 418f, 480f)
+                    headers = listOf(if (showCodes) "CÓDIGO SKU" else "N°", "DESCRIPCIÓN DEL ARTÍCULO", "UNIDAD", "CANTIDAD", "PRECIO USD", "TOTAL USD"),
+                    colOffsets = floatArrayOf(0f, 88f, 326f, 368f, 418f, 480f),
+                    primaryColor = primaryColor
                 )
             }
             if (idx % 2 == 1) {
@@ -150,7 +158,7 @@ object ErpPdfGenerator {
                 canvas.drawRect(MARGIN, y, MARGIN + CONTENT_WIDTH, y + 18f, bg)
             }
             val baseline = y + 12.5f
-            canvas.drawText(item.sku.take(15), MARGIN + 4f, baseline, monoPaint)
+            canvas.drawText(if (showCodes) item.sku.take(15) else "${idx + 1}", MARGIN + 4f, baseline, monoPaint)
             canvas.drawText(item.description.take(44), MARGIN + 90f, baseline, descPaint)
             canvas.drawText(item.uom.take(6), MARGIN + 328f, baseline, numPaint)
             canvas.drawText(formatQty(item.quantity), MARGIN + 370f, baseline, numPaint)
@@ -165,20 +173,20 @@ object ErpPdfGenerator {
         val boxLeft = MARGIN + CONTENT_WIDTH - 235f
         val boxWidth = 235f
         val bgBox = Paint().apply { color = colorLightBg }
-        val borderBox = Paint().apply { color = colorNavy; style = Paint.Style.STROKE; strokeWidth = 1f }
+        val borderBox = Paint().apply { color = primaryColor; style = Paint.Style.STROKE; strokeWidth = 1f }
         canvas.drawRect(boxLeft, y, boxLeft + boxWidth, y + 92f, bgBox)
         canvas.drawRect(boxLeft, y, boxLeft + boxWidth, y + 92f, borderBox)
 
         val totLabel = textPaint(9f, colorSlate, bold = true)
         val totVal = textPaint(9f, Color.BLACK, bold = true, mono = true)
-        val totBig = textPaint(10.5f, colorNavy, bold = true, mono = true)
+        val totBig = textPaint(10.5f, primaryColor, bold = true, mono = true)
 
         drawRightAlignedRow(canvas, boxLeft + 8f, boxLeft + boxWidth - 8f, y + 16f, "Subtotal Base:", formatUsd(request.subtotalUsd), totLabel, totVal)
         drawRightAlignedRow(canvas, boxLeft + 8f, boxLeft + boxWidth - 8f, y + 32f, "IVA (16%):", formatUsd(request.ivaUsd), totLabel, totVal)
         drawRightAlignedRow(canvas, boxLeft + 8f, boxLeft + boxWidth - 8f, y + 48f, "Retención SENIAT:", "-${formatUsd(request.withholdingUsd)}", totLabel, totVal)
         canvas.drawLine(boxLeft + 6f, y + 56f, boxLeft + boxWidth - 6f, y + 56f, linePaint)
-        drawRightAlignedRow(canvas, boxLeft + 8f, boxLeft + boxWidth - 8f, y + 71f, "NETO A PAGAR USD:", formatUsd(request.totalUsd), textPaint(9.5f, colorNavy, bold = true), totBig)
-        drawRightAlignedRow(canvas, boxLeft + 8f, boxLeft + boxWidth - 8f, y + 85f, "Equivalente Bs.:", formatBs(request.totalUsd, bcvRate), totLabel, textPaint(8.5f, colorTeal, bold = true, mono = true))
+        drawRightAlignedRow(canvas, boxLeft + 8f, boxLeft + boxWidth - 8f, y + 71f, "NETO A PAGAR USD:", formatUsd(request.totalUsd), textPaint(9.5f, primaryColor, bold = true), totBig)
+        drawRightAlignedRow(canvas, boxLeft + 8f, boxLeft + boxWidth - 8f, y + 85f, "Equivalente Bolívares:", formatBs(request.totalUsd, bcvRate), totLabel, textPaint(8.5f, accentColor, bold = true, mono = true))
 
         // Optional Payment Reference, Refund & Approver notes on the left of totals box
         val leftNoteWidth = CONTENT_WIDTH - boxWidth - 16f
@@ -186,13 +194,13 @@ object ErpPdfGenerator {
             if (request.hasPaymentInfo()) {
                 val methodLbl = if (request.paymentMethod.isNotBlank()) PaymentInstrument.fromCode(request.paymentMethod).label else "Pago"
                 add("PAGO PROVEEDOR: $methodLbl" +
-                    (if (request.paymentReference.isNotBlank()) " Ref #${request.paymentReference}" else "") +
+                    (if (request.paymentReference.isNotBlank()) " Referencia #${request.paymentReference}" else "") +
                     (if (request.paymentBank.isNotBlank()) " (${request.paymentBank})" else "") +
                     (if (request.paidAmountUsd > 0.0) " • ${formatUsd(request.paidAmountUsd)}" else ""))
             }
             if (request.hasRefund()) {
                 add("REINTEGRO: ${formatUsd(request.refundAmountUsd)}" +
-                    (if (request.refundReference.isNotBlank()) " Ref #${request.refundReference}" else "") +
+                    (if (request.refundReference.isNotBlank()) " Referencia #${request.refundReference}" else "") +
                     (if (request.refundReason.isNotBlank()) " — ${request.refundReason}" else ""))
             }
             if (request.approverNotes.isNotBlank()) {
@@ -203,7 +211,7 @@ object ErpPdfGenerator {
             }
         }
         if (leftLines.isNotEmpty()) {
-            val noteTitle = textPaint(8.5f, colorTeal, bold = true)
+            val noteTitle = textPaint(8.5f, accentColor, bold = true)
             val noteBody = textPaint(8f, colorSlate, bold = false)
             canvas.drawText("CONTROL DE PAGO / REINTEGRO Y APROBACIÓN:", MARGIN, y + 14f, noteTitle)
             drawWrappedText(canvas, leftLines.joinToString(" | ").take(280), MARGIN, y + 26f, leftNoteWidth, 11f, noteBody, maxLines = 6)
@@ -214,15 +222,19 @@ object ErpPdfGenerator {
             drawThreeSignatures(
                 canvas = canvas,
                 y = PAGE_HEIGHT - 96f,
-                labels = listOf(
-                    "ELABORADO POR (COMPRAS)" to request.requesterName,
-                    "REVISADO (ADMINISTRACIÓN)" to "",
-                    "APROBADO (GERENCIA / SELLO)" to ""
-                )
+                labels = applySignatureOverrides(
+                    listOf(
+                        "ELABORADO POR (COMPRAS)" to request.requesterName,
+                        "REVISADO (ADMINISTRACIÓN)" to "",
+                        "APROBADO (GERENCIA / SELLO)" to ""
+                    ),
+                    overrides
+                ),
+                primaryColor = primaryColor
             )
         }
 
-        drawFooter(canvas, pageNum, overrides?.footerNote?.takeIf { it.isNotBlank() } ?: company.shortName)
+        drawFooter(canvas, pageNum, customFooter ?: company.shortName, customFooter != null)
         doc.finishPage(page)
 
         return ByteArrayOutputStream().use { baos ->
@@ -245,20 +257,23 @@ object ErpPdfGenerator {
         var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
         var canvas = page.canvas
 
+        val primaryColor = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
+        val accentColor = parseHexColorOr(overrides?.accentColorHex, CompanyBrandHelper.secondaryBrandColorInt(company))
         val isReturn = note.isReturnNote()
         val isEpp = note.isEppScope() || note.isMixedScope()
         val isSpecial = note.isSpecialService()
         val defaultTitle = when {
-            isReturn && note.isMixedScope() -> "NOTA DE RETORNO MIXTA (PROD. + EPP)"
+            isReturn && note.isMixedScope() -> "NOTA DE RETORNO MIXTA (PRODUCTOS + EPP)"
             isReturn && note.isEppScope() -> "NOTA DE RETORNO — EPP Y UNIFORMES"
-            isReturn -> "NOTA DE RETORNO DE MATERIALES"
-            isSpecial && note.isMixedScope() -> "NOTA SERVICIO ESPECIAL — MIXTA (PROD. + EPP)"
+            isReturn -> "NOTA DE RETORNO DE PRODUCTOS Y MATERIALES"
+            isSpecial && note.isMixedScope() -> "NOTA SERVICIO ESPECIAL — MIXTA (PRODUCTOS + EPP)"
             isSpecial -> "NOTA DE ENTREGA — SERVICIO ESPECIAL"
             note.isEppScope() -> "NOTA DE ENTREGA — EPP Y UNIFORMES"
             else -> "NOTA DE ENTREGA"
         }
         val docTitle = overrides?.title?.takeIf { it.isNotBlank() } ?: defaultTitle
         val qrKind = if (isReturn) "NR" else "NE"
+        val customFooter = overrides?.footerNote?.takeIf { it.isNotBlank() }
 
         var y = drawHeaderBanner(
             canvas = canvas,
@@ -268,7 +283,8 @@ object ErpPdfGenerator {
             statusLabel = overrides?.subtitle?.takeIf { it.isNotBlank() } ?: note.status,
             dateText = formatTimestamp(note.createdAt),
             context = context,
-            qrPayload = "KALPE|$qrKind|${note.controlNumber}|${company.rif}|${note.clientName.take(24)}"
+            qrPayload = "KALPE|$qrKind|${note.controlNumber}|${company.rif}|${note.clientName.take(24)}",
+            overrides = overrides
         )
 
         if (note.voided()) {
@@ -277,7 +293,7 @@ object ErpPdfGenerator {
 
         val workersDisplay = note.formattedWorkersSummary().ifBlank {
             if (note.workerName.isNotBlank()) {
-                "${note.workerName}${if (note.workerCedula.isNotBlank()) " (C.I. ${note.workerCedula})" else ""}"
+                "${note.workerName}${if (note.workerCedula.isNotBlank()) " (Cédula ${note.workerCedula})" else ""}"
             } else ""
         }
 
@@ -308,7 +324,7 @@ object ErpPdfGenerator {
             add((if (isReturn) "Almacén receptor: " else "Almacén emisor: ") + company.warehouseName)
             add((if (isReturn) "Recibido en almacén: " else "Despachado por: ") + note.dispatcherName)
             add("Categoría: ${note.scopeEnum().label} • ${note.serviceModalityEnum().label}")
-            val refTag = if (note.referenceNoteCode.isNotBlank()) " • Ref: ${note.referenceNoteCode}" else ""
+            val refTag = if (note.referenceNoteCode.isNotBlank()) " • Referencia: ${note.referenceNoteCode}" else ""
             val ratePart = if (showPrices) "BCV: Bs. ${String.format(Locale.US, "%.2f", note.bcvRateAtIssue)} • " else ""
             add("$ratePart${note.status}$refTag")
         }
@@ -319,7 +335,9 @@ object ErpPdfGenerator {
             leftTitle = leftTitle,
             leftLines = leftLines,
             rightTitle = if (isReturn) "REINGRESO A ALMACÉN Y KARDEX" else "ORIGEN Y CONTROL DE ALMACÉN",
-            rightLines = rightLines
+            rightLines = rightLines,
+            primaryColor = primaryColor,
+            accentColor = accentColor
         )
 
         val introText = overrides?.introText?.takeIf { it.isNotBlank() } ?: company.pdfDeliveryIntro
@@ -328,10 +346,11 @@ object ErpPdfGenerator {
             y += 28f
         }
 
+        val showCodes = overrides?.showCodes != false
         val headers = if (showPrices) {
-            listOf("CÓD. SKU", "DESCRIPCIÓN DEL ARTÍCULO", "UDM", "CANT.", "COSTO REF.", "SUBTOTAL USD")
+            listOf(if (showCodes) "CÓDIGO SKU" else "N°", "DESCRIPCIÓN DEL ARTÍCULO", "UNIDAD", "CANTIDAD", "PRECIO REF.", "SUBTOTAL USD")
         } else {
-            listOf("CÓD. SKU", "DESCRIPCIÓN DEL ARTÍCULO", "UDM", "CANT.")
+            listOf(if (showCodes) "CÓDIGO SKU" else "N°", "DESCRIPCIÓN DEL ARTÍCULO", "UNIDAD", "CANTIDAD")
         }
         val colOffsets = if (showPrices) {
             floatArrayOf(0f, 88f, 326f, 368f, 418f, 480f)
@@ -343,17 +362,18 @@ object ErpPdfGenerator {
             canvas = canvas,
             y = y + 8f,
             headers = headers,
-            colOffsets = colOffsets
+            colOffsets = colOffsets,
+            primaryColor = primaryColor
         )
 
-        val monoPaint = textPaint(8.5f, colorNavy, bold = true, mono = true)
+        val monoPaint = textPaint(8.5f, primaryColor, bold = true, mono = true)
         val numPaint = textPaint(8.5f, Color.BLACK, bold = false, mono = true)
         val descPaint = textPaint(8.5f, Color.BLACK, bold = false)
         val linePaint = Paint().apply { color = colorBorder; strokeWidth = 0.6f }
 
         items.forEachIndexed { idx, item ->
             if (y > PAGE_HEIGHT - 175f) {
-                drawFooter(canvas, pageNum, company.shortName)
+                drawFooter(canvas, pageNum, customFooter ?: company.shortName, customFooter != null)
                 doc.finishPage(page)
                 pageNum++
                 page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
@@ -363,7 +383,8 @@ object ErpPdfGenerator {
                     canvas = canvas,
                     y = MARGIN + 10f,
                     headers = headers,
-                    colOffsets = colOffsets
+                    colOffsets = colOffsets,
+                    primaryColor = primaryColor
                 )
             }
             if (idx % 2 == 1) {
@@ -372,14 +393,14 @@ object ErpPdfGenerator {
             }
             val baseline = y + 12.5f
             if (showPrices) {
-                canvas.drawText(item.sku.take(15), MARGIN + 4f, baseline, monoPaint)
+                canvas.drawText(if (showCodes) item.sku.take(15) else "${idx + 1}", MARGIN + 4f, baseline, monoPaint)
                 canvas.drawText(item.description.take(44), MARGIN + 90f, baseline, descPaint)
                 canvas.drawText(item.uom.take(6), MARGIN + 328f, baseline, numPaint)
                 canvas.drawText(formatQty(item.quantity), MARGIN + 370f, baseline, numPaint)
                 canvas.drawText(formatUsd(item.unitCostUsd), MARGIN + 420f, baseline, numPaint)
                 canvas.drawText(formatUsd(item.lineTotalUsd()), MARGIN + 482f, baseline, numPaint)
             } else {
-                canvas.drawText(item.sku.take(16), MARGIN + 4f, baseline, monoPaint)
+                canvas.drawText(if (showCodes) item.sku.take(16) else "${idx + 1}", MARGIN + 4f, baseline, monoPaint)
                 canvas.drawText(item.description.take(64), MARGIN + 98f, baseline, descPaint)
                 canvas.drawText(item.uom.take(7), MARGIN + 432f, baseline, numPaint)
                 canvas.drawText(formatQty(item.quantity), MARGIN + 490f, baseline, numPaint)
@@ -391,7 +412,7 @@ object ErpPdfGenerator {
         // Totals Bar
         y += 14f
         val barBg = Paint().apply { color = colorLightBg }
-        val barBorder = Paint().apply { color = colorNavy; style = Paint.Style.STROKE; strokeWidth = 1f }
+        val barBorder = Paint().apply { color = primaryColor; style = Paint.Style.STROKE; strokeWidth = 1f }
         canvas.drawRect(MARGIN, y, MARGIN + CONTENT_WIDTH, y + 36f, barBg)
         canvas.drawRect(MARGIN, y, MARGIN + CONTENT_WIDTH, y + 36f, barBorder)
 
@@ -405,10 +426,10 @@ object ErpPdfGenerator {
         )
         if (showPrices) {
             val rightEdge = MARGIN + CONTENT_WIDTH - 10f
-            val usdText = "VALOR REF.: ${formatUsd(note.totalUsd)}"
+            val usdText = "VALOR REFERENCIA: ${formatUsd(note.totalUsd)}"
             val bsText = formatBs(note.totalUsd, note.bcvRateAtIssue)
-            val pUsd = textPaint(10f, colorNavy, bold = true, mono = true).apply { textAlign = Paint.Align.RIGHT }
-            val pBs = textPaint(8.5f, colorTeal, bold = true, mono = true).apply { textAlign = Paint.Align.RIGHT }
+            val pUsd = textPaint(10f, primaryColor, bold = true, mono = true).apply { textAlign = Paint.Align.RIGHT }
+            val pBs = textPaint(8.5f, accentColor, bold = true, mono = true).apply { textAlign = Paint.Align.RIGHT }
             canvas.drawText(usdText, rightEdge, y + 16f, pUsd)
             canvas.drawText(bsText, rightEdge, y + 30f, pBs)
         }
@@ -478,25 +499,31 @@ object ErpPdfGenerator {
 
         // Official 3-Signature Block
         val workerSigFallback = workersDisplay.ifBlank { note.receiverName }
-        drawThreeSignatures(
-            canvas = canvas,
-            y = PAGE_HEIGHT - 92f,
-            labels = if (isReturn) {
-                listOf(
-                    "DEVUELTO POR" to workerSigFallback,
-                    "TRANSPORTADO POR" to note.carrierName.ifBlank { "Transporte" },
-                    "RECIBIDO EN ALMACÉN / SELLO" to note.dispatcherName
-                )
-            } else {
-                listOf(
-                    "DESPACHADO POR (ALMACÉN)" to note.dispatcherName,
-                    "TRANSPORTADO POR" to note.carrierName.ifBlank { "Transporte" },
-                    "RECIBIDO CONFORME / FIRMA" to workerSigFallback
-                )
-            }
-        )
+        if (overrides?.showSignatures != false) {
+            drawThreeSignatures(
+                canvas = canvas,
+                y = PAGE_HEIGHT - 92f,
+                labels = applySignatureOverrides(
+                    if (isReturn) {
+                        listOf(
+                            "DEVUELTO POR" to workerSigFallback,
+                            "TRANSPORTADO POR" to note.carrierName.ifBlank { "Transporte" },
+                            "RECIBIDO EN ALMACÉN / SELLO" to note.dispatcherName
+                        )
+                    } else {
+                        listOf(
+                            "DESPACHADO POR (ALMACÉN)" to note.dispatcherName,
+                            "TRANSPORTADO POR" to note.carrierName.ifBlank { "Transporte" },
+                            "RECIBIDO CONFORME / FIRMA" to workerSigFallback
+                        )
+                    },
+                    overrides
+                ),
+                primaryColor = primaryColor
+            )
+        }
 
-        drawFooter(canvas, pageNum, company.shortName)
+        drawFooter(canvas, pageNum, customFooter ?: company.shortName, customFooter != null)
         doc.finishPage(page)
 
         return ByteArrayOutputStream().use { baos ->
@@ -529,6 +556,10 @@ object ErpPdfGenerator {
         var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
         var canvas = page.canvas
 
+        val primaryColor = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
+        val accentColor = parseHexColorOr(overrides?.accentColorHex, CompanyBrandHelper.secondaryBrandColorInt(company))
+        val customFooter = overrides?.footerNote?.takeIf { it.isNotBlank() }
+
         val defaultTitle = if (isDelivery) {
             "EQUIPOS DE PROTECCIÓN PERSONAL — NOTA DE ENTREGA"
         } else {
@@ -541,14 +572,15 @@ object ErpPdfGenerator {
             canvas = canvas,
             company = company,
             docTitle = title,
-            docCode = "N° ${head.controlNumber}",
+            docCode = "Número ${head.controlNumber}",
             statusLabel = modeLabel,
             dateText = dateDisplay,
             context = context,
-            qrPayload = "KALPE|EPP|${head.controlNumber}|${head.workerCedula}|${safeRecords.size}"
+            qrPayload = "KALPE|EPP|${head.controlNumber}|${head.workerCedula}|${safeRecords.size}",
+            overrides = overrides
         )
 
-        val subHeaderPaint = textPaint(8.5f, colorTeal, bold = true)
+        val subHeaderPaint = textPaint(8.5f, accentColor, bold = true)
         canvas.drawText(
             "PROGRAMA DE SEGURIDAD Y SALUD EN EL TRABAJO — EQUIPOS DE PROTECCIÓN PERSONAL",
             MARGIN,
@@ -571,9 +603,11 @@ object ErpPdfGenerator {
             rightLines = listOf(
                 "Empresa: ${company.name}",
                 "RIF: ${company.rif}",
-                "N° Control: ${head.controlNumber}  •  Fecha: $dateDisplay",
+                "Número Control: ${head.controlNumber}  •  Fecha: $dateDisplay",
                 "Modo: ${if (isDelivery) "Nueva Entrega" else "Registro de Retorno"}  •  Ítems: ${safeRecords.size}"
-            )
+            ),
+            primaryColor = primaryColor,
+            accentColor = accentColor
         )
 
         // MANDATORY VERBATIM LOPCYMAT LEGAL DECLARATION BOX (exact text from Archivo 3)
@@ -661,10 +695,11 @@ object ErpPdfGenerator {
         y += 20f
 
         // Observations Box
-        val combinedNotes = safeRecords.mapNotNull { it.notes.trim().takeIf { n -> n.isNotBlank() } }
-            .distinct()
-            .joinToString(" | ")
-        canvas.drawText("OBSERVACIONES:", MARGIN, y + 8f, textPaint(8f, colorNavy, bold = true))
+        val combinedNotes = overrides?.observations?.takeIf { it.isNotBlank() }
+            ?: safeRecords.mapNotNull { it.notes.trim().takeIf { n -> n.isNotBlank() } }
+                .distinct()
+                .joinToString(" | ")
+        canvas.drawText("OBSERVACIONES:", MARGIN, y + 8f, textPaint(8f, primaryColor, bold = true))
         val obsTop = y + 13f
         val obsBottom = (obsTop + 34f).coerceAtMost(PAGE_HEIGHT - 178f)
         if (obsBottom > obsTop + 14f) {
@@ -702,17 +737,23 @@ object ErpPdfGenerator {
             textPaint(6.8f, colorSlate, bold = false).apply { textAlign = Paint.Align.CENTER }
         )
 
-        drawThreeSignatures(
-            canvas = canvas,
-            y = PAGE_HEIGHT - 88f,
-            labels = listOf(
-                "ENTREGADO POR" to head.deliveredBy.ifBlank { "Seguridad y Salud" },
-                "SEGURIDAD Y SALUD (SSL)" to "Vo.Bo. Coordinación",
-                "RECIBIDO POR (FIRMA Y C.I.)" to "${head.workerName.take(22)} (${head.workerCedula})"
+        if (overrides?.showSignatures != false) {
+            drawThreeSignatures(
+                canvas = canvas,
+                y = PAGE_HEIGHT - 88f,
+                labels = applySignatureOverrides(
+                    listOf(
+                        "ENTREGADO POR" to head.deliveredBy.ifBlank { "Seguridad y Salud" },
+                        "SEGURIDAD Y SALUD" to "Visto Bueno Coordinación",
+                        "RECIBIDO POR (FIRMA Y CÉDULA)" to "${head.workerName.take(22)} (${head.workerCedula})"
+                    ),
+                    overrides
+                ),
+                primaryColor = primaryColor
             )
-        )
+        }
 
-        drawFooter(canvas, pageNum, company.shortName)
+        drawFooter(canvas, pageNum, customFooter ?: company.shortName, customFooter != null)
         doc.finishPage(page)
 
         return ByteArrayOutputStream().use { baos ->
@@ -733,6 +774,10 @@ object ErpPdfGenerator {
         val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create())
         val canvas = page.canvas
 
+        val primaryColor = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
+        val accentColor = parseHexColorOr(overrides?.accentColorHex, CompanyBrandHelper.secondaryBrandColorInt(company))
+        val customFooter = overrides?.footerNote?.takeIf { it.isNotBlank() }
+
         val defaultTitle = if (movement.moveTypeEnum().code == "TRASLADO") {
             "NOTA DE TRASLADO DE MAQUINARIA"
         } else {
@@ -748,7 +793,8 @@ object ErpPdfGenerator {
             statusLabel = overrides?.subtitle?.takeIf { it.isNotBlank() } ?: movement.moveTypeEnum().label.uppercase(Locale.ROOT),
             dateText = formatTimestamp(movement.createdAt),
             context = context,
-            qrPayload = movement.assetCode
+            qrPayload = movement.assetCode,
+            overrides = overrides
         )
 
         y = drawMetadataTwoColumns(
@@ -767,7 +813,9 @@ object ErpPdfGenerator {
                 "Transporte / Chofer: ${movement.transportName.ifBlank { "Transporte Propio" }}",
                 "Recibido por: ${movement.receiverName}",
                 "Empresa: ${company.shortName} (${company.warehouseName})"
-            )
+            ),
+            primaryColor = primaryColor,
+            accentColor = accentColor
         )
 
         val isTransfer = movement.moveTypeEnum().code == "TRASLADO"
@@ -853,17 +901,23 @@ object ErpPdfGenerator {
             maxLines = 3
         )
 
-        drawThreeSignatures(
-            canvas = canvas,
-            y = PAGE_HEIGHT - 96f,
-            labels = listOf(
-                "ENTREGADO POR / ANALISTA ALMACÉN" to movement.dispatcherName,
-                "TRANSPORTADO POR / LÍDER PROYECTO" to movement.transportName.ifBlank { "Transporte Propio" },
-                "RECIBIDO POR / CLIENTE (FIRMA, SELLO Y C.I.)" to movement.receiverName
+        if (overrides?.showSignatures != false) {
+            drawThreeSignatures(
+                canvas = canvas,
+                y = PAGE_HEIGHT - 96f,
+                labels = applySignatureOverrides(
+                    listOf(
+                        "ENTREGADO POR / ANALISTA ALMACÉN" to movement.dispatcherName,
+                        "TRANSPORTADO POR / LÍDER PROYECTO" to movement.transportName.ifBlank { "Transporte Propio" },
+                        "RECIBIDO POR / CLIENTE (FIRMA Y SELLO)" to movement.receiverName
+                    ),
+                    overrides
+                ),
+                primaryColor = primaryColor
             )
-        )
+        }
 
-        drawFooter(canvas, 1, overrides?.footerNote?.takeIf { it.isNotBlank() } ?: company.shortName)
+        drawFooter(canvas, 1, customFooter ?: company.shortName, customFooter != null)
         doc.finishPage(page)
 
         return ByteArrayOutputStream().use { baos ->
@@ -915,7 +969,7 @@ object ErpPdfGenerator {
             }
         }
 
-        val brand = CompanyBrandHelper.brandColorInt(company)
+        val brand = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
         val footerText = overrides?.footerNote?.takeIf { it.isNotBlank() }
             ?: company.pdfFooterNote.ifBlank { "${company.shortName} • Control de Flota y Mantenimiento" }
 
@@ -1435,6 +1489,10 @@ object ErpPdfGenerator {
         val page = doc.startPage(pageInfo)
         val canvas = page.canvas
 
+        val primaryColor = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
+        val accentColor = parseHexColorOr(overrides?.accentColorHex, CompanyBrandHelper.secondaryBrandColorInt(company))
+        val customFooter = overrides?.footerNote?.takeIf { it.isNotBlank() }
+
         val title = overrides?.title?.takeIf { it.isNotBlank() } ?: "ACTA DE SERVICIO ESPECIAL"
         val subtitle = overrides?.subtitle?.takeIf { it.isNotBlank() } ?: "${service.serviceCode} • ${service.statusEnum().label}"
         var y = drawHeaderBanner(
@@ -1443,12 +1501,13 @@ object ErpPdfGenerator {
             docTitle = title,
             docCode = service.serviceCode,
             statusLabel = service.statusEnum().label,
-            dateText = service.scheduledDate.ifBlank { "N/D" },
-            context = context
+            dateText = service.scheduledDate.ifBlank { "Sin fecha" },
+            context = context,
+            overrides = overrides
         )
 
         val metaPaint = textPaint(8.5f, Color.BLACK, bold = false)
-        val boldPaint = textPaint(8.5f, Color.rgb(15, 44, 89), bold = true)
+        val boldPaint = textPaint(8.5f, primaryColor, bold = true)
         canvas.drawText(subtitle, MARGIN, y, boldPaint)
         y += 14f
         canvas.drawText("Cliente: ${service.clientName}", MARGIN, y, metaPaint)
@@ -1457,7 +1516,7 @@ object ErpPdfGenerator {
             canvas.drawText("Sitio / Dirección: ${service.siteLocation.take(90)}", MARGIN, y, metaPaint)
             y += 12f
         }
-        canvas.drawText("Vigencia: ${service.scheduledDate.ifBlank { "N/D" }} -> ${service.endDate.ifBlank { "N/D" }} (${service.durationDays.coerceAtLeast(1)} día(s)) • Sup.: ${service.supervisorName.ifBlank { "N/D" }}", MARGIN, y, metaPaint)
+        canvas.drawText("Vigencia: ${service.scheduledDate.ifBlank { "Sin fecha" }} a ${service.endDate.ifBlank { "Sin fecha" }} (${service.durationDays.coerceAtLeast(1)} día(s)) • Supervisor: ${service.supervisorName.ifBlank { "No asignado" }}", MARGIN, y, metaPaint)
         y += 12f
         val workersTxt = service.parsedWorkers().joinToString(", ") {
             if (it.workerCedula.isNotBlank()) "${it.workerName} (${it.workerCedula})" else it.workerName
@@ -1472,19 +1531,24 @@ object ErpPdfGenerator {
             drawWrappedText(canvas, mFull, MARGIN, y, CONTENT_WIDTH, 11f, metaPaint, maxLines = 2)
             y += ((mFull.length / 82).coerceIn(0, 1) + 1) * 11f + 4f
         }
+        val introTxt = overrides?.introText?.takeIf { it.isNotBlank() }
+        if (introTxt != null) {
+            drawWrappedText(canvas, introTxt, MARGIN, y, CONTENT_WIDTH, 11f, textPaint(8.2f, colorSlate, bold = false), maxLines = 2)
+            y += 24f
+        }
         val dFull = "Alcance: ${service.serviceDescription}"
         drawWrappedText(canvas, dFull, MARGIN, y, CONTENT_WIDTH, 11f, metaPaint, maxLines = 3)
         y += ((dFull.length / 82).coerceIn(0, 2) + 1) * 11f + 8f
 
         // Table header
-        val headerBg = Paint().apply { color = Color.rgb(15, 44, 89) }
+        val headerBg = Paint().apply { color = primaryColor }
         canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 18f, headerBg)
         val hPaint = textPaint(7.5f, Color.WHITE, bold = true)
-        canvas.drawText("ÍTEM / MATERIAL", MARGIN + 4f, y + 12f, hPaint)
-        canvas.drawText("DESP.", MARGIN + 235f, y + 12f, hPaint)
-        canvas.drawText("RET.", MARGIN + 275f, y + 12f, hPaint)
-        canvas.drawText("DESTINO", MARGIN + 310f, y + 12f, hPaint)
-        canvas.drawText(if (showPrices) "SUBTOTAL" else "OBS. ÍTEM", MARGIN + 382f, y + 12f, hPaint)
+        canvas.drawText("ÍTEM / PRODUCTO Y MATERIAL", MARGIN + 4f, y + 12f, hPaint)
+        canvas.drawText("DESPACHADO", MARGIN + 226f, y + 12f, hPaint)
+        canvas.drawText("RETORNADO", MARGIN + 280f, y + 12f, hPaint)
+        canvas.drawText("DESTINO", MARGIN + 332f, y + 12f, hPaint)
+        canvas.drawText(if (showPrices) "SUBTOTAL" else "OBSERVACIÓN", MARGIN + 392f, y + 12f, hPaint)
         y += 22f
 
         val dispatched = service.parsedDispatchedItems()
@@ -1507,27 +1571,29 @@ object ErpPdfGenerator {
             val obsCol = if (showPrices) {
                 "$${String.format(Locale.US, "%.2f", lineTotal)}"
             } else {
-                r?.itemObservation.orEmpty().ifBlank { if (retQty + 0.01 < d.quantity) "Pend./Cons." else "OK" }.take(28)
+                r?.itemObservation.orEmpty().ifBlank { if (retQty + 0.01 < d.quantity) "Pendiente / Consumo" else "Conforme" }.take(28)
             }
-            canvas.drawText("${d.sku} ${d.description}".take(42), MARGIN + 4f, y + 8f, rowPaint)
-            canvas.drawText(String.format(Locale.US, "%.1f", d.quantity), MARGIN + 235f, y + 8f, rowPaint)
-            canvas.drawText(String.format(Locale.US, "%.1f", retQty), MARGIN + 275f, y + 8f, rowPaint)
-            canvas.drawText(targetLbl, MARGIN + 310f, y + 8f, rowPaint)
-            canvas.drawText(obsCol, MARGIN + 382f, y + 8f, rowPaint)
+            val itemLabel = if (overrides?.showCodes != false) "${d.sku} ${d.description}" else d.description.ifBlank { d.sku }
+            canvas.drawText(itemLabel.take(40), MARGIN + 4f, y + 8f, rowPaint)
+            canvas.drawText(String.format(Locale.US, "%.1f", d.quantity), MARGIN + 232f, y + 8f, rowPaint)
+            canvas.drawText(String.format(Locale.US, "%.1f", retQty), MARGIN + 286f, y + 8f, rowPaint)
+            canvas.drawText(targetLbl, MARGIN + 332f, y + 8f, rowPaint)
+            canvas.drawText(obsCol, MARGIN + 392f, y + 8f, rowPaint)
             y += 14f
             if (!showPrices && !r?.itemObservation.isNullOrBlank()) {
-                canvas.drawText("  └ Obs: ${r!!.itemObservation.take(90)}", MARGIN + 6f, y + 5f, textPaint(6.8f, Color.DKGRAY, false))
+                canvas.drawText("  └ Observación: ${r!!.itemObservation.take(90)}", MARGIN + 6f, y + 5f, textPaint(6.8f, Color.DKGRAY, false))
                 y += 10f
             }
         }
         if (dispatched.isEmpty()) {
-            canvas.drawText("Sin materiales registrados aún.", MARGIN + 4f, y + 8f, rowPaint)
+            canvas.drawText("Sin productos ni materiales registrados aún.", MARGIN + 4f, y + 8f, rowPaint)
             y += 14f
         }
 
-        if (service.missingObservation.isNotBlank()) {
+        val effectiveMissingObs = overrides?.observations?.takeIf { it.isNotBlank() } ?: service.missingObservation
+        if (effectiveMissingObs.isNotBlank()) {
             y += 8f
-            val obsFull = "Obs. general faltantes/consumo: ${service.missingObservation}"
+            val obsFull = "Observación general: $effectiveMissingObs"
             drawWrappedText(canvas, obsFull, MARGIN, y, CONTENT_WIDTH, 11f, textPaint(8f, Color.rgb(185, 28, 28), true), maxLines = 3)
             y += ((obsFull.length / 82).coerceIn(0, 2) + 1) * 11f
         }
@@ -1536,18 +1602,29 @@ object ErpPdfGenerator {
             val refBilled = if (service.billedAmountUsd > 0) service.billedAmountUsd else totalCost
             val bs = refBilled * bcvRate
             canvas.drawText(
-                "Total Mat.: $${String.format(Locale.US, "%.2f", totalCost)} • Monto Ref.: $${String.format(Locale.US, "%.2f", refBilled)} (Bs. ${String.format(Locale.US, "%.2f", bs)})",
+                "Total Materiales: $${String.format(Locale.US, "%.2f", totalCost)} • Monto Referencial: $${String.format(Locale.US, "%.2f", refBilled)} (Bs. ${String.format(Locale.US, "%.2f", bs)})",
                 MARGIN,
                 y,
                 boldPaint
             )
         }
-        overrides?.footerNote?.takeIf { it.isNotBlank() }?.let { note ->
-            y += 16f
-            drawWrappedText(canvas, note, MARGIN, y, CONTENT_WIDTH, 10.5f, textPaint(7.5f, Color.DKGRAY, false), maxLines = 2)
+        if (overrides?.showSignatures == true) {
+            drawThreeSignatures(
+                canvas = canvas,
+                y = PAGE_HEIGHT - 88f,
+                labels = applySignatureOverrides(
+                    listOf(
+                        "SUPERVISOR RESPONSABLE" to service.supervisorName,
+                        "TRANSPORTADO POR" to "",
+                        "RECIBIDO CONFORME (CLIENTE)" to service.clientName
+                    ),
+                    overrides
+                ),
+                primaryColor = primaryColor
+            )
         }
 
-        drawFooter(canvas, 1, company.shortName)
+        drawFooter(canvas, 1, customFooter ?: company.shortName, customFooter != null)
         doc.finishPage(page)
         return ByteArrayOutputStream().use { baos ->
             doc.writeTo(baos)
@@ -1585,6 +1662,24 @@ object ErpPdfGenerator {
 
     // --- Drawing Helpers ---
 
+    private fun parseHexColorOr(hex: String?, fallback: Int): Int {
+        val clean = hex?.trim().orEmpty()
+        if (!Regex("^#[0-9A-Fa-f]{6}$").matches(clean)) return fallback
+        return runCatching { Color.parseColor(clean) }.getOrDefault(fallback)
+    }
+
+    private fun applySignatureOverrides(
+        defaults: List<Pair<String, String>>,
+        overrides: PdfTextOverrides?
+    ): List<Pair<String, String>> {
+        if (overrides == null) return defaults
+        val customTitles = listOf(overrides.signatureLeftLabel, overrides.signatureCenterLabel, overrides.signatureRightLabel)
+        return defaults.mapIndexed { idx, (defTitle, person) ->
+            val custom = customTitles.getOrNull(idx)?.trim().orEmpty()
+            (if (custom.isNotBlank()) custom.uppercase(Locale.ROOT) else defTitle) to person
+        }
+    }
+
     private fun drawHeaderBanner(
         canvas: Canvas,
         company: Company,
@@ -1596,8 +1691,8 @@ object ErpPdfGenerator {
         qrPayload: String = "",
         overrides: PdfTextOverrides? = null
     ): Float {
-        val brandPrimary = CompanyBrandHelper.brandColorInt(company)
-        val brandSecondary = CompanyBrandHelper.secondaryBrandColorInt(company)
+        val brandPrimary = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
+        val brandSecondary = parseHexColorOr(overrides?.accentColorHex, CompanyBrandHelper.secondaryBrandColorInt(company))
         val fontMul = (overrides?.fontScale ?: 1.0f).coerceIn(0.8f, 1.25f)
         val logoScale = (overrides?.logoScale ?: 1.0f).coerceIn(0.6f, 1.4f)
         val logoPos = overrides?.logoPosition?.uppercase(Locale.ROOT) ?: "LEFT"
@@ -1685,13 +1780,15 @@ object ErpPdfGenerator {
         leftTitle: String,
         leftLines: List<String>,
         rightTitle: String,
-        rightLines: List<String>
+        rightLines: List<String>,
+        primaryColor: Int = colorNavy,
+        accentColor: Int = colorTeal
     ): Float {
         val boxHeight = 72f
         val half = (CONTENT_WIDTH - 10f) / 2f
         val bg = Paint().apply { color = colorLightBg }
         val border = Paint().apply { color = colorBorder; style = Paint.Style.STROKE; strokeWidth = 0.8f }
-        val accent = Paint().apply { color = colorTeal }
+        val accent = Paint().apply { color = accentColor }
 
         val leftRect = RectF(MARGIN, startY, MARGIN + half, startY + boxHeight)
         canvas.drawRoundRect(leftRect, 5f, 5f, bg)
@@ -1702,9 +1799,9 @@ object ErpPdfGenerator {
         val rightRect = RectF(rightLeft, startY, rightLeft + half, startY + boxHeight)
         canvas.drawRoundRect(rightRect, 5f, 5f, bg)
         canvas.drawRoundRect(rightRect, 5f, 5f, border)
-        canvas.drawRect(rightLeft, startY + 4f, rightLeft + 2.8f, startY + boxHeight - 4f, Paint().apply { color = colorNavy })
+        canvas.drawRect(rightLeft, startY + 4f, rightLeft + 2.8f, startY + boxHeight - 4f, Paint().apply { color = primaryColor })
 
-        val titlePaint = textPaint(8f, colorNavy, bold = true)
+        val titlePaint = textPaint(8f, primaryColor, bold = true)
         val linePaint = textPaint(8f, Color.BLACK, bold = false)
 
         canvas.drawText(leftTitle, MARGIN + 9f, startY + 13f, titlePaint)
@@ -1724,9 +1821,10 @@ object ErpPdfGenerator {
         canvas: Canvas,
         y: Float,
         headers: List<String>,
-        colOffsets: FloatArray
+        colOffsets: FloatArray,
+        primaryColor: Int = colorNavy
     ): Float {
-        val headerBg = Paint().apply { color = colorNavy }
+        val headerBg = Paint().apply { color = primaryColor }
         canvas.drawRoundRect(RectF(MARGIN, y, MARGIN + CONTENT_WIDTH, y + 21f), 4f, 4f, headerBg)
         val p = textPaint(8f, Color.WHITE, bold = true)
         headers.forEachIndexed { idx, title ->
@@ -1738,11 +1836,12 @@ object ErpPdfGenerator {
     private fun drawThreeSignatures(
         canvas: Canvas,
         y: Float,
-        labels: List<Pair<String, String>>
+        labels: List<Pair<String, String>>,
+        primaryColor: Int = colorNavy
     ) {
         val colWidth = (CONTENT_WIDTH - 24f) / 3f
         val linePaint = Paint().apply { color = colorSlate; strokeWidth = 0.9f }
-        val titlePaint = textPaint(7.5f, colorNavy, bold = true).apply { textAlign = Paint.Align.CENTER }
+        val titlePaint = textPaint(7.5f, primaryColor, bold = true).apply { textAlign = Paint.Align.CENTER }
         val namePaint = textPaint(8f, colorSlate, bold = false).apply { textAlign = Paint.Align.CENTER }
 
         labels.forEachIndexed { idx, (role, person) ->
@@ -1769,10 +1868,11 @@ object ErpPdfGenerator {
         canvas.restore()
     }
 
-    private fun drawFooter(canvas: Canvas, pageNum: Int, companyAlias: String) {
+    private fun drawFooter(canvas: Canvas, pageNum: Int, companyAlias: String, isCustomFooter: Boolean = false) {
         val p = textPaint(7.5f, colorSlate, bold = false)
+        val text = if (isCustomFooter) companyAlias else "Generado por Kálpe • $companyAlias • Documento oficial sincronizado en la nube"
         canvas.drawText(
-            "Generado por Kálpe ERP • $companyAlias • Documento oficial sincronizado en la nube",
+            text.take(96),
             MARGIN,
             PAGE_HEIGHT - 22f,
             p

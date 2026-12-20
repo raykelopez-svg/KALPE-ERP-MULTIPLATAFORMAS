@@ -79,22 +79,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.kalpe.app.data.exporter.ExportFormat
+import com.kalpe.app.data.exporter.UniversalExporter
 import com.kalpe.app.data.fiscal.SeniatFiscalExporter
 import com.kalpe.app.data.model.AccountingEntry
 import com.kalpe.app.data.model.AccountingEntryType
 import com.kalpe.app.data.model.ClientInvoice
 import com.kalpe.app.data.model.ClientInvoiceStatus
 import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.CompanyFixedAsset
 import com.kalpe.app.data.model.ErpLineItem
 import com.kalpe.app.data.model.ErpUserRole
+import com.kalpe.app.data.model.FixedAssetStatus
 import com.kalpe.app.data.model.InvoiceStatus
 import com.kalpe.app.data.model.InvoiceWorkflowStage
 import com.kalpe.app.data.model.PaymentInstrument
+import com.kalpe.app.data.model.PdfTextOverrides
 import com.kalpe.app.data.model.Product
 import com.kalpe.app.data.model.SalesOpportunity
 import com.kalpe.app.data.model.SalesStage
 import com.kalpe.app.data.model.SupplierPriceEntry
 import com.kalpe.app.data.model.VendorInvoice
+import com.kalpe.app.data.model.Worker
 import com.kalpe.app.data.network.BcvRateService
 import com.kalpe.app.data.pdf.DepartmentPdfGenerator
 import com.kalpe.app.data.pdf.ErpPdfGenerator
@@ -102,6 +108,7 @@ import com.kalpe.app.data.util.SearchUtils
 import java.io.File
 import java.util.Locale
 import com.kalpe.app.ui.components.ErpEmptyState
+import com.kalpe.app.ui.components.ExportFormatDialog
 import com.kalpe.app.ui.components.ExportPreviewDialog
 import com.kalpe.app.ui.components.ExportPreviewPayload
 import com.kalpe.app.ui.components.ExportPreviewSheet
@@ -143,6 +150,7 @@ private enum class InvoiceFilter(val label: String) {
 fun FinancePayablesScreen(
     snapshot: ErpWorkspaceSnapshot,
     activeRole: ErpUserRole,
+    canPayInvoices: Boolean = activeRole.canPayInvoices,
     onCreateInvoice: (
         company: Company,
         purchaseRequestId: String,
@@ -209,6 +217,21 @@ fun FinancePayablesScreen(
         notes: String
     ) -> Unit,
     onDeleteAccountingEntry: (String) -> Unit,
+    onSaveFixedAsset: (
+        existingId: String?,
+        companyId: String,
+        assetCode: String,
+        name: String,
+        category: String,
+        locationArea: String,
+        assignedResponsible: String,
+        brandModelSerial: String,
+        acquisitionDate: String,
+        acquisitionCostUsd: Double,
+        status: FixedAssetStatus,
+        notes: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteFixedAsset: (String) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -235,6 +258,12 @@ fun FinancePayablesScreen(
 
     var showAccountingDialog by remember { mutableStateOf(false) }
     var editingAccounting by remember { mutableStateOf<AccountingEntry?>(null) }
+
+    var showFixedAssetDialog by remember { mutableStateOf(false) }
+    var editingFixedAsset by remember { mutableStateOf<CompanyFixedAsset?>(null) }
+    var deleteFixedAssetTarget by remember { mutableStateOf<CompanyFixedAsset?>(null) }
+    var showFixedAssetsExportDialog by remember { mutableStateOf(false) }
+    var fixedAssetsPdfPreview by remember { mutableStateOf<Triple<String, String, Pair<List<String>, List<List<String>>>>?>(null) }
 
     var seniatPdfPreviewInvoice by remember { mutableStateOf<VendorInvoice?>(null) }
     var exportPreviewPayload by remember { mutableStateOf<ExportPreviewPayload?>(null) }
@@ -280,6 +309,18 @@ fun FinancePayablesScreen(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "Nuevo Asiento Contable")
                     }
+
+                    4 -> FloatingActionButton(
+                        onClick = {
+                            editingFixedAsset = null
+                            showFixedAssetDialog = true
+                        },
+                        containerColor = NavyPrimary,
+                        contentColor = Color.White,
+                        modifier = Modifier.testTag("add_fixed_asset_fab")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Registrar Mobiliario o Equipo")
+                    }
                 }
             }
         }
@@ -293,7 +334,7 @@ fun FinancePayablesScreen(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("CxP (${openInvoices.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    text = { Text("Cuentas por Pagar (${openInvoices.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("finance_tab_cxp")
                 )
                 Tab(
@@ -305,14 +346,20 @@ fun FinancePayablesScreen(
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text("Facturación Clientes (${snapshot.clientInvoices.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    text = { Text("Facturación a Clientes (${snapshot.clientInvoices.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("finance_tab_client_billing")
                 )
                 Tab(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
-                    text = { Text("Contabilidad (${snapshot.accountingEntries.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    text = { Text("Libro Contable (${snapshot.accountingEntries.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("finance_tab_accounting")
+                )
+                Tab(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    text = { Text("Mobiliario y Equipos (${snapshot.companyFixedAssets.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("finance_tab_fixed_assets")
                 )
             }
 
@@ -350,7 +397,7 @@ fun FinancePayablesScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 KpiCard(
-                                    title = "Saldo CxP Pendiente",
+                                    title = "Saldo Cuentas por Pagar",
                                     value = formatUsd(pendingBalanceUsd),
                                     subtitle = formatBs(pendingBalanceUsd, bcv),
                                     icon = Icons.Rounded.AccountBalance,
@@ -372,7 +419,7 @@ fun FinancePayablesScreen(
                             OutlinedTextField(
                                 value = invoiceSearch,
                                 onValueChange = { invoiceSearch = it },
-                                placeholder = { Text("Buscar factura, proveedor, RIF, OC o comprobante...") },
+                                placeholder = { Text("Buscar factura, proveedor, RIF, orden de compra o comprobante...") },
                                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                                 trailingIcon = {
                                     if (invoiceSearch.isNotBlank()) {
@@ -414,6 +461,7 @@ fun FinancePayablesScreen(
                                     invoice = inv,
                                     bcvRate = bcv,
                                     activeRole = activeRole,
+                                    canPayInvoices = canPayInvoices,
                                     onRequestPaymentClick = { requestPayInvoice = inv },
                                     onPayClick = { payingInvoice = inv },
                                     onSendRetencionClick = { emailRetencionInvoice = inv },
@@ -655,6 +703,23 @@ fun FinancePayablesScreen(
                         onDelete = onDeleteAccountingEntry
                     )
                 }
+
+                4 -> {
+                    FixedAssetsTabContent(
+                        assets = snapshot.companyFixedAssets,
+                        bcvRate = bcv,
+                        onAdd = {
+                            editingFixedAsset = null
+                            showFixedAssetDialog = true
+                        },
+                        onEdit = { asset ->
+                            editingFixedAsset = asset
+                            showFixedAssetDialog = true
+                        },
+                        onDelete = { asset -> deleteFixedAssetTarget = asset },
+                        onExport = { showFixedAssetsExportDialog = true }
+                    )
+                }
             }
         }
     }
@@ -837,9 +902,9 @@ fun FinancePayablesScreen(
                                 putExtra(
                                     Intent.EXTRA_SUBJECT,
                                     if (finalInv.hasSeniatWithholding()) {
-                                        "Notificación de Pago y Retención IVA ${finalInv.withholdingVoucherNo} — Fact. ${finalInv.invoiceNumber} (${company.shortName})"
+                                        "Notificación de Pago y Retención IVA ${finalInv.withholdingVoucherNo} — Factura ${finalInv.invoiceNumber} (${company.shortName})"
                                     } else {
-                                        "Comprobante de Pago Fact. ${finalInv.invoiceNumber} — ${company.shortName}"
+                                        "Comprobante de Pago Factura ${finalInv.invoiceNumber} — ${company.shortName}"
                                     }
                                 )
                                 putExtra(Intent.EXTRA_TEXT, body)
@@ -1031,6 +1096,159 @@ fun FinancePayablesScreen(
             onNotify = onNotify,
             onDismiss = { seniatPdfPreviewInvoice = null }
         )
+    }
+
+    if (showFixedAssetDialog && company != null) {
+        FixedAssetEditorDialog(
+            existing = editingFixedAsset,
+            existingAssets = snapshot.companyFixedAssets,
+            workers = snapshot.workers,
+            bcvRate = bcv,
+            onDismiss = {
+                showFixedAssetDialog = false
+                editingFixedAsset = null
+            },
+            onSave = { code, name, cat, location, responsible, brandSerial, acqDate, costUsd, status, notes ->
+                onSaveFixedAsset(
+                    editingFixedAsset?.id,
+                    company.id,
+                    code,
+                    name,
+                    cat,
+                    location,
+                    responsible,
+                    brandSerial,
+                    acqDate,
+                    costUsd,
+                    status,
+                    notes
+                )
+                showFixedAssetDialog = false
+                editingFixedAsset = null
+            }
+        )
+    }
+
+    val targetDeleteAsset = deleteFixedAssetTarget
+    if (targetDeleteAsset != null) {
+        AlertDialog(
+            onDismissRequest = { deleteFixedAssetTarget = null },
+            title = { Text("Eliminar Activo Fijo") },
+            text = {
+                Text("¿Deseas eliminar ${targetDeleteAsset.assetCode} — ${targetDeleteAsset.name} del registro contable de mobiliario y equipos?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteFixedAsset(targetDeleteAsset.id)
+                        deleteFixedAssetTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonDanger),
+                    modifier = Modifier.testTag("confirm_delete_fixed_asset_button")
+                ) { Text("Eliminar") }
+            },
+            dismissButton = { TextButton(onClick = { deleteFixedAssetTarget = null }) { Text("Cancelar") } }
+        )
+    }
+
+    if (showFixedAssetsExportDialog && company != null) {
+        val assets = snapshot.companyFixedAssets
+        val headers = listOf(
+            "Código", "Nombre / Descripción", "Categoría", "Marca / Modelo / Serial",
+            "Ubicación / Área", "Responsable", "Fecha Adquisición", "Valor USD", "Valor Bolívares BCV", "Estado", "Observaciones"
+        )
+        val rows = assets.map { a ->
+            listOf(
+                a.assetCode,
+                a.name,
+                a.category,
+                a.brandModelSerial.ifBlank { "-" },
+                a.locationArea,
+                a.assignedResponsible.ifBlank { "Sin asignar" },
+                a.acquisitionDate.ifBlank { "-" },
+                String.format(Locale.US, "%.2f", a.acquisitionCostUsd),
+                String.format(Locale.US, "%.2f", a.costBs(bcv)),
+                a.statusEnum().label,
+                a.notes.ifBlank { "-" }
+            )
+        }
+        val title = "Inventario Contable de Mobiliario y Equipos — ${company.shortName}"
+        val totalValUsd = assets.sumOf { it.acquisitionCostUsd }
+        val subtitle = "Tasa BCV: Bs. ${String.format(Locale.US, "%.2f", bcv)} • ${assets.size} bienes • Valor total: ${formatUsd(totalValUsd)}"
+        val baseName = "Mobiliario_y_Equipos_${company.shortName}".replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+
+        ExportFormatDialog(
+            title = "Exportar Mobiliario y Equipos",
+            subtitle = "Previsualiza el inventario patrimonial (${assets.size} bienes) antes de guardar o compartir:",
+            onDismiss = { showFixedAssetsExportDialog = false },
+            onPreview = { fmt ->
+                showFixedAssetsExportDialog = false
+                if (fmt == ExportFormat.PDF) {
+                    fixedAssetsPdfPreview = Triple(title, baseName, headers to rows)
+                } else {
+                    val bytes = UniversalExporter.buildExportBytes(
+                        format = fmt,
+                        title = title,
+                        subtitle = subtitle,
+                        company = company,
+                        headers = headers,
+                        rows = rows,
+                        context = context
+                    )
+                    exportPreviewPayload = ExportPreviewPayload(
+                        title = title,
+                        subtitle = subtitle,
+                        fileName = "$baseName.${fmt.ext}",
+                        mimeType = fmt.mimeType,
+                        bytes = bytes,
+                        sheets = listOf(ExportPreviewSheet("Mobiliario y Equipos", headers, rows)),
+                        rawTextPreview = if (fmt == ExportFormat.JSON || fmt == ExportFormat.TXT) {
+                            bytes.toString(Charsets.UTF_8).take(14_000)
+                        } else null,
+                        onShare = {
+                            runCatching {
+                                UniversalExporter.shareBytes(
+                                    context = context,
+                                    bytes = bytes,
+                                    fileBaseName = baseName,
+                                    format = fmt,
+                                    chooserTitle = "Compartir Inventario de Mobiliario y Equipos"
+                                )
+                            }.onFailure { onNotify(it.localizedMessage ?: "No se pudo compartir.") }
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    fixedAssetsPdfPreview?.let { (docTitle, baseName, table) ->
+        if (company != null) {
+            PdfPreviewDialog(
+                documentTitle = docTitle,
+                fileName = "$baseName.pdf",
+                shareSubject = docTitle,
+                initialOverrides = PdfTextOverrides(
+                    title = docTitle,
+                    subtitle = "Tasa BCV: Bs. ${String.format(Locale.US, "%.2f", bcv)} • ${table.second.size} bienes registrados",
+                    headerNote = company.pdfHeaderNote,
+                    footerNote = company.pdfFooterNote
+                ),
+                buildPdf = { ov ->
+                    DepartmentPdfGenerator.buildGenericTablePdf(
+                        title = ov?.title?.ifBlank { docTitle } ?: docTitle,
+                        subtitle = ov?.subtitle?.ifBlank { "${table.second.size} bienes" } ?: "${table.second.size} bienes",
+                        company = company,
+                        headers = table.first,
+                        rows = table.second,
+                        context = context,
+                        overrides = ov
+                    )
+                },
+                onNotify = onNotify,
+                onDismiss = { fixedAssetsPdfPreview = null }
+            )
+        }
     }
 }
 
@@ -1353,6 +1571,7 @@ private fun VendorInvoiceCard(
     invoice: VendorInvoice,
     bcvRate: Double,
     activeRole: ErpUserRole,
+    canPayInvoices: Boolean = activeRole.canPayInvoices,
     onRequestPaymentClick: () -> Unit,
     onPayClick: () -> Unit,
     onSendRetencionClick: () -> Unit,
@@ -1394,7 +1613,7 @@ private fun VendorInvoiceCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "RIF ${invoice.supplierRif.ifBlank { "-" }} • Ctrl ${invoice.controlNumber.ifBlank { "-" }} • Vence ${invoice.dueDate}",
+                        text = "RIF ${invoice.supplierRif.ifBlank { "-" }} • Control ${invoice.controlNumber.ifBlank { "-" }} • Vence ${invoice.dueDate}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1422,7 +1641,7 @@ private fun VendorInvoiceCard(
                 )
                 if (invoice.paymentProofRef.isNotBlank()) {
                     StatusPill(
-                        label = "Comp: ${invoice.paymentProofRef}",
+                        label = "Comprobante: ${invoice.paymentProofRef}",
                         containerColor = EmeraldContainer,
                         contentColor = EmeraldSuccess
                     )
@@ -1446,7 +1665,7 @@ private fun VendorInvoiceCard(
                     Text(formatUsd(invoice.netPayableUsd), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Ret. SENIAT (${invoice.withholdingPercent}%)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Retención SENIAT (${invoice.withholdingPercent}%)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(formatUsd(invoice.withholdingUsd), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = CyanSecondary)
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -1470,8 +1689,8 @@ private fun VendorInvoiceCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Abonado: ${formatUsd(invoice.paidUsd)} • Equiv. Saldo: ${formatBs(invoice.remainingUsd(), bcvRate)}" +
-                    if (invoice.lastPaymentRef.isNotBlank()) " • Últ.: ${invoice.lastPaymentRef}" else "",
+                text = "Abonado: ${formatUsd(invoice.paidUsd)} • Equivalente Saldo: ${formatBs(invoice.remainingUsd(), bcvRate)}" +
+                    if (invoice.lastPaymentRef.isNotBlank()) " • Última Referencia: ${invoice.lastPaymentRef}" else "",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -1545,17 +1764,17 @@ private fun VendorInvoiceCard(
 
                 if (status != InvoiceStatus.PAGADA) {
                     if (stage == InvoiceWorkflowStage.CARGADA_COMPRAS &&
-                        (activeRole == ErpUserRole.ADMINISTRACION || activeRole == ErpUserRole.GERENCIA)
+                        (canPayInvoices || activeRole == ErpUserRole.ADMINISTRACION || activeRole == ErpUserRole.GERENCIA)
                     ) {
                         FilledTonalButton(
                             onClick = onRequestPaymentClick,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("submit_payment_request_${invoice.id}")
                         ) {
-                            Text("Solicitar Pago (Bs.)")
+                            Text("Solicitar Pago (Bolívares)")
                         }
                     }
-                    if (activeRole.canPayInvoices) {
+                    if (canPayInvoices) {
                         Button(
                             onClick = onPayClick,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -1567,7 +1786,7 @@ private fun VendorInvoiceCard(
                         }
                     }
                 } else if (stage != InvoiceWorkflowStage.RETENCION_ENVIADA &&
-                    (activeRole == ErpUserRole.ADMINISTRACION || activeRole == ErpUserRole.GERENCIA)
+                    (canPayInvoices || activeRole == ErpUserRole.ADMINISTRACION || activeRole == ErpUserRole.GERENCIA)
                 ) {
                     Button(
                         onClick = onSendRetencionClick,
@@ -1623,7 +1842,7 @@ private fun SeniatVoucherCard(
                     )
                 }
                 StatusPill(
-                    label = "Ret. ${invoice.withholdingPercent}%",
+                    label = "Retención ${invoice.withholdingPercent}%",
                     containerColor = CyanContainer,
                     contentColor = CyanSecondary
                 )
@@ -1663,3 +1882,489 @@ private fun SeniatVoucherCard(
         }
     }
 }
+
+private val FIXED_ASSET_CATEGORIES = listOf(
+    "Mobiliario de Oficina",
+    "Equipos de Computación",
+    "Equipos de Oficina",
+    "Equipos Operativos",
+    "Infraestructura y Redes"
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FixedAssetsTabContent(
+    assets: List<CompanyFixedAsset>,
+    bcvRate: Double,
+    onAdd: () -> Unit,
+    onEdit: (CompanyFixedAsset) -> Unit,
+    onDelete: (CompanyFixedAsset) -> Unit,
+    onExport: () -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf<FixedAssetStatus?>(null) }
+    var categoryFilter by remember { mutableStateOf<String?>(null) }
+
+    val availableCategories = remember(assets) {
+        (FIXED_ASSET_CATEGORIES + assets.map { it.category }.filter { it.isNotBlank() }).distinct()
+    }
+    val filtered = remember(assets, searchQuery, statusFilter, categoryFilter) {
+        assets.filter { a ->
+            (statusFilter == null || a.statusEnum() == statusFilter) &&
+                (categoryFilter == null || a.category.equals(categoryFilter, ignoreCase = true)) &&
+                SearchUtils.matchesNormalized(
+                    searchQuery,
+                    a.assetCode,
+                    a.name,
+                    a.category,
+                    a.locationArea,
+                    a.assignedResponsible,
+                    a.brandModelSerial,
+                    a.notes
+                )
+        }
+    }
+
+    val totalValueUsd = assets.filter { it.statusEnum() != FixedAssetStatus.DESINCORPORADO }.sumOf { it.acquisitionCostUsd }
+    val maintenanceCount = assets.count { it.statusEnum() == FixedAssetStatus.EN_MANTENIMIENTO }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("fixed_assets_tab_content"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Mobiliario y Equipos de la Empresa",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Control contable y patrimonial por código, categoría, ubicación y estado",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton(
+                    onClick = onExport,
+                    enabled = assets.isNotEmpty(),
+                    modifier = Modifier.testTag("export_fixed_assets_button")
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Exportar")
+                }
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                KpiCard(
+                    title = "Activos Registrados",
+                    value = assets.size.toString(),
+                    subtitle = "$maintenanceCount en mantenimiento",
+                    icon = Icons.Rounded.AccountBalance,
+                    accentColor = NavyPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                KpiCard(
+                    title = "Valor Patrimonial USD",
+                    value = formatUsd(totalValueUsd),
+                    subtitle = formatBs(totalValueUsd, bcvRate),
+                    icon = Icons.Rounded.AccountBalanceWallet,
+                    accentColor = EmeraldSuccess,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Buscar por código, nombre, serial, ubicación o responsable...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotBlank()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("fixed_assets_search_input")
+            )
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(
+                        selected = statusFilter == null,
+                        onClick = { statusFilter = null },
+                        label = { Text("Todos los estados (${assets.size})") }
+                    )
+                    FixedAssetStatus.entries.forEach { st ->
+                        FilterChip(
+                            selected = statusFilter == st,
+                            onClick = { statusFilter = if (statusFilter == st) null else st },
+                            label = { Text(st.label) }
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(
+                        selected = categoryFilter == null,
+                        onClick = { categoryFilter = null },
+                        label = { Text("Todas las categorías") }
+                    )
+                    availableCategories.forEach { cat ->
+                        FilterChip(
+                            selected = categoryFilter.equals(cat, ignoreCase = true),
+                            onClick = { categoryFilter = if (categoryFilter.equals(cat, ignoreCase = true)) null else cat },
+                            label = { Text(cat) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ErpEmptyState(
+                        icon = Icons.Rounded.AccountBalance,
+                        title = "Sin mobiliario ni equipos registrados",
+                        subtitle = "Pulsa el botón para registrar escritorios, computadoras, impresoras, aires acondicionados o mobiliario corporativo con su código y valor."
+                    )
+                    Button(
+                        onClick = onAdd,
+                        modifier = Modifier.testTag("empty_add_fixed_asset_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Registrar Bien o Equipo")
+                    }
+                }
+            }
+        } else {
+            items(filtered, key = { it.id }) { asset ->
+                val st = asset.statusEnum()
+                val (pillBg, pillFg) = when (st) {
+                    FixedAssetStatus.OPERATIVO -> EmeraldContainer to EmeraldSuccess
+                    FixedAssetStatus.EN_MANTENIMIENTO -> AmberContainer to AmberTertiary
+                    FixedAssetStatus.EN_RESGUARDO -> CyanContainer to CyanSecondary
+                    FixedAssetStatus.DESINCORPORADO -> CrimsonContainer to CrimsonDanger
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fixed_asset_card_${asset.id}")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                StatusPill(asset.assetCode, CyanContainer, NavyPrimary)
+                                StatusPill(asset.category, MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                                StatusPill(st.label, pillBg, pillFg)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { onEdit(asset) },
+                                    modifier = Modifier.testTag("edit_fixed_asset_${asset.id}")
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Editar activo fijo", modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = { onDelete(asset) },
+                                    modifier = Modifier.testTag("delete_fixed_asset_${asset.id}")
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar activo fijo", tint = CrimsonDanger, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+
+                        Text(asset.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        if (asset.brandModelSerial.isNotBlank()) {
+                            Text(
+                                text = "Marca / Modelo / Serial: ${asset.brandModelSerial}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Ubicación: ${asset.locationArea}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Responsable: ${asset.assignedResponsible.ifBlank { "Por asignar" }}" +
+                                        if (asset.acquisitionDate.isNotBlank()) " • Adquirido: ${asset.acquisitionDate}" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = formatUsd(asset.acquisitionCostUsd),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NavyPrimary
+                                )
+                                Text(
+                                    text = formatBs(asset.acquisitionCostUsd, bcvRate),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (asset.notes.isNotBlank()) {
+                            Text(
+                                text = "Observaciones: ${asset.notes}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FixedAssetEditorDialog(
+    existing: CompanyFixedAsset?,
+    existingAssets: List<CompanyFixedAsset>,
+    workers: List<Worker>,
+    bcvRate: Double,
+    onDismiss: () -> Unit,
+    onSave: (
+        assetCode: String,
+        name: String,
+        category: String,
+        locationArea: String,
+        assignedResponsible: String,
+        brandModelSerial: String,
+        acquisitionDate: String,
+        acquisitionCostUsd: Double,
+        status: FixedAssetStatus,
+        notes: String
+    ) -> Unit
+) {
+    val today = remember { BcvRateService.todayIso() }
+    var category by remember { mutableStateOf(existing?.category?.ifBlank { "Mobiliario de Oficina" } ?: "Mobiliario de Oficina") }
+    fun suggestedCodeFor(cat: String): String {
+        val prefix = if (cat.contains("equipo", ignoreCase = true) || cat.contains("comput", ignoreCase = true)) "EQP" else "MOB"
+        val nextNum = existingAssets.count { it.assetCode.startsWith("$prefix-", ignoreCase = true) } + 1
+        return String.format(Locale.US, "%s-%03d", prefix, nextNum)
+    }
+    var assetCode by remember { mutableStateOf(existing?.assetCode?.ifBlank { suggestedCodeFor(category) } ?: suggestedCodeFor(category)) }
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var brandModelSerial by remember { mutableStateOf(existing?.brandModelSerial ?: "") }
+    var locationArea by remember { mutableStateOf(existing?.locationArea?.ifBlank { "Oficina Principal" } ?: "Oficina Principal") }
+    var assignedResponsible by remember { mutableStateOf(existing?.assignedResponsible ?: "") }
+    var acquisitionDate by remember { mutableStateOf(existing?.acquisitionDate?.ifBlank { today } ?: today) }
+    var costText by remember { mutableStateOf(existing?.acquisitionCostUsd?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.2f", it) } ?: "") }
+    var status by remember { mutableStateOf(existing?.statusEnum() ?: FixedAssetStatus.OPERATIVO) }
+    var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var showResponsibleMenu by remember { mutableStateOf(false) }
+
+    val parsedCost = costText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Registrar Mobiliario o Equipo" else "Editar ${existing.assetCode}") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Categoría Contable:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FIXED_ASSET_CATEGORIES.forEach { cat ->
+                        FilterChip(
+                            selected = category.equals(cat, ignoreCase = true),
+                            onClick = {
+                                category = cat
+                                if (existing == null) {
+                                    assetCode = suggestedCodeFor(cat)
+                                }
+                            },
+                            label = { Text(cat) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = assetCode,
+                        onValueChange = { assetCode = it },
+                        label = { Text("Código *") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .testTag("fixed_asset_code_input")
+                    )
+                    OutlinedTextField(
+                        value = acquisitionDate,
+                        onValueChange = { acquisitionDate = it },
+                        label = { Text("Fecha Adquisición") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre o Descripción del Bien *") },
+                    placeholder = { Text("Ej. Escritorio Ejecutivo / Laptop Administrativa") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fixed_asset_name_input")
+                )
+                OutlinedTextField(
+                    value = brandModelSerial,
+                    onValueChange = { brandModelSerial = it },
+                    label = { Text("Marca, Modelo y Serial") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = locationArea,
+                    onValueChange = { locationArea = it },
+                    label = { Text("Ubicación Física / Área *") },
+                    placeholder = { Text("Oficina Principal, Almacén Central, Recepción...") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fixed_asset_location_input")
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = assignedResponsible,
+                        onValueChange = { assignedResponsible = it },
+                        label = { Text("Responsable Asignado") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (workers.isNotEmpty()) {
+                        androidx.compose.foundation.layout.Box {
+                            OutlinedButton(onClick = { showResponsibleMenu = true }) {
+                                Text("Personal")
+                            }
+                            DropdownMenu(
+                                expanded = showResponsibleMenu,
+                                onDismissRequest = { showResponsibleMenu = false }
+                            ) {
+                                workers.take(25).forEach { w ->
+                                    DropdownMenuItem(
+                                        text = { Text("${w.fullName} (${w.role})") },
+                                        onClick = {
+                                            assignedResponsible = w.fullName
+                                            showResponsibleMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = costText,
+                    onValueChange = { costText = it },
+                    label = { Text("Valor de Adquisición USD") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fixed_asset_cost_input")
+                )
+                if (parsedCost > 0.0) {
+                    Text(
+                        text = "Equivalente según tasa BCV: ${formatBs(parsedCost, bcvRate)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CyanSecondary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Text("Estado Operativo:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FixedAssetStatus.entries.forEach { st ->
+                        FilterChip(
+                            selected = status == st,
+                            onClick = { status = st },
+                            label = { Text(st.label) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Observaciones / Garantía / Condición") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        assetCode,
+                        name,
+                        category,
+                        locationArea,
+                        assignedResponsible,
+                        brandModelSerial,
+                        acquisitionDate,
+                        parsedCost,
+                        status,
+                        notes
+                    )
+                },
+                enabled = assetCode.trim().length >= 2 && name.trim().length >= 2 && locationArea.trim().isNotBlank(),
+                modifier = Modifier.testTag("save_fixed_asset_button")
+            ) {
+                Text("Guardar Activo")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+

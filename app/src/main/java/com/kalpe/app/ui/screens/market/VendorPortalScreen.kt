@@ -782,12 +782,12 @@ private fun VendorListingCard(
             }
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                StatusPill("Mín. ${formatQty(listing.minQty)} ${listing.uom}", NavyContainer, NavyPrimary)
+                StatusPill("Mínimo ${formatQty(listing.minQty)} ${listing.uom}", NavyContainer, NavyPrimary)
                 if (!listing.active) {
                     StatusPill("Pausado", CrimsonContainer, CrimsonDanger)
                 }
                 if (listing.priceValidUntil.isNotBlank()) {
-                    StatusPill("Vig. ${listing.priceValidUntil}", CyanContainer, CyanSecondary)
+                    StatusPill("Vigencia ${listing.priceValidUntil}", CyanContainer, CyanSecondary)
                 }
                 if (stale) {
                     StatusPill("Precio > 15 días (Actualizar)", AmberContainer, AmberTertiary)
@@ -1029,7 +1029,7 @@ private fun VendorProfileFormEmbedded(
             OutlinedTextField(
                 value = minOrderText,
                 onValueChange = { minOrderText = it },
-                label = { Text("Pedido Mín. USD") },
+                label = { Text("Pedido Mínimo USD") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.weight(1f)
@@ -1227,10 +1227,10 @@ private fun MarketListingEditorDialog(
                     OutlinedTextField(
                         value = uom,
                         onValueChange = { uom = it.uppercase() },
-                        label = { Text("UDM") },
-                        placeholder = { Text("UND/GAL/DIA") },
+                        label = { Text("Unidad de Medida") },
+                        placeholder = { Text("Unidad / Galón / Día") },
                         singleLine = true,
-                        modifier = Modifier.weight(0.7f)
+                        modifier = Modifier.weight(0.9f)
                     )
                 }
                 OutlinedTextField(
@@ -1288,10 +1288,10 @@ private fun MarketListingEditorDialog(
                     OutlinedTextField(
                         value = minQtyText,
                         onValueChange = { minQtyText = it },
-                        label = { Text("Cant. Mín.") },
+                        label = { Text("Cantidad Mínima") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
-                        modifier = Modifier.weight(0.8f)
+                        modifier = Modifier.weight(0.9f)
                     )
                     OutlinedTextField(
                         value = priceValidUntil,

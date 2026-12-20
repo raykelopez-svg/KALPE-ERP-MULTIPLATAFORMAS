@@ -128,7 +128,7 @@ fun VendorInvoiceCreateDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Registrar Factura de Proveedor (CxP)") },
+        title = { Text("Registrar Factura de Proveedor (Cuentas por Pagar)") },
         text = {
             Column(
                 modifier = Modifier
@@ -333,7 +333,7 @@ fun VendorInvoiceCreateDialog(
                 if (applyIva) {
                     Text("Porcentaje Retención IVA SENIAT:", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0 to "0% (No Ret.)", 75 to "75% Especial", 100 to "100% Total").forEach { (pct, lbl) ->
+                        listOf(0 to "0% (No Retiene)", 75 to "75% Especial", 100 to "100% Total").forEach { (pct, lbl) ->
                             FilterChip(
                                 selected = withholdingPct == pct,
                                 onClick = { withholdingPct = pct },

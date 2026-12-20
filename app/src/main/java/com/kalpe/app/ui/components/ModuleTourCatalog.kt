@@ -37,7 +37,7 @@ object ModuleTourCatalog {
                 ModuleTourAreaStep(
                     areaBadge = "Bloque Superior • Pendientes y KPIs",
                     title = "Pendientes de Hoy e Indicadores en Vivo",
-                    whatItIsFor = "Resume lo más urgente del día junto a inventario, saldo CxP, retenciones SENIAT, EPP y flota.",
+                    whatItIsFor = "Resume lo más urgente del día junto a inventario, cuentas por pagar, retenciones SENIAT, EPP y flota.",
                     howToUseIt = listOf(
                         "Toca cualquier pendiente en la tarjeta superior para saltar directo al módulo donde se resuelve.",
                         "Usa los botones rápidos del banner para Importar archivos, Exportar reportes o abrir MRP, Entregas y Finanzas."
@@ -125,12 +125,12 @@ object ModuleTourCatalog {
             purposeSummary = "Compara proveedores, genera Órdenes de Compra (aprobadas solo por Gerencia) y registra variación de precios.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Pestaña 1 • Órdenes OC / Aprobaciones",
+                    areaBadge = "Pestaña 1 • Órdenes de Compra / Aprobaciones",
                     title = "Aprobación Exclusiva de Gerencia",
-                    whatItIsFor = "Centraliza todas las OC pendientes, su comparativa de proveedores y el motivo de selección.",
+                    whatItIsFor = "Centraliza todas las órdenes de compra pendientes, su comparativa de proveedores y el motivo de selección.",
                     howToUseIt = listOf(
                         "Solo Gerencia General puede Aprobar o Rechazar una Orden de Compra.",
-                        "Desde una OC aprobada puedes 'Cargar Factura del Proveedor': si cambió algún precio, edítalo ahí mismo y se actualizará el costo promedio del catálogo."
+                        "Desde una orden aprobada puedes 'Cargar Factura del Proveedor': si cambió algún precio, edítalo ahí mismo y se actualizará el costo promedio del catálogo."
                     )
                 ),
                 ModuleTourAreaStep(
@@ -145,11 +145,11 @@ object ModuleTourCatalog {
         ),
         ModuleTourGuide(
             destination = ErpDestination.FINANCE,
-            moduleTitle = "Administración, CxP y Contabilidad",
+            moduleTitle = "Administración, Cuentas por Pagar y Contabilidad",
             purposeSummary = "Ciclo completo de Cuentas por Pagar en 4 pasos, retenciones SENIAT y Libro Contable.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Pestaña • Facturas Proveedores (CxP)",
+                    areaBadge = "Pestaña • Facturas Proveedores (Cuentas por Pagar)",
                     title = "Flujo de 4 Etapas: Compras → Admin → Gerencia → Correo",
                     whatItIsFor = "Controla cada factura desde que Compras la carga hasta el envío del comprobante de pago y retención.",
                     howToUseIt = listOf(
@@ -245,10 +245,10 @@ object ModuleTourCatalog {
                 ),
                 ModuleTourAreaStep(
                     areaBadge = "Pestaña 2 • Reclutamiento y Selección",
-                    title = "Pruebas Técnicas, Médicas y Talla Real (UN24 / UM24)",
+                    title = "Pruebas Técnicas, Médicas y Talla Real de Uniformes",
                     whatItIsFor = "Evalúa aspirantes con puntaje técnico, examen médico y compara su talla declarada contra la talla real probada.",
                     howToUseIt = listOf(
-                        "Al seleccionar al candidato, envía la solicitud de dotación de uniformes directo a Almacén indicando si son nuevos (UN24) o usados (UM24)."
+                        "Al seleccionar al candidato, envía la solicitud de dotación de uniformes directo a Almacén indicando si son nuevos o usados."
                     )
                 ),
                 ModuleTourAreaStep(
@@ -302,12 +302,12 @@ object ModuleTourCatalog {
         ModuleTourGuide(
             destination = ErpDestination.EPP,
             moduleTitle = "EPP y Uniformes (LOPCYMAT)",
-            purposeSummary = "Actas legales Art. 53 y 54, filtros anuales/mensuales y trazabilidad UN24 / UM24.",
+            purposeSummary = "Actas legales Art. 53 y 54, filtros anuales/mensuales y trazabilidad de dotaciones.",
             steps = listOf(
                 ModuleTourAreaStep(
                     areaBadge = "Filtros y Actas PDF",
                     title = "Dotación Legal por Estructura y Trabajador",
-                    whatItIsFor = "Lleva control exacto de dotaciones nuevas (UN24) o usadas (UM24) y genera Actas LOPCYMAT listas para firma.",
+                    whatItIsFor = "Lleva control exacto de dotaciones de uniformes nuevos o usados y genera Actas LOPCYMAT listas para firma.",
                     howToUseIt = listOf(
                         "Filtra por año, mes o trabajador y exporta cualquier consulta a Excel, CSV o PDF."
                     )
@@ -352,7 +352,7 @@ object ModuleTourCatalog {
                 ModuleTourAreaStep(
                     areaBadge = "Editor de Plantillas",
                     title = "Textos Corporativos para tus 10 Formatos PDF",
-                    whatItIsFor = "Define redacción fija para Notas de Entrega, Retorno, OC, Propuestas, Nómina y Maquinaria en cada empresa.",
+                    whatItIsFor = "Define redacción fija para Notas de Entrega, Retorno, Órdenes de Compra, Propuestas, Nómina y Maquinaria en cada empresa.",
                     howToUseIt = listOf(
                         "Cambia los textos base aquí y además edita cualquier detalle en vivo desde la Vista Previa PDF."
                     )
@@ -367,7 +367,7 @@ object ModuleTourCatalog {
                 ModuleTourAreaStep(
                     areaBadge = "Códigos de Invitación y Bitácora",
                     title = "Control de Acceso RBAC y Trazabilidad",
-                    whatItIsFor = "Genera códigos con rol asignado (Gerencia, Administración, Compras, Transporte, RRHH, etc.) y audita acciones críticas.",
+                    whatItIsFor = "Genera códigos con rol asignado (Gerencia, Administración, Compras, Transporte, Talento Humano, entre otros) y audita acciones críticas.",
                     howToUseIt = listOf(
                         "Solo el dueño del proyecto puede bloquear miembros, cambiar permisos de roles o proteger el proyecto con PIN."
                     )

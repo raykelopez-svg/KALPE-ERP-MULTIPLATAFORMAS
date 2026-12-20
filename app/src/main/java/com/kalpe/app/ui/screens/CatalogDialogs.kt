@@ -142,12 +142,12 @@ internal fun ProductEditorDialog(
     val allCategoryDefs = remember(customCategories) {
         com.kalpe.app.data.util.InventoryCorrelativeHelper.allStockCategories(customCategories)
     }
-    var category by remember { mutableStateOf(existing?.category?.ifBlank { "Materiales" } ?: "Materiales") }
+    var category by remember { mutableStateOf(existing?.category?.ifBlank { "Productos y Materiales" } ?: "Productos y Materiales") }
     var skuManuallyEdited by remember { mutableStateOf(existing != null) }
     var sku by remember {
         mutableStateOf(
             existing?.sku?.takeIf { it.isNotBlank() }
-                ?: com.kalpe.app.data.util.InventoryCorrelativeHelper.suggestNextSku("Materiales", existingProducts, customCategories)
+                ?: com.kalpe.app.data.util.InventoryCorrelativeHelper.suggestNextSku("Productos y Materiales", existingProducts, customCategories)
         )
     }
     var desc by remember { mutableStateOf(existing?.description ?: "") }
@@ -159,11 +159,13 @@ internal fun ProductEditorDialog(
     var specs by remember { mutableStateOf(existing?.specs ?: "") }
     var sizeHint by remember { mutableStateOf("") }
 
-    val isUniformCat = category.contains("UN24", ignoreCase = true) || category.contains("UM24", ignoreCase = true)
+    val isUniformCat = category.contains("uniforme", ignoreCase = true) ||
+        category.contains("UNIFN", ignoreCase = true) ||
+        category.contains("UNIFU", ignoreCase = true)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Nuevo Ítem de Inventario Stock" else "Editar Ítem de Inventario") },
+        title = { Text(if (existing == null) "Nuevo Artículo de Inventario" else "Editar Artículo de Inventario") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -177,7 +179,7 @@ internal fun ProductEditorDialog(
                             sku = it.uppercase(Locale.ROOT)
                             skuManuallyEdited = true
                         },
-                        label = { Text("Código SKU * (Auto)") },
+                        label = { Text("Código SKU * (Automático)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -188,7 +190,7 @@ internal fun ProductEditorDialog(
                                 skuManuallyEdited = false
                             }
                         ) {
-                            Text("Auto")
+                            Text("Automático")
                         }
                     }
                 }
@@ -199,8 +201,8 @@ internal fun ProductEditorDialog(
                 ) {
                     allCategoryDefs.forEach { def ->
                         val stored = when (def.prefix) {
-                            "UN24" -> "Uniformes UN24"
-                            "UM24" -> "Uniformes UM24"
+                            "UNIFN" -> "Uniformes Nuevos"
+                            "UNIFU" -> "Uniformes Usados"
                             "OFI" -> "Oficina"
                             else -> def.name
                         }
@@ -226,29 +228,29 @@ internal fun ProductEditorDialog(
                                 sku = com.kalpe.app.data.util.InventoryCorrelativeHelper.suggestNextSku(nextCat, existingProducts, customCategories)
                             }
                         },
-                        label = { Text("Rubro / Categoría") },
+                        label = { Text("Rubro o Categoría") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(uom, { uom = it }, label = { Text("UDM") }, singleLine = true, modifier = Modifier.weight(0.7f))
+                    OutlinedTextField(uom, { uom = it }, label = { Text("Unidad") }, singleLine = true, modifier = Modifier.weight(0.7f))
                 }
                 if (isUniformCat) {
                     OutlinedTextField(
                         value = sizeHint,
                         onValueChange = { sizeHint = it },
-                        label = { Text("Talla / Condición (se añade a specs, ej: Talla L)") },
+                        label = { Text("Talla o Condición (ejemplo: Talla L)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(cost, { cost = it }, label = { Text("Costo USD") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(minStock, { minStock = it }, label = { Text("Stock Mín.") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(minStock, { minStock = it }, label = { Text("Stock Mínimo") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 if (existing == null) {
                     OutlinedTextField(initStock, { initStock = it }, label = { Text("Stock Inicial") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
-                OutlinedTextField(specs, { specs = it }, label = { Text("Especificaciones / Talla / Estado") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(specs, { specs = it }, label = { Text("Especificaciones, Talla o Estado") }, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = iva16, onCheckedChange = { iva16 = it })
                     Text("Aplica IVA 16%")
@@ -259,8 +261,8 @@ internal fun ProductEditorDialog(
             Button(
                 onClick = {
                     val tag = when {
-                        category.contains("UM24", ignoreCase = true) -> "UM24"
-                        category.contains("UN24", ignoreCase = true) -> "UN24"
+                        category.contains("usad", ignoreCase = true) || category.contains("UNIFU", ignoreCase = true) -> "USADO"
+                        category.contains("uniforme", ignoreCase = true) || category.contains("UNIFN", ignoreCase = true) -> "NUEVO"
                         else -> ""
                     }
                     val mergedSpecs = buildList {
@@ -269,7 +271,7 @@ internal fun ProductEditorDialog(
                         if (specs.isNotBlank()) add(specs.trim())
                     }.joinToString(" | ").take(200)
                     onSave(
-                        sku, category.trim().take(60).ifBlank { "Materiales" }, desc, uom,
+                        sku, category.trim().take(60).ifBlank { "Productos y Materiales" }, desc, uom,
                         if (iva16) 16 else 0,
                         cost.replace(',', '.').toDoubleOrNull() ?: 0.0,
                         minStock.replace(',', '.').toDoubleOrNull() ?: 0.0,
@@ -341,7 +343,7 @@ internal fun SupplierPriceEditorDialog(
                                 text = {
                                     Column {
                                         Text(prod.description, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("Cód. ${prod.sku} • ${prod.uom}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Código ${prod.sku} • ${prod.uom}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 },
                                 onClick = {
@@ -991,7 +993,7 @@ internal fun ClientEditorDialog(
                                 text = {
                                     Column {
                                         Text(prod.description, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("Cód. ${prod.sku} • ${prod.uom}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Código ${prod.sku} • ${prod.uom}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 },
                                 onClick = {
@@ -1008,7 +1010,7 @@ internal fun ClientEditorDialog(
                         OutlinedTextField(
                             value = qtyInput,
                             onValueChange = { qtyInput = it },
-                            label = { Text("Cant.") },
+                            label = { Text("Cantidad") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -1053,7 +1055,7 @@ internal fun ClientEditorDialog(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "Cant. ${formatQty(qty)} ${prod?.uom ?: "UND"} • Cód. $sku",
+                                            text = "Cantidad ${formatQty(qty)} ${prod?.uom ?: "UND"} • Código $sku",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

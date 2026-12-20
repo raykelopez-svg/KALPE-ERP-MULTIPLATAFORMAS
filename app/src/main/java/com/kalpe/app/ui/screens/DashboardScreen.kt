@@ -201,7 +201,7 @@ fun DashboardScreen(
                         if (company != null) {
                             Spacer(Modifier.width(8.dp))
                             StatusPill(
-                                label = if (company.withholdingAgent) "Ret. IVA ${company.withholdingPercent}%" else "No Retiene IVA",
+                                label = if (company.withholdingAgent) "Retención IVA ${company.withholdingPercent}%" else "No Retiene IVA",
                                 containerColor = Color.White.copy(alpha = 0.16f),
                                 contentColor = Color.White
                             )
@@ -303,7 +303,7 @@ fun DashboardScreen(
                             ) {
                                 Icon(Icons.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Admin. / Contab.")
+                                Text("Administración y Contabilidad")
                             }
                         }
                     }
@@ -358,8 +358,8 @@ fun DashboardScreen(
                     )
                     KpiCard(
                         title = "Por Aprobar",
-                        value = "$pendingApprovals OC",
-                        subtitle = "${snapshot.supplierPrices.size} precios prov.",
+                        value = "$pendingApprovals órdenes",
+                        subtitle = "${snapshot.supplierPrices.size} precios de proveedores",
                         icon = Icons.Rounded.PendingActions,
                         accentColor = AmberTertiary,
                         modifier = Modifier.weight(1f)
@@ -380,7 +380,7 @@ fun DashboardScreen(
                     KpiCard(
                         title = "Flota Equipos",
                         value = "$operationalMachines / ${snapshot.machineryAssets.size}",
-                        subtitle = "$pendingMaint visitas pend.",
+                        subtitle = "$pendingMaint visitas pendientes",
                         icon = Icons.Rounded.PrecisionManufacturing,
                         accentColor = NavyPrimary,
                         modifier = Modifier.weight(1f)
@@ -391,7 +391,7 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     KpiCard(
-                        title = "Saldo CxP",
+                        title = "Cuentas por Pagar",
                         value = formatUsd(cxpPendingUsd),
                         subtitle = "${openInvoices.size} facturas abiertas",
                         icon = Icons.Rounded.AccountBalance,

@@ -3593,6 +3593,157 @@ test("Fase P3/P4 Backend & SaaS Security: fcm_tokens isolation, server-only coun
   );
 });
 
+test("Mobiliario y Equipos (company_fixed_assets), plantillas PDF con colores y uniformCondition NUEVO/USADO", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "owner@kalpe.app" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@kalpe.app" }).firestore();
+  const created = pastDate(9000);
+
+  // 1. Personal company_fixed_assets CRUD & validation
+  const assetRef = aliceDb.collection("users").doc(ALICE_UID).collection("company_fixed_assets").doc("asset_01");
+  await assertSucceeds(
+    assetRef.set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      assetCode: "MOB-001",
+      name: "Escritorio Ejecutivo L",
+      category: "Mobiliario de Oficina",
+      locationArea: "Oficina Principal",
+      assignedResponsible: "Administración",
+      brandModelSerial: "Melamina Roble / SN-2026",
+      acquisitionDate: "2026-12-10",
+      acquisitionCostUsd: 320.0,
+      status: "OPERATIVO",
+      notes: "Buen estado",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("company_fixed_assets").doc("asset_bad").set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      assetCode: "EQP-001",
+      name: "Laptop",
+      category: "Equipos de Computación",
+      locationArea: "Oficina",
+      assignedResponsible: "",
+      acquisitionCostUsd: -10,
+      status: "INVALID_STATE",
+      notes: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("company_fixed_assets").get());
+
+  // 2. Shared workspace company_fixed_assets RBAC
+  const wsId = "ws_assets_01";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("workspaces").doc(wsId).set({
+      ownerUid: ALICE_UID,
+      name: "Grupo Kálpe",
+      ownerName: "Owner",
+      hasSecurityPin: false,
+      memberUids: [ALICE_UID, BOB_UID],
+      memberRoles: { [ALICE_UID]: "GERENCIA", [BOB_UID]: "ALMACEN" },
+      memberNames: { [ALICE_UID]: "Owner", [BOB_UID]: "Bob" },
+      memberEmails: { [ALICE_UID]: "owner@kalpe.app", [BOB_UID]: "bob@kalpe.app" },
+      blockedUids: [],
+      blockedEmails: [],
+      lastJoinCode: "",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const wsAssetRef = aliceDb.collection("workspaces").doc(wsId).collection("company_fixed_assets").doc("eqp_01");
+  await assertSucceeds(
+    wsAssetRef.set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      assetCode: "EQP-001",
+      name: "Impresora Multifuncional",
+      category: "Equipos de Computación",
+      locationArea: "Recepción",
+      assignedResponsible: "Ana Pérez",
+      brandModelSerial: "Epson L3250",
+      acquisitionDate: "2026-12-12",
+      acquisitionCostUsd: 245.5,
+      status: "OPERATIVO",
+      notes: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(bobDb.collection("workspaces").doc(wsId).collection("company_fixed_assets").get());
+  await assertFails(
+    bobDb.collection("workspaces").doc(wsId).collection("company_fixed_assets").doc("eqp_02").set({
+      userId: BOB_UID,
+      companyId: "comp_1",
+      assetCode: "EQP-002",
+      name: "Silla",
+      category: "Mobiliario de Oficina",
+      locationArea: "Almacén",
+      assignedResponsible: "",
+      acquisitionCostUsd: 80,
+      status: "OPERATIVO",
+      notes: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 3. Expanded NoteTemplateConfig with colors & customSubtitle/legalClause/signatureCenterLabel
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("note_templates").doc("comp_1__NOTA_ENTREGA").set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      templateType: "NOTA_ENTREGA",
+      customTitle: "NOTA DE ENTREGA CORPORATIVA",
+      customSubtitle: "División Operaciones",
+      headerNote: "Documento oficial",
+      introText: "Detalle de despacho autorizado:",
+      legalClause: "El receptor asume custodia del material entregado.",
+      footerNote: "Emitido por Kálpe",
+      signatureLeftLabel: "ENTREGADO POR",
+      signatureCenterLabel: "TRANSPORTADO POR",
+      signatureRightLabel: "RECIBIDO POR",
+      logoPosition: "LEFT",
+      logoScale: 1.0,
+      fontScale: 1.0,
+      primaryColorHex: "#1E3A8A",
+      accentColorHex: "#0EA5E9",
+      showPrices: true,
+      showCodes: true,
+      showSignatures: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 4. Recruitment candidate uniformCondition NUEVO / USADO
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recruitment_candidates").doc("cand_nuevo").set({
+      userId: ALICE_UID,
+      companyId: "comp_1",
+      fullName: "Carlos Rivas",
+      cedula: "V-20111222",
+      phone: "04141112233",
+      email: "",
+      targetRole: "Operario",
+      targetWorkCenter: "Sede Principal",
+      stage: "PRUEBA_TECNICA",
+      interviewNotes: "",
+      uniformCondition: "NUEVO",
+      salaryExpectationUsd: 250,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+});
+
+
 
 
 

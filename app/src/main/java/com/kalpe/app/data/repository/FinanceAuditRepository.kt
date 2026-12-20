@@ -144,7 +144,7 @@ class FinanceAuditRepository private constructor(
         notes: String,
         existingInvoiceCount: Int,
         actorName: String,
-        actorRole: ErpUserRole,
+        actorRole: String,
         editableLineItems: List<com.kalpe.app.data.model.ErpLineItem> = emptyList()
     ): Result<String> = runCatching {
         val uid = requireUserId()
@@ -228,7 +228,7 @@ class FinanceAuditRepository private constructor(
                 "documentRef" to cleanInvoice.take(60),
                 "summary" to summary.take(240),
                 "actorName" to actorName.take(100).ifBlank { "Administrador" },
-                "actorRole" to actorRole.code,
+                "actorRole" to sanitizeActorRoleCode(actorRole),
                 "createdAt" to now
             )
         )
@@ -241,7 +241,7 @@ class FinanceAuditRepository private constructor(
         paymentBsAmount: Double,
         notes: String,
         actorName: String,
-        actorRole: ErpUserRole
+        actorRole: String
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         val root = userRoot(uid)
@@ -266,7 +266,7 @@ class FinanceAuditRepository private constructor(
                 "documentRef" to invoice.invoiceNumber.take(60),
                 "summary" to "Admin generó solicitud de pago a Gerencia por ${invoice.invoiceNumber} (${invoice.supplierName}): Bs. ${String.format(Locale.US, "%.2f", paymentBsAmount)}".take(240),
                 "actorName" to actorName.take(100).ifBlank { "Administración" },
-                "actorRole" to actorRole.code,
+                "actorRole" to sanitizeActorRoleCode(actorRole),
                 "createdAt" to now
             )
         )
@@ -280,7 +280,7 @@ class FinanceAuditRepository private constructor(
         reference: String,
         notes: String,
         actorName: String,
-        actorRole: ErpUserRole,
+        actorRole: String,
         paymentProofRef: String = reference,
         paymentBsAmount: Double = amountUsd * invoice.bcvRate
     ): Result<InvoiceStatus> = runCatching {
@@ -336,7 +336,7 @@ class FinanceAuditRepository private constructor(
                 "documentRef" to invoice.invoiceNumber.take(60),
                 "summary" to "Gerencia registró ${if (newStatus == InvoiceStatus.PAGADA) "pago y comprobante" else "abono"} en ${invoice.invoiceNumber} (${invoice.supplierName}): $refSummary".take(240),
                 "actorName" to actorName.take(100).ifBlank { "Gerencia" },
-                "actorRole" to actorRole.code,
+                "actorRole" to sanitizeActorRoleCode(actorRole),
                 "createdAt" to now
             )
         )
@@ -349,7 +349,7 @@ class FinanceAuditRepository private constructor(
         voucherNo: String,
         sentToEmails: List<String>,
         actorName: String,
-        actorRole: ErpUserRole
+        actorRole: String
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         val root = userRoot(uid)
@@ -377,7 +377,7 @@ class FinanceAuditRepository private constructor(
                 "documentRef" to (voucherNo.ifBlank { invoice.invoiceNumber }).take(60),
                 "summary" to "Enviado comprobante de pago${if (voucherNo.isNotBlank()) " y Retención SENIAT $voucherNo" else ""} a ${cleanEmails.joinToString(", ").ifBlank { invoice.supplierName }}".take(240),
                 "actorName" to actorName.take(100).ifBlank { "Administración" },
-                "actorRole" to actorRole.code,
+                "actorRole" to sanitizeActorRoleCode(actorRole),
                 "createdAt" to now
             )
         )
@@ -390,7 +390,7 @@ class FinanceAuditRepository private constructor(
         refundRef: String,
         refundReason: String,
         actorName: String,
-        actorRole: ErpUserRole
+        actorRole: String
     ): Result<Double> = runCatching {
         val uid = requireUserId()
         require(refundUsd > 0.0) { "El monto del reintegro debe ser mayor a $0." }
@@ -433,7 +433,7 @@ class FinanceAuditRepository private constructor(
                 "documentRef" to invoice.invoiceNumber.take(60),
                 "summary" to "Reintegro de $${String.format(Locale.US, "%.2f", refundUsd)} en factura ${invoice.invoiceNumber} (${invoice.supplierName}) Ref: $cleanRef — $cleanReason".take(240),
                 "actorName" to actorName.take(100).ifBlank { "Administrador" },
-                "actorRole" to actorRole.code,
+                "actorRole" to sanitizeActorRoleCode(actorRole),
                 "createdAt" to now
             )
         )
@@ -464,7 +464,7 @@ class FinanceAuditRepository private constructor(
         notes: String,
         existingInvoiceCount: Int,
         actorName: String,
-        actorRole: ErpUserRole
+        actorRole: String
     ): Result<String> = runCatching {
         val uid = requireUserId()
         val cleanClient = clientName.trim().take(120)
@@ -527,7 +527,7 @@ class FinanceAuditRepository private constructor(
                 "documentRef" to invoiceNumber,
                 "summary" to "Emitida $invoiceNumber a $cleanClient por $${String.format(Locale.US, "%.2f", totalUsd)}${if (salesProposalCode.isNotBlank()) " (Prop. $salesProposalCode)" else ""}".take(240),
                 "actorName" to actorName.take(100).ifBlank { "Administración" },
-                "actorRole" to actorRole.code,
+                "actorRole" to sanitizeActorRoleCode(actorRole),
                 "createdAt" to now
             )
         )
@@ -543,7 +543,7 @@ class FinanceAuditRepository private constructor(
         notes: String,
         bcvRate: Double,
         actorName: String,
-        actorRole: ErpUserRole
+        actorRole: String
     ): Result<ClientInvoiceStatus> = runCatching {
         val uid = requireUserId()
         require(invoice.statusEnum() != ClientInvoiceStatus.ANULADA) { "Esta factura está anulada." }
@@ -606,7 +606,7 @@ class FinanceAuditRepository private constructor(
                 "documentRef" to invoice.invoiceNumber.take(60),
                 "summary" to "Registrado cobro de $${String.format(Locale.US, "%.2f", amountUsd)} en ${invoice.invoiceNumber} (${invoice.clientName}) • ${paymentMethod.label}".take(240),
                 "actorName" to actorName.take(100).ifBlank { "Administración" },
-                "actorRole" to actorRole.code,
+                "actorRole" to sanitizeActorRoleCode(actorRole),
                 "createdAt" to now
             )
         )
@@ -618,7 +618,7 @@ class FinanceAuditRepository private constructor(
         invoice: ClientInvoice,
         reason: String,
         actorName: String,
-        actorRole: ErpUserRole
+        actorRole: String
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         require(invoice.collectedUsd == 0.0) { "No se puede anular una factura con cobros registrados." }
@@ -644,7 +644,7 @@ class FinanceAuditRepository private constructor(
                 "documentRef" to invoice.invoiceNumber.take(60),
                 "summary" to "Anulada factura ${invoice.invoiceNumber} (${invoice.clientName}): $cleanReason".take(240),
                 "actorName" to actorName.take(100).ifBlank { "Administración" },
-                "actorRole" to actorRole.code,
+                "actorRole" to sanitizeActorRoleCode(actorRole),
                 "createdAt" to now
             )
         )
@@ -666,7 +666,7 @@ class FinanceAuditRepository private constructor(
         documentRef: String,
         summary: String,
         actorName: String,
-        actorRole: ErpUserRole
+        actorRole: String
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         if (companyId.isBlank()) return@runCatching
@@ -679,11 +679,14 @@ class FinanceAuditRepository private constructor(
                 "documentRef" to documentRef.trim().take(60),
                 "summary" to summary.trim().take(240).ifBlank { "Evento registrado" },
                 "actorName" to actorName.trim().take(100).ifBlank { "Administrador" },
-                "actorRole" to actorRole.code,
+                "actorRole" to sanitizeActorRoleCode(actorRole),
                 "createdAt" to FieldValue.serverTimestamp()
             )
         ).await()
     }
+
+    private fun sanitizeActorRoleCode(raw: String): String =
+        raw.trim().uppercase(Locale.ROOT).take(48).ifBlank { ErpUserRole.ALMACEN.code }
 
     private fun round2(value: Double): Double = (value * 100.0).roundToLong() / 100.0
 }

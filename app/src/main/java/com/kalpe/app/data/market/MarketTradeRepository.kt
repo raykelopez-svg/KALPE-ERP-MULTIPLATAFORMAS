@@ -793,7 +793,7 @@ class MarketTradeRepository(context: Context) {
         buildString {
             append("Orden ${order.orderCode} confirmada como ENTREGADA.")
             if (postedKardexCount > 0) append(" Ingresados $postedKardexCount SKU(s) a Inventario/Kardex.")
-            if (createdInvoice) append(" Factura cargada en CxP.")
+            if (createdInvoice) append(" Factura cargada en Cuentas por Pagar.")
         }
     }
 
@@ -847,7 +847,7 @@ class MarketTradeRepository(context: Context) {
                 "updatedAt" to ts
             )
         ).await()
-        "Factura $invNum registrada en Cuentas por Pagar (CxP)."
+        "Factura $invNum registrada en Cuentas por Pagar."
     }
 
     private fun round2(v: Double): Double = (v * 100.0).roundToInt() / 100.0

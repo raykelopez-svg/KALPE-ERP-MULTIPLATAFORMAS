@@ -52,6 +52,12 @@ object DepartmentPdfGenerator {
             )
         }
 
+    private fun parseHexColorOr(hex: String?, fallback: Int): Int {
+        val clean = hex?.trim().orEmpty()
+        if (!Regex("^#[0-9A-Fa-f]{6}$").matches(clean)) return fallback
+        return runCatching { Color.parseColor(clean) }.getOrDefault(fallback)
+    }
+
     /**
      * Generates a clean tabular PDF report (landscape if > 5 columns) for any catalog or EPP export.
      */
@@ -80,14 +86,16 @@ object DepartmentPdfGenerator {
             ?: company?.pdfFooterNote?.takeIf { it.isNotBlank() }
             ?: "Documento generado por Kálpe"
 
+        val primaryColor = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
+        val accentColor = parseHexColorOr(overrides?.accentColorHex, CompanyBrandHelper.secondaryBrandColorInt(company))
         val fontMul = (overrides?.fontScale ?: 1.0f).coerceIn(0.8f, 1.25f)
         val logoScale = (overrides?.logoScale ?: 1.0f).coerceIn(0.6f, 1.4f)
         val logoPos = overrides?.logoPosition?.uppercase(Locale.ROOT) ?: "LEFT"
 
         fun drawPageHeader(): Float {
-            val brand = CompanyBrandHelper.brandColorInt(company)
             val bannerH = 56f
-            canvas.drawRoundRect(RectF(MARGIN, MARGIN, pageW - MARGIN, MARGIN + bannerH), 6f, 6f, Paint().apply { color = brand })
+            canvas.drawRoundRect(RectF(MARGIN, MARGIN, pageW - MARGIN, MARGIN + bannerH), 6f, 6f, Paint().apply { color = primaryColor })
+            canvas.drawRect(MARGIN, MARGIN + bannerH - 4f, pageW - MARGIN, MARGIN + bannerH, Paint().apply { color = accentColor })
             var textX = MARGIN + 10f
             if (company != null) {
                 val lSize = (38f * logoScale).coerceIn(26f, 46f)
@@ -119,10 +127,15 @@ object DepartmentPdfGenerator {
                 canvas.drawText(headerNote.take(115), MARGIN, y + 6f, paint(8.2f * fontMul, colorSlate))
                 y += 16f
             }
+            val intro = overrides?.introText?.takeIf { it.isNotBlank() }
+            if (!intro.isNullOrBlank()) {
+                canvas.drawText(intro.take(115), MARGIN, y + 4f, paint(8.0f * fontMul, colorSlate))
+                y += 14f
+            }
             // Table header
             val colCount = headers.size.coerceAtLeast(1)
             val colW = contentW / colCount
-            canvas.drawRoundRect(RectF(MARGIN, y, pageW - MARGIN, y + 21f), 4f, 4f, Paint().apply { color = colorNavy })
+            canvas.drawRoundRect(RectF(MARGIN, y, pageW - MARGIN, y + 21f), 4f, 4f, Paint().apply { color = primaryColor })
             headers.forEachIndexed { idx, h ->
                 val maxChars = (colW / 5.2f).toInt().coerceAtLeast(8)
                 canvas.drawText(h.take(maxChars), MARGIN + idx * colW + 4f, y + 14f, paint(7.8f * fontMul, Color.WHITE, bold = true))
@@ -166,11 +179,13 @@ object DepartmentPdfGenerator {
 
         if (overrides?.showSignatures == true && y < pageH - 68f) {
             val sigY = maxOf(y + 24f, pageH - 52f)
+            val leftSig = overrides.signatureLeftLabel.ifBlank { "ELABORADO / RESPONSABLE" }
+            val rightSig = overrides.signatureRightLabel.ifBlank { "REVISADO / CONFORME" }
             val halfW = (contentW - 40f) / 2f
-            canvas.drawLine(MARGIN + 10f, sigY, MARGIN + halfW, sigY, Paint().apply { color = colorNavy; strokeWidth = 0.8f })
-            canvas.drawText("ELABORADO / RESPONSABLE", MARGIN + 10f, sigY + 11f, paint(7.2f, colorNavy, bold = true))
-            canvas.drawLine(MARGIN + halfW + 30f, sigY, pageW - MARGIN - 10f, sigY, Paint().apply { color = colorNavy; strokeWidth = 0.8f })
-            canvas.drawText("REVISADO / CONFORME", MARGIN + halfW + 30f, sigY + 11f, paint(7.2f, colorNavy, bold = true))
+            canvas.drawLine(MARGIN + 10f, sigY, MARGIN + halfW, sigY, Paint().apply { color = primaryColor; strokeWidth = 0.8f })
+            canvas.drawText(leftSig, MARGIN + 10f, sigY + 11f, paint(7.2f, primaryColor, bold = true))
+            canvas.drawLine(MARGIN + halfW + 30f, sigY, pageW - MARGIN - 10f, sigY, Paint().apply { color = primaryColor; strokeWidth = 0.8f })
+            canvas.drawText(rightSig, MARGIN + halfW + 30f, sigY + 11f, paint(7.2f, primaryColor, bold = true))
         }
 
         val stamp = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
@@ -320,7 +335,7 @@ object DepartmentPdfGenerator {
         val subtitle = overrides?.subtitle?.takeIf { it.isNotBlank() }
             ?: "${company.name} (${company.rif})  •  ${company.warehouseName}  •  $totalVisits visitas"
 
-        val brand = CompanyBrandHelper.brandColorInt(company)
+        val brand = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
         canvas.drawRect(margin, margin, pageW - margin, margin + 46f, Paint().apply { color = brand })
         val drawnLogo = CompanyBrandHelper.drawLogoOrInitialsInSquare(
             canvas = canvas,
@@ -666,26 +681,40 @@ object DepartmentPdfGenerator {
         val contentW = PORTRAIT_W - MARGIN * 2f
 
         val title = overrides?.title?.takeIf { it.isNotBlank() } ?: "RECIBO DE PAGO DE NÓMINA"
-        val brand = CompanyBrandHelper.brandColorInt(company)
-        canvas.drawRect(MARGIN, MARGIN, PORTRAIT_W - MARGIN, MARGIN + 60f, Paint().apply { color = brand })
+        val primaryColor = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
+        val accentColor = parseHexColorOr(overrides?.accentColorHex, CompanyBrandHelper.secondaryBrandColorInt(company))
+        val fontMul = (overrides?.fontScale ?: 1.0f).coerceIn(0.8f, 1.25f)
+        val logoScale = (overrides?.logoScale ?: 1.0f).coerceIn(0.6f, 1.4f)
+        val logoPos = overrides?.logoPosition?.uppercase(Locale.ROOT) ?: "LEFT"
+
+        canvas.drawRect(MARGIN, MARGIN, PORTRAIT_W - MARGIN, MARGIN + 60f, Paint().apply { color = primaryColor })
+        canvas.drawRect(MARGIN, MARGIN + 56f, PORTRAIT_W - MARGIN, MARGIN + 60f, Paint().apply { color = accentColor })
+        val lSize = (42f * logoScale).coerceIn(28f, 48f)
+        val lTop = MARGIN + (60f - lSize) / 2f
+        val lRect = when (logoPos) {
+            "RIGHT" -> RectF(PORTRAIT_W - MARGIN - lSize - 10f, lTop, PORTRAIT_W - MARGIN - 10f, lTop + lSize)
+            "CENTER" -> RectF(MARGIN + (contentW - lSize) / 2f, lTop, MARGIN + (contentW + lSize) / 2f, lTop + lSize)
+            else -> RectF(MARGIN + 10f, lTop, MARGIN + 10f + lSize, lTop + lSize)
+        }
         val drawnLogo = CompanyBrandHelper.drawLogoOrInitialsInSquare(
             canvas = canvas,
             context = context,
             company = company,
-            containerBox = RectF(MARGIN + 10f, MARGIN + 9f, MARGIN + 52f, MARGIN + 51f),
+            containerBox = lRect,
             maxDimPx = 180
         )
-        val textX = drawnLogo.right + 10f
-        canvas.drawText(title.take(44), textX, MARGIN + 26f, paint(14f, Color.WHITE, bold = true))
-        canvas.drawText("${company.name} • RIF: ${company.rif}", textX, MARGIN + 44f, paint(9f, Color.parseColor("#E2E8F0")))
+        val textX = if (logoPos == "LEFT") drawnLogo.right + 10f else MARGIN + 10f
+        canvas.drawText(title.take(44), textX, MARGIN + 26f, paint(14f * fontMul, Color.WHITE, bold = true))
+        val bannerSub = overrides?.subtitle?.takeIf { it.isNotBlank() } ?: "${company.name} • RIF: ${company.rif}"
+        canvas.drawText(bannerSub, textX, MARGIN + 44f, paint(9f * fontMul, Color.parseColor("#E2E8F0")))
 
         var y = MARGIN + 82f
-        canvas.drawText("Concepto / Tipo: ${record.reasonEnum().label}   •   PERÍODO: ${record.periodLabel}   •   ESTADO: ${record.statusEnum().label}", MARGIN, y, paint(9.5f, colorNavy, bold = true))
+        canvas.drawText("Concepto / Tipo: ${record.reasonEnum().label}   •   PERÍODO: ${record.periodLabel}   •   ESTADO: ${record.statusEnum().label}", MARGIN, y, paint(9.5f * fontMul, primaryColor, bold = true))
         y += 20f
         canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 66f, Paint().apply { color = colorLightBg })
         canvas.drawText("Trabajador: ${record.workerName}", MARGIN + 10f, y + 18f, paint(9.5f, Color.BLACK, bold = true))
         canvas.drawText("Cédula: ${record.workerCedula.ifBlank { "-" }}   •   Cargo: ${record.role.ifBlank { "-" }}", MARGIN + 10f, y + 36f, paint(9f, colorSlate))
-        canvas.drawText("Centro: ${record.workCenter.ifBlank { "-" }} • Tasa BCV: Bs. ${String.format(Locale.US, "%.2f", record.bcvRate)} • FinSem/Fer: ${record.weekendDaysWorked}/${record.holidaysWorked}d", MARGIN + 10f, y + 54f, paint(8.6f, colorSlate))
+        canvas.drawText("Centro: ${record.workCenter.ifBlank { "-" }} • Tasa BCV: Bs. ${String.format(Locale.US, "%.2f", record.bcvRate)} • Fines de Semana/Feriados: ${record.weekendDaysWorked}/${record.holidaysWorked} días", MARGIN + 10f, y + 54f, paint(8.6f, colorSlate))
         y += 84f
 
         val lines = buildList {
@@ -699,7 +728,7 @@ object DepartmentPdfGenerator {
             if (record.liquidationUsd > 0.0) add("Liquidación (${record.reasonEnum().label})" to "+ ${formatUsd(record.liquidationUsd)}")
             add("Deducciones / Retenciones / Préstamos" to "- ${formatUsd(record.deductionsUsd)}")
         }
-        canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 22f, Paint().apply { color = colorNavy })
+        canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 22f, Paint().apply { color = primaryColor })
         canvas.drawText("CONCEPTO", MARGIN + 10f, y + 15f, paint(9f, Color.WHITE, bold = true))
         canvas.drawText("MONTO USD", PORTRAIT_W - MARGIN - 90f, y + 15f, paint(9f, Color.WHITE, bold = true))
         y += 22f
@@ -714,10 +743,10 @@ object DepartmentPdfGenerator {
 
         y += 14f
         canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 54f, Paint().apply { color = colorLightBg })
-        canvas.drawText("NETO A RECIBIR USD:", MARGIN + 12f, y + 22f, paint(11f, colorNavy, bold = true))
-        canvas.drawText(formatUsd(record.netPayUsd), PORTRAIT_W - MARGIN - 110f, y + 22f, paint(12f, colorTeal, bold = true, mono = true))
+        canvas.drawText("NETO A RECIBIR USD:", MARGIN + 12f, y + 22f, paint(11f, primaryColor, bold = true))
+        canvas.drawText(formatUsd(record.netPayUsd), PORTRAIT_W - MARGIN - 110f, y + 22f, paint(12f, accentColor, bold = true, mono = true))
         canvas.drawText("Equivalente en Bolívares (BCV):", MARGIN + 12f, y + 42f, paint(9.5f, colorSlate))
-        canvas.drawText(formatBs(record.netPayUsd, record.bcvRate), PORTRAIT_W - MARGIN - 130f, y + 42f, paint(10f, colorNavy, bold = true, mono = true))
+        canvas.drawText(formatBs(record.netPayUsd, record.bcvRate), PORTRAIT_W - MARGIN - 130f, y + 42f, paint(10f, primaryColor, bold = true, mono = true))
         y += 72f
 
         if (record.paymentRef.isNotBlank()) {
@@ -729,11 +758,15 @@ object DepartmentPdfGenerator {
             canvas.drawText("Observaciones: ${obs.take(100)}", MARGIN, y, paint(8.5f, colorSlate))
         }
 
-        val sigY = PORTRAIT_H - 110f
-        canvas.drawLine(MARGIN + 20f, sigY, MARGIN + 220f, sigY, Paint().apply { color = colorNavy; strokeWidth = 1f })
-        canvas.drawText("FIRMA DEL TRABAJADOR", MARGIN + 55f, sigY + 14f, paint(8.5f, colorSlate, bold = true))
-        canvas.drawLine(PORTRAIT_W - MARGIN - 220f, sigY, PORTRAIT_W - MARGIN - 20f, sigY, Paint().apply { color = colorNavy; strokeWidth = 1f })
-        canvas.drawText("ADMINISTRACIÓN / RRHH", PORTRAIT_W - MARGIN - 180f, sigY + 14f, paint(8.5f, colorSlate, bold = true))
+        if (overrides?.showSignatures != false) {
+            val sigY = PORTRAIT_H - 110f
+            val leftSig = overrides?.signatureLeftLabel?.takeIf { it.isNotBlank() } ?: "FIRMA DEL TRABAJADOR"
+            val rightSig = overrides?.signatureRightLabel?.takeIf { it.isNotBlank() } ?: "ADMINISTRACIÓN Y RECURSOS HUMANOS"
+            canvas.drawLine(MARGIN + 20f, sigY, MARGIN + 220f, sigY, Paint().apply { color = primaryColor; strokeWidth = 1f })
+            canvas.drawText(leftSig, MARGIN + 45f, sigY + 14f, paint(8.2f, colorSlate, bold = true))
+            canvas.drawLine(PORTRAIT_W - MARGIN - 220f, sigY, PORTRAIT_W - MARGIN - 20f, sigY, Paint().apply { color = primaryColor; strokeWidth = 1f })
+            canvas.drawText(rightSig, PORTRAIT_W - MARGIN - 210f, sigY + 14f, paint(8.2f, colorSlate, bold = true))
+        }
 
         val footer = overrides?.footerNote?.takeIf { it.isNotBlank() } ?: company.pdfFooterNote.ifBlank { "Kálpe • Gestión de Nómina" }
         canvas.drawText("$footer • ${company.shortName}", MARGIN, PORTRAIT_H - 22f, paint(8f, colorSlate))
@@ -762,25 +795,40 @@ object DepartmentPdfGenerator {
         var canvas = page.canvas
 
         val title = overrides?.title?.takeIf { it.isNotBlank() } ?: "PROPUESTA COMERCIAL Y DE SERVICIOS"
-        val brand = CompanyBrandHelper.brandColorInt(company)
-        canvas.drawRect(MARGIN, MARGIN, PORTRAIT_W - MARGIN, MARGIN + 64f, Paint().apply { color = brand })
+        val primaryColor = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
+        val accentColor = parseHexColorOr(overrides?.accentColorHex, CompanyBrandHelper.secondaryBrandColorInt(company))
+        val fontMul = (overrides?.fontScale ?: 1.0f).coerceIn(0.8f, 1.25f)
+        val logoScale = (overrides?.logoScale ?: 1.0f).coerceIn(0.6f, 1.4f)
+        val logoPos = overrides?.logoPosition?.uppercase(Locale.ROOT) ?: "LEFT"
+        val contentW = PORTRAIT_W - MARGIN * 2f
+
+        canvas.drawRect(MARGIN, MARGIN, PORTRAIT_W - MARGIN, MARGIN + 64f, Paint().apply { color = primaryColor })
+        canvas.drawRect(MARGIN, MARGIN + 60f, PORTRAIT_W - MARGIN, MARGIN + 64f, Paint().apply { color = accentColor })
+        val lSize = (44f * logoScale).coerceIn(28f, 52f)
+        val lTop = MARGIN + (60f - lSize) / 2f
+        val lRect = when (logoPos) {
+            "RIGHT" -> RectF(PORTRAIT_W - MARGIN - lSize - 10f, lTop, PORTRAIT_W - MARGIN - 10f, lTop + lSize)
+            "CENTER" -> RectF(MARGIN + (contentW - lSize) / 2f, lTop, MARGIN + (contentW + lSize) / 2f, lTop + lSize)
+            else -> RectF(MARGIN + 10f, lTop, MARGIN + 10f + lSize, lTop + lSize)
+        }
         val drawnLogo = CompanyBrandHelper.drawLogoOrInitialsInSquare(
             canvas = canvas,
             context = context,
             company = company,
-            containerBox = RectF(MARGIN + 10f, MARGIN + 10f, MARGIN + 54f, MARGIN + 54f),
+            containerBox = lRect,
             maxDimPx = 180
         )
-        val textX = drawnLogo.right + 10f
-        canvas.drawText(title.take(44), textX, MARGIN + 26f, paint(14f, Color.WHITE, bold = true))
-        canvas.drawText("${company.name} • RIF: ${company.rif} • Ref: ${opportunity.proposalCode}", textX, MARGIN + 46f, paint(8.5f, Color.parseColor("#E2E8F0")))
+        val textX = if (logoPos == "LEFT") drawnLogo.right + 10f else MARGIN + 10f
+        canvas.drawText(title.take(44), textX, MARGIN + 26f, paint(14f * fontMul, Color.WHITE, bold = true))
+        val bannerSub = overrides?.subtitle?.takeIf { it.isNotBlank() } ?: "${company.name} • RIF: ${company.rif} • Referencia: ${opportunity.proposalCode}"
+        canvas.drawText(bannerSub, textX, MARGIN + 46f, paint(8.5f * fontMul, Color.parseColor("#E2E8F0")))
 
         var y = MARGIN + 84f
-        canvas.drawText("CLIENTE: ${opportunity.clientName}", MARGIN, y, paint(11f, colorNavy, bold = true))
+        canvas.drawText("CLIENTE: ${opportunity.clientName}", MARGIN, y, paint(11f, primaryColor, bold = true))
         y += 16f
-        canvas.drawText("Atención: ${opportunity.contactName.ifBlank { "Gerencia de Contratación" }}  •  Tel: ${opportunity.contactPhone.ifBlank { "-" }}", MARGIN, y, paint(9f, colorSlate))
+        canvas.drawText("Atención: ${opportunity.contactName.ifBlank { "Gerencia de Contratación" }}  •  Teléfono: ${opportunity.contactPhone.ifBlank { "-" }}", MARGIN, y, paint(9f, colorSlate))
         y += 15f
-        canvas.drawText("Modalidad: ${opportunity.typeEnum().label}  •  Etapa: ${opportunity.stageEnum().label}  •  Cierre est.: ${opportunity.expectedCloseDate.ifBlank { "Por definir" }}", MARGIN, y, paint(9f, colorTeal, bold = true))
+        canvas.drawText("Modalidad: ${opportunity.typeEnum().label}  •  Etapa: ${opportunity.stageEnum().label}  •  Cierre estimado: ${opportunity.expectedCloseDate.ifBlank { "Por definir" }}", MARGIN, y, paint(9f, accentColor, bold = true))
         y += 20f
 
         val intro = overrides?.introText?.takeIf { it.isNotBlank() }
@@ -789,7 +837,7 @@ object DepartmentPdfGenerator {
         y += 18f
 
         canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 82f, Paint().apply { color = colorLightBg })
-        canvas.drawText("ALCANCE Y ESPECIFICACIONES DEL SERVICIO:", MARGIN + 10f, y + 16f, paint(8.8f, colorNavy, bold = true))
+        canvas.drawText("ALCANCE Y ESPECIFICACIONES DEL SERVICIO:", MARGIN + 10f, y + 16f, paint(8.8f, primaryColor, bold = true))
         val scope = opportunity.scopeDescription.ifBlank { "Servicio integral conforme a requerimientos técnicos del cliente." }
         val chunked = scope.chunked(84).take(4)
         var sy = y + 32f
@@ -803,12 +851,12 @@ object DepartmentPdfGenerator {
         val borderPaint = Paint().apply { color = colorBorder; strokeWidth = 0.7f }
         if (quoteItems.isNotEmpty()) {
             fun drawItemsHeader() {
-                canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 20f, Paint().apply { color = colorNavy })
+                canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 20f, Paint().apply { color = primaryColor })
                 canvas.drawText("DESCRIPCIÓN / ÍTEM", MARGIN + 6f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
-                canvas.drawText("MOD.", MARGIN + 220f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
-                canvas.drawText("CANT.", MARGIN + 270f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
-                canvas.drawText("MAT./UNIT", MARGIN + 325f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
-                canvas.drawText("DEPREC.", MARGIN + 395f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
+                canvas.drawText("MODALIDAD", MARGIN + 216f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
+                canvas.drawText("CANTIDAD", MARGIN + 272f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
+                canvas.drawText("UNITARIO", MARGIN + 332f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
+                canvas.drawText("DEPRECIACIÓN", MARGIN + 390f, y + 14f, paint(7.5f, Color.WHITE, bold = true))
                 canvas.drawText("TOTAL", PORTRAIT_W - MARGIN - 54f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
                 y += 22f
             }
@@ -821,22 +869,22 @@ object DepartmentPdfGenerator {
                     page = doc.startPage(PdfDocument.PageInfo.Builder(PORTRAIT_W, PORTRAIT_H, pageNum).create())
                     canvas = page.canvas
                     y = MARGIN + 20f
-                    canvas.drawText("Propuesta ${opportunity.proposalCode} (Cont.) — ${opportunity.clientName}", MARGIN, y, paint(9f, colorNavy, bold = true))
+                    canvas.drawText("Propuesta ${opportunity.proposalCode} (Continuación) — ${opportunity.clientName}", MARGIN, y, paint(9f, primaryColor, bold = true))
                     y += 14f
                     drawItemsHeader()
                 }
-                val modeShort = if (item.operationMode.equals("ALQUILER", ignoreCase = true)) "ALQ." else "VENTA"
-                val descShort = item.description.ifBlank { item.sku }.take(34)
+                val modeShort = if (item.operationMode.equals("ALQUILER", ignoreCase = true)) "ALQUILER" else "VENTA"
+                val descShort = item.description.ifBlank { item.sku }.take(33)
                 val qtyStr = "${String.format(Locale.US, "%.1f", item.quantity)} ${item.uom}".take(10)
                 canvas.drawText(descShort, MARGIN + 6f, y + 13f, paint(8f, Color.BLACK))
-                canvas.drawText(modeShort, MARGIN + 220f, y + 13f, paint(7.8f, colorSlate))
-                canvas.drawText(qtyStr, MARGIN + 270f, y + 13f, paint(7.8f, Color.BLACK, mono = true))
-                canvas.drawText(formatUsd(item.unitCostUsd), MARGIN + 325f, y + 13f, paint(7.8f, Color.BLACK, mono = true))
+                canvas.drawText(modeShort, MARGIN + 216f, y + 13f, paint(7.6f, colorSlate))
+                canvas.drawText(qtyStr, MARGIN + 272f, y + 13f, paint(7.8f, Color.BLACK, mono = true))
+                canvas.drawText(formatUsd(item.unitCostUsd), MARGIN + 332f, y + 13f, paint(7.8f, Color.BLACK, mono = true))
                 canvas.drawText(
                     if (item.rentalDepreciationUsd > 0.0) formatUsd(item.rentalDepreciationUsd) else "-",
                     MARGIN + 395f,
                     y + 13f,
-                    paint(7.8f, if (item.rentalDepreciationUsd > 0.0) colorTeal else colorSlate, mono = true)
+                    paint(7.8f, if (item.rentalDepreciationUsd > 0.0) accentColor else colorSlate, mono = true)
                 )
                 canvas.drawText(
                     formatUsd(item.lineTotalWithDepreciationUsd()),
@@ -851,10 +899,10 @@ object DepartmentPdfGenerator {
             val depreciationTotal = quoteItems.sumOf { it.rentalDepreciationUsd }
             y += 6f
             canvas.drawText(
-                "Subtotal Materiales/Servicios: ${formatUsd(materialSubtotal)}   •   Depreciación Maquinaria Alquiler: ${formatUsd(depreciationTotal)}",
+                "Subtotal Productos y Servicios: ${formatUsd(materialSubtotal)}   •   Depreciación Maquinaria Alquiler: ${formatUsd(depreciationTotal)}",
                 MARGIN,
                 y + 10f,
-                paint(8.5f, colorNavy, bold = true)
+                paint(8.5f, primaryColor, bold = true)
             )
             y += 22f
         }
@@ -868,18 +916,18 @@ object DepartmentPdfGenerator {
         }
 
         canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 66f, Paint().apply { color = colorLightBg })
-        canvas.drawText("INVERSIÓN ESTIMADA (USD):", MARGIN + 12f, y + 22f, paint(10f, colorNavy, bold = true))
-        canvas.drawText(formatUsd(opportunity.estimatedAmountUsd), PORTRAIT_W - MARGIN - 115f, y + 22f, paint(12f, colorTeal, bold = true, mono = true))
-        canvas.drawText("Equivalente Referencial Bs. (BCV ${String.format(Locale.US, "%.2f", bcvRate)}):", MARGIN + 12f, y + 40f, paint(8.5f, colorSlate))
-        canvas.drawText(formatBs(opportunity.estimatedAmountUsd, bcvRate), PORTRAIT_W - MARGIN - 135f, y + 40f, paint(9.5f, colorNavy, bold = true, mono = true))
+        canvas.drawText("INVERSIÓN ESTIMADA (USD):", MARGIN + 12f, y + 22f, paint(10f, primaryColor, bold = true))
+        canvas.drawText(formatUsd(opportunity.estimatedAmountUsd), PORTRAIT_W - MARGIN - 115f, y + 22f, paint(12f, accentColor, bold = true, mono = true))
+        canvas.drawText("Equivalente Referencial en Bolívares (BCV ${String.format(Locale.US, "%.2f", bcvRate)}):", MARGIN + 12f, y + 40f, paint(8.5f, colorSlate))
+        canvas.drawText(formatBs(opportunity.estimatedAmountUsd, bcvRate), PORTRAIT_W - MARGIN - 135f, y + 40f, paint(9.5f, primaryColor, bold = true, mono = true))
         if (opportunity.monthlyRecurringUsd > 0.0) {
-            canvas.drawText("Canon Mensual Recurrente: ${formatUsd(opportunity.monthlyRecurringUsd)} / mes", MARGIN + 12f, y + 57f, paint(8.5f, colorTeal, bold = true))
+            canvas.drawText("Canon Mensual Recurrente: ${formatUsd(opportunity.monthlyRecurringUsd)} por mes", MARGIN + 12f, y + 57f, paint(8.5f, accentColor, bold = true))
         }
         y += 80f
 
         val obs = overrides?.observations?.takeIf { it.isNotBlank() } ?: opportunity.notes
         if (obs.isNotBlank()) {
-            canvas.drawText("Condiciones y Observaciones:", MARGIN, y, paint(9f, colorNavy, bold = true))
+            canvas.drawText("Condiciones y Observaciones:", MARGIN, y, paint(9f, primaryColor, bold = true))
             y += 14f
             obs.chunked(86).take(4).forEach { line ->
                 canvas.drawText(line, MARGIN, y, paint(8.5f, colorSlate))
@@ -887,11 +935,15 @@ object DepartmentPdfGenerator {
             }
         }
 
-        val sigY = PORTRAIT_H - 95f
-        canvas.drawLine(MARGIN + 20f, sigY, MARGIN + 230f, sigY, Paint().apply { color = colorNavy; strokeWidth = 1f })
-        canvas.drawText("GERENCIA COMERCIAL — ${company.shortName}", MARGIN + 30f, sigY + 14f, paint(8.5f, colorSlate, bold = true))
-        canvas.drawLine(PORTRAIT_W - MARGIN - 230f, sigY, PORTRAIT_W - MARGIN - 20f, sigY, Paint().apply { color = colorNavy; strokeWidth = 1f })
-        canvas.drawText("APROBACIÓN DEL CLIENTE", PORTRAIT_W - MARGIN - 185f, sigY + 14f, paint(8.5f, colorSlate, bold = true))
+        if (overrides?.showSignatures != false) {
+            val sigY = PORTRAIT_H - 95f
+            val leftSig = overrides?.signatureLeftLabel?.takeIf { it.isNotBlank() } ?: "GERENCIA COMERCIAL — ${company.shortName}"
+            val rightSig = overrides?.signatureRightLabel?.takeIf { it.isNotBlank() } ?: "APROBACIÓN DEL CLIENTE"
+            canvas.drawLine(MARGIN + 20f, sigY, MARGIN + 230f, sigY, Paint().apply { color = primaryColor; strokeWidth = 1f })
+            canvas.drawText(leftSig, MARGIN + 30f, sigY + 14f, paint(8.5f, colorSlate, bold = true))
+            canvas.drawLine(PORTRAIT_W - MARGIN - 230f, sigY, PORTRAIT_W - MARGIN - 20f, sigY, Paint().apply { color = primaryColor; strokeWidth = 1f })
+            canvas.drawText(rightSig, PORTRAIT_W - MARGIN - 185f, sigY + 14f, paint(8.5f, colorSlate, bold = true))
+        }
 
         val footer = overrides?.footerNote?.takeIf { it.isNotBlank() } ?: company.pdfFooterNote.ifBlank { "${company.name} • Propuesta Comercial" }
         canvas.drawText(footer.take(100), MARGIN, PORTRAIT_H - 22f, paint(8f, colorSlate))
@@ -920,8 +972,10 @@ object DepartmentPdfGenerator {
         var canvas = page.canvas
 
         val title = overrides?.title?.takeIf { it.isNotBlank() } ?: "FACTURA COMERCIAL — ${invoice.invoiceNumber}"
-        val brand = CompanyBrandHelper.brandColorInt(company)
-        canvas.drawRect(MARGIN, MARGIN, PORTRAIT_W - MARGIN, MARGIN + 62f, Paint().apply { color = brand })
+        val primaryColor = parseHexColorOr(overrides?.primaryColorHex, CompanyBrandHelper.brandColorInt(company))
+        val accentColor = parseHexColorOr(overrides?.accentColorHex, CompanyBrandHelper.secondaryBrandColorInt(company))
+        canvas.drawRect(MARGIN, MARGIN, PORTRAIT_W - MARGIN, MARGIN + 62f, Paint().apply { color = primaryColor })
+        canvas.drawRect(MARGIN, MARGIN + 58f, PORTRAIT_W - MARGIN, MARGIN + 62f, Paint().apply { color = accentColor })
         val drawnLogo = CompanyBrandHelper.drawLogoOrInitialsInSquare(
             canvas = canvas,
             context = context,
@@ -931,13 +985,14 @@ object DepartmentPdfGenerator {
         )
         val textX = drawnLogo.right + 10f
         canvas.drawText(title.take(46), textX, MARGIN + 26f, paint(13.5f, Color.WHITE, bold = true))
-        canvas.drawText("${company.name} • RIF ${company.rif} • Ctrl ${invoice.controlNumber}", textX, MARGIN + 45f, paint(8.5f, Color.parseColor("#E2E8F0")))
+        val subBanner = overrides?.subtitle?.takeIf { it.isNotBlank() } ?: "${company.name} • RIF ${company.rif} • Control ${invoice.controlNumber}"
+        canvas.drawText(subBanner, textX, MARGIN + 45f, paint(8.5f, Color.parseColor("#E2E8F0")))
 
         var y = MARGIN + 80f
-        canvas.drawText("CLIENTE: ${invoice.clientName}", MARGIN, y, paint(11f, colorNavy, bold = true))
+        canvas.drawText("CLIENTE: ${invoice.clientName}", MARGIN, y, paint(11f, primaryColor, bold = true))
         y += 15f
         canvas.drawText(
-            "RIF / CI: ${invoice.clientRif.ifBlank { "No indicado" }}   •   Emisión: ${invoice.issueDate}   •   Vence: ${invoice.dueDate}",
+            "RIF / Cédula: ${invoice.clientRif.ifBlank { "No indicado" }}   •   Emisión: ${invoice.issueDate}   •   Vence: ${invoice.dueDate}",
             MARGIN,
             y,
             paint(8.8f, colorSlate)
@@ -948,7 +1003,7 @@ object DepartmentPdfGenerator {
             "${propTag}Estado: ${invoice.statusEnum().label}   •   Tasa BCV: Bs. ${String.format(Locale.US, "%.2f", bcvRate)}",
             MARGIN,
             y,
-            paint(8.8f, colorTeal, bold = true)
+            paint(8.8f, accentColor, bold = true)
         )
         y += 20f
 
@@ -956,11 +1011,11 @@ object DepartmentPdfGenerator {
         val borderPaint = Paint().apply { color = colorBorder; strokeWidth = 0.7f }
         if (items.isNotEmpty()) {
             fun drawHdr() {
-                canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 20f, Paint().apply { color = colorNavy })
+                canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 20f, Paint().apply { color = primaryColor })
                 canvas.drawText("DESCRIPCIÓN", MARGIN + 6f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
-                canvas.drawText("CANT.", MARGIN + 280f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
+                canvas.drawText("CANTIDAD", MARGIN + 275f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
                 canvas.drawText("PRECIO", MARGIN + 345f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
-                canvas.drawText("DEPREC.", MARGIN + 410f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
+                canvas.drawText("DEPRECIACIÓN", MARGIN + 404f, y + 14f, paint(7.4f, Color.WHITE, bold = true))
                 canvas.drawText("TOTAL", PORTRAIT_W - MARGIN - 54f, y + 14f, paint(7.8f, Color.WHITE, bold = true))
                 y += 21f
             }
@@ -975,7 +1030,7 @@ object DepartmentPdfGenerator {
                     drawHdr()
                 }
                 canvas.drawText(item.description.ifBlank { item.sku }.take(44), MARGIN + 6f, y + 13f, paint(8f, Color.BLACK))
-                canvas.drawText("${String.format(Locale.US, "%.1f", item.quantity)} ${item.uom}".take(10), MARGIN + 280f, y + 13f, paint(8f, Color.BLACK, mono = true))
+                canvas.drawText("${String.format(Locale.US, "%.1f", item.quantity)} ${item.uom}".take(10), MARGIN + 275f, y + 13f, paint(8f, Color.BLACK, mono = true))
                 canvas.drawText(formatUsd(item.unitCostUsd), MARGIN + 345f, y + 13f, paint(8f, Color.BLACK, mono = true))
                 canvas.drawText(if (item.rentalDepreciationUsd > 0.0) formatUsd(item.rentalDepreciationUsd) else "-", MARGIN + 410f, y + 13f, paint(8f, colorSlate, mono = true))
                 canvas.drawText(formatUsd(item.lineTotalWithDepreciationUsd()), PORTRAIT_W - MARGIN - 58f, y + 13f, paint(8f, Color.BLACK, bold = true, mono = true))
@@ -988,13 +1043,13 @@ object DepartmentPdfGenerator {
         val effRate = invoice.bcvRate.takeIf { it > 0.0 } ?: bcvRate
         canvas.drawRect(MARGIN, y, PORTRAIT_W - MARGIN, y + 86f, Paint().apply { color = colorLightBg })
         canvas.drawText("Base Imponible (Subtotal):", MARGIN + 12f, y + 20f, paint(9f, colorSlate))
-        canvas.drawText(formatUsd(invoice.subtotalUsd), PORTRAIT_W - MARGIN - 110f, y + 20f, paint(9.5f, colorNavy, bold = true, mono = true))
+        canvas.drawText(formatUsd(invoice.subtotalUsd), PORTRAIT_W - MARGIN - 110f, y + 20f, paint(9.5f, primaryColor, bold = true, mono = true))
         canvas.drawText("IVA (${invoice.ivaPercent}%):", MARGIN + 12f, y + 38f, paint(9f, colorSlate))
-        canvas.drawText(formatUsd(invoice.ivaUsd), PORTRAIT_W - MARGIN - 110f, y + 38f, paint(9.5f, colorNavy, bold = true, mono = true))
-        canvas.drawText("TOTAL FACTURA USD:", MARGIN + 12f, y + 58f, paint(10.5f, colorNavy, bold = true))
-        canvas.drawText(formatUsd(invoice.totalUsd), PORTRAIT_W - MARGIN - 110f, y + 58f, paint(11.5f, colorTeal, bold = true, mono = true))
-        canvas.drawText("Equiv. Bolívares (BCV) • Saldo Pendiente: ${formatUsd(invoice.remainingUsd())}", MARGIN + 12f, y + 76f, paint(8.5f, colorSlate))
-        canvas.drawText(formatBs(invoice.totalUsd, effRate), PORTRAIT_W - MARGIN - 135f, y + 76f, paint(9f, colorNavy, bold = true, mono = true))
+        canvas.drawText(formatUsd(invoice.ivaUsd), PORTRAIT_W - MARGIN - 110f, y + 38f, paint(9.5f, primaryColor, bold = true, mono = true))
+        canvas.drawText("TOTAL FACTURA USD:", MARGIN + 12f, y + 58f, paint(10.5f, primaryColor, bold = true))
+        canvas.drawText(formatUsd(invoice.totalUsd), PORTRAIT_W - MARGIN - 110f, y + 58f, paint(11.5f, accentColor, bold = true, mono = true))
+        canvas.drawText("Equivalente en Bolívares (BCV) • Saldo Pendiente: ${formatUsd(invoice.remainingUsd())}", MARGIN + 12f, y + 76f, paint(8.5f, colorSlate))
+        canvas.drawText(formatBs(invoice.totalUsd, effRate), PORTRAIT_W - MARGIN - 135f, y + 76f, paint(9f, primaryColor, bold = true, mono = true))
         y += 102f
 
         val obs = overrides?.observations?.takeIf { it.isNotBlank() } ?: invoice.notes

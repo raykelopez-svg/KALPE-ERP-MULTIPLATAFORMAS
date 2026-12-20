@@ -840,7 +840,7 @@ data class EppCatalogData(
 
 data class EppBatchLineInput(
     val linkedProduct: Product? = null,
-    val itemCode: String = "UN24",
+    val itemCode: String = "NUEVO",
     val itemDescription: String = "",
     val size: String = "U",
     val quantity: Double = 1.0,
@@ -1058,8 +1058,8 @@ enum class InvoiceStatus(val code: String, val label: String) {
 
 enum class InvoiceWorkflowStage(val code: String, val label: String) {
     CARGADA_COMPRAS("CARGADA_COMPRAS", "1. Cargada por Compras"),
-    SOLICITUD_PAGO_ADMIN("SOLICITUD_PAGO_ADMIN", "2. Solicitud de Pago (Admin.)"),
-    PAGADA_GERENCIA("PAGADA_GERENCIA", "3. Pagada c/ Comprobante (Gerencia)"),
+    SOLICITUD_PAGO_ADMIN("SOLICITUD_PAGO_ADMIN", "2. Solicitud de Pago (Administración)"),
+    PAGADA_GERENCIA("PAGADA_GERENCIA", "3. Pagada con Comprobante (Gerencia)"),
     RETENCION_ENVIADA("RETENCION_ENVIADA", "4. Retención y Correo Enviado");
 
     companion object {
@@ -1116,6 +1116,106 @@ data class VendorInvoice(
     fun netDisbursedUsd(): Double = (paidUsd - refundUsd).coerceAtLeast(0.0)
 }
 
+enum class ErpActionPermission(
+    val key: String,
+    val label: String,
+    val description: String
+) {
+    APPROVE_PURCHASES(
+        key = "canApprovePurchases",
+        label = "Aprobar o Rechazar Compras y Cotizaciones",
+        description = "Autoriza órdenes de compra y aprueba o rechaza cotizaciones en revisión."
+    ),
+    PAY_INVOICES(
+        key = "canPayInvoices",
+        label = "Registrar Pagos de Tesorería",
+        description = "Registra pagos, abonos y comprobantes en Cuentas por Pagar."
+    ),
+    VOID_NOTES(
+        key = "canVoidNotes",
+        label = "Anular Notas de Entrega y Retorno",
+        description = "Permite anular notas emitidas y revertir movimientos de inventario."
+    ),
+    MANAGE_CATALOGS(
+        key = "canManageCatalogs",
+        label = "Editar Catálogos, Precios y Activos",
+        description = "Crea y actualiza productos, proveedores, clientes, precios y mobiliario."
+    ),
+    MANAGE_MAINTENANCE(
+        key = "canManageMaintenance",
+        label = "Gestionar Maquinarias y Mantenimiento",
+        description = "Programa traslados, retiros y ejecución técnica de maquinarias."
+    ),
+    MANAGE_QUOTES(
+        key = "canManageQuotes",
+        label = "Crear y Enviar Cotizaciones",
+        description = "Arma cotizaciones de compra, carga stock bajo y envía a aprobación."
+    ),
+    MANAGE_SALES(
+        key = "canManageSales",
+        label = "Gestionar Ventas y Propuestas",
+        description = "Administra propuestas comerciales, licitaciones y cotizaciones a clientes."
+    ),
+    EXPORT_DATA(
+        key = "canExportData",
+        label = "Exportar Documentos PDF y Reportes",
+        description = "Genera reportes en formato PDF y hojas de cálculo."
+    )
+}
+
+data class RoleOption(
+    val code: String,
+    val label: String,
+    val description: String,
+    val isCustom: Boolean
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CustomRoleDefinition(
+    val code: String = "",
+    val label: String = "",
+    val description: String = "",
+    val allowedModules: List<String> = emptyList(),
+    val canApprovePurchases: Boolean = false,
+    val canPayInvoices: Boolean = false,
+    val canVoidNotes: Boolean = false,
+    val canManageCatalogs: Boolean = false,
+    val canManageMaintenance: Boolean = false,
+    val canManageQuotes: Boolean = false,
+    val canManageSales: Boolean = false,
+    val canExportData: Boolean = true
+) {
+    fun hasAction(action: ErpActionPermission): Boolean = when (action) {
+        ErpActionPermission.APPROVE_PURCHASES -> canApprovePurchases
+        ErpActionPermission.PAY_INVOICES -> canPayInvoices
+        ErpActionPermission.VOID_NOTES -> canVoidNotes
+        ErpActionPermission.MANAGE_CATALOGS -> canManageCatalogs
+        ErpActionPermission.MANAGE_MAINTENANCE -> canManageMaintenance
+        ErpActionPermission.MANAGE_QUOTES -> canManageQuotes
+        ErpActionPermission.MANAGE_SALES -> canManageSales
+        ErpActionPermission.EXPORT_DATA -> canExportData
+    }
+
+    fun grantedActions(): Set<ErpActionPermission> =
+        ErpActionPermission.entries.filter { hasAction(it) }.toSet()
+
+    fun toMap(): Map<String, Any> = mapOf(
+        "code" to code,
+        "label" to label,
+        "description" to description,
+        "allowedModules" to (allowedModules + ErpModuleKey.DASHBOARD.code).distinct(),
+        "canApprovePurchases" to canApprovePurchases,
+        "canPayInvoices" to canPayInvoices,
+        "canVoidNotes" to canVoidNotes,
+        "canManageCatalogs" to canManageCatalogs,
+        "canManageMaintenance" to canManageMaintenance,
+        "canManageQuotes" to canManageQuotes,
+        "canManageSales" to canManageSales,
+        "canExportData" to canExportData
+    )
+}
+
 enum class ErpUserRole(
     val code: String,
     val label: String,
@@ -1131,7 +1231,7 @@ enum class ErpUserRole(
         code = "GERENCIA",
         label = "Gerencia General",
         shortLabel = "Gerencia",
-        description = "Control total: aprobación exclusiva de compras, pagos CxP, anulaciones, SENIAT y auditoría.",
+        description = "Control total: aprobación exclusiva de compras, pagos de Cuentas por Pagar, anulaciones y auditoría.",
         canApprovePurchases = true,
         canPayInvoices = true,
         canVoidNotes = true,
@@ -1141,8 +1241,8 @@ enum class ErpUserRole(
     ADMINISTRACION(
         code = "ADMINISTRACION",
         label = "Administración y Finanzas",
-        shortLabel = "Admin.",
-        description = "Gestión de CxP, solicitudes de pago, retenciones SENIAT, facturación a clientes y contabilidad.",
+        shortLabel = "Administración",
+        description = "Gestión de Cuentas por Pagar, solicitudes de pago, retenciones, facturación a clientes y contabilidad.",
         canApprovePurchases = false,
         canPayInvoices = true,
         canVoidNotes = true,
@@ -1153,7 +1253,7 @@ enum class ErpUserRole(
         code = "COMPRAS",
         label = "Analista de Compras",
         shortLabel = "Compras",
-        description = "Proyección MRP, cotizador multi-proveedor, órdenes de compra y registro de facturas.",
+        description = "Proyección de demanda, cotizador multi-proveedor, órdenes de compra y registro de facturas.",
         canApprovePurchases = false,
         canPayInvoices = false,
         canVoidNotes = false,
@@ -1162,9 +1262,9 @@ enum class ErpUserRole(
     ),
     ALMACEN(
         code = "ALMACEN",
-        label = "Jefe de Almacén / SSL",
+        label = "Jefe de Almacén y Seguridad",
         shortLabel = "Almacén",
-        description = "Kardex, notas de entrega, recepciones de OC, dotaciones EPP y traslados.",
+        description = "Kardex, notas de entrega, recepciones de Órdenes de Compra, dotaciones EPP y traslados.",
         canApprovePurchases = false,
         canPayInvoices = false,
         canVoidNotes = false,
@@ -1173,9 +1273,9 @@ enum class ErpUserRole(
     ),
     MANTENIMIENTO(
         code = "MANTENIMIENTO",
-        label = "Coordinación Mantenimiento",
-        shortLabel = "Mantto.",
-        description = "Flota de maquinarias, notas TR/RT y ejecución del cronograma técnico.",
+        label = "Coordinación de Mantenimiento",
+        shortLabel = "Mantenimiento",
+        description = "Flota de maquinarias, notas de traslado o retiro y ejecución del cronograma técnico.",
         canApprovePurchases = false,
         canPayInvoices = false,
         canVoidNotes = false,
@@ -1184,7 +1284,7 @@ enum class ErpUserRole(
     ),
     OPERACIONES(
         code = "OPERACIONES",
-        label = "Líder / Coord. Operaciones",
+        label = "Líder y Coordinación de Operaciones",
         shortLabel = "Operaciones",
         description = "Supervisión de líderes de proyecto, reportes de servicio, asistencia e incidencias.",
         canApprovePurchases = false,
@@ -1197,7 +1297,7 @@ enum class ErpUserRole(
         code = "VENTAS",
         label = "Ventas y Comercialización",
         shortLabel = "Ventas",
-        description = "Pipeline comercial, licitaciones, propuestas de servicio y ventas directas.",
+        description = "Embudo comercial, licitaciones, propuestas de servicio y ventas directas.",
         canApprovePurchases = false,
         canPayInvoices = false,
         canVoidNotes = false,
@@ -1207,7 +1307,7 @@ enum class ErpUserRole(
     RRHH(
         code = "RRHH",
         label = "Nómina y Talento Humano",
-        shortLabel = "RRHH",
+        shortLabel = "Talento Humano",
         description = "Gestión de nómina por cliente, reclutamiento, recepcionista y dotaciones EPP.",
         canApprovePurchases = false,
         canPayInvoices = false,
@@ -1217,15 +1317,26 @@ enum class ErpUserRole(
     ),
     TRANSPORTE(
         code = "TRANSPORTE",
-        label = "Chofer / Transporte",
+        label = "Chofer y Transporte",
         shortLabel = "Transporte",
-        description = "Control de rutas, vehículos, salidas/llegadas con Google Maps y entregas.",
+        description = "Control de rutas, vehículos, salidas y llegadas con mapa y entregas.",
         canApprovePurchases = false,
         canPayInvoices = false,
         canVoidNotes = false,
         canManageCatalogs = false,
         canManageMaintenance = false
     );
+
+    fun hasAction(action: ErpActionPermission): Boolean = when (action) {
+        ErpActionPermission.APPROVE_PURCHASES -> canApprovePurchases
+        ErpActionPermission.PAY_INVOICES -> canPayInvoices
+        ErpActionPermission.VOID_NOTES -> canVoidNotes
+        ErpActionPermission.MANAGE_CATALOGS -> canManageCatalogs
+        ErpActionPermission.MANAGE_MAINTENANCE -> canManageMaintenance
+        ErpActionPermission.MANAGE_QUOTES -> this == GERENCIA || this == ADMINISTRACION || this == COMPRAS || this == VENTAS
+        ErpActionPermission.MANAGE_SALES -> this == GERENCIA || this == ADMINISTRACION || this == VENTAS
+        ErpActionPermission.EXPORT_DATA -> true
+    }
 
     fun defaultModuleCodes(): List<String> = when (this) {
         GERENCIA -> ErpModuleKey.entries.map { it.code }
@@ -1299,9 +1410,11 @@ data class SharedWorkspace(
     val memberRoles: Map<String, String> = emptyMap(),
     val memberNames: Map<String, String> = emptyMap(),
     val memberEmails: Map<String, String> = emptyMap(),
+    val memberCompanyIds: Map<String, String> = emptyMap(),
     val blockedUids: List<String> = emptyList(),
     val blockedEmails: List<String> = emptyList(),
     val rolePermissions: Map<String, List<String>> = emptyMap(),
+    val customRoles: Map<String, CustomRoleDefinition> = emptyMap(),
     val securityPinHash: String = "",
     val hasSecurityPin: Boolean = false,
     val lastJoinCode: String = "",
@@ -1311,6 +1424,12 @@ data class SharedWorkspace(
 ) {
     fun roleForUser(uid: String): ErpUserRole =
         ErpUserRole.fromCode(memberRoles[uid])
+
+    fun roleCodeForUser(uid: String): String =
+        memberRoles[uid]?.trim()?.uppercase(java.util.Locale.ROOT)?.ifBlank { null }
+            ?: if (isOwner(uid)) ErpUserRole.GERENCIA.code else ErpUserRole.ALMACEN.code
+
+    fun companyIdForUser(uid: String): String = memberCompanyIds[uid]?.trim().orEmpty()
 
     fun isOwner(uid: String): Boolean = ownerUid == uid
 
@@ -1326,19 +1445,78 @@ data class SharedWorkspace(
         return uid in blockedUids || (cleanEmail.isNotBlank() && blockedEmails.any { it.equals(cleanEmail, ignoreCase = true) })
     }
 
-    fun allowedModuleCodesForRole(role: ErpUserRole): Set<String> {
-        if (role == ErpUserRole.GERENCIA) return ErpModuleKey.entries.map { it.code }.toSet()
-        val configured = rolePermissions[role.code]
-        return if (!configured.isNullOrEmpty()) {
-            (configured + ErpModuleKey.DASHBOARD.code).toSet()
-        } else {
-            role.defaultModuleCodes().toSet()
-        }
+    fun isCustomRoleCode(code: String): Boolean =
+        code.trim().uppercase(java.util.Locale.ROOT).startsWith("CUSTOM_")
+
+    fun customRoleForCode(code: String): CustomRoleDefinition? {
+        val clean = code.trim().uppercase(java.util.Locale.ROOT)
+        return customRoles[clean] ?: customRoles.values.firstOrNull { it.code.equals(clean, ignoreCase = true) }
     }
+
+    fun roleLabelForCode(code: String): String {
+        val custom = customRoleForCode(code)
+        if (custom != null && custom.label.isNotBlank()) return custom.label
+        val clean = code.trim()
+        return ErpUserRole.entries.firstOrNull { it.code.equals(clean, ignoreCase = true) }?.label
+            ?: clean.ifBlank { ErpUserRole.ALMACEN.label }
+    }
+
+    fun roleShortLabelForCode(code: String): String {
+        val custom = customRoleForCode(code)
+        if (custom != null && custom.label.isNotBlank()) return custom.label
+        val clean = code.trim()
+        return ErpUserRole.entries.firstOrNull { it.code.equals(clean, ignoreCase = true) }?.shortLabel
+            ?: clean.ifBlank { ErpUserRole.ALMACEN.shortLabel }
+    }
+
+    fun allRoleOptions(): List<RoleOption> {
+        val builtIn = ErpUserRole.entries.map {
+            RoleOption(code = it.code, label = it.label, description = it.description, isCustom = false)
+        }
+        val custom = customRoles.values
+            .filter { it.code.isNotBlank() && it.label.isNotBlank() }
+            .sortedBy { it.label.lowercase(java.util.Locale.ROOT) }
+            .map {
+                RoleOption(
+                    code = it.code.uppercase(java.util.Locale.ROOT),
+                    label = it.label,
+                    description = it.description.ifBlank { "Rol personalizado con permisos configurados." },
+                    isCustom = true
+                )
+            }
+        return builtIn + custom
+    }
+
+    fun allowedModuleCodesForRoleCode(roleCode: String): Set<String> {
+        val clean = roleCode.trim().uppercase(java.util.Locale.ROOT)
+        if (clean == ErpUserRole.GERENCIA.code) return ErpModuleKey.entries.map { it.code }.toSet()
+        val custom = customRoleForCode(clean)
+        if (custom != null) {
+            return (custom.allowedModules + ErpModuleKey.DASHBOARD.code).toSet()
+        }
+        val configured = rolePermissions[clean]
+        if (!configured.isNullOrEmpty()) {
+            return (configured + ErpModuleKey.DASHBOARD.code).toSet()
+        }
+        return ErpUserRole.fromCode(clean).defaultModuleCodes().toSet()
+    }
+
+    fun allowedModuleCodesForRole(role: ErpUserRole): Set<String> =
+        allowedModuleCodesForRoleCode(role.code)
 
     fun allowedModuleCodesForUser(uid: String): Set<String> {
         if (isOwner(uid)) return ErpModuleKey.entries.map { it.code }.toSet()
-        return allowedModuleCodesForRole(roleForUser(uid))
+        return allowedModuleCodesForRoleCode(roleCodeForUser(uid))
+    }
+
+    fun hasActionPermission(roleCode: String, isOwnerUser: Boolean, action: ErpActionPermission): Boolean {
+        if (isOwnerUser) return true
+        val clean = roleCode.trim().uppercase(java.util.Locale.ROOT)
+        if (clean == ErpUserRole.GERENCIA.code) return true
+        val custom = customRoleForCode(clean)
+        if (custom != null) return custom.hasAction(action)
+        val builtIn = ErpUserRole.entries.firstOrNull { it.code.equals(clean, ignoreCase = true) } ?: return false
+        return builtIn.hasAction(action)
     }
 }
 
@@ -1349,6 +1527,8 @@ data class WorkspaceInviteCode(
     val code: String = "",
     val workspaceId: String = "",
     val workspaceName: String = "",
+    val companyId: String = "",
+    val companyName: String = "",
     val ownerUid: String = "",
     val assignedRole: String = ErpUserRole.ALMACEN.code,
     val label: String = "",
@@ -1360,6 +1540,10 @@ data class WorkspaceInviteCode(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun roleEnum(): ErpUserRole = ErpUserRole.fromCode(assignedRole)
+    fun roleLabel(workspace: SharedWorkspace? = null): String =
+        workspace?.roleLabelForCode(assignedRole)
+            ?: ErpUserRole.entries.firstOrNull { it.code.equals(assignedRole.trim(), ignoreCase = true) }?.label
+            ?: assignedRole.ifBlank { ErpUserRole.ALMACEN.label }
     fun remainingUses(): Int = (maxUses - usedCount).coerceAtLeast(0)
     fun qrPayload(): String = "KALPE:JOIN:$code"
 }
@@ -1500,6 +1684,8 @@ data class WorkspaceAccessRequest(
     @DocumentId val id: String = "",
     val workspaceId: String = "",
     val workspaceName: String = "",
+    val companyId: String = "",
+    val companyName: String = "",
     val ownerUid: String = "",
     val applicantUid: String = "",
     val applicantEmail: String = "",
@@ -1514,6 +1700,10 @@ data class WorkspaceAccessRequest(
 ) {
     fun statusEnum(): AccessRequestStatus = AccessRequestStatus.fromCode(status)
     fun roleEnum(): ErpUserRole = ErpUserRole.fromCode(requestedRole)
+    fun roleLabel(workspace: SharedWorkspace? = null): String =
+        workspace?.roleLabelForCode(requestedRole)
+            ?: ErpUserRole.entries.firstOrNull { it.code.equals(requestedRole.trim(), ignoreCase = true) }?.label
+            ?: requestedRole.ifBlank { ErpUserRole.ALMACEN.label }
 }
 
 @Keep
@@ -1521,6 +1711,8 @@ data class WorkspaceAccessRequest(
 data class WorkspaceMemberCredential(
     @DocumentId val id: String = "",
     val workspaceId: String = "",
+    val companyId: String = "",
+    val companyName: String = "",
     val memberUid: String = "",
     val memberEmail: String = "",
     val memberName: String = "",
@@ -1533,6 +1725,109 @@ data class WorkspaceMemberCredential(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun roleEnum(): ErpUserRole = ErpUserRole.fromCode(assignedRole)
+    fun roleLabel(workspace: SharedWorkspace? = null): String =
+        workspace?.roleLabelForCode(assignedRole)
+            ?: ErpUserRole.entries.firstOrNull { it.code.equals(assignedRole.trim(), ignoreCase = true) }?.label
+            ?: assignedRole.ifBlank { ErpUserRole.ALMACEN.label }
+}
+
+enum class QuoteDraftStatus(val code: String, val label: String) {
+    EN_PROCESO("EN_PROCESO", "En Proceso"),
+    POR_APROBACION("POR_APROBACION", "Por Aprobación"),
+    APROBADA("APROBADA", "Aprobada"),
+    RECHAZADA("RECHAZADA", "Rechazada"),
+    CANCELADA("CANCELADA", "Cancelada");
+
+    companion object {
+        fun fromCode(raw: String?): QuoteDraftStatus =
+            entries.firstOrNull { it.code.equals(raw?.trim(), ignoreCase = true) } ?: EN_PROCESO
+    }
+}
+
+data class QuoteDraftItemPayload(
+    val productId: String = "",
+    val sku: String = "",
+    val description: String = "",
+    val uom: String = "UND",
+    val quantity: Double = 1.0,
+    val selectedSupplierId: String = "",
+    val selectedSupplierName: String = "",
+    val unitBasePriceUsd: Double = 0.0,
+    val manualSelection: Boolean = false,
+    val observation: String = "",
+    val presentation: String = "",
+    val packUnits: Double = 1.0,
+    val ivaPercent: Int = 16
+) {
+    fun toMap(): Map<String, Any> = buildMap {
+        put("productId", productId)
+        put("sku", sku)
+        put("description", description)
+        put("uom", uom)
+        put("quantity", quantity)
+        put("selectedSupplierId", selectedSupplierId)
+        if (selectedSupplierName.isNotBlank()) put("selectedSupplierName", selectedSupplierName)
+        put("unitBasePriceUsd", unitBasePriceUsd)
+        put("manualSelection", manualSelection)
+        if (observation.isNotBlank()) put("observation", observation.trim().take(240))
+        if (presentation.isNotBlank()) put("presentation", presentation.trim().take(80))
+        if (packUnits > 1.0) put("packUnits", packUnits)
+        put("ivaPercent", ivaPercent)
+    }
+
+    companion object {
+        fun fromRawMap(raw: Map<*, *>): QuoteDraftItemPayload = QuoteDraftItemPayload(
+            productId = raw["productId"] as? String ?: "",
+            sku = raw["sku"] as? String ?: "",
+            description = raw["description"] as? String ?: "",
+            uom = raw["uom"] as? String ?: "UND",
+            quantity = (raw["quantity"] as? Number)?.toDouble() ?: 0.0,
+            selectedSupplierId = raw["selectedSupplierId"] as? String ?: "",
+            selectedSupplierName = raw["selectedSupplierName"] as? String ?: "",
+            unitBasePriceUsd = (raw["unitBasePriceUsd"] as? Number)?.toDouble() ?: 0.0,
+            manualSelection = raw["manualSelection"] as? Boolean ?: false,
+            observation = raw["observation"] as? String ?: "",
+            presentation = raw["presentation"] as? String ?: "",
+            packUnits = (raw["packUnits"] as? Number)?.toDouble() ?: 1.0,
+            ivaPercent = (raw["ivaPercent"] as? Number)?.toInt() ?: 16
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class QuoteDraftDocument(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val companyId: String = "",
+    val quoteCode: String = "",
+    val title: String = "",
+    val status: String = QuoteDraftStatus.EN_PROCESO.code,
+    val batchMode: String = QuoteBatchMode.PUNTUAL.name,
+    val requesterName: String = "",
+    val observation: String = "",
+    val items: List<Map<String, Any>> = emptyList(),
+    val subtotalUsd: Double = 0.0,
+    val ivaUsd: Double = 0.0,
+    val withholdingUsd: Double = 0.0,
+    val totalUsd: Double = 0.0,
+    val respectMinOrder: Boolean = true,
+    val proximityWeight: Double = 0.30,
+    val approverNotes: String = "",
+    val rejectionReason: String = "",
+    val cancelReason: String = "",
+    val linkedPurchaseCodes: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun statusEnum(): QuoteDraftStatus = QuoteDraftStatus.fromCode(status)
+
+    fun batchModeEnum(): QuoteBatchMode =
+        QuoteBatchMode.entries.firstOrNull { it.name.equals(batchMode.trim(), ignoreCase = true) }
+            ?: QuoteBatchMode.PUNTUAL
+
+    fun parsedItems(): List<QuoteDraftItemPayload> =
+        items.map { QuoteDraftItemPayload.fromRawMap(it) }
 }
 
 

@@ -417,7 +417,14 @@ fun CandidateEditorDialog(
     var fitShirt by remember { mutableStateOf(existing?.fittedShirtSize ?: "") }
     var fitPants by remember { mutableStateOf(existing?.fittedPantsSize ?: "") }
     var fitBoot by remember { mutableStateOf(existing?.fittedBootSize ?: "") }
-    var uniformCondition by remember { mutableStateOf(existing?.uniformCondition?.ifBlank { "UN24" } ?: "UN24") }
+    var uniformCondition by remember {
+        mutableStateOf(
+            when (existing?.uniformCondition?.trim()?.uppercase(Locale.ROOT)) {
+                "USADO", "UM24" -> "USADO"
+                else -> "NUEVO"
+            }
+        )
+    }
 
     val distancePreview = remember(address, targetWorkCenter, clients) {
         if (address.isBlank()) null
@@ -507,8 +514,8 @@ fun CandidateEditorDialog(
                 }
                 Text("Condición del uniforme probado:", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = uniformCondition == "UN24", onClick = { uniformCondition = "UN24" }, label = { Text("UN24 (Nuevo)") })
-                    FilterChip(selected = uniformCondition == "UM24", onClick = { uniformCondition = "UM24" }, label = { Text("UM24 (Usado)") })
+                    FilterChip(selected = uniformCondition == "NUEVO", onClick = { uniformCondition = "NUEVO" }, label = { Text("Uniforme Nuevo") })
+                    FilterChip(selected = uniformCondition == "USADO", onClick = { uniformCondition = "USADO" }, label = { Text("Uniforme Usado") })
                 }
 
                 HorizontalDivider()

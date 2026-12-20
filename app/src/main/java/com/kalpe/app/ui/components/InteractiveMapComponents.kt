@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,9 +23,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +46,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,7 +106,7 @@ data class MapRoutePin(
 private const val DEFAULT_CARACAS_LAT = 10.4806
 private const val DEFAULT_CARACAS_LNG = -66.9036
 private const val MAP_BASE_URL = "https://kalpe.app/"
-private const val MAP_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Kalpe-Android/1.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+private const val MAP_USER_AGENT = "KalpeERP/1.0 (Android WebView; https://kalpe.app)"
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 private fun WebView.configureForMap() {
@@ -147,25 +152,51 @@ private fun leafletLoaderSnippet(initBody: String): String = """
     }
   }
   function addTilesWithFallback(map) {
-    var switched = false;
-    var primary = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      subdomains: 'abcd',
-      maxZoom: 19,
-      attribution: '&copy; OSM &copy; CARTO'
-    });
-    primary.on('load', function() { notifyReady(); });
-    primary.on('tileerror', function() {
-      if (switched) return;
-      switched = true;
-      map.removeLayer(primary);
-      var osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap'
+    var sources = [
+      {
+        url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        opts: { maxZoom: 19, attribution: '&copy; OpenStreetMap' }
+      },
+      {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+        opts: { maxZoom: 19, attribution: '&copy; Esri / OpenStreetMap' }
+      },
+      {
+        url: 'https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+        opts: { maxZoom: 19, attribution: '&copy; OpenStreetMap HOT' }
+      }
+    ];
+    var idx = 0;
+    var activeLayer = null;
+    var errorCount = 0;
+    var loadedAny = false;
+    function mountLayer(i) {
+      if (i >= sources.length) {
+        notifyReady();
+        return;
+      }
+      idx = i;
+      errorCount = 0;
+      loadedAny = false;
+      if (activeLayer) { map.removeLayer(activeLayer); }
+      var layer = L.tileLayer(sources[i].url, sources[i].opts);
+      layer.on('tileload', function() { loadedAny = true; notifyReady(); });
+      layer.on('load', function() { notifyReady(); });
+      layer.on('tileerror', function() {
+        errorCount += 1;
+        if (!loadedAny && errorCount >= 2) {
+          mountLayer(i + 1);
+        }
       });
-      osm.on('load', function() { notifyReady(); });
-      osm.addTo(map);
-    });
-    primary.addTo(map);
+      activeLayer = layer;
+      layer.addTo(map);
+      setTimeout(function() {
+        if (!loadedAny && idx === i && i + 1 < sources.length) {
+          mountLayer(i + 1);
+        }
+      }, 4500);
+    }
+    mountLayer(0);
     setTimeout(function() { map.invalidateSize(true); notifyReady(); }, 900);
   }
   function loadScript(urls, idx, onOk, onFail) {
@@ -563,42 +594,61 @@ fun InteractiveLocationPickerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth(0.96f)
-                .heightIn(max = 820.dp)
+                .fillMaxSize()
+                .systemBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            val maxDialogHeight = (maxHeight - 4.dp).coerceAtLeast(360.dp)
+            val mapHeight = (maxDialogHeight * 0.34f).coerceIn(190.dp, 260.dp)
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 3.dp,
                 modifier = Modifier
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .heightIn(max = maxDialogHeight)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Map, contentDescription = null, tint = NavyPrimary)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Map, contentDescription = null, tint = NavyPrimary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Cerrar selector de mapa")
+                        }
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cerrar selector de mapa")
-                    }
-                }
+                    HorizontalDivider()
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
 
                 // Short/Full Google Maps link expander
                 Row(
@@ -749,11 +799,11 @@ fun InteractiveLocationPickerDialog(
                     }
                 }
 
-                // Explicit 360.dp Interactive Leaflet/Carto/OSM WebView Map
+                // Adaptive Interactive Leaflet/OSM WebView Map
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(360.dp)
+                        .height(mapHeight)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFFE8EEF5))
                 ) {
@@ -928,30 +978,38 @@ fun InteractiveLocationPickerDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                        Text("Cancelar")
                     }
-                    Button(
-                        onClick = {
-                            val cleanUrl = GeoDistanceHelper.buildGoogleMapsSearchUrl(
-                                address = resolvedAddress.ifBlank { initialName },
-                                lat = selectedLat,
-                                lng = selectedLng
-                            )
-                            onConfirm(selectedLat, selectedLng, cleanUrl, resolvedAddress)
-                        },
+                    HorizontalDivider()
+                    Row(
                         modifier = Modifier
-                            .weight(1.3f)
-                            .heightIn(min = 48.dp)
-                            .testTag("map_picker_confirm_button")
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Usar Ubicación")
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancelar")
+                        }
+                        Button(
+                            onClick = {
+                                val cleanUrl = GeoDistanceHelper.buildGoogleMapsSearchUrl(
+                                    address = resolvedAddress.ifBlank { initialName },
+                                    lat = selectedLat,
+                                    lng = selectedLng
+                                )
+                                onConfirm(selectedLat, selectedLng, cleanUrl, resolvedAddress)
+                            },
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .heightIn(min = 48.dp)
+                                .testTag("map_picker_confirm_button")
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Usar Ubicación")
+                        }
                     }
                 }
             }

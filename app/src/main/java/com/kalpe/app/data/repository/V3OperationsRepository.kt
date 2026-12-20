@@ -600,14 +600,19 @@ class V3OperationsRepository private constructor(
         companyId: String,
         templateType: NoteTemplateType,
         customTitle: String,
+        customSubtitle: String = "",
         headerNote: String,
         introParagraph: String,
+        legalClause: String = "",
         footerNote: String,
         signatureLeftLabel: String,
+        signatureCenterLabel: String = "TRANSPORTADO POR",
         signatureRightLabel: String,
         logoPosition: String = "LEFT",
         logoScale: Double = 1.0,
         fontScale: Double = 1.0,
+        primaryColorHex: String = "",
+        accentColorHex: String = "",
         showPrices: Boolean = true,
         showCodes: Boolean = true,
         showSignatures: Boolean = true
@@ -618,18 +623,29 @@ class V3OperationsRepository private constructor(
             "CENTER", "RIGHT" -> logoPosition.trim().uppercase(java.util.Locale.ROOT)
             else -> "LEFT"
         }
+        val cleanPrimaryHex = primaryColorHex.trim().take(12).let { raw ->
+            if (raw.matches(Regex("^#[0-9A-Fa-f]{6}$"))) raw.uppercase(java.util.Locale.ROOT) else ""
+        }
+        val cleanAccentHex = accentColorHex.trim().take(12).let { raw ->
+            if (raw.matches(Regex("^#[0-9A-Fa-f]{6}$"))) raw.uppercase(java.util.Locale.ROOT) else ""
+        }
         val payload = mutableMapOf<String, Any>(
             "companyId" to companyId,
             "templateType" to templateType.code,
             "customTitle" to customTitle.trim().take(140),
+            "customSubtitle" to customSubtitle.trim().take(160),
             "headerNote" to headerNote.trim().take(400),
             "introText" to introParagraph.trim().take(1000),
+            "legalClause" to legalClause.trim().take(600),
             "footerNote" to footerNote.trim().take(500),
             "signatureLeftLabel" to signatureLeftLabel.trim().take(100),
+            "signatureCenterLabel" to signatureCenterLabel.trim().take(100),
             "signatureRightLabel" to signatureRightLabel.trim().take(100),
             "logoPosition" to cleanLogoPos,
             "logoScale" to logoScale.coerceIn(0.6, 1.4),
             "fontScale" to fontScale.coerceIn(0.8, 1.25),
+            "primaryColorHex" to cleanPrimaryHex,
+            "accentColorHex" to cleanAccentHex,
             "showPrices" to showPrices,
             "showCodes" to showCodes,
             "showSignatures" to showSignatures,

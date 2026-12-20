@@ -319,17 +319,17 @@ fun CreateMarketRfqDialog(
                                 OutlinedTextField(
                                     value = line.qtyText,
                                     onValueChange = { lines[idx] = line.copy(qtyText = it) },
-                                    label = { Text("Cant.") },
+                                    label = { Text("Cantidad") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
-                                    modifier = Modifier.weight(0.8f)
+                                    modifier = Modifier.weight(0.85f)
                                 )
                                 OutlinedTextField(
                                     value = line.uom,
                                     onValueChange = { lines[idx] = line.copy(uom = it.uppercase()) },
-                                    label = { Text("UdM") },
+                                    label = { Text("Unidad de Medida") },
                                     singleLine = true,
-                                    modifier = Modifier.weight(0.7f)
+                                    modifier = Modifier.weight(0.95f)
                                 )
                             }
                         }
@@ -723,7 +723,7 @@ fun LazyListScope.buyerOrdersSection(
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Órdenes B2B ERP-a-ERP", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
-                text = "Seguimiento en tiempo real desde envío hasta recepción física en Inventario/Kardex y CxP.",
+                text = "Seguimiento en tiempo real desde envío hasta recepción física en Inventario, Kardex y Cuentas por Pagar.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -838,7 +838,7 @@ fun LazyListScope.buyerOrdersSection(
                             ) {
                                 Icon(Icons.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Cargar Factura CxP")
+                                Text("Cargar Factura")
                             }
                         }
                     }
@@ -893,10 +893,10 @@ fun BuyerConfirmDeliveryDialog(
                 ) {
                     Checkbox(checked = postToCxP, onCheckedChange = { postToCxP = it })
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Registrar Factura en Cuentas por Pagar (CxP)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Text("Registrar Factura en Cuentas por Pagar", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                         Text(
                             text = if (order.vendorInvoiceNumber.isNotBlank()) {
-                                "Factura #${order.vendorInvoiceNumber} lista para CxP."
+                                "Factura #${order.vendorInvoiceNumber} lista para Cuentas por Pagar."
                             } else {
                                 "Creará factura preliminar pendiente por número definitivo."
                             },

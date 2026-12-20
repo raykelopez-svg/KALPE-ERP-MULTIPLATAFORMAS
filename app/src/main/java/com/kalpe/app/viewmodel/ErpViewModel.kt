@@ -50,8 +50,13 @@ import com.kalpe.app.data.model.Product
 import com.kalpe.app.data.model.PurchaseRequest
 import com.kalpe.app.data.model.PurchaseStatus
 import com.kalpe.app.data.model.PurchaseUrgency
+import com.kalpe.app.data.model.CustomRoleDefinition
+import com.kalpe.app.data.model.ErpActionPermission
 import com.kalpe.app.data.model.QuoteBatchMode
+import com.kalpe.app.data.model.QuoteDraftDocument
+import com.kalpe.app.data.model.QuoteDraftItemPayload
 import com.kalpe.app.data.model.QuoteDraftLine
+import com.kalpe.app.data.model.QuoteDraftStatus
 import com.kalpe.app.data.model.ServiceModality
 import com.kalpe.app.data.model.SharedWorkspace
 import com.kalpe.app.data.model.SpecialInventoryStatus
@@ -71,7 +76,9 @@ import com.kalpe.app.data.model.WorkspaceSettings
 import com.kalpe.app.data.model.AccountingEntry
 import com.kalpe.app.data.model.AccountingEntryType
 import com.kalpe.app.data.model.CandidateStage
+import com.kalpe.app.data.model.CompanyFixedAsset
 import com.kalpe.app.data.model.ErpModuleKey
+import com.kalpe.app.data.model.FixedAssetStatus
 import com.kalpe.app.data.model.OperationSupervision
 import com.kalpe.app.data.model.PayrollRecord
 import com.kalpe.app.data.model.PayrollStatus
@@ -164,17 +171,17 @@ enum class ErpDestination(val label: String, val moduleKey: ErpModuleKey) {
     DELIVERIES("Entregas", ErpModuleKey.NOTES),
     PURCHASES("Compras", ErpModuleKey.PURCHASES),
     MARKET("Kálpe Market", ErpModuleKey.PURCHASES),
-    FINANCE("Admin./Contab.", ErpModuleKey.FINANCE),
+    FINANCE("Administración y Contabilidad", ErpModuleKey.FINANCE),
     EPP("EPP", ErpModuleKey.EPP),
     MACHINERY("Equipos", ErpModuleKey.MACHINERY),
     KARDEX("Kardex", ErpModuleKey.INVENTORY),
-    HR_PAYROLL("Nómina/RRHH", ErpModuleKey.HR_PAYROLL),
+    HR_PAYROLL("Nómina y Talento Humano", ErpModuleKey.HR_PAYROLL),
     OPERATIONS("Operaciones", ErpModuleKey.OPERATIONS),
     SALES("Ventas", ErpModuleKey.SALES),
     TRANSPORT("Transporte", ErpModuleKey.TRANSPORT),
     GROUP_LOANS("Préstamos Grupo", ErpModuleKey.GROUP_LOANS),
-    NOTE_EDITOR("Centro Notas", ErpModuleKey.NOTE_EDITOR),
-    TEAM_AUDIT("Equipo/Audit.", ErpModuleKey.TEAM_AUDIT)
+    NOTE_EDITOR("Centro de Edición de Notas", ErpModuleKey.NOTE_EDITOR),
+    TEAM_AUDIT("Equipo y Auditoría", ErpModuleKey.TEAM_AUDIT)
 }
 
 sealed interface DataLoadState<out T> {
@@ -237,6 +244,7 @@ data class ErpWorkspaceSnapshot(
     val operationSupervisions: List<OperationSupervision> = emptyList(),
     val salesOpportunities: List<SalesOpportunity> = emptyList(),
     val accountingEntries: List<AccountingEntry> = emptyList(),
+    val companyFixedAssets: List<CompanyFixedAsset> = emptyList(),
     val workerAttendance: List<WorkerAttendanceEntry> = emptyList(),
     val cleaningSchedules: List<CleaningScheduleItem> = emptyList(),
     val receptionLogs: List<ReceptionLogEntry> = emptyList(),
@@ -246,7 +254,8 @@ data class ErpWorkspaceSnapshot(
     val machineryTechnicians: List<MachineryTechnician> = emptyList(),
     val workerLoans: List<WorkerLoan> = emptyList(),
     val interCompanyRequests: List<InterCompanyStockRequest> = emptyList(),
-    val clientInvoices: List<ClientInvoice> = emptyList()
+    val clientInvoices: List<ClientInvoice> = emptyList(),
+    val quoteDrafts: List<QuoteDraftDocument> = emptyList()
 )
 
 private fun <T> Flow<T>.toSafeStateFlow(
@@ -321,6 +330,9 @@ class ErpViewModel(
     private val _activeRole = MutableStateFlow(ErpUserRole.GERENCIA)
     val activeRole: StateFlow<ErpUserRole> = _activeRole.asStateFlow()
 
+    private val _activeRoleCode = MutableStateFlow(ErpUserRole.GERENCIA.code)
+    val activeRoleCode: StateFlow<String> = _activeRoleCode.asStateFlow()
+
     val currentUserId: String
         get() = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
 
@@ -332,6 +344,18 @@ class ErpViewModel(
 
     private val _quoteDraftLines = MutableStateFlow<List<QuoteDraftLine>>(emptyList())
     val quoteDraftLines: StateFlow<List<QuoteDraftLine>> = _quoteDraftLines.asStateFlow()
+
+    private val _activeQuoteDraftId = MutableStateFlow<String?>(null)
+    val activeQuoteDraftId: StateFlow<String?> = _activeQuoteDraftId.asStateFlow()
+
+    private val _activeQuoteCode = MutableStateFlow("")
+    val activeQuoteCode: StateFlow<String> = _activeQuoteCode.asStateFlow()
+
+    private val _activeQuoteDraftStatus = MutableStateFlow(QuoteDraftStatus.EN_PROCESO)
+    val activeQuoteDraftStatus: StateFlow<QuoteDraftStatus> = _activeQuoteDraftStatus.asStateFlow()
+
+    private val _activeQuoteObservation = MutableStateFlow("")
+    val activeQuoteObservation: StateFlow<String> = _activeQuoteObservation.asStateFlow()
 
     private val _quoteBatchMode = MutableStateFlow(QuoteBatchMode.PUNTUAL)
     val quoteBatchMode: StateFlow<QuoteBatchMode> = _quoteBatchMode.asStateFlow()
@@ -501,6 +525,8 @@ class ErpViewModel(
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
     private val accountingFlow = departmentRepository.observeAccountingEntries()
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
+    private val companyFixedAssetsFlow = departmentRepository.observeCompanyFixedAssets()
+        .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
     private val workerAttendanceFlow = v3OperationsRepository.observeWorkerAttendance()
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
     private val cleaningSchedulesFlow = v3OperationsRepository.observeCleaningSchedules()
@@ -516,6 +542,8 @@ class ErpViewModel(
     private val workerLoansFlow = groupLoansRepository.observeWorkerLoans()
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
     private val interCompanyRequestsFlow = groupLoansRepository.observeInterCompanyRequests()
+        .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
+    private val quoteDraftsFlow = erpRepository.observeQuoteDrafts()
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
 
     private val _myWorkspaces = MutableStateFlow<List<SharedWorkspace>>(emptyList())
@@ -553,9 +581,84 @@ class ErpViewModel(
     val incomingAccessRequests: StateFlow<List<WorkspaceAccessRequest>> = teamWorkspaceRepository.observeIncomingAccessRequests()
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if user owns no projects */ }
 
+    val activeRoleLabel: StateFlow<String> = combine(
+        activeSharedWorkspace,
+        activeRoleCode
+    ) { ws, code ->
+        ws?.roleLabelForCode(code) ?: ErpUserRole.fromCode(code).label
+    }.stateIn(
+        scope = bgScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = ErpUserRole.GERENCIA.label
+    )
+
+    fun hasActionPermission(action: ErpActionPermission): Boolean {
+        val ws = activeSharedWorkspace.value
+        val code = _activeRoleCode.value
+        return if (ws != null) {
+            val isOwnerUser = ws.isOwner(currentUserId)
+            val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
+            ws.hasActionPermission(effectiveCode, isOwnerUser && effectiveCode == ErpUserRole.GERENCIA.code, action)
+        } else {
+            ErpUserRole.fromCode(code).hasAction(action)
+        }
+    }
+
+    val canApprovePurchases: StateFlow<Boolean> = combine(
+        activeSharedWorkspace,
+        activeRoleCode
+    ) { ws, code ->
+        if (ws != null) {
+            val isOwnerUser = ws.isOwner(currentUserId)
+            val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
+            ws.hasActionPermission(effectiveCode, isOwnerUser && effectiveCode == ErpUserRole.GERENCIA.code, ErpActionPermission.APPROVE_PURCHASES)
+        } else {
+            ErpUserRole.fromCode(code).hasAction(ErpActionPermission.APPROVE_PURCHASES)
+        }
+    }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
+
+    val canPayInvoices: StateFlow<Boolean> = combine(
+        activeSharedWorkspace,
+        activeRoleCode
+    ) { ws, code ->
+        if (ws != null) {
+            val isOwnerUser = ws.isOwner(currentUserId)
+            val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
+            ws.hasActionPermission(effectiveCode, isOwnerUser && effectiveCode == ErpUserRole.GERENCIA.code, ErpActionPermission.PAY_INVOICES)
+        } else {
+            ErpUserRole.fromCode(code).hasAction(ErpActionPermission.PAY_INVOICES)
+        }
+    }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
+
+    val canVoidNotes: StateFlow<Boolean> = combine(
+        activeSharedWorkspace,
+        activeRoleCode
+    ) { ws, code ->
+        if (ws != null) {
+            val isOwnerUser = ws.isOwner(currentUserId)
+            val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
+            ws.hasActionPermission(effectiveCode, isOwnerUser && effectiveCode == ErpUserRole.GERENCIA.code, ErpActionPermission.VOID_NOTES)
+        } else {
+            ErpUserRole.fromCode(code).hasAction(ErpActionPermission.VOID_NOTES)
+        }
+    }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
+
+    val canManageQuotes: StateFlow<Boolean> = combine(
+        activeSharedWorkspace,
+        activeRoleCode
+    ) { ws, code ->
+        if (ws != null) {
+            val isOwnerUser = ws.isOwner(currentUserId)
+            val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
+            ws.hasActionPermission(effectiveCode, isOwnerUser && effectiveCode == ErpUserRole.GERENCIA.code, ErpActionPermission.MANAGE_QUOTES)
+        } else {
+            ErpUserRole.fromCode(code).hasAction(ErpActionPermission.MANAGE_QUOTES)
+        }
+    }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
+
     val activeWorkspaceMemberCredentials: StateFlow<List<WorkspaceMemberCredential>> = activeSharedWorkspace
         .flatMapLatest { ws ->
-            if (ws != null && (ws.isOwner(currentUserId) || ws.roleForUser(currentUserId) == ErpUserRole.GERENCIA)) {
+            if (ws != null && (ws.isOwner(currentUserId) || ws.roleCodeForUser(currentUserId) == ErpUserRole.GERENCIA.code)) {
                 teamWorkspaceRepository.observeWorkspaceMemberCredentials(ws.id)
             } else {
                 flowOf(emptyList())
@@ -565,16 +668,17 @@ class ErpViewModel(
 
     val allowedDestinations: StateFlow<Set<ErpDestination>> = combine(
         activeSharedWorkspace,
-        activeRole
-    ) { ws, role ->
+        activeRoleCode
+    ) { ws, roleCode ->
         val codes = if (ws != null) {
-            if (ws.isOwner(currentUserId)) {
+            if (ws.isOwner(currentUserId) && roleCode == ErpUserRole.GERENCIA.code) {
                 ErpDestination.entries.map { it.moduleKey.code }.toSet()
             } else {
-                ws.allowedModuleCodesForRole(role)
+                val effectiveCode = if (ws.isOwner(currentUserId)) roleCode else ws.roleCodeForUser(currentUserId)
+                ws.allowedModuleCodesForRoleCode(effectiveCode)
             }
         } else {
-            role.defaultModuleCodes()
+            ErpUserRole.fromCode(roleCode).defaultModuleCodes().toSet()
         }
         ErpDestination.entries.filter { dest ->
             dest == ErpDestination.DASHBOARD || dest.moduleKey.code in codes
@@ -615,14 +719,21 @@ class ErpViewModel(
         Phase34Bundle(workers, eppRecords, assets, moves, tasks)
     }
 
-    private val deptBundle = combine(
+    private val deptBundleA = combine(
         payrollFlow,
         candidatesFlow,
         supervisionsFlow,
         salesFlow,
         accountingFlow
     ) { payroll, candidates, supervisions, sales, accounting ->
-        DeptBundle(payroll, candidates, supervisions, sales, accounting)
+        DeptBundle(payroll, candidates, supervisions, sales, accounting, emptyList())
+    }
+
+    private val deptBundle = combine(
+        deptBundleA,
+        companyFixedAssetsFlow
+    ) { bundle, fixedAssets ->
+        bundle.copy(fixedAssets = fixedAssets)
     }
 
     private val v3OpsBundleA = combine(
@@ -646,9 +757,10 @@ class ErpViewModel(
         workerLoansFlow,
         interCompanyRequestsFlow,
         clientInvoicesFlow,
-        specialServiceInventoryFlow
-    ) { loans, stockReqs, clientInv, specialInv ->
-        GroupLoansBundle(loans, stockReqs, clientInv, specialInv)
+        specialServiceInventoryFlow,
+        quoteDraftsFlow
+    ) { loans, stockReqs, clientInv, specialInv, quoteDrafts ->
+        GroupLoansBundle(loans, stockReqs, clientInv, specialInv, quoteDrafts)
     }
 
     private val deptV3AndLoansBundle = combine(
@@ -756,6 +868,8 @@ class ErpViewModel(
                         .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE },
                     accountingEntries = p5.dept.accounting.filter { it.companyId == cid }
                         .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE },
+                    companyFixedAssets = p5.dept.fixedAssets.filter { it.companyId == cid }
+                        .sortedBy { it.assetCode },
                     workerAttendance = p5.v3.attendance.filter { it.companyId == cid }
                         .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE },
                     cleaningSchedules = p5.v3.cleaning.filter { it.companyId == cid }
@@ -774,7 +888,9 @@ class ErpViewModel(
                     interCompanyRequests = p5.loans.interCompanyRequests
                         .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE },
                     clientInvoices = p5.loans.clientInvoices.filter { it.companyId == cid }
-                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE },
+                    quoteDrafts = p5.loans.quoteDrafts.filter { it.companyId == cid }
+                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: Long.MAX_VALUE }
                 )
             )
         }
@@ -791,11 +907,12 @@ class ErpViewModel(
     init {
         viewModelScope.launch(Dispatchers.IO) {
             workspaceSession.restoreSavedWorkspaceId()
-            val savedRole = ErpUserRole.fromCode(
-                rolePrefs.getString("active_role", ErpUserRole.GERENCIA.code)
-            )
-            if (_activeRole.value == ErpUserRole.GERENCIA && savedRole != ErpUserRole.GERENCIA) {
-                _activeRole.value = savedRole
+            val savedRoleCode = rolePrefs.getString("active_role", ErpUserRole.GERENCIA.code)
+                ?.trim()?.uppercase(Locale.ROOT)?.ifBlank { ErpUserRole.GERENCIA.code }
+                ?: ErpUserRole.GERENCIA.code
+            if (_activeRoleCode.value == ErpUserRole.GERENCIA.code && savedRoleCode != ErpUserRole.GERENCIA.code) {
+                _activeRoleCode.value = savedRoleCode
+                _activeRole.value = ErpUserRole.fromCode(savedRoleCode)
             }
         }
 
@@ -921,9 +1038,10 @@ class ErpViewModel(
             combine(myWorkspaces, activeWorkspaceId) { workspaces, wsId ->
                 wsId to workspaces.firstOrNull { it.id == wsId }
             }.collect { (wsId, sharedWs) ->
-                if (wsId != null && sharedWs != null) {
-                    val assigned = sharedWs.roleForUser(currentUserId)
-                    _activeRole.value = assigned
+                if (wsId != null && sharedWs != null && !sharedWs.isOwner(currentUserId)) {
+                    val assignedCode = sharedWs.roleCodeForUser(currentUserId)
+                    _activeRoleCode.value = assignedCode
+                    _activeRole.value = ErpUserRole.fromCode(assignedCode)
                 }
             }
         }
@@ -1084,14 +1202,22 @@ class ErpViewModel(
     }
 
     fun selectUserRole(role: ErpUserRole) {
+        selectUserRoleCode(role.code)
+    }
+
+    fun selectUserRoleCode(roleCode: String) {
+        val cleanCode = roleCode.trim().uppercase(Locale.ROOT).ifBlank { ErpUserRole.GERENCIA.code }
         val shared = activeSharedWorkspace.value
         if (shared != null && !shared.isOwner(currentUserId)) {
-            _snackbarMessage.value = "En equipo compartido tu rol asignado por Gerencia es ${shared.roleForUser(currentUserId).label}."
+            val assignedLabel = shared.roleLabelForCode(shared.roleCodeForUser(currentUserId))
+            _snackbarMessage.value = "En equipo compartido tu rol asignado por Gerencia es $assignedLabel."
             return
         }
-        _activeRole.value = role
-        rolePrefs.edit().putString("active_role", role.code).apply()
-        _snackbarMessage.value = "Perfil activo cambiado a: ${role.label}"
+        _activeRoleCode.value = cleanCode
+        _activeRole.value = ErpUserRole.fromCode(cleanCode)
+        rolePrefs.edit().putString("active_role", cleanCode).apply()
+        val label = shared?.roleLabelForCode(cleanCode) ?: ErpUserRole.fromCode(cleanCode).label
+        _snackbarMessage.value = "Perfil activo cambiado a: $label"
     }
 
     fun selectDestination(destination: ErpDestination) {
@@ -1165,8 +1291,7 @@ class ErpViewModel(
 
     fun selectCompany(companyId: String) = runAction("Empresa activa cambiada") {
         _executiveAiState.value = AiPanelState.Idle
-        _quoteDraftLines.value = emptyList()
-        _quoteAiState.value = QuoteAiState.Idle
+        resetActiveQuoteEditorState()
         erpRepository.setActiveCompany(companyId)
     }
 
@@ -1234,7 +1359,7 @@ class ErpViewModel(
         pdfDeliveryIntro: String? = null,
         pdfMachineryIntro: String? = null
     ) = runAction(
-        if (withholdingAgent) "Empresa $shortName actualizada (Agente Ret. IVA $withholdingPercent%)"
+        if (withholdingAgent) "Empresa $shortName actualizada (Agente de Retención IVA $withholdingPercent%)"
         else "Empresa $shortName actualizada (NO Agente de Retención IVA)"
     ) {
         erpRepository.updateCompany(
@@ -1724,61 +1849,385 @@ class ErpViewModel(
         }
     }
 
-    fun loadArchivo2SampleSpotLot(snapshot: ErpWorkspaceSnapshot) {
+    private fun resetActiveQuoteEditorState() {
+        _quoteDraftLines.value = emptyList()
+        _activeQuoteDraftId.value = null
+        _activeQuoteCode.value = ""
+        _activeQuoteDraftStatus.value = QuoteDraftStatus.EN_PROCESO
+        _activeQuoteObservation.value = ""
+        _quoteBatchMode.value = QuoteBatchMode.PUNTUAL
+        _quoteBatchTitle.value = "Requerimiento Puntual de Compra"
+        _quoteAiState.value = QuoteAiState.Idle
+    }
+
+    fun setActiveQuoteObservation(observation: String) {
+        _activeQuoteObservation.value = observation
+    }
+
+    fun startNewQuoteDraft(companyShortName: String = "") {
+        resetActiveQuoteEditorState()
+        val suffix = companyShortName.trim()
+        _quoteBatchTitle.value = if (suffix.isNotBlank()) "Nueva Cotización — $suffix" else "Nueva Cotización de Compra"
+    }
+
+    fun loadLowStockProductsToQuote(snapshot: ErpWorkspaceSnapshot) {
+        val company = snapshot.activeCompany
+        if (company == null) {
+            _snackbarMessage.value = "Selecciona una empresa activa antes de cargar stock bajo."
+            return
+        }
+        val lowItems = snapshot.products.filter { it.belowMinimum() || it.currentStock <= 0.0 }
+        if (lowItems.isEmpty()) {
+            _snackbarMessage.value = "Todos los productos de ${company.shortName} están por encima del mínimo."
+            return
+        }
+        val pricesBySku = snapshot.supplierPrices.groupBy { it.productSku.trim().uppercase(Locale.ROOT) }
+        val suppliersById = snapshot.suppliers.associateBy { it.id }
+        val defaultSupId = snapshot.suppliers.firstOrNull()?.id.orEmpty()
+        val weight = _quoteProximityWeight.value
+
+        val lines = lowItems.map { product ->
+            val skuKey = product.sku.trim().uppercase(Locale.ROOT)
+            val targetQty = if (product.minStock > 0.0) {
+                ((product.minStock * 2.0) - product.currentStock).coerceAtLeast(1.0)
+            } else {
+                1.0
+            }
+            val obs = if (product.currentStock <= 0.0) "Agotado (Stock 0)" else "Bajo mínimo"
+            buildOptimizedDraftLine(
+                product = product,
+                quantity = targetQty,
+                observation = obs,
+                offers = pricesBySku[skuKey].orEmpty(),
+                suppliersById = suppliersById,
+                defaultSupplierId = defaultSupId,
+                proximityWeight = weight
+            )
+        }
+        _quoteBatchMode.value = QuoteBatchMode.PROYECCION_MRP
+        _quoteBatchTitle.value = "Reposición Stock Bajo — ${company.shortName}"
+        _quoteDraftLines.value = applyMinOrderStage2(lines, pricesBySku, suppliersById, _quoteRespectMinOrder.value, weight)
+        _quoteAiState.value = QuoteAiState.Idle
+        _snackbarMessage.value = "${lines.size} producto(s) reales en stock bajo cargados al cotizador."
+    }
+
+    fun assignQuoteLineSupplierAndSavePrice(
+        productSku: String,
+        supplier: Supplier,
+        enteredPriceUsd: Double,
+        includesIva: Boolean,
+        presentation: String,
+        packUnits: Double,
+        saveToMasterMatrix: Boolean,
+        existingPrices: List<SupplierPriceEntry>
+    ) {
+        val line = _quoteDraftLines.value.firstOrNull { it.product.sku.equals(productSku, ignoreCase = true) } ?: return
+        val ivaPct = line.product.ivaPercent
+        val unitBase = if (includesIva && ivaPct > 0) {
+            enteredPriceUsd.coerceAtLeast(0.0) / (1.0 + ivaPct / 100.0)
+        } else {
+            enteredPriceUsd.coerceAtLeast(0.0)
+        }
+        val cleanPres = presentation.trim().ifBlank { line.product.uom }
+        val safePack = packUnits.coerceAtLeast(1.0)
+
+        assignQuoteLineSupplier(
+            productSku = productSku,
+            supplierId = supplier.id,
+            unitBasePriceUsd = unitBase,
+            presentation = cleanPres,
+            packUnits = safePack
+        )
+
+        if (saveToMasterMatrix) {
+            val existing = existingPrices.firstOrNull {
+                it.productSku.equals(productSku, ignoreCase = true) && it.supplierId == supplier.id
+            }
+            viewModelScope.launch {
+                erpRepository.saveSupplierPrice(
+                    existingId = existing?.id,
+                    productSku = line.product.sku,
+                    productDescription = line.product.description,
+                    supplier = supplier,
+                    unitPriceUsd = enteredPriceUsd.coerceAtLeast(0.0),
+                    includesIva = includesIva,
+                    presentation = cleanPres,
+                    notes = "Actualizado desde Cotizador"
+                ).onSuccess {
+                    _snackbarMessage.value = "Proveedor ${supplier.name} asignado y precio guardado en Matriz Maestra."
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Proveedor asignado, pero no se pudo guardar el precio en la matriz."
+                }
+            }
+        } else {
+            _snackbarMessage.value = "Proveedor ${supplier.name} asignado a ${line.product.sku}."
+        }
+    }
+
+    fun assignAllQuoteLinesToSupplier(
+        supplier: Supplier,
+        snapshot: ErpWorkspaceSnapshot
+    ) {
+        val currentLines = _quoteDraftLines.value
+        if (currentLines.isEmpty()) return
+        val pricesBySkuAndSup = snapshot.supplierPrices
+            .filter { it.supplierId == supplier.id }
+            .associateBy { it.productSku.trim().uppercase(Locale.ROOT) }
+        var matchedPrices = 0
+        _quoteDraftLines.value = currentLines.map { line ->
+            val offer = pricesBySkuAndSup[line.product.sku.trim().uppercase(Locale.ROOT)]
+            if (offer != null) {
+                matchedPrices++
+                line.copy(
+                    selectedSupplierId = supplier.id,
+                    unitBasePriceUsd = offer.netBasePriceUsd(line.product.ivaPercent),
+                    presentation = offer.presentation.ifBlank { line.product.uom },
+                    packUnits = offer.parsedPackUnits(),
+                    isManualSelection = true
+                )
+            } else {
+                line.copy(
+                    selectedSupplierId = supplier.id,
+                    isManualSelection = true
+                )
+            }
+        }
+        _snackbarMessage.value = "Todos los ítems asignados a ${supplier.name} ($matchedPrices con tarifa de matriz)."
+    }
+
+    fun loadQuoteDraftIntoEditor(draft: QuoteDraftDocument, snapshot: ErpWorkspaceSnapshot) {
+        val companyProductsById = snapshot.products.associateBy { it.id }
+        val companyProductsBySku = snapshot.products.associateBy { it.sku.trim().uppercase(Locale.ROOT) }
+        val allProductsBySku = snapshot.allProducts.associateBy { it.sku.trim().uppercase(Locale.ROOT) }
+        val pricesBySku = snapshot.supplierPrices.groupBy { it.productSku.trim().uppercase(Locale.ROOT) }
+
+        val restored = draft.parsedItems().map { payload ->
+            val skuKey = payload.sku.trim().uppercase(Locale.ROOT)
+            val prod = companyProductsById[payload.productId]
+                ?: companyProductsBySku[skuKey]
+                ?: allProductsBySku[skuKey]
+                ?: Product(
+                    id = payload.productId.ifBlank { "spot_$skuKey" },
+                    companyId = draft.companyId,
+                    sku = payload.sku,
+                    category = "Cotización Guardada",
+                    description = payload.description.ifBlank { payload.sku },
+                    uom = payload.uom.ifBlank { "UND" },
+                    ivaPercent = payload.ivaPercent,
+                    averageCostUsd = payload.unitBasePriceUsd
+                )
+            val offers = pricesBySku[skuKey].orEmpty()
+            val avgBase = if (offers.isNotEmpty()) offers.map { it.netBasePriceUsd(prod.ivaPercent) }.average() else 0.0
+            QuoteDraftLine(
+                product = prod,
+                quantity = payload.quantity.coerceAtLeast(1.0),
+                selectedSupplierId = payload.selectedSupplierId,
+                unitBasePriceUsd = payload.unitBasePriceUsd.coerceAtLeast(0.0),
+                isManualSelection = payload.manualSelection,
+                observation = payload.observation,
+                presentation = payload.presentation.ifBlank { prod.uom },
+                packUnits = payload.packUnits.coerceAtLeast(1.0),
+                marketAvgUnitBaseUsd = avgBase
+            )
+        }
+        _activeQuoteDraftId.value = draft.id
+        _activeQuoteCode.value = draft.quoteCode
+        _activeQuoteDraftStatus.value = draft.statusEnum()
+        _activeQuoteObservation.value = draft.observation
+        _quoteBatchMode.value = draft.batchModeEnum()
+        _quoteBatchTitle.value = draft.title
+        _quoteRespectMinOrder.value = draft.respectMinOrder
+        _quoteProximityWeight.value = draft.proximityWeight
+        _quoteDraftLines.value = restored
+        _quoteAiState.value = QuoteAiState.Idle
+        _purchasesSubTab.value = 1
+        _snackbarMessage.value = "Cotización ${draft.quoteCode} cargada (${draft.statusEnum().label})."
+    }
+
+    fun saveCurrentQuoteDraft(
+        snapshot: ErpWorkspaceSnapshot,
+        targetStatus: QuoteDraftStatus
+    ) {
+        val company = snapshot.activeCompany ?: return
+        val lines = _quoteDraftLines.value
+        if (lines.isEmpty()) {
+            _snackbarMessage.value = "Agrega al menos un producto antes de guardar la cotización."
+            return
+        }
+        val supById = snapshot.suppliers.associateBy { it.id }
+        val payloadItems = lines.map { line ->
+            QuoteDraftItemPayload(
+                productId = line.product.id,
+                sku = line.product.sku,
+                description = line.product.description,
+                uom = line.product.uom,
+                quantity = line.quantity,
+                selectedSupplierId = line.selectedSupplierId,
+                selectedSupplierName = supById[line.selectedSupplierId]?.name.orEmpty(),
+                unitBasePriceUsd = line.unitBasePriceUsd,
+                manualSelection = line.isManualSelection,
+                observation = line.observation,
+                presentation = line.presentation,
+                packUnits = line.packUnits,
+                ivaPercent = line.product.ivaPercent
+            )
+        }
+        val subtotal = lines.sumOf { it.lineSubtotalUsd }
+        val iva = lines.sumOf { it.lineIvaUsd }
+        val withholding = if (company.withholdingAgent) iva * (company.withholdingPercent / 100.0) else 0.0
+        val total = subtotal + iva - withholding
+
         viewModelScope.launch {
             _isBusy.value = true
-            try {
-                val seedItems = DemoSampleDataLoader.sampleSpotQuoteLot()
-                if (seedItems.isEmpty()) {
-                    _snackbarMessage.value = "No hay ítems de demostración disponibles."
-                    return@launch
+            erpRepository.saveOrUpdateQuoteDraft(
+                existingId = _activeQuoteDraftId.value,
+                existingQuoteCode = _activeQuoteCode.value,
+                existingCount = snapshot.quoteDrafts.size,
+                company = company,
+                title = _quoteBatchTitle.value,
+                batchMode = _quoteBatchMode.value,
+                status = targetStatus,
+                requesterName = currentUserName,
+                observation = _activeQuoteObservation.value,
+                items = payloadItems,
+                subtotalUsd = subtotal,
+                ivaUsd = iva,
+                withholdingUsd = withholding,
+                totalUsd = total,
+                respectMinOrder = _quoteRespectMinOrder.value,
+                proximityWeight = _quoteProximityWeight.value
+            ).onSuccess { saved ->
+                _activeQuoteDraftId.value = saved.id
+                _activeQuoteCode.value = saved.quoteCode
+                _activeQuoteDraftStatus.value = saved.statusEnum()
+                val label = if (targetStatus == QuoteDraftStatus.POR_APROBACION) {
+                    "Cotización ${saved.quoteCode} enviada a revisión (Por Aprobación)."
+                } else {
+                    "Cotización ${saved.quoteCode} guardada en proceso."
                 }
-                val companyId = snapshot.activeCompany?.id.orEmpty()
-                val companyProductsBySku = snapshot.products.associateBy { it.sku.trim().uppercase(Locale.ROOT) }
-                val allProductsBySku = snapshot.allProducts.associateBy { it.sku.trim().uppercase(Locale.ROOT) }
-                val pricesBySku = snapshot.supplierPrices.groupBy { it.productSku.trim().uppercase(Locale.ROOT) }
-                val suppliersById = snapshot.suppliers.associateBy { it.id }
-                val defaultSupId = snapshot.suppliers.firstOrNull()?.id.orEmpty()
-                val weight = _quoteProximityWeight.value
-
-                val lines = seedItems.map { item ->
-                    val skuKey = item.sku.trim().uppercase(Locale.ROOT)
-                    val offers = pricesBySku[skuKey].orEmpty()
-                    val product = companyProductsBySku[skuKey]
-                        ?: allProductsBySku[skuKey]?.copy(companyId = companyId)
-                        ?: Product(
-                            id = "spot_$skuKey",
-                            companyId = companyId,
-                            sku = skuKey,
-                            category = "Cotización Puntual",
-                            description = offers.firstOrNull()?.productDescription?.ifBlank { "Artículo $skuKey" } ?: "Artículo $skuKey",
-                            uom = offers.firstOrNull()?.presentation?.takeWhile { it.isLetter() }?.ifBlank { "UND" } ?: "UND",
-                            ivaPercent = 16,
-                            averageCostUsd = offers.minOfOrNull { it.netBasePriceUsd(16) } ?: 0.0
-                        )
-                    buildOptimizedDraftLine(
-                        product = product,
-                        quantity = item.quantity,
-                        observation = item.observation,
-                        offers = offers,
-                        suppliersById = suppliersById,
-                        defaultSupplierId = defaultSupId,
-                        proximityWeight = weight
-                    )
-                }
-
-                _quoteBatchMode.value = QuoteBatchMode.PUNTUAL
-                _quoteBatchTitle.value = "Requerimiento Puntual — ${snapshot.activeCompany?.shortName ?: "Compra"}"
-                _quoteDraftLines.value = applyMinOrderStage2(lines, pricesBySku, suppliersById, _quoteRespectMinOrder.value, weight)
-                _quoteAiState.value = QuoteAiState.Idle
-                _snackbarMessage.value = "Lote Puntual cargado con ${lines.size} ítems y matriz real de proveedores."
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _snackbarMessage.value = e.localizedMessage ?: "Error cargando el lote puntual."
-            } finally {
-                _isBusy.value = false
+                _snackbarMessage.value = label
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "No se pudo guardar la cotización."
             }
+            _isBusy.value = false
+        }
+    }
+
+    fun decideQuoteDraft(draft: QuoteDraftDocument, approve: Boolean, reasonOrNotes: String) {
+        if (!hasActionPermission(ErpActionPermission.APPROVE_PURCHASES)) {
+            _snackbarMessage.value = "Tu rol actual no tiene permiso para aprobar o rechazar cotizaciones."
+            return
+        }
+        val next = if (approve) QuoteDraftStatus.APROBADA else QuoteDraftStatus.RECHAZADA
+        viewModelScope.launch {
+            _isBusy.value = true
+            erpRepository.transitionQuoteDraftStatus(draft.id, next, reasonOrNotes)
+                .onSuccess {
+                    if (_activeQuoteDraftId.value == draft.id) {
+                        _activeQuoteDraftStatus.value = next
+                    }
+                    financeAuditRepository.recordAuditEvent(
+                        companyId = draft.companyId,
+                        module = "COMPRAS",
+                        action = if (approve) "APROBACION_COTIZACION" else "RECHAZO_COTIZACION",
+                        documentRef = draft.quoteCode,
+                        summary = "${if (approve) "Aprobada" else "Rechazada"} cotización ${draft.quoteCode} (${draft.title}). ${reasonOrNotes.trim()}".take(240),
+                        actorName = currentUserName,
+                        actorRole = _activeRoleCode.value
+                    )
+                    _snackbarMessage.value = if (approve) {
+                        "Cotización ${draft.quoteCode} aprobada."
+                    } else {
+                        "Cotización ${draft.quoteCode} rechazada."
+                    }
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Error actualizando el estado de la cotización."
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun reopenQuoteDraftToProcess(draft: QuoteDraftDocument, notes: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            erpRepository.transitionQuoteDraftStatus(draft.id, QuoteDraftStatus.EN_PROCESO, notes)
+                .onSuccess {
+                    if (_activeQuoteDraftId.value == draft.id) {
+                        _activeQuoteDraftStatus.value = QuoteDraftStatus.EN_PROCESO
+                    }
+                    _snackbarMessage.value = "Cotización ${draft.quoteCode} devuelta a En Proceso."
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo reabrir la cotización."
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun cancelQuoteDraft(draftId: String?, quoteCode: String, reason: String) {
+        if (draftId.isNullOrBlank()) {
+            resetActiveQuoteEditorState()
+            _snackbarMessage.value = "Borrador en curso descartado."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            erpRepository.transitionQuoteDraftStatus(draftId, QuoteDraftStatus.CANCELADA, reason)
+                .onSuccess {
+                    if (_activeQuoteDraftId.value == draftId) {
+                        resetActiveQuoteEditorState()
+                    }
+                    _snackbarMessage.value = "Cotización $quoteCode cancelada."
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo cancelar la cotización."
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun duplicateQuoteDraft(draft: QuoteDraftDocument, snapshot: ErpWorkspaceSnapshot) {
+        val company = snapshot.activeCompany ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val copiedItems = draft.parsedItems()
+            erpRepository.saveOrUpdateQuoteDraft(
+                existingId = null,
+                existingQuoteCode = "",
+                existingCount = snapshot.quoteDrafts.size,
+                company = company,
+                title = "${draft.title} (Copia)".take(160),
+                batchMode = draft.batchModeEnum(),
+                status = QuoteDraftStatus.EN_PROCESO,
+                requesterName = currentUserName,
+                observation = draft.observation,
+                items = copiedItems,
+                subtotalUsd = draft.subtotalUsd,
+                ivaUsd = draft.ivaUsd,
+                withholdingUsd = draft.withholdingUsd,
+                totalUsd = draft.totalUsd,
+                respectMinOrder = draft.respectMinOrder,
+                proximityWeight = draft.proximityWeight
+            ).onSuccess { copyDoc ->
+                _snackbarMessage.value = "Copia creada como ${copyDoc.quoteCode} (En Proceso)."
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "No se pudo duplicar la cotización."
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun deleteQuoteDraft(draft: QuoteDraftDocument) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            erpRepository.deleteQuoteDraft(draft.id)
+                .onSuccess {
+                    if (_activeQuoteDraftId.value == draft.id) {
+                        resetActiveQuoteEditorState()
+                    }
+                    _snackbarMessage.value = "Cotización ${draft.quoteCode} eliminada."
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo eliminar la cotización."
+                }
+            _isBusy.value = false
         }
     }
 
@@ -1968,10 +2417,19 @@ class ErpViewModel(
                 comparisonNotes = autoComparison,
                 selectedSupplierReason = selectedSupplierReason
             ).onSuccess { codes ->
-                _quoteDraftLines.value = emptyList()
-                _quoteAiState.value = QuoteAiState.Idle
+                val activeId = _activeQuoteDraftId.value
+                if (!activeId.isNullOrBlank()) {
+                    val existingCodes = snapshot.quoteDrafts.firstOrNull { it.id == activeId }?.linkedPurchaseCodes.orEmpty()
+                    erpRepository.linkPurchaseCodesToQuoteDraft(
+                        draftId = activeId,
+                        newCodes = codes,
+                        existingCodes = existingCodes,
+                        approverNotes = "Órdenes de Compra generadas: ${codes.joinToString(", ")}"
+                    )
+                }
+                resetActiveQuoteEditorState()
                 _purchasesSubTab.value = 0
-                _snackbarMessage.value = "Generadas ${codes.size} Órdenes de Compra (pendientes de aprobación de Gerencia): ${codes.joinToString(", ")}"
+                _snackbarMessage.value = "Generadas ${codes.size} Órdenes de Compra (pendientes de aprobación): ${codes.joinToString(", ")}"
             }.onFailure { err ->
                 _snackbarMessage.value = err.localizedMessage ?: "No se pudieron generar las Órdenes de Compra."
             }
@@ -2125,8 +2583,9 @@ class ErpViewModel(
         productsById: Map<String, Product>,
         specialInventoryById: Map<String, SpecialServiceInventoryItem> = emptyMap()
     ) {
-        if (!_activeRole.value.canVoidNotes) {
-            _snackbarMessage.value = "Rol ${_activeRole.value.shortLabel} sin permiso para anular Notas de Entrega. Cambia a Gerencia o Administración."
+        if (!hasActionPermission(ErpActionPermission.VOID_NOTES)) {
+            val label = activeRoleLabel.value
+            _snackbarMessage.value = "Rol $label sin permiso para anular Notas de Entrega."
             return
         }
         viewModelScope.launch {
@@ -2140,7 +2599,7 @@ class ErpViewModel(
                         documentRef = note.controlNumber,
                         summary = "Nota ${note.controlNumber} (${note.clientName}) anulada y stock reversado. Motivo: $reason",
                         actorName = currentUserName,
-                        actorRole = _activeRole.value
+                        actorRole = _activeRoleCode.value
                     )
                     _snackbarMessage.value = "Nota ${note.controlNumber} anulada y stock reversado"
                 }.onFailure { err ->
@@ -2250,8 +2709,8 @@ class ErpViewModel(
     }
 
     fun decidePurchaseRequest(request: PurchaseRequest, approve: Boolean, notes: String) {
-        if (_activeRole.value != ErpUserRole.GERENCIA) {
-            _snackbarMessage.value = "Solo Gerencia General puede aprobar o rechazar Órdenes de Compra."
+        if (!hasActionPermission(ErpActionPermission.APPROVE_PURCHASES)) {
+            _snackbarMessage.value = "Tu rol actual no tiene permiso para aprobar o rechazar Órdenes de Compra."
             return
         }
         viewModelScope.launch {
@@ -2265,7 +2724,7 @@ class ErpViewModel(
                         documentRef = request.requestCode,
                         summary = "${if (approve) "Aprobada" else "Rechazada"} ${request.requestCode} (${request.supplierName}) por $${String.format(Locale.US, "%.2f", request.totalUsd)}.",
                         actorName = currentUserName,
-                        actorRole = _activeRole.value
+                        actorRole = _activeRoleCode.value
                     )
                     _snackbarMessage.value = if (approve) "Solicitud ${request.requestCode} aprobada" else "Solicitud ${request.requestCode} rechazada"
                 }.onFailure { err ->
@@ -2287,7 +2746,7 @@ class ErpViewModel(
                         documentRef = request.requestCode,
                         summary = "Recibida mercancía de ${request.requestCode} (${request.supplierName}) e ingresada al Kardex.",
                         actorName = currentUserName,
-                        actorRole = _activeRole.value
+                        actorRole = _activeRoleCode.value
                     )
                     _snackbarMessage.value = "Compra ${request.requestCode} recibida e ingresada al Kardex"
                 }.onFailure { err ->
@@ -2339,7 +2798,7 @@ class ErpViewModel(
                     documentRef = request.requestCode,
                     summary = summary,
                     actorName = currentUserName,
-                    actorRole = _activeRole.value
+                    actorRole = _activeRoleCode.value
                 )
                 _snackbarMessage.value = "Referencia de pago y reintegro guardada en ${request.requestCode}."
             }.onFailure { err ->
@@ -2359,8 +2818,8 @@ class ErpViewModel(
         items: List<com.kalpe.app.data.model.ErpLineItem>,
         editReason: String
     ) {
-        if (_activeRole.value != ErpUserRole.GERENCIA) {
-            _snackbarMessage.value = "Solo Gerencia General puede editar Órdenes de Compra ya emitidas o aprobadas."
+        if (!hasActionPermission(ErpActionPermission.APPROVE_PURCHASES)) {
+            _snackbarMessage.value = "Tu rol actual no tiene permiso para editar Órdenes de Compra emitidas o aprobadas."
             return
         }
         val subtotal = items.sumOf { it.quantity * it.unitCostUsd }
@@ -2389,8 +2848,8 @@ class ErpViewModel(
     }
 
     fun gerenciaDeletePurchaseRequest(request: PurchaseRequest, deleteReason: String) {
-        if (_activeRole.value != ErpUserRole.GERENCIA) {
-            _snackbarMessage.value = "Solo Gerencia General puede eliminar Órdenes de Compra."
+        if (!hasActionPermission(ErpActionPermission.APPROVE_PURCHASES)) {
+            _snackbarMessage.value = "Tu rol actual no tiene permiso para eliminar Órdenes de Compra."
             return
         }
         runAction("Orden ${request.requestCode} eliminada por Gerencia y auditada") {
@@ -2520,7 +2979,7 @@ class ErpViewModel(
         quantity: Double,
         notes: String = ""
     ) = runAction(
-        if (toSpecialPool) "Transferido a Inventario Retornable (Serv. Esp.)"
+        if (toSpecialPool) "Transferido a Inventario Retornable (Servicios Especiales)"
         else "Transferido a Inventario Principal"
     ) {
         erpRepository.transferBetweenMainAndSpecialPool(
@@ -3151,7 +3610,7 @@ class ErpViewModel(
                 notes = notes,
                 existingInvoiceCount = existingInvoiceCount,
                 actorName = currentUserName,
-                actorRole = _activeRole.value,
+                actorRole = _activeRoleCode.value,
                 editableLineItems = editableLineItems
             ).onSuccess { refCode ->
                 var costMsg = ""
@@ -3171,7 +3630,7 @@ class ErpViewModel(
                 }
                 _snackbarMessage.value = "Factura registrada y enviada a Administración. Ref: $refCode$costMsg"
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error registrando factura en CxP."
+                _snackbarMessage.value = err.localizedMessage ?: "Error registrando factura en Cuentas por Pagar."
             }
             _isBusy.value = false
         }
@@ -3187,7 +3646,7 @@ class ErpViewModel(
             paymentBsAmount = paymentBsAmount,
             notes = notes,
             actorName = currentUserName,
-            actorRole = _activeRole.value
+            actorRole = _activeRoleCode.value
         )
     }
 
@@ -3200,8 +3659,8 @@ class ErpViewModel(
         paymentProofRef: String = reference,
         paymentBsAmount: Double = amountUsd * invoice.bcvRate
     ) {
-        if (!_activeRole.value.canPayInvoices) {
-            _snackbarMessage.value = "Rol ${_activeRole.value.shortLabel} sin permiso de tesorería. Cambia a Gerencia o Administración."
+        if (!hasActionPermission(ErpActionPermission.PAY_INVOICES)) {
+            _snackbarMessage.value = "Rol ${activeRoleLabel.value} sin permiso de tesorería."
             return
         }
         viewModelScope.launch {
@@ -3213,12 +3672,12 @@ class ErpViewModel(
                 reference = reference,
                 notes = notes,
                 actorName = currentUserName,
-                actorRole = _activeRole.value,
+                actorRole = _activeRoleCode.value,
                 paymentProofRef = paymentProofRef,
                 paymentBsAmount = paymentBsAmount
             ).onSuccess { newStatus ->
                 _snackbarMessage.value = if (newStatus == InvoiceStatus.PAGADA) {
-                    "Factura ${invoice.invoiceNumber} pagada con comprobante cargado. Administración ya puede emitir retención/correo."
+                    "Factura ${invoice.invoiceNumber} pagada con comprobante cargado. Administración ya puede emitir retención y correo."
                 } else {
                     "Abono registrado en ${invoice.invoiceNumber} (ABONADA)."
                 }
@@ -3239,7 +3698,7 @@ class ErpViewModel(
             voucherNo = voucherNo,
             sentToEmails = sentToEmails,
             actorName = currentUserName,
-            actorRole = _activeRole.value
+            actorRole = _activeRoleCode.value
         )
     }
 
@@ -3249,8 +3708,8 @@ class ErpViewModel(
         refundRef: String,
         refundReason: String
     ) {
-        if (!_activeRole.value.canPayInvoices) {
-            _snackbarMessage.value = "Rol ${_activeRole.value.shortLabel} sin permiso de tesorería. Cambia a Gerencia o Administración."
+        if (!hasActionPermission(ErpActionPermission.PAY_INVOICES)) {
+            _snackbarMessage.value = "Rol ${activeRoleLabel.value} sin permiso de tesorería."
             return
         }
         viewModelScope.launch {
@@ -3261,7 +3720,7 @@ class ErpViewModel(
                 refundRef = refundRef,
                 refundReason = refundReason,
                 actorName = currentUserName,
-                actorRole = _activeRole.value
+                actorRole = _activeRoleCode.value
             ).onSuccess { totalRefund ->
                 _snackbarMessage.value = "Reintegro registrado en ${invoice.invoiceNumber} (Total reintegrado: $${String.format(Locale.US, "%.2f", totalRefund)})."
             }.onFailure { err ->
@@ -3271,7 +3730,7 @@ class ErpViewModel(
         }
     }
 
-    fun deleteVendorInvoice(invoice: VendorInvoice) = runAction("Factura eliminada de CxP") {
+    fun deleteVendorInvoice(invoice: VendorInvoice) = runAction("Factura eliminada de Cuentas por Pagar") {
         financeAuditRepository.deleteVendorInvoice(invoice)
     }
 
@@ -3309,7 +3768,7 @@ class ErpViewModel(
                 notes = notes,
                 existingInvoiceCount = existingInvoiceCount,
                 actorName = currentUserName,
-                actorRole = _activeRole.value
+                actorRole = _activeRoleCode.value
             ).onSuccess { invNo ->
                 _snackbarMessage.value = "Factura $invNo emitida al cliente $clientName."
             }.onFailure { err ->
@@ -3337,7 +3796,7 @@ class ErpViewModel(
                 notes = notes,
                 bcvRate = bcvRate,
                 actorName = currentUserName,
-                actorRole = _activeRole.value
+                actorRole = _activeRoleCode.value
             ).onSuccess { st ->
                 _snackbarMessage.value = if (st == ClientInvoiceStatus.COBRADA) {
                     "Factura ${invoice.invoiceNumber} cobrada totalmente y asentada en Ingresos."
@@ -3352,7 +3811,7 @@ class ErpViewModel(
     }
 
     fun voidClientInvoice(invoice: ClientInvoice, reason: String) = runAction("Factura ${invoice.invoiceNumber} anulada") {
-        financeAuditRepository.voidClientInvoice(invoice, reason, currentUserName, _activeRole.value)
+        financeAuditRepository.voidClientInvoice(invoice, reason, currentUserName, _activeRoleCode.value)
     }
 
     fun deleteClientInvoice(invoice: ClientInvoice) = runAction("Factura eliminada") {
@@ -3366,8 +3825,7 @@ class ErpViewModel(
             _isBusy.value = true
             _streamError.value = null
             _executiveAiState.value = AiPanelState.Idle
-            _quoteDraftLines.value = emptyList()
-            _quoteAiState.value = QuoteAiState.Idle
+            resetActiveQuoteEditorState()
             _selectedDestination.value = ErpDestination.DASHBOARD
 
             val isOwner = workspace.isOwner(currentUserId)
@@ -3383,7 +3841,15 @@ class ErpViewModel(
             }
 
             workspaceSession.setActiveWorkspaceId(workspace.id)
-            _activeRole.value = workspace.roleForUser(currentUserId)
+            val assignedCode = workspace.roleCodeForUser(currentUserId)
+            _activeRoleCode.value = assignedCode
+            _activeRole.value = ErpUserRole.fromCode(assignedCode)
+            if (!isOwner) {
+                val assignedCompanyId = workspace.companyIdForUser(currentUserId)
+                if (assignedCompanyId.isNotBlank()) {
+                    runCatching { erpRepository.setActiveCompany(assignedCompanyId) }
+                }
+            }
             _projectSelectedInSession.value = true
             _isBusy.value = false
         }
@@ -3392,8 +3858,7 @@ class ErpViewModel(
     fun returnToProjectSelector() {
         _streamError.value = null
         _executiveAiState.value = AiPanelState.Idle
-        _quoteDraftLines.value = emptyList()
-        _quoteAiState.value = QuoteAiState.Idle
+        resetActiveQuoteEditorState()
         _selectedDestination.value = ErpDestination.DASHBOARD
         _projectSelectedInSession.value = false
     }
@@ -3420,9 +3885,10 @@ class ErpViewModel(
                     ).onSuccess {
                         _streamError.value = null
                         _executiveAiState.value = AiPanelState.Idle
-                        _quoteDraftLines.value = emptyList()
+                        resetActiveQuoteEditorState()
                         _selectedDestination.value = ErpDestination.DASHBOARD
                         workspaceSession.setActiveWorkspaceId(wsId)
+                        _activeRoleCode.value = ErpUserRole.GERENCIA.code
                         _activeRole.value = ErpUserRole.GERENCIA
                         _projectSelectedInSession.value = true
                         refreshProjects()
@@ -3459,9 +3925,10 @@ class ErpViewModel(
                     "Espacio Demo Kálpe listo: ${summary.companiesCount} empresas, ${summary.productsCount} productos y ${summary.workersCount} operarios ficticios."
                 _streamError.value = null
                 _executiveAiState.value = AiPanelState.Idle
-                _quoteDraftLines.value = emptyList()
+                resetActiveQuoteEditorState()
                 _selectedDestination.value = ErpDestination.DASHBOARD
                 workspaceSession.setActiveWorkspaceId(targetWsId)
+                _activeRoleCode.value = ErpUserRole.GERENCIA.code
                 _activeRole.value = ErpUserRole.GERENCIA
                 _projectSelectedInSession.value = true
                 refreshProjects()
@@ -3483,6 +3950,7 @@ class ErpViewModel(
                         erpRepository.initializeBlankProjectWorkspace(wsId)
                     }
                     workspaceSession.setActiveWorkspaceId(wsId)
+                    _activeRoleCode.value = ErpUserRole.GERENCIA.code
                     _activeRole.value = ErpUserRole.GERENCIA
                     _projectSelectedInSession.value = true
                     _snackbarMessage.value = "Proyecto '$name' activado. Ya puedes crear códigos y QR."
@@ -3502,36 +3970,84 @@ class ErpViewModel(
         returnToProjectSelector()
     }
 
-    fun createCustomInviteCode(
+    fun generateOrRotateCompanyInviteCode(
         workspace: SharedWorkspace,
-        rawCode: String,
-        role: ErpUserRole,
-        label: String,
+        company: Company,
+        roleCode: String,
         maxUses: Int,
-        areaPosition: String = ""
+        areaPosition: String = "",
+        label: String = ""
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            teamWorkspaceRepository.createCustomInviteCode(workspace, rawCode, role, label, maxUses, areaPosition)
-                .onSuccess { normalized ->
-                    _snackbarMessage.value = "Código '$normalized' (${role.shortLabel}) creado. ¡Listo para compartir o mostrar QR!"
-                }
-                .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo crear el código de acceso."
-                }
+            teamWorkspaceRepository.generateOrRotateCompanyInviteCode(
+                workspace = workspace,
+                company = company,
+                roleCode = roleCode,
+                maxUses = maxUses,
+                areaPosition = areaPosition,
+                label = label
+            ).onSuccess { generated ->
+                val roleName = workspace.roleLabelForCode(roleCode)
+                _snackbarMessage.value = "Código único '$generated' generado para ${company.shortName} ($roleName)."
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "No se pudo generar el código único de la empresa."
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun createCustomInviteCode(
+        workspace: SharedWorkspace,
+        rawCode: String,
+        roleCode: String,
+        label: String,
+        maxUses: Int,
+        areaPosition: String = "",
+        companyId: String = "",
+        companyName: String = ""
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            teamWorkspaceRepository.createCustomInviteCode(
+                workspace = workspace,
+                rawCode = rawCode,
+                roleCode = roleCode,
+                label = label,
+                maxUses = maxUses,
+                areaPosition = areaPosition,
+                companyId = companyId,
+                companyName = companyName
+            ).onSuccess { normalized ->
+                val roleLabel = workspace.roleLabelForCode(roleCode)
+                _snackbarMessage.value = "Código '$normalized' ($roleLabel) creado y listo para compartir o mostrar código QR."
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "No se pudo crear el código de acceso."
+            }
             _isBusy.value = false
         }
     }
 
     fun updateInviteCode(
         codeDoc: WorkspaceInviteCode,
-        assignedRole: ErpUserRole,
+        assignedRoleCode: String,
         label: String,
         areaPosition: String,
         maxUses: Int,
-        active: Boolean
+        active: Boolean,
+        companyId: String = codeDoc.companyId,
+        companyName: String = codeDoc.companyName
     ) = runAction("Código ${codeDoc.code} actualizado") {
-        teamWorkspaceRepository.updateInviteCode(codeDoc, assignedRole, label, areaPosition, maxUses, active)
+        teamWorkspaceRepository.updateInviteCode(
+            codeDoc = codeDoc,
+            assignedRoleCode = assignedRoleCode,
+            label = label,
+            areaPosition = areaPosition,
+            maxUses = maxUses,
+            active = active,
+            companyId = companyId,
+            companyName = companyName
+        )
     }
 
     fun toggleInviteCodeActive(codeDoc: WorkspaceInviteCode, active: Boolean) =
@@ -3586,13 +4102,23 @@ class ErpViewModel(
     fun approveAccessRequest(
         workspace: SharedWorkspace,
         request: WorkspaceAccessRequest,
-        assignedRole: ErpUserRole,
+        assignedRoleCode: String,
         assignedUsername: String,
-        rawPassword: String
+        rawPassword: String,
+        companyId: String = request.companyId,
+        companyName: String = request.companyName
     ) = runAction(
         "Acceso aprobado para ${request.applicantEmail.ifBlank { request.applicantName }} (@${assignedUsername.trim().lowercase(Locale.US)})"
     ) {
-        teamWorkspaceRepository.approveAccessRequest(workspace, request, assignedRole, assignedUsername, rawPassword)
+        teamWorkspaceRepository.approveAccessRequest(
+            workspace = workspace,
+            request = request,
+            assignedRoleCode = assignedRoleCode,
+            assignedUsername = assignedUsername,
+            rawPassword = rawPassword,
+            companyId = companyId,
+            companyName = companyName
+        )
     }
 
     fun rejectAccessRequest(
@@ -3607,25 +4133,34 @@ class ErpViewModel(
         memberUid: String,
         memberEmail: String,
         memberName: String,
-        assignedRole: ErpUserRole,
+        assignedRoleCode: String,
         assignedUsername: String,
-        rawPassword: String
+        rawPassword: String,
+        companyId: String = workspace.companyIdForUser(memberUid),
+        companyName: String = ""
     ) = runAction("Usuario y clave asignados a @${assignedUsername.trim().lowercase(Locale.US)}") {
         teamWorkspaceRepository.assignOrResetMemberCredential(
             workspace = workspace,
             memberUid = memberUid,
             memberEmail = memberEmail,
             memberName = memberName,
-            assignedRole = assignedRole,
+            assignedRoleCode = assignedRoleCode,
             assignedUsername = assignedUsername,
-            rawPassword = rawPassword
+            rawPassword = rawPassword,
+            companyId = companyId,
+            companyName = companyName
         )
     }
 
-    fun updateTeamMemberRole(workspace: SharedWorkspace, memberUid: String, newRole: ErpUserRole) =
-        runAction("Rol actualizado a ${newRole.label}") {
-            teamWorkspaceRepository.updateMemberRole(workspace, memberUid, newRole)
-        }
+    fun updateTeamMemberRole(
+        workspace: SharedWorkspace,
+        memberUid: String,
+        newRoleCode: String,
+        companyId: String? = null,
+        companyName: String = ""
+    ) = runAction("Rol actualizado a ${workspace.roleLabelForCode(newRoleCode)}") {
+        teamWorkspaceRepository.updateMemberRole(workspace, memberUid, newRoleCode, companyId, companyName)
+    }
 
     fun removeTeamMember(workspace: SharedWorkspace, memberUid: String) =
         runAction("Miembro removido del espacio compartido") {
@@ -3642,10 +4177,36 @@ class ErpViewModel(
             teamWorkspaceRepository.unblockUser(workspace, targetUid, targetEmail)
         }
 
-    fun updateRolePermissions(workspace: SharedWorkspace, role: ErpUserRole, allowedModuleCodes: List<String>) =
-        runAction("Permisos actualizados para el rol ${role.label}") {
-            teamWorkspaceRepository.updateRolePermissions(workspace, role, allowedModuleCodes)
+    fun updateRolePermissions(workspace: SharedWorkspace, roleCode: String, allowedModuleCodes: List<String>) =
+        runAction("Permisos actualizados para el rol ${workspace.roleLabelForCode(roleCode)}") {
+            teamWorkspaceRepository.updateRolePermissions(workspace, roleCode, allowedModuleCodes)
         }
+
+    fun saveCustomRole(workspace: SharedWorkspace, roleDef: CustomRoleDefinition) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            teamWorkspaceRepository.saveCustomRole(workspace, roleDef)
+                .onSuccess { saved ->
+                    _snackbarMessage.value = "Rol personalizado '${saved.label}' guardado."
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo guardar el rol personalizado."
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun deleteCustomRole(workspace: SharedWorkspace, roleCode: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            teamWorkspaceRepository.deleteCustomRole(workspace, roleCode)
+                .onSuccess {
+                    _snackbarMessage.value = "Rol personalizado eliminado."
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo eliminar el rol."
+                }
+            _isBusy.value = false
+        }
+    }
 
     fun setProjectSecurityPin(workspace: SharedWorkspace, newPin: String) =
         runAction("PIN de seguridad guardado para '${workspace.name}'") {
@@ -3778,7 +4339,7 @@ class ErpViewModel(
         fittedShirtSize: String = "",
         fittedPantsSize: String = "",
         fittedBootSize: String = "",
-        uniformCondition: String = "UN24",
+        uniformCondition: String = "NUEVO",
         uniformRequestedToWarehouse: Boolean = false
     ) = runAction(if (existingId == null) "Postulante / entrevista archivada" else "Ficha de postulante actualizada") {
         departmentRepository.saveRecruitmentCandidate(
@@ -3818,8 +4379,9 @@ class ErpViewModel(
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val cond = if (candidate.uniformCondition.equals("UM24", true)) "UM24" else "UN24"
-            val condDesc = if (cond == "UM24") "Usado / Recuperado" else "Nuevo"
+            val isUsed = candidate.uniformCondition.equals("USADO", true) || candidate.uniformCondition.equals("UM24", true)
+            val cond = if (isUsed) "USADO" else "NUEVO"
+            val condDesc = if (isUsed) "Usado o Recuperado" else "Nuevo"
             val shirt = candidate.effectiveShirtSize()
             val pants = candidate.effectivePantsSize()
             val boots = candidate.effectiveBootSize()
@@ -3841,7 +4403,7 @@ class ErpViewModel(
                     company = company,
                     client = client,
                     receiverName = candidate.fullName,
-                    carrierName = "Retiro RRHH / Almacén",
+                    carrierName = "Retiro Talento Humano / Almacén",
                     dispatcherName = currentUserName,
                     notes = "Dotación de ingreso $cond ($condDesc) • Tallas reales: Camisa $shirt, Pantalón $pants, Bota $boots".take(290),
                     items = matchingProducts.map { it to 1.0 },
@@ -3863,8 +4425,8 @@ class ErpViewModel(
                         personName = candidate.fullName,
                         organization = candidate.targetWorkCenter.ifBlank { company.shortName },
                         phone = candidate.phone,
-                        targetDepartment = "Almacén -> RRHH",
-                        subject = "Salida Uniforme $cond ($ne): Camisa $shirt, Pant. $pants, Bota $boots",
+                        targetDepartment = "Almacén -> Talento Humano",
+                        subject = "Salida Uniforme $cond ($ne): Camisa $shirt, Pantalón $pants, Bota $boots",
                         status = ReceptionStatus.EN_ESPERA,
                         handledBy = currentUserName,
                         notes = "Validar entrega de uniforme $condDesc al nuevo ingreso.",
@@ -3890,7 +4452,7 @@ class ErpViewModel(
                 )
                 erpRepository.createSalesRfqPurchaseRequest(
                     company = company,
-                    proposalCode = "RRHH-$cond",
+                    proposalCode = "TALENTO-$cond",
                     clientName = "${candidate.fullName} (${candidate.targetWorkCenter.ifBlank { company.shortName }})",
                     requesterName = currentUserName,
                     requestedItems = itemsToQuote,
@@ -3937,7 +4499,7 @@ class ErpViewModel(
                 documentRef = candidate.cedula.ifBlank { candidate.fullName.take(20) },
                 summary = "Uniforme $cond ($shirt/$pants/$boots) solicitado a Almacén para ${candidate.fullName}. $statusDetail",
                 actorName = currentUserName,
-                actorRole = _activeRole.value
+                actorRole = _activeRoleCode.value
             )
             _snackbarMessage.value = statusDetail.ifBlank { "Solicitud de uniforme $cond enviada a Almacén." }
             _isBusy.value = false
@@ -4165,6 +4727,16 @@ class ErpViewModel(
             )
             _isBusy.value = false
             res.onSuccess {
+                val activeId = _activeQuoteDraftId.value
+                if (!activeId.isNullOrBlank()) {
+                    val existingCodes = snapshot.quoteDrafts.firstOrNull { it.id == activeId }?.linkedPurchaseCodes.orEmpty()
+                    erpRepository.linkPurchaseCodesToQuoteDraft(
+                        draftId = activeId,
+                        newCodes = listOf(nextCode),
+                        existingCodes = existingCodes,
+                        approverNotes = "Enviada a Ventas como propuesta $nextCode"
+                    )
+                }
                 notifyMessage("Cotización enviada a Ventas ($nextCode) con margen ${String.format(Locale.US, "%.1f", clampedMargin)}%.")
                 selectDestination(ErpDestination.SALES)
             }.onFailure { err ->
@@ -4359,7 +4931,7 @@ class ErpViewModel(
                         interviewDate = today
                     )
                     recNotified = true
-                    triggers.add("RRHH (Búsqueda)")
+                    triggers.add("Talento Humano (Búsqueda)")
                 }
             }
 
@@ -4384,7 +4956,12 @@ class ErpViewModel(
                 billingNotified = true,
                 warehouseNotified = true,
                 transportNotified = true,
-                recruitmentNotified = recNotified
+                recruitmentNotified = recNotified,
+                costBaseUsd = opportunity.costBaseUsd,
+                marginPercent = opportunity.marginPercent,
+                pricingMode = opportunity.pricingMode,
+                linkedQuoteTitle = opportunity.linkedQuoteTitle,
+                selectedSupplierName = opportunity.selectedSupplierName
             )
             financeAuditRepository.recordAuditEvent(
                 companyId = company.id,
@@ -4393,7 +4970,7 @@ class ErpViewModel(
                 documentRef = opportunity.proposalCode,
                 summary = "Servicio ${opportunity.proposalCode} ganado. Disparado hacia: ${triggers.joinToString(", ").ifBlank { "Seguimiento completo" }}".take(240),
                 actorName = currentUserName,
-                actorRole = _activeRole.value
+                actorRole = _activeRoleCode.value
             )
             _snackbarMessage.value = "Servicio ganado automatizado -> ${triggers.joinToString(" • ").ifBlank { "Registro completado" }}"
             _isBusy.value = false
@@ -4441,7 +5018,12 @@ class ErpViewModel(
                     billingNotified = opportunity.billingNotified,
                     warehouseNotified = opportunity.warehouseNotified,
                     transportNotified = opportunity.transportNotified,
-                    recruitmentNotified = opportunity.recruitmentNotified
+                    recruitmentNotified = opportunity.recruitmentNotified,
+                    costBaseUsd = opportunity.costBaseUsd,
+                    marginPercent = opportunity.marginPercent,
+                    pricingMode = opportunity.pricingMode,
+                    linkedQuoteTitle = opportunity.linkedQuoteTitle,
+                    selectedSupplierName = opportunity.selectedSupplierName
                 )
                 financeAuditRepository.recordAuditEvent(
                     companyId = company.id,
@@ -4450,7 +5032,7 @@ class ErpViewModel(
                     documentRef = rfqCode,
                     summary = "Ventas solicitó a Compras cotizar ${missingItems.size} ítem(s) faltante(s) para ${opportunity.proposalCode}",
                     actorName = currentUserName,
-                    actorRole = _activeRole.value
+                    actorRole = _activeRoleCode.value
                 )
                 _snackbarMessage.value = "RFQ $rfqCode enviada a Compras para buscar proveedor y catalogar ítems."
             }.onFailure { err ->
@@ -4496,6 +5078,40 @@ class ErpViewModel(
 
     fun deleteAccountingEntry(id: String) = runAction("Asiento contable eliminado") {
         departmentRepository.deleteAccountingEntry(id)
+    }
+
+    fun saveCompanyFixedAsset(
+        existingId: String?,
+        companyId: String,
+        assetCode: String,
+        name: String,
+        category: String,
+        locationArea: String,
+        assignedResponsible: String,
+        brandModelSerial: String,
+        acquisitionDate: String,
+        acquisitionCostUsd: Double,
+        status: FixedAssetStatus,
+        notes: String
+    ) = runAction(if (existingId == null) "Activo fijo registrado" else "Activo fijo actualizado") {
+        departmentRepository.saveCompanyFixedAsset(
+            existingId = existingId,
+            companyId = companyId,
+            assetCode = assetCode,
+            name = name,
+            category = category,
+            locationArea = locationArea,
+            assignedResponsible = assignedResponsible,
+            brandModelSerial = brandModelSerial,
+            acquisitionDate = acquisitionDate,
+            acquisitionCostUsd = acquisitionCostUsd,
+            status = status,
+            notes = notes
+        )
+    }
+
+    fun deleteCompanyFixedAsset(id: String) = runAction("Activo fijo eliminado") {
+        departmentRepository.deleteCompanyFixedAsset(id)
     }
 
     // --- KÁLPE V3: ATTENDANCE, CLEANING SCHEDULES, RECEPTION, TRANSPORT, NOTE TEMPLATES & TECHNICIANS ---
@@ -4942,14 +5558,19 @@ class ErpViewModel(
         companyId: String,
         templateType: NoteTemplateType,
         customTitle: String,
+        customSubtitle: String = "",
         headerNote: String,
         introParagraph: String,
+        legalClause: String = "",
         footerNote: String,
         signatureLeftLabel: String,
+        signatureCenterLabel: String = "TRANSPORTADO POR",
         signatureRightLabel: String,
         logoPosition: String = "LEFT",
         logoScale: Double = 1.0,
         fontScale: Double = 1.0,
+        primaryColorHex: String = "",
+        accentColorHex: String = "",
         showPrices: Boolean = true,
         showCodes: Boolean = true,
         showSignatures: Boolean = true
@@ -4959,14 +5580,19 @@ class ErpViewModel(
             companyId = companyId,
             templateType = templateType,
             customTitle = customTitle,
+            customSubtitle = customSubtitle,
             headerNote = headerNote,
             introParagraph = introParagraph,
+            legalClause = legalClause,
             footerNote = footerNote,
             signatureLeftLabel = signatureLeftLabel,
+            signatureCenterLabel = signatureCenterLabel,
             signatureRightLabel = signatureRightLabel,
             logoPosition = logoPosition,
             logoScale = logoScale,
             fontScale = fontScale,
+            primaryColorHex = primaryColorHex,
+            accentColorHex = accentColorHex,
             showPrices = showPrices,
             showCodes = showCodes,
             showSignatures = showSignatures
@@ -5376,7 +6002,8 @@ class ErpViewModel(
         val candidates: List<RecruitmentCandidate>,
         val supervisions: List<OperationSupervision>,
         val sales: List<SalesOpportunity>,
-        val accounting: List<AccountingEntry>
+        val accounting: List<AccountingEntry>,
+        val fixedAssets: List<CompanyFixedAsset>
     )
 
     private data class V3OpsBundle(
@@ -5392,7 +6019,8 @@ class ErpViewModel(
         val workerLoans: List<WorkerLoan>,
         val interCompanyRequests: List<InterCompanyStockRequest>,
         val clientInvoices: List<ClientInvoice> = emptyList(),
-        val specialServiceInventory: List<SpecialServiceInventoryItem> = emptyList()
+        val specialServiceInventory: List<SpecialServiceInventoryItem> = emptyList(),
+        val quoteDrafts: List<QuoteDraftDocument> = emptyList()
     )
 
     private data class Phase5Bundle(

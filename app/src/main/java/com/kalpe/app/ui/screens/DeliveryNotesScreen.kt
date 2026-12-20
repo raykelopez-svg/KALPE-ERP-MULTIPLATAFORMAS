@@ -118,9 +118,9 @@ private enum class DeliveryFilter(val label: String) {
     ALL("Todas"),
     DELIVERIES("Entregas"),
     RETURNS("Retornos"),
-    NO_FIJO("Serv. No Fijo"),
-    SPECIAL("Serv. Especial"),
-    EPP("EPP / Mixto"),
+    NO_FIJO("Servicio No Fijo"),
+    SPECIAL("Servicio Especial"),
+    EPP("EPP y Mixto"),
     VOIDED("Anuladas")
 }
 
@@ -341,7 +341,7 @@ fun DeliveryNotesScreen(
                                 specialServiceId = svc.id,
                                 specialServiceCode = svc.serviceCode,
                                 specialServiceName = "${svc.serviceCode} — ${svc.serviceDescription}" +
-                                    if (svc.assignedMachinerySummary.isNotBlank()) " [Maq: ${svc.assignedMachinerySummary}]" else "",
+                                    if (svc.assignedMachinerySummary.isNotBlank()) " [Maquinaria: ${svc.assignedMachinerySummary}]" else "",
                                 customClientName = svc.clientName,
                                 presetDispatchedLines = svc.parsedDispatchedItems()
                             )
@@ -530,6 +530,7 @@ fun DeliveryNotesScreen(
             workers = snapshot.workers,
             specialServices = snapshot.specialServices,
             outboundNotes = outboundNotes,
+            allNotes = snapshot.deliveryNotes,
             clientDotations = snapshot.clientDotations,
             bcvRate = snapshot.settings.bcvRate,
             preset = activePreset,
@@ -654,9 +655,9 @@ private fun DeliveryNoteCard(
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (note.isMixedScope()) {
-                    StatusPill("Mixto (Prod. + EPP)", AmberContainer, AmberTertiary)
+                    StatusPill("Mixto (Productos y EPP)", AmberContainer, AmberTertiary)
                 } else if (note.isEppScope()) {
-                    StatusPill("EPP / Uniformes", AmberContainer, AmberTertiary)
+                    StatusPill("EPP y Uniformes", AmberContainer, AmberTertiary)
                 }
                 if (note.isSpecialService()) {
                     StatusPill("Servicio Especial", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
@@ -668,7 +669,7 @@ private fun DeliveryNoteCard(
                     StatusPill("Retornable ($reusableCount)", CyanContainer, CyanSecondary)
                 }
                 if (note.referenceNoteCode.isNotBlank()) {
-                    StatusPill("Ref: ${note.referenceNoteCode}", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                    StatusPill("Referencia: ${note.referenceNoteCode}", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (!note.voided() && !isReturn) {
                     val dispatchUpper = note.dispatchStatus.uppercase(Locale.ROOT)
@@ -788,6 +789,7 @@ private fun EmitDeliveryNoteDialog(
     workers: List<Worker>,
     specialServices: List<SpecialService>,
     outboundNotes: List<DeliveryNote>,
+    allNotes: List<DeliveryNote> = outboundNotes,
     clientDotations: List<ClientDotationItem>,
     bcvRate: Double,
     preset: NoteDraftPreset,
@@ -832,7 +834,6 @@ private fun EmitDeliveryNoteDialog(
     }
     var selectedClient by remember { mutableStateOf(initialClient) }
     var clientExpanded by remember { mutableStateOf(false) }
-    var clientSearch by remember { mutableStateOf("") }
 
     var customClientName by remember { mutableStateOf(preset.customClientName.ifBlank { selectedSourceNote?.clientName.orEmpty() }) }
     var specialServiceId by remember { mutableStateOf(preset.specialServiceId.ifBlank { selectedSourceNote?.specialServiceId.orEmpty() }) }
@@ -852,7 +853,6 @@ private fun EmitDeliveryNoteDialog(
         }
     }
     var workerMenuOpen by remember { mutableStateOf(false) }
-    var workerSearch by remember { mutableStateOf("") }
     var workerName by remember { mutableStateOf("") }
     var workerCedula by remember { mutableStateOf("") }
 
@@ -869,9 +869,8 @@ private fun EmitDeliveryNoteDialog(
     var notes by remember { mutableStateOf("") }
 
     var useSpecialPool by remember { mutableStateOf(false) }
-    var productSearch by remember { mutableStateOf("") }
-    val sortedProducts = remember(products, noteScope, productSearch) {
-        val base = if (noteScope == DeliveryNoteScope.EPP_UNIFORMES) {
+    val sortedProducts = remember(products, noteScope) {
+        if (noteScope == DeliveryNoteScope.EPP_UNIFORMES) {
             products.sortedByDescending { p ->
                 val text = "${p.category} ${p.sku} ${p.description}".lowercase(Locale.ROOT)
                 text.contains("epp") || text.contains("uniform") || text.contains("bota") ||
@@ -880,15 +879,9 @@ private fun EmitDeliveryNoteDialog(
         } else {
             products.sortedBy { it.description.lowercase(Locale.ROOT) }
         }
-        if (productSearch.isBlank()) base else base.filter {
-            SearchUtils.matchesNormalized(productSearch, it.description, it.sku, it.category)
-        }
     }
-    val sortedSpecialItems = remember(specialInventoryItems, productSearch) {
-        val base = specialInventoryItems.sortedBy { it.name.lowercase(Locale.ROOT) }
-        if (productSearch.isBlank()) base else base.filter {
-            SearchUtils.matchesNormalized(productSearch, it.name, it.code, it.category, it.notes)
-        }
+    val sortedSpecialItems = remember(specialInventoryItems) {
+        specialInventoryItems.sortedBy { it.name.lowercase(Locale.ROOT) }
     }
     var selectedProduct by remember(sortedProducts, products) { mutableStateOf(sortedProducts.firstOrNull() ?: products.firstOrNull()) }
     var selectedSpecialItem by remember(sortedSpecialItems, specialInventoryItems) {
@@ -902,6 +895,41 @@ private fun EmitDeliveryNoteDialog(
     val specialById = remember(specialInventoryItems) { specialInventoryItems.associateBy { it.id } }
     val specialByCode = remember(specialInventoryItems) { specialInventoryItems.associateBy { it.code.trim().uppercase(Locale.ROOT) } }
 
+    fun lineMatchKey(item: ErpLineItem): String =
+        (if (item.isFromSpecialPool()) "SP|" else "MN|") +
+            item.productId.ifBlank { item.sku.trim().uppercase(Locale.ROOT) }
+
+    val alreadyReturnedByKey = remember(selectedSourceNote?.id, allNotes) {
+        val src = selectedSourceNote ?: return@remember emptyMap<String, Double>()
+        val linkedReturns = allNotes.filter { note ->
+            note.isReturnNote() && !note.voided() && (
+                (src.id.isNotBlank() && note.linkedSourceNoteId == src.id) ||
+                    (src.controlNumber.isNotBlank() && note.referenceNoteCode.equals(src.controlNumber, ignoreCase = true))
+                )
+        }
+        val totals = mutableMapOf<String, Double>()
+        linkedReturns.forEach { ret ->
+            ret.parsedItems().forEach { item ->
+                val byIdKey = (if (item.isFromSpecialPool()) "SP|" else "MN|") + item.productId
+                val bySkuKey = (if (item.isFromSpecialPool()) "SP|" else "MN|") + item.sku.trim().uppercase(Locale.ROOT)
+                if (item.productId.isNotBlank()) totals[byIdKey] = (totals[byIdKey] ?: 0.0) + item.quantity
+                if (item.sku.isNotBlank()) totals[bySkuKey] = (totals[bySkuKey] ?: 0.0) + item.quantity
+            }
+        }
+        totals
+    }
+
+    fun remainingForSourceLine(item: ErpLineItem): Double {
+        val byId = if (item.productId.isNotBlank()) {
+            alreadyReturnedByKey[(if (item.isFromSpecialPool()) "SP|" else "MN|") + item.productId]
+        } else null
+        val bySku = if (item.sku.isNotBlank()) {
+            alreadyReturnedByKey[(if (item.isFromSpecialPool()) "SP|" else "MN|") + item.sku.trim().uppercase(Locale.ROOT)]
+        } else null
+        val retQty = maxOf(byId ?: 0.0, bySku ?: 0.0)
+        return (item.quantity - retQty).coerceAtLeast(0.0)
+    }
+
     fun extractItemsFromSourceNote(src: DeliveryNote?): List<Pair<Product, Double>> {
         if (src == null) return emptyList()
         return src.parsedItems()
@@ -909,7 +937,8 @@ private fun EmitDeliveryNoteDialog(
             .mapNotNull { item ->
                 val prod = productsById[item.productId]
                     ?: productsBySku[item.sku.trim().uppercase(Locale.ROOT)]
-                if (prod != null && item.quantity > 0.0) prod to item.quantity else null
+                val rem = remainingForSourceLine(item)
+                if (prod != null && rem > 0.0001) prod to rem else null
             }
     }
 
@@ -920,7 +949,8 @@ private fun EmitDeliveryNoteDialog(
             .mapNotNull { item ->
                 val sItem = specialById[item.productId]
                     ?: specialByCode[item.sku.trim().uppercase(Locale.ROOT)]
-                if (sItem != null && item.quantity > 0.0) sItem to item.quantity else null
+                val rem = remainingForSourceLine(item)
+                if (sItem != null && rem > 0.0001) sItem to rem else null
             }
     }
 
@@ -954,10 +984,10 @@ private fun EmitDeliveryNoteDialog(
             }
         }
     }
-    val maxReturnQtyByProductId = remember(selectedSourceNote) {
+    val maxReturnQtyByProductId = remember(selectedSourceNote?.id, alreadyReturnedByKey) {
         extractItemsFromSourceNote(selectedSourceNote).associate { (p, q) -> p.id to q }
     }
-    val maxReturnQtyBySpecialId = remember(selectedSourceNote) {
+    val maxReturnQtyBySpecialId = remember(selectedSourceNote?.id, alreadyReturnedByKey) {
         extractSpecialFromSourceNote(selectedSourceNote).associate { (s, q) -> s.id to q }
     }
     val returnTargets = remember { mutableStateMapOf<String, String>() }
@@ -1054,282 +1084,260 @@ private fun EmitDeliveryNoteDialog(
                                         .fillMaxWidth()
                                         .testTag("return_source_note_selector")
                                 ) {
-                                    Text(
-                                        text = selectedSourceNote?.let { "${it.controlNumber} — ${it.clientName}" } ?: "Seleccionar nota entregada...",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                DropdownMenu(expanded = sourceNoteMenuOpen, onDismissRequest = { sourceNoteMenuOpen = false }) {
-                                    outboundNotes.forEach { out ->
+                                Text(
+                                    text = selectedSourceNote?.let { "${it.controlNumber} — ${it.clientName}" } ?: "Seleccionar nota entregada...",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (sourceNoteMenuOpen) {
+                                com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
+                                    title = "Seleccionar Nota de Entrega Origen",
+                                    searchPlaceholder = "Buscar por número de control o cliente...",
+                                    items = outboundNotes,
+                                    selectedKey = selectedSourceNote?.id,
+                                    keyOf = { it.id },
+                                    titleOf = { "${it.controlNumber} • ${it.clientName}" },
+                                    subtitleOf = { "${it.parsedItems().size} artículo(s) • ${formatTimestamp(it.createdAt)}" },
+                                    badgeOf = { out ->
                                         val clientInactive = clients.firstOrNull { it.id == out.clientId }?.active == false
                                         val tag = when {
-                                            out.isSpecialService() -> "Serv. Especial"
-                                            out.serviceModalityEnum() == ServiceModality.SERVICIO_NO_FIJO -> "Serv. No Fijo"
+                                            out.isSpecialService() -> "Servicio Especial"
+                                            out.serviceModalityEnum() == ServiceModality.SERVICIO_NO_FIJO -> "Servicio No Fijo"
                                             clientInactive -> "Cliente Inactivo"
-                                            else -> "Serv. Fijo"
+                                            else -> "Servicio Fijo"
                                         }
-                                        DropdownMenuItem(
-                                            text = {
-                                                Column {
-                                                    Text("${out.controlNumber} • ${out.clientName}", fontWeight = FontWeight.SemiBold)
-                                                    Text("$tag • ${out.parsedItems().size} ítem(s) • ${formatTimestamp(out.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                            },
-                                            onClick = {
-                                                selectedSourceNote = out
-                                                referenceNoteCode = out.controlNumber
-                                                noteScope = out.scopeEnum()
-                                                serviceType = out.serviceModalityEnum()
-                                                customClientName = out.clientName
-                                                specialServiceId = out.specialServiceId
-                                                specialServiceCode = out.specialServiceCode
-                                                specialServiceName = out.specialServiceName
-                                                selectedClient = clients.firstOrNull { it.id == out.clientId }
-                                                if (receiverName.isBlank()) receiverName = out.receiverName
-                                                lines.clear()
-                                                lines.addAll(extractItemsFromSourceNote(out))
-                                                specialLines.clear()
-                                                specialLines.addAll(extractSpecialFromSourceNote(out))
-                                                stockError = null
-                                                sourceNoteMenuOpen = false
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Text("2. Categoría de Inventario", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DeliveryNoteScope.entries.forEach { sc ->
-                        FilterChip(
-                            selected = noteScope == sc,
-                            onClick = { noteScope = sc },
-                            label = {
-                                Text(
-                                    when (sc) {
-                                        DeliveryNoteScope.MATERIALES -> "Productos/Mat."
-                                        DeliveryNoteScope.EPP_UNIFORMES -> "EPP y Uniformes"
-                                        DeliveryNoteScope.MIXTO -> "Mixto (Prod. + EPP)"
-                                    }
-                                )
-                            },
-                            modifier = Modifier.testTag("note_scope_${sc.code.lowercase()}")
-                        )
-                    }
-                }
-
-                val availableModalities = if (preset.serviceType == ServiceModality.SERVICIO_ESPECIAL) {
-                    listOf(ServiceModality.SERVICIO_ESPECIAL)
-                } else {
-                    listOf(ServiceModality.FIJO, ServiceModality.SERVICIO_NO_FIJO)
-                }
-                Text("3. Modalidad de Servicio", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    availableModalities.forEach { mod ->
-                        FilterChip(
-                            selected = serviceType == mod,
-                            onClick = {
-                                serviceType = mod
-                                if (mod == ServiceModality.SERVICIO_ESPECIAL && noteScope == DeliveryNoteScope.MATERIALES) {
-                                    noteScope = DeliveryNoteScope.MIXTO
-                                }
-                            },
-                            label = { Text(mod.label) },
-                            modifier = Modifier.testTag("note_modality_${mod.code.lowercase()}")
-                        )
-                    }
-                }
-                if (isNoFijo) {
-                    Text(
-                        text = "Servicio No Fijo: clientes de estructura o ventas eventuales de una sola vez.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AmberTertiary
-                    )
-                } else if (preset.serviceType != ServiceModality.SERVICIO_ESPECIAL) {
-                    Text(
-                        text = "Los Servicios Especiales se despachan y concilian desde su pestaña aparte.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (isSpecial) {
-                    if (specialServices.isNotEmpty()) {
-                        OutlinedButton(onClick = { specialSvcMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Vincular Serv. Especial: ${specialServiceName.ifBlank { "Elegir o escribir abajo" }}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        DropdownMenu(expanded = specialSvcMenuOpen, onDismissRequest = { specialSvcMenuOpen = false }) {
-                            specialServices.forEach { svc ->
-                                DropdownMenuItem(
-                                    text = { Text("${svc.serviceCode} • ${svc.clientName}") },
-                                    onClick = {
-                                        specialServiceId = svc.id
-                                        specialServiceCode = svc.serviceCode
-                                        customClientName = svc.clientName
-                                        specialServiceName = "${svc.serviceCode} — ${svc.serviceDescription}"
-                                        if (receiverName.isBlank()) receiverName = svc.supervisorName.ifBlank { svc.clientName }
-                                        if (selectedWorkers.isEmpty() && svc.parsedWorkers().isNotEmpty()) {
-                                            selectedWorkers.addAll(svc.parsedWorkers())
-                                        }
-                                        specialSvcMenuOpen = false
-                                    }
+                                        tag to (CyanContainer to CyanSecondary)
+                                    },
+                                    searchTokensOf = { listOf(it.controlNumber, it.clientName, it.receiverName, it.specialServiceName) },
+                                    onSelect = { out ->
+                                        selectedSourceNote = out
+                                        referenceNoteCode = out.controlNumber
+                                        noteScope = out.scopeEnum()
+                                        serviceType = out.serviceModalityEnum()
+                                        customClientName = out.clientName
+                                        specialServiceId = out.specialServiceId
+                                        specialServiceCode = out.specialServiceCode
+                                        specialServiceName = out.specialServiceName
+                                        selectedClient = clients.firstOrNull { it.id == out.clientId }
+                                        if (receiverName.isBlank()) receiverName = out.receiverName
+                                        lines.clear()
+                                        lines.addAll(extractItemsFromSourceNote(out))
+                                        specialLines.clear()
+                                        specialLines.addAll(extractSpecialFromSourceNote(out))
+                                        returnTargets.clear()
+                                        itemObservations.clear()
+                                        stockError = null
+                                        sourceNoteMenuOpen = false
+                                    },
+                                    onDismiss = { sourceNoteMenuOpen = false }
                                 )
                             }
                         }
                     }
+                }
+            }
+
+            Text("2. Categoría de Inventario", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DeliveryNoteScope.entries.forEach { sc ->
+                    FilterChip(
+                        selected = noteScope == sc,
+                        onClick = { noteScope = sc },
+                        label = {
+                            Text(
+                                when (sc) {
+                                    DeliveryNoteScope.MATERIALES -> "Productos y Materiales"
+                                    DeliveryNoteScope.EPP_UNIFORMES -> "EPP y Uniformes"
+                                    DeliveryNoteScope.MIXTO -> "Mixto (Productos y EPP)"
+                                }
+                            )
+                        },
+                        modifier = Modifier.testTag("note_scope_${sc.code.lowercase()}")
+                    )
+                }
+            }
+
+            val availableModalities = if (preset.serviceType == ServiceModality.SERVICIO_ESPECIAL) {
+                listOf(ServiceModality.SERVICIO_ESPECIAL)
+            } else {
+                listOf(ServiceModality.FIJO, ServiceModality.SERVICIO_NO_FIJO)
+            }
+            Text("3. Modalidad de Servicio", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                availableModalities.forEach { mod ->
+                    FilterChip(
+                        selected = serviceType == mod,
+                        onClick = {
+                            serviceType = mod
+                            if (mod == ServiceModality.SERVICIO_ESPECIAL && noteScope == DeliveryNoteScope.MATERIALES) {
+                                noteScope = DeliveryNoteScope.MIXTO
+                            }
+                        },
+                        label = { Text(mod.label) },
+                        modifier = Modifier.testTag("note_modality_${mod.code.lowercase()}")
+                    )
+                }
+            }
+            if (isNoFijo) {
+                Text(
+                    text = "Servicio No Fijo: clientes de estructura o ventas eventuales de una sola vez.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberTertiary
+                )
+            } else if (preset.serviceType != ServiceModality.SERVICIO_ESPECIAL) {
+                Text(
+                    text = "Los Servicios Especiales se despachan y concilian desde su pestaña aparte.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (isSpecial) {
+                if (specialServices.isNotEmpty()) {
+                    OutlinedButton(onClick = { specialSvcMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Vincular Servicio Especial: ${specialServiceName.ifBlank { "Elegir o escribir abajo" }}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    DropdownMenu(expanded = specialSvcMenuOpen, onDismissRequest = { specialSvcMenuOpen = false }) {
+                        specialServices.forEach { svc ->
+                            DropdownMenuItem(
+                                text = { Text("${svc.serviceCode} • ${svc.clientName}") },
+                                onClick = {
+                                    specialServiceId = svc.id
+                                    specialServiceCode = svc.serviceCode
+                                    customClientName = svc.clientName
+                                    specialServiceName = "${svc.serviceCode} — ${svc.serviceDescription}"
+                                    if (receiverName.isBlank()) receiverName = svc.supervisorName.ifBlank { svc.clientName }
+                                    if (selectedWorkers.isEmpty() && svc.parsedWorkers().isNotEmpty()) {
+                                        selectedWorkers.addAll(svc.parsedWorkers())
+                                    }
+                                    specialSvcMenuOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = customClientName,
+                    onValueChange = { customClientName = it },
+                    label = { Text("Cliente Eventual *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = specialServiceName,
+                    onValueChange = { specialServiceName = it },
+                    label = { Text("Nombre o Descripción del Servicio Especial") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                if (clients.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { clientExpanded = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delivery_select_client_button")
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Cliente o Sede: ${selectedClient?.name ?: if (isNoFijo) "Opcional (escribir abajo)" else "Buscar y seleccionar"}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (clientExpanded) {
+                        com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
+                            title = "Seleccionar Cliente o Sede",
+                            searchPlaceholder = "Buscar por nombre, contacto o dirección...",
+                            items = clients,
+                            selectedKey = selectedClient?.id,
+                            keyOf = { it.id },
+                            titleOf = { if (it.active) it.name else "${it.name} (Inactivo)" },
+                            subtitleOf = { listOfNotNull(it.contactName.takeIf { s -> s.isNotBlank() }, it.address.takeIf { s -> s.isNotBlank() }).joinToString(" • ").ifBlank { "Sin dirección" } },
+                            badgeOf = {
+                                if (it.active) "Activo" to (EmeraldContainer to EmeraldSuccess)
+                                else "Inactivo" to (AmberContainer to AmberTertiary)
+                            },
+                            searchTokensOf = { listOf(it.name, it.contactName, it.contactPhone, it.address) },
+                            onSelect = { cli ->
+                                selectedClient = cli
+                                customClientName = cli.name
+                                if (receiverName.isBlank()) receiverName = cli.contactName
+                                clientExpanded = false
+                            },
+                            onDismiss = { clientExpanded = false }
+                        )
+                    }
+                }
+                if (isNoFijo || clients.isEmpty()) {
                     OutlinedTextField(
                         value = customClientName,
-                        onValueChange = { customClientName = it },
-                        label = { Text("Cliente Eventual *") },
+                        onValueChange = {
+                            customClientName = it
+                            if (selectedClient != null && !selectedClient!!.name.equals(it.trim(), ignoreCase = true)) {
+                                selectedClient = null
+                            }
+                        },
+                        label = { Text("Cliente o Empresa (estructura o venta única) *") },
+                        placeholder = { Text("Ejemplo: Clínica Ávila o Venta directa") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delivery_custom_client_input")
                     )
-                    OutlinedTextField(
-                        value = specialServiceName,
-                        onValueChange = { specialServiceName = it },
-                        label = { Text("Nombre / Descripción del Servicio Especial") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    if (clients.isNotEmpty()) {
-                        val filteredClients = remember(clients, clientSearch) {
-                            if (clientSearch.isBlank()) clients
-                            else clients.filter { SearchUtils.matchesNormalized(clientSearch, it.name, it.address, it.contactName) }
-                        }
-                        OutlinedTextField(
-                            value = clientSearch,
-                            onValueChange = { clientSearch = it },
-                            label = { Text("Buscar cliente de estructura (${filteredClients.size})") },
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("delivery_client_search_input")
-                        )
-                        OutlinedButton(
-                            onClick = { clientExpanded = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("delivery_select_client_button")
-                        ) {
-                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Cliente / Sede: ${selectedClient?.name ?: if (isNoFijo) "Opcional (escribir abajo)" else "Buscar y seleccionar"}",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (clientExpanded) {
-                            com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
-                                title = "Seleccionar Cliente / Sede",
-                                searchPlaceholder = "Buscar por nombre, contacto o dirección...",
-                                items = clients,
-                                selectedKey = selectedClient?.id,
-                                keyOf = { it.id },
-                                titleOf = { if (it.active) it.name else "${it.name} (Inactivo)" },
-                                subtitleOf = { listOfNotNull(it.contactName.takeIf { s -> s.isNotBlank() }, it.address.takeIf { s -> s.isNotBlank() }).joinToString(" • ").ifBlank { "Sin dirección" } },
-                                badgeOf = {
-                                    if (it.active) "Activo" to (EmeraldContainer to EmeraldSuccess)
-                                    else "Inactivo" to (AmberContainer to AmberTertiary)
-                                },
-                                searchTokensOf = { listOf(it.name, it.contactName, it.contactPhone, it.address) },
-                                onSelect = { cli ->
-                                    selectedClient = cli
-                                    customClientName = cli.name
-                                    if (receiverName.isBlank()) receiverName = cli.contactName
-                                    clientExpanded = false
-                                },
-                                onDismiss = { clientExpanded = false }
-                            )
-                        }
-                    }
-                    if (isNoFijo || clients.isEmpty()) {
-                        OutlinedTextField(
-                            value = customClientName,
-                            onValueChange = {
-                                customClientName = it
-                                if (selectedClient != null && !selectedClient!!.name.equals(it.trim(), ignoreCase = true)) {
-                                    selectedClient = null
-                                }
-                            },
-                            label = { Text("Cliente / Empresa (estructura o venta única) *") },
-                            placeholder = { Text("Ej. Clínica Ávila / Venta directa") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("delivery_custom_client_input")
-                        )
-                    }
                 }
+            }
 
-                // Multi-worker selection (available across all delivery & return scopes)
-                Text(
-                    text = "Trabajadores / Personal Asignado (${selectedWorkers.size}):",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                if (workers.isNotEmpty()) {
-                    val filteredWorkers = remember(workers, workerSearch) {
-                        if (workerSearch.isBlank()) workers
-                        else workers.filter { SearchUtils.matchesNormalized(workerSearch, it.fullName, it.cedula, it.role, it.workCenter) }
-                    }
-                    OutlinedTextField(
-                        value = workerSearch,
-                        onValueChange = { workerSearch = it },
-                        label = { Text("Buscar trabajador en nómina (${filteredWorkers.size})") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("delivery_worker_search_input")
-                    )
-                    OutlinedButton(
-                        onClick = { workerMenuOpen = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("delivery_add_worker_menu_button")
-                    ) {
-                        Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Buscar y añadir trabajador (${workers.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (workerMenuOpen) {
-                        com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
-                            title = "Seleccionar Trabajador",
-                            searchPlaceholder = "Buscar por nombre, cédula, cargo o sede...",
-                            items = workers,
-                            keyOf = { it.id },
-                            titleOf = { w ->
-                                val already = selectedWorkers.any { it.workerId == w.id || it.workerName.equals(w.fullName, ignoreCase = true) }
-                                "${if (already) "✓ " else ""}${w.fullName}"
-                            },
-                            subtitleOf = { "${it.cedula} • ${it.role} • ${it.workCenter}" },
-                            badgeOf = { w ->
-                                val ok = w.status.equals("ACTIVO", ignoreCase = true)
-                                w.status to (if (ok) EmeraldContainer to EmeraldSuccess else AmberContainer to AmberTertiary)
-                            },
-                            searchTokensOf = { listOf(it.fullName, it.cedula, it.role, it.workCenter) },
-                            onSelect = { w ->
-                                val already = selectedWorkers.any { it.workerId == w.id || it.workerName.equals(w.fullName, ignoreCase = true) }
-                                if (!already) {
-                                    selectedWorkers.add(
-                                        AssignedWorkerRef(workerId = w.id, workerName = w.fullName, workerCedula = w.cedula)
-                                    )
-                                    if (receiverName.isBlank()) receiverName = w.fullName
-                                } else {
-                                    selectedWorkers.removeAll { it.workerId == w.id || it.workerName.equals(w.fullName, ignoreCase = true) }
-                                }
-                                workerMenuOpen = false
-                            },
-                            onDismiss = { workerMenuOpen = false }
-                        )
-                    }
+            // Multi-worker selection (available across all delivery & return scopes)
+            Text(
+                text = "Trabajadores / Personal Asignado (${selectedWorkers.size}):",
+                style = MaterialTheme.typography.labelLarge
+            )
+            if (workers.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { workerMenuOpen = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("delivery_add_worker_menu_button")
+                ) {
+                    Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Buscar y añadir trabajador (${workers.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                if (workerMenuOpen) {
+                    com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
+                        title = "Seleccionar Trabajador",
+                        searchPlaceholder = "Buscar por nombre, cédula, cargo o sede...",
+                        items = workers,
+                        keyOf = { it.id },
+                        titleOf = { w ->
+                            val already = selectedWorkers.any { it.workerId == w.id || it.workerName.equals(w.fullName, ignoreCase = true) }
+                            "${if (already) "✓ " else ""}${w.fullName}"
+                        },
+                        subtitleOf = { "${it.cedula} • ${it.role} • ${it.workCenter}" },
+                        badgeOf = { w ->
+                            val ok = w.status.equals("ACTIVO", ignoreCase = true)
+                            w.status to (if (ok) EmeraldContainer to EmeraldSuccess else AmberContainer to AmberTertiary)
+                        },
+                        searchTokensOf = { listOf(it.fullName, it.cedula, it.role, it.workCenter) },
+                        onSelect = { w ->
+                            val already = selectedWorkers.any { it.workerId == w.id || it.workerName.equals(w.fullName, ignoreCase = true) }
+                            if (!already) {
+                                selectedWorkers.add(
+                                    AssignedWorkerRef(workerId = w.id, workerName = w.fullName, workerCedula = w.cedula)
+                                )
+                                if (receiverName.isBlank()) receiverName = w.fullName
+                            } else {
+                                selectedWorkers.removeAll { it.workerId == w.id || it.workerName.equals(w.fullName, ignoreCase = true) }
+                            }
+                            workerMenuOpen = false
+                        },
+                        onDismiss = { workerMenuOpen = false }
+                    )
+                }
+            }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = workerName,
@@ -1453,9 +1461,109 @@ private fun EmitDeliveryNoteDialog(
 
                 HorizontalDivider()
                 Text(
-                    if (isReturn) "Ítems a Retornar (+Stock / +Disponible)" else "Agregar Ítems (-Stock / -Disponible)",
+                    if (isReturn) "Artículos a Retornar (+Stock / +Disponible)" else "Agregar Artículos (-Stock / -Disponible)",
                     style = MaterialTheme.typography.titleSmall
                 )
+
+                if (isReturn) {
+                    val src = selectedSourceNote
+                    if (src == null) {
+                        Text(
+                            text = "Selecciona primero la Nota de Entrega de origen para listar exclusivamente los artículos entregados.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CrimsonDanger
+                        )
+                    } else {
+                        val deliveredItems = src.parsedItems()
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Artículos entregados en ${src.controlNumber} (toca para incluir o quitar):",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                deliveredItems.forEach { dItem ->
+                                    val remQty = remainingForSourceLine(dItem)
+                                    val isSpecialLine = dItem.isFromSpecialPool()
+                                    val matchedProd = if (!isSpecialLine) {
+                                        productsById[dItem.productId] ?: productsBySku[dItem.sku.trim().uppercase(Locale.ROOT)]
+                                    } else null
+                                    val matchedSp = if (isSpecialLine) {
+                                        specialById[dItem.productId] ?: specialByCode[dItem.sku.trim().uppercase(Locale.ROOT)]
+                                    } else null
+                                    val isSelected = when {
+                                        matchedProd != null -> lines.any { it.first.id == matchedProd.id }
+                                        matchedSp != null -> specialLines.any { it.first.id == matchedSp.id }
+                                        else -> false
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            if (remQty > 0.0001) {
+                                                if (matchedProd != null) {
+                                                    if (isSelected) {
+                                                        lines.removeAll { it.first.id == matchedProd.id }
+                                                    } else {
+                                                        lines.add(matchedProd to remQty)
+                                                    }
+                                                } else if (matchedSp != null) {
+                                                    if (isSelected) {
+                                                        specialLines.removeAll { it.first.id == matchedSp.id }
+                                                    } else {
+                                                        specialLines.add(matchedSp to remQty)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isSelected) EmeraldContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) EmeraldSuccess else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("return_delivered_item_${dItem.sku}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = dItem.description.ifBlank { dItem.sku },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Entregado: ${formatQty(dItem.quantity)} • Pendiente por retornar: ${formatQty(remQty)} ${dItem.uom}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (remQty > 0.0001) MaterialTheme.colorScheme.onSurfaceVariant else EmeraldSuccess
+                                                )
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            StatusPill(
+                                                label = when {
+                                                    remQty <= 0.0001 -> "Completado"
+                                                    isSelected -> "Incluido"
+                                                    else -> "Agregar"
+                                                },
+                                                containerColor = if (isSelected) EmeraldContainer else CyanContainer,
+                                                contentColor = if (isSelected) EmeraldSuccess else CyanSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (!isReturn) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1475,22 +1583,6 @@ private fun EmitDeliveryNoteDialog(
                         )
                     }
 
-                    OutlinedTextField(
-                        value = productSearch,
-                        onValueChange = { productSearch = it },
-                        label = {
-                            Text(
-                                if (useSpecialPool) "Buscar material o equipo retornable"
-                                else "Buscar producto por descripción o código"
-                            )
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("delivery_product_search_input")
-                    )
-
                     if (!useSpecialPool) {
                         if (products.isEmpty()) {
                             Text("No hay productos registrados en el Inventario Principal.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1498,21 +1590,21 @@ private fun EmitDeliveryNoteDialog(
                             OutlinedButton(onClick = { productExpanded = true }, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                val labelTxt = selectedProduct?.let { "${it.description} (Disp: ${formatQty(it.currentStock)} ${it.uom})" } ?: "Buscar producto del inventario..."
+                                val labelTxt = selectedProduct?.let { "${it.description} (Disponible: ${formatQty(it.currentStock)} ${it.uom})" } ?: "Buscar producto del inventario..."
                                 Text(text = labelTxt, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (productExpanded) {
                                 com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
-                                    title = "Seleccionar Producto (Inv. Principal)",
+                                    title = "Seleccionar Producto (Inventario Principal)",
                                     searchPlaceholder = "Buscar por SKU, descripción o categoría...",
-                                    items = products,
+                                    items = sortedProducts,
                                     selectedKey = selectedProduct?.id,
                                     keyOf = { it.id },
                                     titleOf = { it.description },
                                     subtitleOf = { "SKU ${it.sku} • ${it.category}" },
                                     badgeOf = { prod ->
                                         val hasStock = prod.currentStock > 0.0
-                                        "Disp: ${formatQty(prod.currentStock)} ${prod.uom}" to (
+                                        "Disponible: ${formatQty(prod.currentStock)} ${prod.uom}" to (
                                             if (hasStock) EmeraldContainer to EmeraldSuccess else CrimsonContainer to CrimsonDanger
                                         )
                                     },
@@ -1528,7 +1620,7 @@ private fun EmitDeliveryNoteDialog(
                     } else {
                         if (specialInventoryItems.isEmpty()) {
                             Text(
-                                "No hay materiales cargados aún en Inventario Retornable (Serv. Esp.). Puedes crearlos desde Catálogos → Inv. Retornable.",
+                                "No hay artículos cargados en Inventario Retornable. Ingrésalos desde Catálogos → Inventario Retornable.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1536,21 +1628,21 @@ private fun EmitDeliveryNoteDialog(
                             OutlinedButton(onClick = { productExpanded = true }, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                val labelTxt = selectedSpecialItem?.let { "[Retornable] ${it.name} (Disp: ${formatQty(it.availableQuantity)} ${it.uom})" } ?: "Buscar material retornable..."
+                                val labelTxt = selectedSpecialItem?.let { "[Retornable] ${it.name} (Disponible: ${formatQty(it.availableQuantity)} ${it.uom})" } ?: "Buscar artículo retornable..."
                                 Text(text = labelTxt, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (productExpanded) {
                                 com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
-                                    title = "Seleccionar Material (Inv. Retornable)",
+                                    title = "Seleccionar Artículo (Inventario Retornable)",
                                     searchPlaceholder = "Buscar por código, nombre o categoría...",
-                                    items = specialInventoryItems,
+                                    items = sortedSpecialItems,
                                     selectedKey = selectedSpecialItem?.id,
                                     keyOf = { it.id },
                                     titleOf = { "${it.name} [${it.statusEnum().label}]" },
-                                    subtitleOf = { "Cód. ${it.code} • ${it.category}" },
+                                    subtitleOf = { "Código ${it.code} • ${it.category}" },
                                     badgeOf = { s ->
                                         val ok = s.availableQuantity > 0.0
-                                        "Disp: ${formatQty(s.availableQuantity)}/${formatQty(s.totalQuantity)} ${s.uom}" to (
+                                        "Disponible: ${formatQty(s.availableQuantity)}/${formatQty(s.totalQuantity)} ${s.uom}" to (
                                             if (ok) CyanContainer to CyanSecondary else AmberContainer to AmberTertiary
                                         )
                                     },
@@ -1569,7 +1661,7 @@ private fun EmitDeliveryNoteDialog(
                         OutlinedTextField(
                             value = qtyInput,
                             onValueChange = { qtyInput = it },
-                            label = { Text("Cant.") },
+                            label = { Text("Cantidad") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -1631,8 +1723,8 @@ private fun EmitDeliveryNoteDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Principal • Cód. ${prod.sku} • ${formatQty(qty)} ${prod.uom}" +
-                                        if (maxAllowed != null) " (Entregado: ${formatQty(maxAllowed)})" else "",
+                                    text = "Principal • Código ${prod.sku} • ${formatQty(qty)} ${prod.uom}" +
+                                        if (maxAllowed != null) " (Pendiente: ${formatQty(maxAllowed)})" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1649,9 +1741,9 @@ private fun EmitDeliveryNoteDialog(
                                             lines[idx] = prod to capped
                                         }
                                     },
-                                    label = { Text("Ret.") },
+                                    label = { Text("Retorno") },
                                     singleLine = true,
-                                    modifier = Modifier.width(74.dp)
+                                    modifier = Modifier.width(88.dp)
                                 )
                             }
                             IconButton(onClick = {
@@ -1659,7 +1751,7 @@ private fun EmitDeliveryNoteDialog(
                                 returnTargets.remove(prod.id)
                                 itemObservations.remove(prod.id)
                             }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar ítem")
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar artículo")
                             }
                         }
                         if (isReturn) {
@@ -1677,13 +1769,13 @@ private fun EmitDeliveryNoteDialog(
                                 FilterChip(
                                     selected = targetInv == "MAIN",
                                     onClick = { returnTargets[prod.id] = "MAIN" },
-                                    label = { Text("Principal", style = MaterialTheme.typography.labelSmall) },
+                                    label = { Text("Inventario Principal", style = MaterialTheme.typography.labelSmall) },
                                     modifier = Modifier.testTag("return_target_main_${prod.id}")
                                 )
                                 FilterChip(
                                     selected = targetInv == "SPECIAL_POOL",
                                     onClick = { returnTargets[prod.id] = "SPECIAL_POOL" },
-                                    label = { Text("Inv. Retornable", style = MaterialTheme.typography.labelSmall) },
+                                    label = { Text("Inventario Retornable", style = MaterialTheme.typography.labelSmall) },
                                     modifier = Modifier.testTag("return_target_pool_${prod.id}")
                                 )
                             }
@@ -1692,8 +1784,8 @@ private fun EmitDeliveryNoteDialog(
                                 onValueChange = { itemObservations[prod.id] = it },
                                 label = {
                                     Text(
-                                        if (isShortReturn) "Obs. obligatoria de faltante/estado *"
-                                        else "Obs. de este ítem (opcional)"
+                                        if (isShortReturn) "Observación obligatoria de faltante o estado *"
+                                        else "Observación de este artículo (opcional)"
                                     )
                                 },
                                 isError = isShortReturn && itemObs.trim().length < 2,
@@ -1733,8 +1825,8 @@ private fun EmitDeliveryNoteDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Inv. Retornable • Cód. ${sItem.code} • ${formatQty(qty)} ${sItem.uom}" +
-                                        if (maxAllowed != null) " (Entregado: ${formatQty(maxAllowed)})" else "",
+                                    text = "Inventario Retornable • Código ${sItem.code} • ${formatQty(qty)} ${sItem.uom}" +
+                                        if (maxAllowed != null) " (Pendiente: ${formatQty(maxAllowed)})" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1751,9 +1843,9 @@ private fun EmitDeliveryNoteDialog(
                                             specialLines[idx] = sItem to capped
                                         }
                                     },
-                                    label = { Text("Ret.") },
+                                    label = { Text("Retorno") },
                                     singleLine = true,
-                                    modifier = Modifier.width(74.dp)
+                                    modifier = Modifier.width(88.dp)
                                 )
                             }
                             IconButton(onClick = {
@@ -1761,7 +1853,7 @@ private fun EmitDeliveryNoteDialog(
                                 returnTargets.remove(sItem.id)
                                 itemObservations.remove(sItem.id)
                             }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar material retornable")
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar artículo retornable")
                             }
                         }
                         if (isReturn) {
@@ -1779,13 +1871,13 @@ private fun EmitDeliveryNoteDialog(
                                 FilterChip(
                                     selected = targetInv == "MAIN",
                                     onClick = { returnTargets[sItem.id] = "MAIN" },
-                                    label = { Text("Principal", style = MaterialTheme.typography.labelSmall) },
+                                    label = { Text("Inventario Principal", style = MaterialTheme.typography.labelSmall) },
                                     modifier = Modifier.testTag("return_special_target_main_${sItem.id}")
                                 )
                                 FilterChip(
                                     selected = targetInv == "SPECIAL_POOL",
                                     onClick = { returnTargets[sItem.id] = "SPECIAL_POOL" },
-                                    label = { Text("Inv. Retornable", style = MaterialTheme.typography.labelSmall) },
+                                    label = { Text("Inventario Retornable", style = MaterialTheme.typography.labelSmall) },
                                     modifier = Modifier.testTag("return_special_target_pool_${sItem.id}")
                                 )
                             }
@@ -1794,8 +1886,8 @@ private fun EmitDeliveryNoteDialog(
                                 onValueChange = { itemObservations[sItem.id] = it },
                                 label = {
                                     Text(
-                                        if (isShortReturn) "Obs. obligatoria de faltante/estado *"
-                                        else "Obs. de este ítem (opcional)"
+                                        if (isShortReturn) "Observación obligatoria de faltante o estado *"
+                                        else "Observación de este artículo (opcional)"
                                     )
                                 },
                                 isError = isShortReturn && itemObs.trim().length < 2,
@@ -1979,14 +2071,14 @@ private fun DeliveryReceiptDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.description.ifBlank { item.sku }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                            Text("Cód. ${item.sku}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Código ${item.sku}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("${formatQty(item.quantity)} ${item.uom}", style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 HorizontalDivider()
                 Text(
-                    "Valor Ref. interno: ${formatUsd(note.totalUsd)} • ${formatBs(note.totalUsd, note.bcvRateAtIssue)} (oculto por defecto en PDF)",
+                    "Valor Referencial Interno: ${formatUsd(note.totalUsd)} • ${formatBs(note.totalUsd, note.bcvRateAtIssue)} (oculto por defecto en PDF)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -2017,13 +2109,14 @@ private fun DeliveryReceiptDialog(
     )
 
     if (showVisualPdfPreview) {
-        val initial = PdfTextOverrides(
-            title = savedTemplateOverrides?.title?.ifBlank { docTitle.uppercase(Locale.ROOT) } ?: docTitle.uppercase(Locale.ROOT),
-            headerNote = savedTemplateOverrides?.headerNote?.ifBlank { company.pdfHeaderNote } ?: company.pdfHeaderNote,
-            introText = savedTemplateOverrides?.introText?.ifBlank { company.pdfDeliveryIntro } ?: company.pdfDeliveryIntro,
-            observations = note.notes.ifBlank { savedTemplateOverrides?.observations.orEmpty() },
-            footerNote = savedTemplateOverrides?.footerNote?.ifBlank { company.pdfFooterNote } ?: company.pdfFooterNote
-        )
+        val initial = (savedTemplateOverrides ?: PdfTextOverrides()).mergedWith(
+            fallbackTitle = docTitle.uppercase(Locale.ROOT),
+            fallbackHeaderNote = company.pdfHeaderNote,
+            fallbackIntroText = company.pdfDeliveryIntro,
+            fallbackFooterNote = company.pdfFooterNote
+        ).let { base ->
+            if (note.notes.isNotBlank()) base.copy(observations = note.notes) else base
+        }
         PdfPreviewDialog(
             documentTitle = "$docTitle ${note.controlNumber}",
             fileName = pdfFileName,

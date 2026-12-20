@@ -124,7 +124,7 @@ private val MonoStyle = TextStyle(fontFamily = JetBrainsMonoFont)
 private enum class DestinationSourceMode(val label: String) {
     CLIENT("Cliente"),
     SUPPLIER("Proveedor"),
-    SPECIAL("Serv. Esp."),
+    SPECIAL("Servicio Especial"),
     CUSTOM("Mapa / Manual")
 }
 
@@ -395,7 +395,7 @@ fun TransportMapsScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar viaje, NE, chofer, placa, parada o proveedor...") },
+                    placeholder = { Text("Buscar viaje, Nota de Entrega, chofer, placa, parada o proveedor...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotBlank()) {
@@ -612,7 +612,7 @@ fun TransportMapsScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text("${stop.order}. ${stop.destinationName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     if (stop.linkedDeliveryNoteCode.isNotBlank()) {
-                                        Text("NE: ${stop.linkedDeliveryNoteCode}", style = MonoStyle, color = CyanSecondary)
+                                        Text("Nota: ${stop.linkedDeliveryNoteCode}", style = MonoStyle, color = CyanSecondary)
                                     }
                                 }
                             }
@@ -726,7 +726,7 @@ fun TransportMapsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Aún quedan $pendingCount parada(s) pendiente(s). Si retornas ahora, esas paradas se marcarán como OMITIDA y sus NE quedarán en REPROGRAMAR.",
+                        "Aún quedan $pendingCount parada(s) pendiente(s). Si retornas ahora, esas paradas se marcarán como OMITIDA y sus Notas de Entrega quedarán en REPROGRAMAR.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AmberTertiary
                     )
@@ -884,7 +884,7 @@ private fun InteractiveRouteMapCard(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${trip.driverName} • ${trip.vehicleName} (${trip.vehiclePlate.ifBlank { "S/P" }})",
+                            text = "${trip.driverName} • ${trip.vehicleName} (${trip.vehiclePlate.ifBlank { "Sin placa" }})",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -972,7 +972,7 @@ private fun TransportTripCard(
                         }
                         if (trip.effectiveLinkedNoteIds().isNotEmpty()) {
                             ErpStatusPill(
-                                label = "1:1 NE (${trip.effectiveLinkedNoteIds().size})",
+                                label = "Nota Vinculada (${trip.effectiveLinkedNoteIds().size})",
                                 containerColor = EmeraldContainer,
                                 contentColor = EmeraldSuccess,
                                 icon = Icons.Rounded.Lock
@@ -1046,7 +1046,7 @@ private fun TransportTripCard(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val sub = buildString {
-                                        if (stop.linkedDeliveryNoteCode.isNotBlank()) append("NE: ${stop.linkedDeliveryNoteCode}")
+                                        if (stop.linkedDeliveryNoteCode.isNotBlank()) append("Nota: ${stop.linkedDeliveryNoteCode}")
                                         if (stop.arrivalTime.isNotBlank()) {
                                             if (isNotEmpty()) append(" • ")
                                             append("Llegó ${stop.arrivalTime}")
@@ -1104,7 +1104,7 @@ private fun TransportTripCard(
                     }
                     if (trip.odometerStartKm > 0 || trip.odometerEndKm > 0 || trip.fuelCostUsd > 0 || trip.tollCostUsd > 0) {
                         Text(
-                            text = "Odóm: ${trip.odometerStartKm.toInt()}→${trip.odometerEndKm.toInt()} km • Comb: $${"%.2f".format(trip.fuelCostUsd)} • Peaje: $${"%.2f".format(trip.tollCostUsd)}",
+                            text = "Odómetro: ${trip.odometerStartKm.toInt()}→${trip.odometerEndKm.toInt()} km • Combustible: $${"%.2f".format(trip.fuelCostUsd)} • Peaje: $${"%.2f".format(trip.tollCostUsd)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1183,7 +1183,7 @@ private fun TransportTripCard(
                                 ) {
                                     Icon(Icons.Rounded.UTurnLeft, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Retorno Anticip.")
+                                    Text("Retorno Anticipado", maxLines = 1)
                                 }
                             } else {
                                 Button(
@@ -1523,7 +1523,7 @@ private fun TransportTripDialog(
                                 Column(Modifier.weight(1f)) {
                                     Text("${idx + 1}. ${stop.destinationName}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                     Text(
-                                        "${stop.destinationType}${if (stop.linkedDeliveryNoteCode.isNotBlank()) " • NE: ${stop.linkedDeliveryNoteCode}" else ""}",
+                                        "${stop.destinationType}${if (stop.linkedDeliveryNoteCode.isNotBlank()) " • Nota: ${stop.linkedDeliveryNoteCode}" else ""}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1715,12 +1715,12 @@ private fun TransportTripDialog(
                 HorizontalDivider()
                 OutlinedTextField(value = purpose, onValueChange = { purpose = it }, label = { Text("Propósito / Carga") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = odoStart, onValueChange = { odoStart = it }, label = { Text("Odóm. Ini") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = odoEnd, onValueChange = { odoEnd = it }, label = { Text("Odóm. Fin") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = odoStart, onValueChange = { odoStart = it }, label = { Text("Odómetro Inicial") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = odoEnd, onValueChange = { odoEnd = it }, label = { Text("Odómetro Final") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = fuelCost, onValueChange = { fuelCost = it }, label = { Text("Combust. $") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = tollCost, onValueChange = { tollCost = it }, label = { Text("Peajes $") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = fuelCost, onValueChange = { fuelCost = it }, label = { Text("Combustible USD") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = tollCost, onValueChange = { tollCost = it }, label = { Text("Peajes USD") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Observaciones") }, minLines = 2, modifier = Modifier.fillMaxWidth())
             }

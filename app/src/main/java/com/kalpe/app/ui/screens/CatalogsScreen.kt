@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -112,9 +113,9 @@ import com.kalpe.app.viewmodel.ErpWorkspaceSnapshot
 import java.util.Locale
 
 enum class CatalogSubTab(val label: String) {
-    PRODUCTS("Inventario Stock"),
-    RETURNABLE("Inv. Retornable"),
-    PRICES("Precios Prov."),
+    PRODUCTS("Inventario General"),
+    RETURNABLE("Inventario Retornable"),
+    PRICES("Precios de Proveedores"),
     SUPPLIERS("Proveedores"),
     CLIENTS("Estructuras"),
     COMPANIES("Empresas")
@@ -168,6 +169,7 @@ fun CatalogsScreen(
 
     var editingReturnable by remember { mutableStateOf<SpecialServiceInventoryItem?>(null) }
     var showReturnableDialog by remember { mutableStateOf(false) }
+    var openReturnableAfterProductSave by remember { mutableStateOf(false) }
 
     var editingPrice by remember { mutableStateOf<SupplierPriceEntry?>(null) }
     var showPriceDialog by remember { mutableStateOf(false) }
@@ -264,67 +266,77 @@ fun CatalogsScreen(
                 CatalogSubTab.COMPANIES -> ImportEntityType.PRODUCTS
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (activeTab != CatalogSubTab.COMPANIES && activeTab != CatalogSubTab.RETURNABLE) {
                     OutlinedButton(
                         onClick = { onOpenImporter(entityForTab) },
                         modifier = Modifier
-                            .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("import_excel_button")
                     ) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = "Importar archivo", modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Importar")
+                        Text("Importar", maxLines = 1, softWrap = false)
                     }
                 }
                 if (activeTab == CatalogSubTab.RETURNABLE) {
                     FilledTonalButton(
                         onClick = { editingReturnable = null; showReturnableDialog = true },
-                        modifier = Modifier.weight(1f).testTag("add_returnable_item_top_btn")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("add_returnable_item_top_btn")
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Nuevo retornable", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = "Ingresar retornable", modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Nuevo Retornable")
+                        Text("Ingresar Retornable", maxLines = 1, softWrap = false)
                     }
                 }
                 FilledTonalButton(
                     onClick = { showUniversalExportDialog = true },
                     modifier = Modifier
-                        .weight(1f)
+                        .heightIn(min = 48.dp)
                         .testTag("export_catalog_button")
                 ) {
                     Icon(Icons.Rounded.Download, contentDescription = "Exportar ${activeTab.label}", modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Exportar")
+                    Text("Exportar", maxLines = 1, softWrap = false)
                 }
                 if (activeTab == CatalogSubTab.PRODUCTS) {
                     OutlinedButton(
                         onClick = { showCustomCategoriesDialog = true },
-                        modifier = Modifier.testTag("manage_stock_categories_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("manage_stock_categories_button")
                     ) {
-                        Text("Categorías")
+                        Text("Categorías", maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
                         onClick = { showSeparatedInventoryExcelDialog = true },
-                        modifier = Modifier.testTag("export_separated_inventories_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("export_separated_inventories_button")
                     ) {
-                        Icon(Icons.Rounded.TableChart, contentDescription = "Exportar por empresa", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.TableChart, contentDescription = "Exportar inventarios separados por hoja", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Excel por Hojas", maxLines = 1, softWrap = false)
                     }
                 }
                 if (activeTab == CatalogSubTab.SUPPLIERS) {
                     FilledTonalButton(
                         onClick = onOpenMarketExplorer,
-                        modifier = Modifier.testTag("catalog_suppliers_open_market_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("catalog_suppliers_open_market_button")
                     ) {
                         Icon(Icons.Rounded.Storefront, contentDescription = "Explorar Kálpe Market", modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Market")
+                        Text("Kálpe Market", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -371,7 +383,7 @@ fun CatalogsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     KpiCard(
-                                        title = "SKUs",
+                                        title = "Artículos",
                                         value = "${filteredByCat.size}",
                                         subtitle = "Filtrados",
                                         icon = Icons.Rounded.Inventory2,
@@ -379,7 +391,7 @@ fun CatalogsScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     KpiCard(
-                                        title = "Bajo Mín.",
+                                        title = "Bajo Mínimo",
                                         value = "$lowStockCount",
                                         subtitle = "Alerta",
                                         icon = Icons.Rounded.WarningAmber,
@@ -389,7 +401,7 @@ fun CatalogsScreen(
                                     KpiCard(
                                         title = "Valor USD",
                                         value = formatUsd(totalValUsd),
-                                        subtitle = "Stock",
+                                        subtitle = "Existencia",
                                         icon = Icons.Rounded.AttachMoney,
                                         accentColor = CyanSecondary,
                                         modifier = Modifier.weight(1.25f)
@@ -420,8 +432,8 @@ fun CatalogsScreen(
                             item {
                                 ErpEmptyState(
                                     icon = Icons.Rounded.Inventory2,
-                                    title = "Sin ítems en este filtro",
-                                    subtitle = "Agrega materiales, Uniformes Nuevos (UN24), Uniformes Usados (UM24), EPP u Oficina con + o importa archivos Excel/CSV."
+                                    title = "Sin artículos en este filtro",
+                                    subtitle = "Agrega productos y materiales, Uniformes Nuevos, Uniformes Usados, EPP u Oficina con el botón + o importa archivos Excel/CSV."
                                 )
                             }
                         } else {
@@ -458,7 +470,7 @@ fun CatalogsScreen(
                                     KpiCard(
                                         title = "Disponibles",
                                         value = formatQty(availUnits),
-                                        subtitle = "de ${formatQty(totalUnits)} und",
+                                        subtitle = "de ${formatQty(totalUnits)} unidades",
                                         icon = Icons.Rounded.Inventory2,
                                         accentColor = EmeraldSuccess,
                                         modifier = Modifier.weight(1f)
@@ -466,13 +478,13 @@ fun CatalogsScreen(
                                     KpiCard(
                                         title = "En Servicio",
                                         value = formatQty(inUseUnits),
-                                        subtitle = "${allReturnables.size} ítems",
+                                        subtitle = "${allReturnables.size} artículos",
                                         icon = Icons.Rounded.LocalShipping,
                                         accentColor = if (inUseUnits > 0.0) AmberTertiary else CyanSecondary,
                                         modifier = Modifier.weight(1f)
                                     )
                                     KpiCard(
-                                        title = "Valor Pool",
+                                        title = "Valor Total",
                                         value = formatUsd(totalPoolValUsd),
                                         subtitle = "Retornable",
                                         icon = Icons.Rounded.AttachMoney,
@@ -504,8 +516,8 @@ fun CatalogsScreen(
                             item {
                                 ErpEmptyState(
                                     icon = Icons.Rounded.Inventory2,
-                                    title = "Inventario Retornable (Serv. Esp.) vacío",
-                                    subtitle = "Registra aquí herramientas, andamios y materiales reutilizables para despacharlos y retornarlos en Servicios Especiales y Notas de Entrega."
+                                    title = "Inventario Retornable vacío",
+                                    subtitle = "Ingresa aquí herramientas, andamios y artículos reutilizables previamente registrados en Inventario General, o mediante Notas de Retorno de entregas previas."
                                 )
                             }
                         } else {
@@ -542,13 +554,13 @@ fun CatalogsScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text(
-                                                text = "Disp: ${formatQty(item.availableQuantity)} / ${formatQty(item.totalQuantity)} ${item.uom}",
+                                                text = "Disponible: ${formatQty(item.availableQuantity)} / ${formatQty(item.totalQuantity)} ${item.uom}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = if (item.availableQuantity > 0.0) EmeraldSuccess else AmberTertiary
                                             )
                                             Text(
-                                                text = "Ref: ${formatUsd(item.unitValueUsd)} / ${item.uom}",
+                                                text = "Referencia: ${formatUsd(item.unitValueUsd)} / ${item.uom}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -705,17 +717,26 @@ fun CatalogsScreen(
             existing = editingProduct,
             existingProducts = snapshot.products,
             customCategories = snapshot.settings.customStockCategories,
-            onDismiss = { showProductDialog = false },
+            onDismiss = {
+                showProductDialog = false
+                openReturnableAfterProductSave = false
+            },
             onSave = { sku, cat, desc, uom, iva, cost, minStk, initStk, specs ->
                 onSaveProduct(editingProduct?.id, companyId, sku, cat, desc, uom, iva, cost, minStk, initStk, specs)
                 showProductDialog = false
+                if (openReturnableAfterProductSave) {
+                    openReturnableAfterProductSave = false
+                    editingReturnable = null
+                    showReturnableDialog = true
+                    onNotifyMessage("Artículo registrado en Inventario. Ya puedes seleccionarlo en Inventario Retornable.")
+                }
             }
         )
     }
 
     if (showCustomCategoriesDialog) {
         CustomCategoriesManagerDialog(
-            title = "Categorías de Inventario Stock",
+            title = "Categorías de Inventario General",
             subtitle = "Crea, edita o elimina categorías personalizadas con prefijo propio para generar correlativos SKU automáticos.",
             baseCategories = InventoryCorrelativeHelper.BASE_STOCK_CATEGORIES,
             initialCustomRaw = snapshot.settings.customStockCategories,
@@ -731,6 +752,13 @@ fun CatalogsScreen(
         ReturnableInventoryItemDialog(
             existing = editingReturnable,
             existingItems = snapshot.specialServiceInventory,
+            registeredProducts = snapshot.products,
+            onRegisterNewProductInCatalog = {
+                showReturnableDialog = false
+                editingProduct = null
+                openReturnableAfterProductSave = true
+                showProductDialog = true
+            },
             onDismiss = {
                 showReturnableDialog = false
                 editingReturnable = null
@@ -808,7 +836,7 @@ fun CatalogsScreen(
         }
         val (headers, rows) = when (activeTab) {
             CatalogSubTab.PRODUCTS -> UniversalExporter.productsTable(exportProducts)
-            CatalogSubTab.RETURNABLE -> listOf("Código", "Nombre", "Categoría", "UDM", "Disponible", "Total", "Valor USD", "Estado", "Notas") to
+            CatalogSubTab.RETURNABLE -> listOf("Código", "Nombre", "Categoría", "Unidad de Medida", "Disponible", "Total", "Valor USD", "Estado", "Notas") to
                 snapshot.specialServiceInventory.map {
                     listOf(
                         it.code, it.name, it.category, it.uom,
@@ -1399,7 +1427,7 @@ private fun CompanyCard(
             ) {
                 StatusPill(
                     label = if (company.withholdingAgent) {
-                        "Agente Ret. IVA (${company.withholdingPercent}%)"
+                        "Agente de Retención IVA (${company.withholdingPercent}%)"
                     } else {
                         "NO Agente de Retención (0%)"
                     },

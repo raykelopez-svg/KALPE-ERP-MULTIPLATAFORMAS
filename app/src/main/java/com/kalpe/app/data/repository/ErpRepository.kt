@@ -25,6 +25,10 @@ import com.kalpe.app.data.model.Product
 import com.kalpe.app.data.model.PurchaseRequest
 import com.kalpe.app.data.model.PurchaseStatus
 import com.kalpe.app.data.model.PurchaseUrgency
+import com.kalpe.app.data.model.QuoteBatchMode
+import com.kalpe.app.data.model.QuoteDraftDocument
+import com.kalpe.app.data.model.QuoteDraftItemPayload
+import com.kalpe.app.data.model.QuoteDraftStatus
 import com.kalpe.app.data.model.ServiceModality
 import com.kalpe.app.data.model.SpecialInventoryStatus
 import com.kalpe.app.data.model.SpecialService
@@ -181,6 +185,7 @@ class ErpRepository private constructor(
     fun observeClientDotations(): Flow<List<ClientDotationItem>> = observeSubcollection("client_dotations", ClientDotationItem::class.java)
     fun observeSpecialServices(): Flow<List<SpecialService>> = observeSubcollection("special_services", SpecialService::class.java)
     fun observeSpecialServiceInventory(): Flow<List<SpecialServiceInventoryItem>> = observeSubcollection("special_service_inventory", SpecialServiceInventoryItem::class.java)
+    fun observeQuoteDrafts(): Flow<List<QuoteDraftDocument>> = observeSubcollection("quote_drafts", QuoteDraftDocument::class.java)
 
     /**
      * Checks the current dataVersion stored in settings/global for a specific workspace.
@@ -957,6 +962,55 @@ class ErpRepository private constructor(
             }
 
             val root = userRoot(uid)
+            if (isReturn) {
+                require(linkedSourceNoteId.isNotBlank() || referenceNoteCode.isNotBlank()) {
+                    "Toda Nota de Retorno debe vincularse a una Nota de Entrega emitida."
+                }
+                if (linkedSourceNoteId.isNotBlank()) {
+                    val srcSnap = root.collection("delivery_notes").document(linkedSourceNoteId.trim()).get().await()
+                    val srcNote = srcSnap.toObject(DeliveryNote::class.java)?.copy(id = srcSnap.id)
+                    if (srcNote != null) {
+                        require(!srcNote.voided() && !srcNote.isReturnNote()) {
+                            "La Nota de Entrega origen no es válida para registrar retornos."
+                        }
+                        val deliveredByKey = mutableMapOf<String, Double>()
+                        srcNote.parsedItems().forEach { dItem ->
+                            if (dItem.productId.isNotBlank()) {
+                                val k = "${if (dItem.isFromSpecialPool()) "SP" else "MN"}|${dItem.productId}"
+                                deliveredByKey[k] = (deliveredByKey[k] ?: 0.0) + dItem.quantity
+                            }
+                            if (dItem.sku.isNotBlank()) {
+                                val k = "${if (dItem.isFromSpecialPool()) "SP" else "MN"}|${dItem.sku.trim().uppercase(Locale.ROOT)}"
+                                deliveredByKey[k] = (deliveredByKey[k] ?: 0.0) + dItem.quantity
+                            }
+                        }
+                        items.forEach { (prod, qty) ->
+                            val maxDelivered = maxOf(
+                                deliveredByKey["MN|${prod.id}"] ?: 0.0,
+                                deliveredByKey["MN|${prod.sku.trim().uppercase(Locale.ROOT)}"] ?: 0.0
+                            )
+                            require(maxDelivered > 0.0) {
+                                "${prod.description} no pertenece a la Nota de Entrega ${srcNote.controlNumber}."
+                            }
+                            require(qty <= maxDelivered + 0.0001) {
+                                "La cantidad retornada de ${prod.description} ($qty) supera la entregada ($maxDelivered)."
+                            }
+                        }
+                        specialPoolItems.forEach { (sItem, qty) ->
+                            val maxDelivered = maxOf(
+                                deliveredByKey["SP|${sItem.id}"] ?: 0.0,
+                                deliveredByKey["SP|${sItem.code.trim().uppercase(Locale.ROOT)}"] ?: 0.0
+                            )
+                            require(maxDelivered > 0.0) {
+                                "${sItem.name} no pertenece a la Nota de Entrega ${srcNote.controlNumber}."
+                            }
+                            require(qty <= maxDelivered + 0.0001) {
+                                "La cantidad retornada de ${sItem.name} ($qty) supera la entregada ($maxDelivered)."
+                            }
+                        }
+                    }
+                }
+            }
             val prefix = when {
                 isReturn && noteScope == DeliveryNoteScope.EPP_UNIFORMES -> "NR-EPP"
                 isReturn && noteScope == DeliveryNoteScope.MIXTO -> "NR-MIX"
@@ -1177,7 +1231,7 @@ class ErpRepository private constructor(
                             "companyId" to company.id,
                             "sku" to sItem.code.uppercase(Locale.ROOT).take(40),
                             "description" to sItem.name.take(160),
-                            "category" to sItem.category.ifBlank { "Materiales" }.take(60),
+                            "category" to sItem.category.ifBlank { "Productos y Materiales" }.take(60),
                             "uom" to sItem.uom.ifBlank { "UND" }.take(20),
                             "specs" to "Retornado de ${sItem.code}".take(160),
                             "currentStock" to qty,
@@ -2034,7 +2088,7 @@ class ErpRepository private constructor(
                                 "companyId" to svc.companyId,
                                 "sku" to cleanSku,
                                 "description" to cleanName,
-                                "category" to "Materiales",
+                                "category" to "Productos y Materiales",
                                 "uom" to item.uom.ifBlank { "UND" }.take(20),
                                 "specs" to "Ingresado desde retorno ${svc.serviceCode}".take(160),
                                 "currentStock" to delta,
@@ -2142,7 +2196,7 @@ class ErpRepository private constructor(
                         "quantity" to quantity,
                         "unitCostUsd" to product.averageCostUsd,
                         "resultingStock" to nextStock,
-                        "notes" to "Transferencia a Inventario Retornable (Serv. Esp.)${if (cleanNote.isNotBlank()) " • $cleanNote" else ""}".take(240),
+                        "notes" to "Transferencia a Inventario Retornable (Servicio Especial)${if (cleanNote.isNotBlank()) " • $cleanNote" else ""}".take(240),
                         "actorName" to actorName.ifBlank { "Usuario ERP" }.take(100),
                         "createdAt" to ts
                     ))
@@ -2780,6 +2834,252 @@ class ErpRepository private constructor(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveOrUpdateQuoteDraft(
+        existingId: String?,
+        existingQuoteCode: String = "",
+        existingCount: Int = 0,
+        company: Company,
+        title: String,
+        batchMode: QuoteBatchMode,
+        status: QuoteDraftStatus,
+        requesterName: String,
+        observation: String,
+        items: List<QuoteDraftItemPayload>,
+        subtotalUsd: Double,
+        ivaUsd: Double,
+        withholdingUsd: Double,
+        totalUsd: Double,
+        respectMinOrder: Boolean,
+        proximityWeight: Double
+    ): Result<QuoteDraftDocument> {
+        var path = "users/unknown/quote_drafts"
+        return try {
+            val uid = requireUserId()
+            require(company.id.isNotBlank()) { "Empresa activa requerida." }
+            require(items.isNotEmpty()) { "Agrega al menos un producto antes de guardar la cotización." }
+            val cleanTitle = title.trim().ifBlank { "Cotización ${company.shortName}" }.take(160)
+            require(cleanTitle.length >= 2) { "Indica un título válido para la cotización." }
+
+            val prefix = company.shortName.filter { it.isLetterOrDigit() }.take(3).uppercase(Locale.ROOT).ifBlank { "ERP" }
+            val quoteCode = existingQuoteCode.trim().take(40).ifBlank {
+                String.format(Locale.US, "COT-%s-%04d", prefix, existingCount + 1)
+            }
+            val safeCreateStatus = if (status == QuoteDraftStatus.POR_APROBACION) {
+                QuoteDraftStatus.POR_APROBACION
+            } else {
+                QuoteDraftStatus.EN_PROCESO
+            }
+            val mappedItems = items.take(300).map { it.toMap() }
+            val safeSub = subtotalUsd.coerceAtLeast(0.0)
+            val safeIva = ivaUsd.coerceAtLeast(0.0)
+            val safeWh = withholdingUsd.coerceAtLeast(0.0)
+            val safeTot = totalUsd.coerceAtLeast(0.0)
+            val safeProx = proximityWeight.coerceIn(0.0, 1.0)
+            val cleanReq = requesterName.trim().ifBlank { "Compras" }.take(100)
+            val cleanObs = observation.trim().take(500)
+
+            val col = userRoot(uid).collection("quote_drafts")
+            val ts = FieldValue.serverTimestamp()
+            if (existingId.isNullOrBlank()) {
+                val ref = col.document()
+                path = ref.path
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "companyId" to company.id,
+                        "quoteCode" to quoteCode,
+                        "title" to cleanTitle,
+                        "status" to safeCreateStatus.code,
+                        "batchMode" to batchMode.name,
+                        "requesterName" to cleanReq,
+                        "observation" to cleanObs,
+                        "items" to mappedItems,
+                        "subtotalUsd" to safeSub,
+                        "ivaUsd" to safeIva,
+                        "withholdingUsd" to safeWh,
+                        "totalUsd" to safeTot,
+                        "respectMinOrder" to respectMinOrder,
+                        "proximityWeight" to safeProx,
+                        "approverNotes" to "",
+                        "rejectionReason" to "",
+                        "cancelReason" to "",
+                        "linkedPurchaseCodes" to emptyList<String>(),
+                        "createdAt" to ts,
+                        "updatedAt" to ts
+                    )
+                ).await()
+                Result.success(
+                    QuoteDraftDocument(
+                        id = ref.id,
+                        userId = uid,
+                        companyId = company.id,
+                        quoteCode = quoteCode,
+                        title = cleanTitle,
+                        status = safeCreateStatus.code,
+                        batchMode = batchMode.name,
+                        requesterName = cleanReq,
+                        observation = cleanObs,
+                        items = mappedItems,
+                        subtotalUsd = safeSub,
+                        ivaUsd = safeIva,
+                        withholdingUsd = safeWh,
+                        totalUsd = safeTot,
+                        respectMinOrder = respectMinOrder,
+                        proximityWeight = safeProx
+                    )
+                )
+            } else {
+                val ref = col.document(existingId)
+                path = ref.path
+                val safeUpdateStatus = if (status in listOf(
+                        QuoteDraftStatus.EN_PROCESO,
+                        QuoteDraftStatus.POR_APROBACION,
+                        QuoteDraftStatus.APROBADA
+                    )
+                ) status else QuoteDraftStatus.EN_PROCESO
+                val updates = mutableMapOf<String, Any>(
+                    "quoteCode" to quoteCode,
+                    "title" to cleanTitle,
+                    "status" to safeUpdateStatus.code,
+                    "batchMode" to batchMode.name,
+                    "requesterName" to cleanReq,
+                    "observation" to cleanObs,
+                    "items" to mappedItems,
+                    "subtotalUsd" to safeSub,
+                    "ivaUsd" to safeIva,
+                    "withholdingUsd" to safeWh,
+                    "totalUsd" to safeTot,
+                    "respectMinOrder" to respectMinOrder,
+                    "proximityWeight" to safeProx,
+                    "updatedAt" to ts
+                )
+                if (safeUpdateStatus == QuoteDraftStatus.EN_PROCESO || safeUpdateStatus == QuoteDraftStatus.POR_APROBACION) {
+                    updates["rejectionReason"] = ""
+                }
+                ref.update(updates).await()
+                Result.success(
+                    QuoteDraftDocument(
+                        id = existingId,
+                        userId = uid,
+                        companyId = company.id,
+                        quoteCode = quoteCode,
+                        title = cleanTitle,
+                        status = safeUpdateStatus.code,
+                        batchMode = batchMode.name,
+                        requesterName = cleanReq,
+                        observation = cleanObs,
+                        items = mappedItems,
+                        subtotalUsd = safeSub,
+                        ivaUsd = safeIva,
+                        withholdingUsd = safeWh,
+                        totalUsd = safeTot,
+                        respectMinOrder = respectMinOrder,
+                        proximityWeight = safeProx
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun transitionQuoteDraftStatus(
+        draftId: String,
+        newStatus: QuoteDraftStatus,
+        reasonOrNotes: String = ""
+    ): Result<Unit> {
+        var path = "users/unknown/quote_drafts/$draftId"
+        return try {
+            val uid = requireUserId()
+            val ref = userRoot(uid).collection("quote_drafts").document(draftId)
+            path = ref.path
+            val cleanNote = reasonOrNotes.trim().take(400)
+            val updates = mutableMapOf<String, Any>(
+                "status" to newStatus.code,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            when (newStatus) {
+                QuoteDraftStatus.APROBADA -> {
+                    updates["approverNotes"] = cleanNote.ifBlank { "Aprobada por Gerencia" }
+                    updates["rejectionReason"] = ""
+                }
+                QuoteDraftStatus.RECHAZADA -> {
+                    updates["rejectionReason"] = cleanNote.ifBlank { "Rechazada en revisión" }
+                }
+                QuoteDraftStatus.CANCELADA -> {
+                    updates["cancelReason"] = cleanNote.ifBlank { "Cancelada por el usuario" }
+                }
+                QuoteDraftStatus.EN_PROCESO -> {
+                    updates["rejectionReason"] = ""
+                    if (cleanNote.isNotBlank()) updates["approverNotes"] = cleanNote
+                }
+                QuoteDraftStatus.POR_APROBACION -> {
+                    updates["rejectionReason"] = ""
+                    if (cleanNote.isNotBlank()) updates["observation"] = cleanNote
+                }
+            }
+            ref.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun linkPurchaseCodesToQuoteDraft(
+        draftId: String,
+        newCodes: List<String>,
+        existingCodes: List<String> = emptyList(),
+        approverNotes: String = "Órdenes de Compra generadas desde el cotizador"
+    ): Result<Unit> {
+        var path = "users/unknown/quote_drafts/$draftId"
+        return try {
+            val uid = requireUserId()
+            val ref = userRoot(uid).collection("quote_drafts").document(draftId)
+            path = ref.path
+            val mergedCodes = (existingCodes + newCodes)
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(50)
+            ref.update(
+                mapOf(
+                    "status" to QuoteDraftStatus.APROBADA.code,
+                    "linkedPurchaseCodes" to mergedCodes,
+                    "approverNotes" to approverNotes.trim().take(400),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteQuoteDraft(draftId: String): Result<Unit> {
+        var path = "users/unknown/quote_drafts/$draftId"
+        return try {
+            val uid = requireUserId()
+            val ref = userRoot(uid).collection("quote_drafts").document(draftId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

@@ -237,7 +237,7 @@ internal fun SalesFullCatalogPickerDialog(
                                 OutlinedTextField(
                                     value = qtyText,
                                     onValueChange = { qtyText = it },
-                                    label = { Text("Cant. (${prod.uom})") },
+                                    label = { Text("Cantidad (${prod.uom})") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -281,7 +281,7 @@ internal fun SalesFullCatalogPickerDialog(
                                 FilterChip(
                                     selected = showDepFields,
                                     onClick = { includeDepreciation = !includeDepreciation },
-                                    label = { Text("Deprec. Maquinaria") }
+                                    label = { Text("Depreciación de Maquinaria") }
                                 )
                             }
                             if (showDepFields) {
@@ -289,21 +289,21 @@ internal fun SalesFullCatalogPickerDialog(
                                     OutlinedTextField(
                                         value = acqValueText,
                                         onValueChange = { acqValueText = it },
-                                        label = { Text("Valor Equipo ($)") },
+                                        label = { Text("Valor Equipo USD") },
                                         singleLine = true,
                                         modifier = Modifier.weight(1.1f)
                                     )
                                     OutlinedTextField(
                                         value = usefulCyclesText,
                                         onValueChange = { usefulCyclesText = it.filter { c -> c.isDigit() } },
-                                        label = { Text("Vida Útil (d)") },
+                                        label = { Text("Vida Útil (días)") },
                                         singleLine = true,
                                         modifier = Modifier.weight(0.9f)
                                     )
                                     OutlinedTextField(
                                         value = rentalDaysText,
                                         onValueChange = { rentalDaysText = it.filter { c -> c.isDigit() } },
-                                        label = { Text("Días Alq.") },
+                                        label = { Text("Días Alquiler") },
                                         singleLine = true,
                                         modifier = Modifier.weight(0.8f)
                                     )
@@ -315,13 +315,13 @@ internal fun SalesFullCatalogPickerDialog(
                                     OutlinedTextField(
                                         value = depPercentText,
                                         onValueChange = { depPercentText = it },
-                                        label = { Text("% Deprec. (opcional)") },
+                                        label = { Text("% Depreciación (opcional)") },
                                         singleLine = true,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            "Deprec.: ${formatUsd(liveDepUsd)}",
+                                            "Depreciación: ${formatUsd(liveDepUsd)}",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = EmeraldSuccess

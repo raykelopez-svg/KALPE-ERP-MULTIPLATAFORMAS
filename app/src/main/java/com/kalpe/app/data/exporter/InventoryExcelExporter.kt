@@ -25,7 +25,7 @@ enum class InventoryExportGroup(
     ALL_SEPARATED(
         code = "ALL_SEPARATED",
         label = "Todos Separados (Libro Multi-Hoja)",
-        subtitle = "1 archivo Excel con hojas separadas: Resumen, Químicos/Limpieza, EPP/Uniformes, Materiales/Repuestos, Maquinarias y Servicios Especiales.",
+        subtitle = "1 archivo Excel con hojas separadas: Resumen, Químicos/Limpieza, EPP/Uniformes, Productos y Materiales, Maquinarias y Servicios Especiales.",
         fileSlug = "Inventarios_Separados"
     ),
     QUIMICOS_LIMPIEZA(
@@ -42,21 +42,21 @@ enum class InventoryExportGroup(
     ),
     MATERIALES_REPUESTOS(
         code = "MATERIALES_REPUESTOS",
-        label = "Solo Materiales y Repuestos",
-        subtitle = "Materiales generales, herramientas, ferretería, repuestos y otros insumos técnicos.",
-        fileSlug = "Inventario_Materiales_Repuestos"
+        label = "Solo Productos y Materiales",
+        subtitle = "Productos, materiales generales, herramientas, ferretería, repuestos y otros insumos técnicos.",
+        fileSlug = "Inventario_Productos_y_Materiales"
     ),
     UNIFORMES_UN24(
         code = "UNIFORMES_UN24",
-        label = "Solo Uniformes Nuevos (UN24)",
-        subtitle = "Dotación de uniformes nuevos (código o categoría UN24) con talla y existencias.",
-        fileSlug = "Inventario_Uniformes_UN24"
+        label = "Solo Uniformes Nuevos",
+        subtitle = "Dotación de uniformes nuevos con talla y existencias.",
+        fileSlug = "Inventario_Uniformes_Nuevos"
     ),
     UNIFORMES_UM24(
         code = "UNIFORMES_UM24",
-        label = "Solo Uniformes Usados (UM24)",
-        subtitle = "Dotación de uniformes usados / recuperados (UM24) con talla, estado y existencias.",
-        fileSlug = "Inventario_Uniformes_UM24"
+        label = "Solo Uniformes Usados",
+        subtitle = "Dotación de uniformes usados o recuperados con talla, estado y existencias.",
+        fileSlug = "Inventario_Uniformes_Usados"
     ),
     OFICINA(
         code = "OFICINA",
@@ -81,14 +81,14 @@ enum class InventoryExportGroup(
 enum class ProductInventoryBucket(val label: String) {
     QUIMICOS_LIMPIEZA("Químicos y Limpieza"),
     EPP_UNIFORMES("EPP y Uniformes"),
-    MATERIALES_REPUESTOS("Materiales y Repuestos")
+    MATERIALES_REPUESTOS("Productos y Materiales")
 }
 
 enum class StockUnifiedCategory(val label: String, val storedCategory: String) {
     ALL("Todos", ""),
-    MATERIALES("Materiales", "Materiales"),
-    UNIFORMES_UN24("Uniformes Nuevos (UN24)", "Uniformes UN24"),
-    UNIFORMES_UM24("Uniformes Usados (UM24)", "Uniformes UM24"),
+    MATERIALES("Productos y Materiales", "Productos y Materiales"),
+    UNIFORMES_UN24("Uniformes Nuevos", "Uniformes Nuevos"),
+    UNIFORMES_UM24("Uniformes Usados", "Uniformes Usados"),
     EPP("EPP", "EPP"),
     OFICINA("Oficina", "Oficina")
 }
@@ -129,10 +129,10 @@ object InventoryExcelExporter {
         val tag = "$cat $sku $specs"
 
         // 1. Explicit warehouse / category tags take strict priority
-        if (cat.contains("um24") || sku.startsWith("um24") || specs.contains("um24") || (cat.contains("uniforme") && cat.contains("usad"))) {
+        if (cat.contains("um24") || cat.contains("unifu") || sku.startsWith("um24") || sku.startsWith("unifu") || specs.contains("um24") || specs.contains("unifu") || (cat.contains("uniforme") && cat.contains("usad"))) {
             return StockUnifiedCategory.UNIFORMES_UM24
         }
-        if (cat.contains("un24") || sku.startsWith("un24") || specs.contains("un24") || (cat.contains("uniforme") && !cat.contains("usad"))) {
+        if (cat.contains("un24") || cat.contains("unifn") || sku.startsWith("un24") || sku.startsWith("unifn") || specs.contains("un24") || specs.contains("unifn") || (cat.contains("uniforme") && !cat.contains("usad"))) {
             return StockUnifiedCategory.UNIFORMES_UN24
         }
         if (cat.contains("epp") || sku.startsWith("epp-") || cat.contains("protecc") || cat.contains("seguridad")) {
@@ -238,34 +238,34 @@ object InventoryExcelExporter {
         if (group == InventoryExportGroup.ALL_SEPARATED || group == InventoryExportGroup.MATERIALES_REPUESTOS) {
             sheets.add(
                 buildProductsSheet(
-                    sheetName = "Materiales_y_Repuestos",
-                    title = "INVENTARIO DE MATERIALES Y REPUESTOS — ${company.shortName}",
+                    sheetName = "Productos_y_Materiales",
+                    title = "INVENTARIO DE PRODUCTOS Y MATERIALES — ${company.shortName}",
                     products = materiales,
                     bcvRate = safeRate
                 )
             )
         }
         if (group == InventoryExportGroup.ALL_SEPARATED || group == InventoryExportGroup.UNIFORMES_UN24) {
-            val un24 = products.filter { classifyStockCategory(it) == StockUnifiedCategory.UNIFORMES_UN24 }.sortedBy { it.sku }
-            if (un24.isNotEmpty() || group == InventoryExportGroup.UNIFORMES_UN24) {
+            val nuevos = products.filter { classifyStockCategory(it) == StockUnifiedCategory.UNIFORMES_UN24 }.sortedBy { it.sku }
+            if (nuevos.isNotEmpty() || group == InventoryExportGroup.UNIFORMES_UN24) {
                 sheets.add(
                     buildProductsSheet(
-                        sheetName = "Uniformes_Nuevos_UN24",
-                        title = "INVENTARIO UNIFORMES NUEVOS (UN24) — ${company.shortName}",
-                        products = un24,
+                        sheetName = "Uniformes_Nuevos",
+                        title = "INVENTARIO DE UNIFORMES NUEVOS — ${company.shortName}",
+                        products = nuevos,
                         bcvRate = safeRate
                     )
                 )
             }
         }
         if (group == InventoryExportGroup.ALL_SEPARATED || group == InventoryExportGroup.UNIFORMES_UM24) {
-            val um24 = products.filter { classifyStockCategory(it) == StockUnifiedCategory.UNIFORMES_UM24 }.sortedBy { it.sku }
-            if (um24.isNotEmpty() || group == InventoryExportGroup.UNIFORMES_UM24) {
+            val usados = products.filter { classifyStockCategory(it) == StockUnifiedCategory.UNIFORMES_UM24 }.sortedBy { it.sku }
+            if (usados.isNotEmpty() || group == InventoryExportGroup.UNIFORMES_UM24) {
                 sheets.add(
                     buildProductsSheet(
-                        sheetName = "Uniformes_Usados_UM24",
-                        title = "INVENTARIO UNIFORMES USADOS (UM24) — ${company.shortName}",
-                        products = um24,
+                        sheetName = "Uniformes_Usados",
+                        title = "INVENTARIO DE UNIFORMES USADOS — ${company.shortName}",
+                        products = usados,
                         bcvRate = safeRate
                     )
                 )
@@ -361,34 +361,34 @@ object InventoryExcelExporter {
         if (group == InventoryExportGroup.ALL_SEPARATED || group == InventoryExportGroup.MATERIALES_REPUESTOS) {
             sheets.add(
                 buildProductsSheet(
-                    sheetName = "Materiales_y_Repuestos",
-                    title = "INVENTARIO DE MATERIALES Y REPUESTOS — ${company.shortName}",
+                    sheetName = "Productos_y_Materiales",
+                    title = "INVENTARIO DE PRODUCTOS Y MATERIALES — ${company.shortName}",
                     products = materiales,
                     bcvRate = safeRate
                 )
             )
         }
         if (group == InventoryExportGroup.ALL_SEPARATED || group == InventoryExportGroup.UNIFORMES_UN24) {
-            val un24 = products.filter { classifyStockCategory(it) == StockUnifiedCategory.UNIFORMES_UN24 }.sortedBy { it.sku }
-            if (un24.isNotEmpty() || group == InventoryExportGroup.UNIFORMES_UN24) {
+            val nuevos = products.filter { classifyStockCategory(it) == StockUnifiedCategory.UNIFORMES_UN24 }.sortedBy { it.sku }
+            if (nuevos.isNotEmpty() || group == InventoryExportGroup.UNIFORMES_UN24) {
                 sheets.add(
                     buildProductsSheet(
-                        sheetName = "Uniformes_Nuevos_UN24",
-                        title = "INVENTARIO UNIFORMES NUEVOS (UN24) — ${company.shortName}",
-                        products = un24,
+                        sheetName = "Uniformes_Nuevos",
+                        title = "INVENTARIO DE UNIFORMES NUEVOS — ${company.shortName}",
+                        products = nuevos,
                         bcvRate = safeRate
                     )
                 )
             }
         }
         if (group == InventoryExportGroup.ALL_SEPARATED || group == InventoryExportGroup.UNIFORMES_UM24) {
-            val um24 = products.filter { classifyStockCategory(it) == StockUnifiedCategory.UNIFORMES_UM24 }.sortedBy { it.sku }
-            if (um24.isNotEmpty() || group == InventoryExportGroup.UNIFORMES_UM24) {
+            val usados = products.filter { classifyStockCategory(it) == StockUnifiedCategory.UNIFORMES_UM24 }.sortedBy { it.sku }
+            if (usados.isNotEmpty() || group == InventoryExportGroup.UNIFORMES_UM24) {
                 sheets.add(
                     buildProductsSheet(
-                        sheetName = "Uniformes_Usados_UM24",
-                        title = "INVENTARIO UNIFORMES USADOS (UM24) — ${company.shortName}",
-                        products = um24,
+                        sheetName = "Uniformes_Usados",
+                        title = "INVENTARIO DE UNIFORMES USADOS — ${company.shortName}",
+                        products = usados,
                         bcvRate = safeRate
                     )
                 )
@@ -490,7 +490,7 @@ object InventoryExcelExporter {
         )
         rows.add(summaryRow("1. Químicos y Limpieza", quimicos, bcvRate))
         rows.add(summaryRow("2. EPP y Uniformes", epp, bcvRate))
-        rows.add(summaryRow("3. Materiales y Repuestos", materiales, bcvRate))
+        rows.add(summaryRow("3. Productos y Materiales", materiales, bcvRate))
         rows.add(
             listOf(
                 XlsxCell.Str("TOTAL INVENTARIO CONSUMIBLES", 1),

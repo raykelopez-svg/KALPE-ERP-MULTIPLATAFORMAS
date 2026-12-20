@@ -780,16 +780,15 @@ fun MachineryScreen(
         when (activePdfReq) {
             MachineryPdfEditorRequest.ScheduleReport -> {
                 val mode = if (executedTasks > 0) "EJECUTADO Y SEGUIMIENTO" else "PLANIFICACIÓN"
-                val initial = PdfTextOverrides(
-                    title = scheduleTpl?.customTitle?.ifBlank { "CRONOGRAMA DE MANTENIMIENTO PREVENTIVO" } ?: "CRONOGRAMA DE MANTENIMIENTO PREVENTIVO",
-                    subtitle = mode,
-                    headerNote = scheduleTpl?.headerNote?.ifBlank { company.pdfHeaderNote } ?: company.pdfHeaderNote,
-                    introText = scheduleTpl?.introText?.ifBlank { company.pdfMachineryIntro } ?: company.pdfMachineryIntro,
-                    footerNote = scheduleTpl?.footerNote?.ifBlank { company.pdfFooterNote.ifBlank { "${company.shortName} • Control de Flota" } }
-                        ?: company.pdfFooterNote.ifBlank { "${company.shortName} • Control de Flota" }
+                val initial = (scheduleTpl?.toOverrides() ?: PdfTextOverrides()).mergedWith(
+                    fallbackTitle = "CRONOGRAMA DE MANTENIMIENTO PREVENTIVO",
+                    fallbackSubtitle = mode,
+                    fallbackHeaderNote = company.pdfHeaderNote,
+                    fallbackIntroText = company.pdfMachineryIntro,
+                    fallbackFooterNote = company.pdfFooterNote.ifBlank { "${company.shortName} • Control de Flota" }
                 )
                 PdfPreviewDialog(
-                    documentTitle = "Informe Cronograma + Flota (${company.shortName})",
+                    documentTitle = "Informe Cronograma y Flota (${company.shortName})",
                     fileName = "Cronograma_Mantenimiento_${machineryCatalog.activePeriod.replace(' ', '_')}.pdf",
                     shareSubject = "Cronograma Mantenimiento Preventivo - ${company.shortName}",
                     initialOverrides = initial,
@@ -812,13 +811,12 @@ fun MachineryScreen(
 
             is MachineryPdfEditorRequest.MonthlyCalendar -> {
                 val ymTag = String.format(Locale.US, "%04d-%02d", activePdfReq.year, activePdfReq.month)
-                val initial = PdfTextOverrides(
-                    title = scheduleTpl?.customTitle?.ifBlank { "CRONOGRAMA DE MANTENIMIENTO PREVENTIVO — $ymTag" }
-                        ?: "CRONOGRAMA DE MANTENIMIENTO PREVENTIVO — $ymTag",
-                    subtitle = "${company.name} (${company.rif})",
-                    introText = scheduleTpl?.introText?.ifBlank { company.pdfMachineryIntro } ?: company.pdfMachineryIntro,
-                    footerNote = scheduleTpl?.footerNote?.ifBlank { company.pdfFooterNote.ifBlank { "${company.shortName} • Calendario Visual" } }
-                        ?: company.pdfFooterNote.ifBlank { "${company.shortName} • Calendario Visual" }
+                val initial = (scheduleTpl?.toOverrides() ?: PdfTextOverrides()).mergedWith(
+                    fallbackTitle = "CRONOGRAMA DE MANTENIMIENTO PREVENTIVO — $ymTag",
+                    fallbackSubtitle = "${company.name} (${company.rif})",
+                    fallbackHeaderNote = company.pdfHeaderNote,
+                    fallbackIntroText = company.pdfMachineryIntro,
+                    fallbackFooterNote = company.pdfFooterNote.ifBlank { "${company.shortName} • Calendario Visual" }
                 )
                 PdfPreviewDialog(
                     documentTitle = "Calendario Mensual $ymTag (${company.shortName})",
@@ -844,16 +842,15 @@ fun MachineryScreen(
             is MachineryPdfEditorRequest.TransferNote -> {
                 val mv = activePdfReq.movement
                 val isTransfer = mv.moveTypeEnum() == MachineryMoveType.TRASLADO
-                val initial = PdfTextOverrides(
-                    title = trTpl?.customTitle?.ifBlank {
-                        if (isTransfer) "NOTA DE TRASLADO DE MAQUINARIA" else "NOTA DE RETIRO DE MAQUINARIA"
-                    } ?: if (isTransfer) "NOTA DE TRASLADO DE MAQUINARIA" else "NOTA DE RETIRO DE MAQUINARIA",
-                    subtitle = mv.moveTypeEnum().label.uppercase(Locale.ROOT),
-                    headerNote = trTpl?.headerNote?.ifBlank { company.pdfHeaderNote } ?: company.pdfHeaderNote,
-                    introText = trTpl?.introText?.ifBlank { company.pdfMachineryIntro } ?: company.pdfMachineryIntro,
-                    observations = mv.notes,
-                    footerNote = trTpl?.footerNote?.ifBlank { company.pdfFooterNote } ?: company.pdfFooterNote
-                )
+                val initial = (trTpl?.toOverrides() ?: PdfTextOverrides()).mergedWith(
+                    fallbackTitle = if (isTransfer) "NOTA DE TRASLADO DE MAQUINARIA" else "NOTA DE RETIRO DE MAQUINARIA",
+                    fallbackSubtitle = mv.moveTypeEnum().label.uppercase(Locale.ROOT),
+                    fallbackHeaderNote = company.pdfHeaderNote,
+                    fallbackIntroText = company.pdfMachineryIntro,
+                    fallbackFooterNote = company.pdfFooterNote
+                ).let { base ->
+                    if (mv.notes.isNotBlank()) base.copy(observations = mv.notes) else base
+                }
                 PdfPreviewDialog(
                     documentTitle = "Nota ${mv.controlNumber} — ${mv.assetCode}",
                     fileName = "${mv.controlNumber}_${mv.assetCode}.pdf",

@@ -2,11 +2,14 @@ package com.kalpe.app.data.repository
 
 import android.content.Context
 import com.kalpe.app.R
+import java.util.Locale
 import com.kalpe.app.data.firebase.OperationType
 import com.kalpe.app.data.firebase.handleFirestoreError
 import com.kalpe.app.data.model.AccountingEntry
 import com.kalpe.app.data.model.AccountingEntryType
 import com.kalpe.app.data.model.CandidateStage
+import com.kalpe.app.data.model.CompanyFixedAsset
+import com.kalpe.app.data.model.FixedAssetStatus
 import com.kalpe.app.data.model.OperationSupervision
 import com.kalpe.app.data.model.PaymentInstrument
 import com.kalpe.app.data.model.PayrollRecord
@@ -97,6 +100,9 @@ class DepartmentRepository private constructor(
 
     fun observeAccountingEntries(): Flow<List<AccountingEntry>> =
         observeCollection("accounting_entries", AccountingEntry::class.java)
+
+    fun observeCompanyFixedAssets(): Flow<List<CompanyFixedAsset>> =
+        observeCollection("company_fixed_assets", CompanyFixedAsset::class.java)
 
     // --- 1. NOMINA Y SELECCION (RRHH) ---
 
@@ -220,7 +226,7 @@ class DepartmentRepository private constructor(
         fittedShirtSize: String = "",
         fittedPantsSize: String = "",
         fittedBootSize: String = "",
-        uniformCondition: String = "UN24",
+        uniformCondition: String = "NUEVO",
         uniformRequestedToWarehouse: Boolean = false
     ): Result<Unit> {
         var path = "recruitment_candidates"
@@ -237,7 +243,10 @@ class DepartmentRepository private constructor(
             )
             val col = root(uid).collection("recruitment_candidates")
             val ts = FieldValue.serverTimestamp()
-            val cleanCondition = if (uniformCondition.uppercase() == "UM24") "UM24" else "UN24"
+            val cleanCondition = when (uniformCondition.trim().uppercase(Locale.ROOT)) {
+                "USADO", "UM24" -> "USADO"
+                else -> "NUEVO"
+            }
             val payload = mutableMapOf<String, Any>(
                 "companyId" to companyId,
                 "fullName" to fullName.trim().take(120),
@@ -506,6 +515,78 @@ class DepartmentRepository private constructor(
 
     suspend fun deleteAccountingEntry(entryId: String): Result<Unit> =
         deleteDoc("accounting_entries", entryId)
+
+    // --- 5. MOBILIARIO Y EQUIPOS DE EMPRESA (ACTIVOS FIJOS CONTABLES) ---
+
+    suspend fun saveCompanyFixedAsset(
+        existingId: String?,
+        companyId: String,
+        assetCode: String,
+        name: String,
+        category: String,
+        locationArea: String,
+        assignedResponsible: String,
+        brandModelSerial: String,
+        acquisitionDate: String,
+        acquisitionCostUsd: Double,
+        status: FixedAssetStatus,
+        notes: String
+    ): Result<Unit> {
+        var path = "company_fixed_assets"
+        return try {
+            val uid = requireUserId()
+            require(companyId.isNotBlank()) { "Empresa requerida." }
+            require(name.trim().length >= 2) { "Indica el nombre o descripción del bien." }
+            val cleanCategory = category.trim().ifBlank { "Mobiliario de Oficina" }.take(80)
+            require(cleanCategory.length >= 2) { "Indica una categoría válida." }
+            val cleanLocation = locationArea.trim().ifBlank { "Oficina Principal" }.take(120)
+            val prefix = if (cleanCategory.contains("equipo", ignoreCase = true) ||
+                cleanCategory.contains("comput", ignoreCase = true) ||
+                cleanCategory.contains("tecnolog", ignoreCase = true) ||
+                cleanCategory.contains("herram", ignoreCase = true)
+            ) "EQP" else "MOB"
+            val cleanCode = assetCode.trim()
+                .ifBlank { "$prefix-${(System.currentTimeMillis() % 10000).toString().padStart(3, '0')}" }
+                .uppercase(java.util.Locale.ROOT)
+                .take(40)
+            val col = root(uid).collection("company_fixed_assets")
+            val ts = FieldValue.serverTimestamp()
+            val payload = mutableMapOf<String, Any>(
+                "companyId" to companyId,
+                "assetCode" to cleanCode,
+                "name" to name.trim().take(160),
+                "category" to cleanCategory,
+                "locationArea" to cleanLocation,
+                "assignedResponsible" to assignedResponsible.trim().take(120),
+                "brandModelSerial" to brandModelSerial.trim().take(160),
+                "acquisitionDate" to acquisitionDate.trim().take(30),
+                "acquisitionCostUsd" to acquisitionCostUsd.coerceIn(0.0, 100_000_000.0),
+                "status" to status.code,
+                "notes" to notes.trim().take(300),
+                "updatedAt" to ts
+            )
+            if (existingId.isNullOrBlank()) {
+                val ref = col.document()
+                path = ref.path
+                payload["userId"] = uid
+                payload["createdAt"] = ts
+                ref.set(payload).await()
+            } else {
+                val ref = col.document(existingId)
+                path = ref.path
+                ref.update(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existingId == null) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCompanyFixedAsset(assetId: String): Result<Unit> =
+        deleteDoc("company_fixed_assets", assetId)
 
     private suspend fun deleteDoc(collection: String, docId: String): Result<Unit> {
         var path = "$collection/$docId"

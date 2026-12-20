@@ -477,7 +477,7 @@ fun HrPayrollScreen(
                                 ErpEmptyState(
                                     icon = Icons.Rounded.PersonSearch,
                                     title = "Sin entrevistas registradas",
-                                    subtitle = "Gestiona evaluaciones técnicas, exámenes médicos, prueba física de uniformes (UN24 nuevo / UM24 usado) y solicitud automática a Almacén."
+                                    subtitle = "Gestiona evaluaciones técnicas, exámenes médicos, prueba física de uniformes (nuevo o usado) y solicitud automática a Almacén."
                                 )
                             }
                         } else {
@@ -686,7 +686,7 @@ fun HrPayrollScreen(
                 Quad("Historial de Nómina ${company?.shortName ?: ""}", h, r, "Nomina_${company?.shortName ?: "ERP"}")
             }
             1 -> {
-                val h = listOf("Nombre", "Cédula", "Cargo", "Estructura", "Fecha Entrev.", "Etapa", "Prueba Téc.", "Examen Médico", "Tallas Decl.", "Tallas Reales", "Condición", "Solicitado Almacén")
+                val h = listOf("Nombre", "Cédula", "Cargo", "Estructura", "Fecha Entrevista", "Etapa", "Prueba Técnica", "Examen Médico", "Tallas Declaradas", "Tallas Reales", "Condición", "Solicitado Almacén")
                 val r = filteredCandidates.map { c ->
                     listOf(
                         c.fullName, c.cedula, c.targetRole, c.targetWorkCenter,
@@ -793,18 +793,19 @@ fun HrPayrollScreen(
     pdfReceiptRecord?.let { rec ->
         if (company != null) {
             val payTpl = snapshot.noteTemplates.firstOrNull { it.typeEnum() == NoteTemplateType.RECIBO_NOMINA }
+            val initialPayOverrides = (payTpl?.toOverrides() ?: PdfTextOverrides()).mergedWith(
+                fallbackTitle = "RECIBO DE PAGO DE NÓMINA",
+                fallbackSubtitle = "${rec.reasonEnum().label} • ${rec.periodLabel} ${rec.periodMonth}".trim(),
+                fallbackHeaderNote = company.pdfHeaderNote,
+                fallbackFooterNote = company.pdfFooterNote.ifBlank { "${company.shortName} • Gestión de Nómina" }
+            ).let { base ->
+                if (rec.notes.isNotBlank()) base.copy(observations = rec.notes) else base
+            }
             PdfPreviewDialog(
                 documentTitle = "Recibo de Nómina — ${rec.workerName}",
                 fileName = "Recibo_Nomina_${rec.workerCedula.ifBlank { "EMP" }}_${rec.periodLabel.replace(' ', '_')}.pdf",
                 shareSubject = "Recibo de Nómina ${rec.periodLabel} — ${rec.workerName}",
-                initialOverrides = PdfTextOverrides(
-                    title = payTpl?.customTitle?.ifBlank { "RECIBO DE PAGO DE NÓMINA" } ?: "RECIBO DE PAGO DE NÓMINA",
-                    subtitle = "${rec.reasonEnum().label} • ${rec.periodLabel} ${rec.periodMonth}".trim(),
-                    headerNote = payTpl?.headerNote?.ifBlank { company.pdfHeaderNote } ?: company.pdfHeaderNote,
-                    observations = rec.notes,
-                    footerNote = payTpl?.footerNote?.ifBlank { company.pdfFooterNote.ifBlank { "${company.shortName} • Gestión de Nómina" } }
-                        ?: company.pdfFooterNote.ifBlank { "${company.shortName} • Gestión de Nómina" }
-                ),
+                initialOverrides = initialPayOverrides,
                 buildPdf = { ov -> DepartmentPdfGenerator.buildPayrollReceiptPdf(company, rec, context, ov) },
                 onNotify = onNotify,
                 onDismiss = { pdfReceiptRecord = null }
@@ -958,7 +959,7 @@ private fun CandidateCard(
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (candidate.technicalTestScore > 0) {
-                    StatusPill("Prueba Téc.: ${candidate.technicalTestScore}/100", NavyContainer, NavyPrimary)
+                    StatusPill("Prueba Técnica: ${candidate.technicalTestScore}/100", NavyContainer, NavyPrimary)
                 }
                 StatusPill(
                     label = "Médico: ${candidate.medicalExamStatus}",

@@ -167,7 +167,7 @@ fun ClientBillingTabContent(
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
-                    title = "Por Cobrar (CxC)",
+                    title = "Cuentas por Cobrar",
                     value = formatUsd(pendingReceivableUsd),
                     subtitle = formatBs(pendingReceivableUsd, bcvRate),
                     icon = Icons.Rounded.AccountBalanceWallet,
@@ -328,7 +328,7 @@ private fun ClientInvoiceCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Ctrl ${invoice.controlNumber} • RIF ${invoice.clientRif.ifBlank { "-" }} • Vence ${invoice.dueDate}",
+                        text = "Control ${invoice.controlNumber} • RIF ${invoice.clientRif.ifBlank { "-" }} • Vence ${invoice.dueDate}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -353,7 +353,7 @@ private fun ClientInvoiceCard(
                     Text(formatUsd(invoice.totalUsd), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("Saldo CxC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Saldo por Cobrar", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         formatUsd(invoice.remainingUsd()),
                         style = MaterialTheme.typography.titleSmall,
@@ -608,7 +608,7 @@ fun ClientInvoiceCreateDialog(
                             Text(item.description.ifBlank { item.sku }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                             Text(
                                 "${formatQty(item.quantity)} ${item.uom} x ${formatUsd(item.unitCostUsd)}" +
-                                    if (item.rentalDepreciationUsd > 0.0) " + Deprec. ${formatUsd(item.rentalDepreciationUsd)}" else "",
+                                    if (item.rentalDepreciationUsd > 0.0) " + Depreciación ${formatUsd(item.rentalDepreciationUsd)}" else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -630,7 +630,7 @@ fun ClientInvoiceCreateDialog(
                     OutlinedTextField(
                         value = newLineQty,
                         onValueChange = { newLineQty = it },
-                        label = { Text("Cant.") },
+                        label = { Text("Cantidad") },
                         singleLine = true,
                         modifier = Modifier.weight(0.6f)
                     )

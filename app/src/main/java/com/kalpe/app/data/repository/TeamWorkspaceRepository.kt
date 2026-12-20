@@ -6,12 +6,17 @@ import com.kalpe.app.data.firebase.FirestoreProvider
 import com.kalpe.app.data.firebase.OperationType
 import com.kalpe.app.data.firebase.handleFirestoreError
 import com.kalpe.app.data.model.AccessRequestStatus
+import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.CustomRoleDefinition
+import com.kalpe.app.data.model.ErpModuleKey
 import com.kalpe.app.data.model.ErpUserRole
 import com.kalpe.app.data.model.ProjectSecurityHelper
 import com.kalpe.app.data.model.SharedWorkspace
 import com.kalpe.app.data.model.WorkspaceAccessRequest
 import com.kalpe.app.data.model.WorkspaceInviteCode
 import com.kalpe.app.data.model.WorkspaceMemberCredential
+import java.security.SecureRandom
+import java.text.Normalizer
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -213,9 +218,11 @@ class TeamWorkspaceRepository private constructor(
                     "memberRoles" to mapOf(uid to ErpUserRole.GERENCIA.code),
                     "memberNames" to mapOf(uid to ownerName),
                     "memberEmails" to mapOf(uid to ownerEmail),
+                    "memberCompanyIds" to emptyMap<String, String>(),
                     "blockedUids" to emptyList<String>(),
                     "blockedEmails" to emptyList<String>(),
                     "rolePermissions" to emptyMap<String, List<String>>(),
+                    "customRoles" to emptyMap<String, Any>(),
                     "lastJoinCode" to "",
                     "active" to true,
                     "createdAt" to now,
@@ -268,7 +275,9 @@ class TeamWorkspaceRepository private constructor(
             "note_templates",
             "machinery_technicians",
             "worker_loans",
-            "inter_company_requests"
+            "inter_company_requests",
+            "company_fixed_assets",
+            "quote_drafts"
         )
         val srcRoot = db.collection("users").document(uid)
         val dstRoot = db.collection("workspaces").document(workspaceId)
@@ -291,15 +300,119 @@ class TeamWorkspaceRepository private constructor(
     }
 
     /**
-     * Creates a custom human-readable invite code (and QR payload) for the given workspace and role.
+     * Generates a single irrepeatable, unique access code for one company inside the workspace,
+     * verifying on the Firestore server that no project or company already uses that code,
+     * and deactivating any previous active code belonging to that same company.
+     */
+    suspend fun generateOrRotateCompanyInviteCode(
+        workspace: SharedWorkspace,
+        company: Company,
+        roleCode: String,
+        maxUses: Int,
+        areaPosition: String = "",
+        label: String = ""
+    ): Result<String> {
+        val uid = requireUserId()
+        if (workspace.ownerUid != uid) {
+            return Result.failure(IllegalStateException("Solo Gerencia (Propietario) puede generar códigos por empresa."))
+        }
+        if (company.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Selecciona una empresa válida."))
+        }
+        val cleanRole = roleCode.trim().uppercase(Locale.ROOT)
+        if (!isValidRoleCodeForWorkspace(workspace, cleanRole)) {
+            return Result.failure(IllegalArgumentException("Rol seleccionado no es válido en este proyecto."))
+        }
+        val safeMax = maxUses.coerceIn(1, 500)
+        val compDisplay = company.shortName.ifBlank { company.name }.take(120)
+        val cleanLabel = label.trim().ifBlank { "Acceso $compDisplay" }.take(120)
+
+        return try {
+            ensureAuthTokenReady(forceRefresh = false)
+            var chosenCode: String? = null
+            for (attempt in 0 until 8) {
+                val candidate = generateUniqueCodeForCompany(compDisplay)
+                val snap = runCatching {
+                    db.collection("invite_codes").document(candidate).get(Source.SERVER).await()
+                }.getOrElse {
+                    db.collection("invite_codes").document(candidate).get().await()
+                }
+                if (!snap.exists()) {
+                    chosenCode = candidate
+                    break
+                }
+            }
+            val finalCode = chosenCode
+                ?: return Result.failure(IllegalStateException("No se pudo reservar un código único. Intenta de nuevo."))
+
+            // Deactivate any previous active invite code for this same (workspaceId, companyId)
+            val previousDocs = runCatching {
+                db.collection("invite_codes")
+                    .whereEqualTo("ownerUid", uid)
+                    .get()
+                    .await()
+                    .documents
+                    .filter { doc ->
+                        doc.getString("workspaceId") == workspace.id &&
+                            doc.getString("companyId") == company.id &&
+                            (doc.getBoolean("active") == true)
+                    }
+            }.getOrDefault(emptyList())
+
+            val now = FieldValue.serverTimestamp()
+            val batch = db.batch()
+            previousDocs.forEach { oldDoc ->
+                batch.update(
+                    oldDoc.reference,
+                    mapOf(
+                        "active" to false,
+                        "updatedAt" to now
+                    )
+                )
+            }
+            val newRef = db.collection("invite_codes").document(finalCode)
+            batch.set(
+                newRef,
+                mapOf(
+                    "code" to finalCode,
+                    "workspaceId" to workspace.id,
+                    "workspaceName" to workspace.name.take(100),
+                    "companyId" to company.id,
+                    "companyName" to compDisplay,
+                    "ownerUid" to uid,
+                    "assignedRole" to cleanRole,
+                    "label" to cleanLabel,
+                    "areaPosition" to areaPosition.trim().take(120),
+                    "active" to true,
+                    "maxUses" to safeMax,
+                    "usedCount" to 0,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
+            batch.commit().await()
+            Result.success(finalCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "invite_codes")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Creates a custom human-readable invite code (and QR payload) for the given workspace,
+     * optional company, and built-in or custom role.
      */
     suspend fun createCustomInviteCode(
         workspace: SharedWorkspace,
         rawCode: String,
-        role: ErpUserRole,
+        roleCode: String,
         label: String,
         maxUses: Int,
-        areaPosition: String = ""
+        areaPosition: String = "",
+        companyId: String = "",
+        companyName: String = ""
     ): Result<String> {
         val uid = requireUserId()
         val normalized = normalizeCode(rawCode)
@@ -308,33 +421,62 @@ class TeamWorkspaceRepository private constructor(
                 IllegalArgumentException("El código debe tener entre 4 y 32 caracteres (letras, números o guiones).")
             )
         }
+        val cleanRole = roleCode.trim().uppercase(Locale.ROOT)
+        if (!isValidRoleCodeForWorkspace(workspace, cleanRole)) {
+            return Result.failure(IllegalArgumentException("El rol seleccionado no es válido."))
+        }
         val safeMax = maxUses.coerceIn(1, 500)
         val docRef = db.collection("invite_codes").document(normalized)
         return try {
-            val existing = docRef.get().await()
+            val existing = runCatching { docRef.get(Source.SERVER).await() }
+                .getOrElse { docRef.get().await() }
             if (existing.exists()) {
                 return Result.failure(
-                    IllegalArgumentException("El código '$normalized' ya existe. Elige otro código personalizado.")
+                    IllegalArgumentException("El código '$normalized' ya existe. Elige otro código irrepetible.")
                 )
             }
             val now = FieldValue.serverTimestamp()
-            docRef.set(
-                mapOf(
-                    "code" to normalized,
-                    "workspaceId" to workspace.id,
-                    "workspaceName" to workspace.name.take(100),
-                    "ownerUid" to uid,
-                    "assignedRole" to role.code,
-                    "label" to label.trim().take(120),
-                    "areaPosition" to areaPosition.trim().take(120),
-                    "active" to true,
-                    "maxUses" to safeMax,
-                    "usedCount" to 0,
-                    "createdAt" to now,
-                    "updatedAt" to now
-                )
-            ).await()
+            val batch = db.batch()
+            if (companyId.isNotBlank()) {
+                val previousDocs = runCatching {
+                    db.collection("invite_codes")
+                        .whereEqualTo("ownerUid", uid)
+                        .get()
+                        .await()
+                        .documents
+                        .filter { doc ->
+                            doc.getString("workspaceId") == workspace.id &&
+                                doc.getString("companyId") == companyId &&
+                                (doc.getBoolean("active") == true)
+                        }
+                }.getOrDefault(emptyList())
+                previousDocs.forEach { oldDoc ->
+                    batch.update(oldDoc.reference, mapOf("active" to false, "updatedAt" to now))
+                }
+            }
+            val payload = mutableMapOf<String, Any>(
+                "code" to normalized,
+                "workspaceId" to workspace.id,
+                "workspaceName" to workspace.name.take(100),
+                "ownerUid" to uid,
+                "assignedRole" to cleanRole,
+                "label" to label.trim().take(120),
+                "areaPosition" to areaPosition.trim().take(120),
+                "active" to true,
+                "maxUses" to safeMax,
+                "usedCount" to 0,
+                "createdAt" to now,
+                "updatedAt" to now
+            )
+            if (companyId.isNotBlank()) {
+                payload["companyId"] = companyId
+                payload["companyName"] = companyName.trim().take(120)
+            }
+            batch.set(docRef, payload)
+            batch.commit().await()
             Result.success(normalized)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "invite_codes/$normalized")
             Result.failure(e)
@@ -343,26 +485,32 @@ class TeamWorkspaceRepository private constructor(
 
     suspend fun updateInviteCode(
         codeDoc: WorkspaceInviteCode,
-        assignedRole: ErpUserRole,
+        assignedRoleCode: String,
         label: String,
         areaPosition: String,
         maxUses: Int,
-        active: Boolean
+        active: Boolean,
+        companyId: String = codeDoc.companyId,
+        companyName: String = codeDoc.companyName
     ): Result<Unit> {
         val path = "invite_codes/${codeDoc.code}"
         val safeMax = maxUses.coerceAtLeast(codeDoc.usedCount.coerceAtLeast(1)).coerceAtMost(500)
+        val cleanRole = assignedRoleCode.trim().uppercase(Locale.ROOT)
         return try {
+            val updates = mutableMapOf<String, Any>(
+                "assignedRole" to cleanRole,
+                "label" to label.trim().take(120),
+                "areaPosition" to areaPosition.trim().take(120),
+                "maxUses" to safeMax,
+                "active" to active,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (companyId.isNotBlank()) {
+                updates["companyId"] = companyId
+                updates["companyName"] = companyName.trim().take(120)
+            }
             db.collection("invite_codes").document(codeDoc.code)
-                .update(
-                    mapOf(
-                        "assignedRole" to assignedRole.code,
-                        "label" to label.trim().take(120),
-                        "areaPosition" to areaPosition.trim().take(120),
-                        "maxUses" to safeMax,
-                        "active" to active,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                .update(updates).await()
             Result.success(Unit)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
@@ -519,35 +667,41 @@ class TeamWorkspaceRepository private constructor(
                         IllegalStateException("Tu acceso a '${invite.workspaceName}' ya fue aprobado por Gerencia. Pulsa Actualizar e ingresa con tu usuario y clave asignados.")
                     )
                 }
-                reqRef.update(
-                    mapOf(
-                        "inviteCode" to code,
-                        "requestedRole" to invite.assignedRole,
-                        "applicantEmail" to email.take(160),
-                        "applicantName" to displayName.take(100),
-                        "status" to AccessRequestStatus.PENDIENTE.code,
-                        "rejectionReason" to "",
-                        "updatedAt" to now
-                    )
-                ).await()
+                val updateReq = mutableMapOf<String, Any>(
+                    "inviteCode" to code,
+                    "requestedRole" to invite.assignedRole,
+                    "applicantEmail" to email.take(160),
+                    "applicantName" to displayName.take(100),
+                    "status" to AccessRequestStatus.PENDIENTE.code,
+                    "rejectionReason" to "",
+                    "updatedAt" to now
+                )
+                if (invite.companyId.isNotBlank()) {
+                    updateReq["companyId"] = invite.companyId
+                    updateReq["companyName"] = invite.companyName.take(120)
+                }
+                reqRef.update(updateReq).await()
             } else {
-                reqRef.set(
-                    mapOf(
-                        "workspaceId" to invite.workspaceId,
-                        "workspaceName" to invite.workspaceName.take(100),
-                        "ownerUid" to invite.ownerUid,
-                        "applicantUid" to uid,
-                        "applicantEmail" to email.take(160),
-                        "applicantName" to displayName.take(100),
-                        "inviteCode" to code,
-                        "requestedRole" to invite.assignedRole,
-                        "status" to AccessRequestStatus.PENDIENTE.code,
-                        "assignedUsername" to "",
-                        "rejectionReason" to "",
-                        "createdAt" to now,
-                        "updatedAt" to now
-                    )
-                ).await()
+                val createReq = mutableMapOf<String, Any>(
+                    "workspaceId" to invite.workspaceId,
+                    "workspaceName" to invite.workspaceName.take(100),
+                    "ownerUid" to invite.ownerUid,
+                    "applicantUid" to uid,
+                    "applicantEmail" to email.take(160),
+                    "applicantName" to displayName.take(100),
+                    "inviteCode" to code,
+                    "requestedRole" to invite.assignedRole,
+                    "status" to AccessRequestStatus.PENDIENTE.code,
+                    "assignedUsername" to "",
+                    "rejectionReason" to "",
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+                if (invite.companyId.isNotBlank()) {
+                    createReq["companyId"] = invite.companyId
+                    createReq["companyName"] = invite.companyName.take(120)
+                }
+                reqRef.set(createReq).await()
             }
 
             Result.success(
@@ -555,6 +709,8 @@ class TeamWorkspaceRepository private constructor(
                     id = reqId,
                     workspaceId = invite.workspaceId,
                     workspaceName = invite.workspaceName,
+                    companyId = invite.companyId,
+                    companyName = invite.companyName,
                     ownerUid = invite.ownerUid,
                     applicantUid = uid,
                     applicantEmail = email,
@@ -581,13 +737,19 @@ class TeamWorkspaceRepository private constructor(
     suspend fun approveAccessRequest(
         workspace: SharedWorkspace,
         request: WorkspaceAccessRequest,
-        assignedRole: ErpUserRole,
+        assignedRoleCode: String,
         assignedUsername: String,
-        rawPassword: String
+        rawPassword: String,
+        companyId: String = request.companyId,
+        companyName: String = request.companyName
     ): Result<Unit> {
         val uid = requireUserId()
         if (workspace.ownerUid != uid) {
             return Result.failure(IllegalStateException("Solo el propietario (Gerencia) puede aprobar solicitudes de acceso."))
+        }
+        val cleanRole = assignedRoleCode.trim().uppercase(Locale.ROOT)
+        if (!isValidRoleCodeForWorkspace(workspace, cleanRole)) {
+            return Result.failure(IllegalArgumentException("Rol seleccionado no es válido en este proyecto."))
         }
         val cleanUsername = ProjectSecurityHelper.normalizeUsername(assignedUsername)
         if (!ProjectSecurityHelper.isValidUsername(cleanUsername)) {
@@ -608,47 +770,59 @@ class TeamWorkspaceRepository private constructor(
             val existingCred = runCatching { credRef.get().await() }.getOrNull()
             val createdAtVal: Any = existingCred?.getTimestamp("createdAt") ?: now
 
-            credRef.set(
-                mapOf(
-                    "workspaceId" to workspace.id,
-                    "memberUid" to targetUid,
-                    "memberEmail" to request.applicantEmail.take(160),
-                    "memberName" to request.applicantName.ifBlank { "Usuario" }.take(100),
-                    "username" to cleanUsername,
-                    "passwordSalt" to salt,
-                    "passwordHash" to hash,
-                    "assignedRole" to assignedRole.code,
-                    "active" to true,
-                    "createdAt" to createdAtVal,
-                    "updatedAt" to now
-                )
-            ).await()
+            val credPayload = mutableMapOf<String, Any>(
+                "workspaceId" to workspace.id,
+                "memberUid" to targetUid,
+                "memberEmail" to request.applicantEmail.take(160),
+                "memberName" to request.applicantName.ifBlank { "Usuario" }.take(100),
+                "username" to cleanUsername,
+                "passwordSalt" to salt,
+                "passwordHash" to hash,
+                "assignedRole" to cleanRole,
+                "active" to true,
+                "createdAt" to createdAtVal,
+                "updatedAt" to now
+            )
+            if (companyId.isNotBlank()) {
+                credPayload["companyId"] = companyId
+                credPayload["companyName"] = companyName.trim().take(120)
+            }
+            credRef.set(credPayload).await()
 
             val wsUpdates = mutableMapOf<String, Any>(
                 "memberUids" to FieldValue.arrayUnion(targetUid),
-                "memberRoles.$targetUid" to assignedRole.code,
+                "memberRoles.$targetUid" to cleanRole,
                 "memberNames.$targetUid" to request.applicantName.ifBlank { "Usuario" }.take(100),
                 "memberEmails.$targetUid" to request.applicantEmail.take(160),
                 "blockedUids" to FieldValue.arrayRemove(targetUid),
                 "lastJoinCode" to request.inviteCode,
                 "updatedAt" to now
             )
+            if (companyId.isNotBlank()) {
+                wsUpdates["memberCompanyIds.$targetUid"] = companyId
+            }
+            if (workspace.securityPinHash.isNotBlank()) {
+                wsUpdates["securityPinHash"] = ""
+            }
             val cleanEmail = request.applicantEmail.trim().lowercase(Locale.ROOT)
             if (cleanEmail.isNotBlank()) {
                 wsUpdates["blockedEmails"] = FieldValue.arrayRemove(cleanEmail)
             }
             db.collection("workspaces").document(workspace.id).update(wsUpdates).await()
 
+            val reqUpdates = mutableMapOf<String, Any>(
+                "status" to AccessRequestStatus.APROBADA.code,
+                "requestedRole" to cleanRole,
+                "assignedUsername" to cleanUsername,
+                "rejectionReason" to "",
+                "updatedAt" to now
+            )
+            if (companyId.isNotBlank()) {
+                reqUpdates["companyId"] = companyId
+                reqUpdates["companyName"] = companyName.trim().take(120)
+            }
             db.collection("workspace_access_requests").document(request.id)
-                .update(
-                    mapOf(
-                        "status" to AccessRequestStatus.APROBADA.code,
-                        "requestedRole" to assignedRole.code,
-                        "assignedUsername" to cleanUsername,
-                        "rejectionReason" to "",
-                        "updatedAt" to now
-                    )
-                ).await()
+                .update(reqUpdates).await()
 
             if (request.inviteCode.isNotBlank()) {
                 runCatching {
@@ -702,14 +876,21 @@ class TeamWorkspaceRepository private constructor(
         memberUid: String,
         memberEmail: String,
         memberName: String,
-        assignedRole: ErpUserRole,
+        assignedRoleCode: String,
         assignedUsername: String,
-        rawPassword: String
+        rawPassword: String,
+        companyId: String = workspace.companyIdForUser(memberUid),
+        companyName: String = ""
     ): Result<Unit> {
         val uid = requireUserId()
         if (workspace.ownerUid != uid) {
             return Result.failure(IllegalStateException("Solo Gerencia (Propietario) puede asignar o cambiar credenciales."))
         }
+        val cleanRole = assignedRoleCode.trim().uppercase(Locale.ROOT)
+        if (!isValidRoleCodeForWorkspace(workspace, cleanRole)) {
+            return Result.failure(IllegalArgumentException("El rol seleccionado no es válido en este proyecto."))
+        }
+        val effectiveRole = if (memberUid == workspace.ownerUid) ErpUserRole.GERENCIA.code else cleanRole
         val cleanUsername = ProjectSecurityHelper.normalizeUsername(assignedUsername)
         if (!ProjectSecurityHelper.isValidUsername(cleanUsername)) {
             return Result.failure(IllegalArgumentException("Usuario inválido. Usa 3 a 32 caracteres (minúsculas, números, punto o guion)."))
@@ -727,29 +908,38 @@ class TeamWorkspaceRepository private constructor(
             val existingCred = runCatching { credRef.get().await() }.getOrNull()
             val createdAtVal: Any = existingCred?.getTimestamp("createdAt") ?: now
 
-            credRef.set(
-                mapOf(
-                    "workspaceId" to workspace.id,
-                    "memberUid" to memberUid,
-                    "memberEmail" to memberEmail.take(160),
-                    "memberName" to memberName.ifBlank { "Usuario" }.take(100),
-                    "username" to cleanUsername,
-                    "passwordSalt" to salt,
-                    "passwordHash" to hash,
-                    "assignedRole" to assignedRole.code,
-                    "active" to true,
-                    "createdAt" to createdAtVal,
-                    "updatedAt" to now
-                )
-            ).await()
-            if (workspace.roleForUser(memberUid) != assignedRole && memberUid != workspace.ownerUid) {
-                db.collection("workspaces").document(workspace.id)
-                    .update(
-                        mapOf(
-                            "memberRoles.$memberUid" to assignedRole.code,
-                            "updatedAt" to now
-                        )
-                    ).await()
+            val credPayload = mutableMapOf<String, Any>(
+                "workspaceId" to workspace.id,
+                "memberUid" to memberUid,
+                "memberEmail" to memberEmail.take(160),
+                "memberName" to memberName.ifBlank { "Usuario" }.take(100),
+                "username" to cleanUsername,
+                "passwordSalt" to salt,
+                "passwordHash" to hash,
+                "assignedRole" to effectiveRole,
+                "active" to true,
+                "createdAt" to createdAtVal,
+                "updatedAt" to now
+            )
+            if (companyId.isNotBlank()) {
+                credPayload["companyId"] = companyId
+                credPayload["companyName"] = companyName.trim().take(120)
+            }
+            credRef.set(credPayload).await()
+
+            val wsUpdates = mutableMapOf<String, Any>()
+            if (memberUid != workspace.ownerUid && workspace.roleCodeForUser(memberUid) != effectiveRole) {
+                wsUpdates["memberRoles.$memberUid"] = effectiveRole
+            }
+            if (companyId.isNotBlank() && workspace.companyIdForUser(memberUid) != companyId) {
+                wsUpdates["memberCompanyIds.$memberUid"] = companyId
+            }
+            if (wsUpdates.isNotEmpty()) {
+                if (workspace.securityPinHash.isNotBlank()) {
+                    wsUpdates["securityPinHash"] = ""
+                }
+                wsUpdates["updatedAt"] = now
+                db.collection("workspaces").document(workspace.id).update(wsUpdates).await()
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -805,20 +995,53 @@ class TeamWorkspaceRepository private constructor(
     suspend fun updateMemberRole(
         workspace: SharedWorkspace,
         memberUid: String,
-        newRole: ErpUserRole
+        newRoleCode: String,
+        companyId: String? = null,
+        companyName: String = ""
     ): Result<Unit> {
         if (memberUid == workspace.ownerUid) {
             return Result.failure(IllegalArgumentException("El propietario siempre conserva el rol Gerencia General."))
         }
+        val cleanRole = newRoleCode.trim().uppercase(Locale.ROOT)
+        if (!isValidRoleCodeForWorkspace(workspace, cleanRole)) {
+            return Result.failure(IllegalArgumentException("El rol '$cleanRole' no existe en este proyecto."))
+        }
         val path = "workspaces/${workspace.id}"
+        val now = FieldValue.serverTimestamp()
         return try {
-            db.collection("workspaces").document(workspace.id)
-                .update(
-                    mapOf(
-                        "memberRoles.$memberUid" to newRole.code,
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val wsUpdates = mutableMapOf<String, Any>(
+                "memberRoles.$memberUid" to cleanRole,
+                "updatedAt" to now
+            )
+            if (companyId != null) {
+                if (companyId.isBlank()) {
+                    wsUpdates["memberCompanyIds.$memberUid"] = FieldValue.delete()
+                } else {
+                    wsUpdates["memberCompanyIds.$memberUid"] = companyId
+                }
+            }
+            if (workspace.securityPinHash.isNotBlank()) {
+                wsUpdates["securityPinHash"] = ""
+            }
+            db.collection("workspaces").document(workspace.id).update(wsUpdates).await()
+
+            // Best-effort sync of credential assignedRole/company so the member table stays consistent
+            runCatching {
+                val credRef = db.collection("workspaces").document(workspace.id)
+                    .collection("member_credentials").document(memberUid)
+                val snap = credRef.get().await()
+                if (snap.exists()) {
+                    val credUpdates = mutableMapOf<String, Any>(
+                        "assignedRole" to cleanRole,
+                        "updatedAt" to now
                     )
-                ).await()
+                    if (companyId != null && companyId.isNotBlank()) {
+                        credUpdates["companyId"] = companyId
+                        credUpdates["companyName"] = companyName.trim().take(120)
+                    }
+                    credRef.update(credUpdates).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
@@ -835,16 +1058,18 @@ class TeamWorkspaceRepository private constructor(
         }
         val path = "workspaces/${workspace.id}"
         return try {
-            db.collection("workspaces").document(workspace.id)
-                .update(
-                    mapOf(
-                        "memberUids" to FieldValue.arrayRemove(memberUid),
-                        "memberRoles.$memberUid" to FieldValue.delete(),
-                        "memberNames.$memberUid" to FieldValue.delete(),
-                        "memberEmails.$memberUid" to FieldValue.delete(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val updates = mutableMapOf<String, Any>(
+                "memberUids" to FieldValue.arrayRemove(memberUid),
+                "memberRoles.$memberUid" to FieldValue.delete(),
+                "memberNames.$memberUid" to FieldValue.delete(),
+                "memberEmails.$memberUid" to FieldValue.delete(),
+                "memberCompanyIds.$memberUid" to FieldValue.delete(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (workspace.securityPinHash.isNotBlank()) {
+                updates["securityPinHash"] = ""
+            }
+            db.collection("workspaces").document(workspace.id).update(updates).await()
             Result.success(Unit)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
@@ -872,11 +1097,15 @@ class TeamWorkspaceRepository private constructor(
                 "memberRoles.$memberUid" to FieldValue.delete(),
                 "memberNames.$memberUid" to FieldValue.delete(),
                 "memberEmails.$memberUid" to FieldValue.delete(),
+                "memberCompanyIds.$memberUid" to FieldValue.delete(),
                 "blockedUids" to FieldValue.arrayUnion(memberUid),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (cleanEmail.isNotBlank()) {
                 updates["blockedEmails"] = FieldValue.arrayUnion(cleanEmail)
+            }
+            if (workspace.securityPinHash.isNotBlank()) {
+                updates["securityPinHash"] = ""
             }
             db.collection("workspaces").document(workspace.id).update(updates).await()
             Result.success(Unit)
@@ -900,6 +1129,9 @@ class TeamWorkspaceRepository private constructor(
             if (!targetEmail.isNullOrBlank()) {
                 updates["blockedEmails"] = FieldValue.arrayRemove(targetEmail.trim().lowercase(Locale.ROOT))
             }
+            if (workspace.securityPinHash.isNotBlank()) {
+                updates["securityPinHash"] = ""
+            }
             db.collection("workspaces").document(workspace.id).update(updates).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -910,25 +1142,157 @@ class TeamWorkspaceRepository private constructor(
 
     suspend fun updateRolePermissions(
         workspace: SharedWorkspace,
-        role: ErpUserRole,
+        roleCode: String,
         allowedModuleCodes: List<String>
     ): Result<Unit> {
+        val cleanRole = roleCode.trim().uppercase(Locale.ROOT)
+        if (!isValidRoleCodeForWorkspace(workspace, cleanRole)) {
+            return Result.failure(IllegalArgumentException("Rol '$cleanRole' no válido."))
+        }
         val path = "workspaces/${workspace.id}"
+        val normalizedModules = (allowedModuleCodes + ErpModuleKey.DASHBOARD.code)
+            .map { it.trim().uppercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .distinct()
         val updatedMap = workspace.rolePermissions.toMutableMap()
-        updatedMap[role.code] = allowedModuleCodes.distinct()
+        updatedMap[cleanRole] = normalizedModules
         return try {
-            db.collection("workspaces").document(workspace.id)
-                .update(
-                    mapOf(
-                        "rolePermissions" to updatedMap,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val updates = mutableMapOf<String, Any>(
+                "rolePermissions" to updatedMap,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            workspace.customRoleForCode(cleanRole)?.let { existingCustom ->
+                updates["customRoles.$cleanRole"] = existingCustom.copy(allowedModules = normalizedModules).toMap()
+            }
+            if (workspace.securityPinHash.isNotBlank()) {
+                updates["securityPinHash"] = ""
+            }
+            db.collection("workspaces").document(workspace.id).update(updates).await()
             Result.success(Unit)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun saveCustomRole(
+        workspace: SharedWorkspace,
+        roleDef: CustomRoleDefinition
+    ): Result<CustomRoleDefinition> {
+        val uid = requireUserId()
+        if (workspace.ownerUid != uid) {
+            return Result.failure(IllegalStateException("Solo Gerencia (Propietario) puede crear o editar roles personalizados."))
+        }
+        val cleanLabel = roleDef.label.trim().take(48)
+        if (cleanLabel.length < 2) {
+            return Result.failure(IllegalArgumentException("Escribe un nombre válido para el rol (mínimo 2 caracteres)."))
+        }
+        val code = if (roleDef.code.trim().uppercase(Locale.ROOT).matches(CUSTOM_ROLE_REGEX)) {
+            roleDef.code.trim().uppercase(Locale.ROOT)
+        } else {
+            buildCustomRoleCode(cleanLabel)
+        }
+        val existingCount = workspace.customRoles.size
+        if (code !in workspace.customRoles && existingCount >= 30) {
+            return Result.failure(IllegalStateException("Alcanzaste el límite de 30 roles personalizados por proyecto."))
+        }
+        val cleanModules = (roleDef.allowedModules + ErpModuleKey.DASHBOARD.code)
+            .map { it.trim().uppercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val sanitized = roleDef.copy(
+            code = code,
+            label = cleanLabel,
+            description = roleDef.description.trim().take(160),
+            allowedModules = cleanModules
+        )
+        val path = "workspaces/${workspace.id}"
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "customRoles.$code" to sanitized.toMap(),
+                "rolePermissions.$code" to cleanModules,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (workspace.securityPinHash.isNotBlank()) {
+                updates["securityPinHash"] = ""
+            }
+            db.collection("workspaces").document(workspace.id).update(updates).await()
+            Result.success(sanitized)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCustomRole(
+        workspace: SharedWorkspace,
+        roleCode: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        if (workspace.ownerUid != uid) {
+            return Result.failure(IllegalStateException("Solo Gerencia (Propietario) puede eliminar roles personalizados."))
+        }
+        val cleanRole = roleCode.trim().uppercase(Locale.ROOT)
+        if (!cleanRole.matches(CUSTOM_ROLE_REGEX)) {
+            return Result.failure(IllegalArgumentException("Los roles predeterminados del sistema no se pueden eliminar."))
+        }
+        val assignedMembers = workspace.memberRoles.filterValues { it.equals(cleanRole, ignoreCase = true) }
+        if (assignedMembers.isNotEmpty()) {
+            return Result.failure(
+                IllegalStateException("Hay ${assignedMembers.size} miembro(s) con este rol. Reasígnalos primero antes de eliminarlo.")
+            )
+        }
+        val path = "workspaces/${workspace.id}"
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "customRoles.$cleanRole" to FieldValue.delete(),
+                "rolePermissions.$cleanRole" to FieldValue.delete(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (workspace.securityPinHash.isNotBlank()) {
+                updates["securityPinHash"] = ""
+            }
+            db.collection("workspaces").document(workspace.id).update(updates).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun isValidRoleCodeForWorkspace(workspace: SharedWorkspace, roleCode: String): Boolean {
+        val isBuiltIn = ErpUserRole.entries.any { it.code == roleCode }
+        if (isBuiltIn) return true
+        return roleCode.matches(CUSTOM_ROLE_REGEX) && workspace.customRoles.containsKey(roleCode)
+    }
+
+    private fun buildCustomRoleCode(label: String): String {
+        val deaccented = Normalizer.normalize(label, Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        val slug = deaccented.uppercase(Locale.ROOT)
+            .replace(Regex("[^A-Z0-9]+"), "_")
+            .trim('_')
+            .take(34)
+            .ifBlank { "ROL" }
+        val suffix = (1000..9999).random()
+        return "CUSTOM_${slug}_$suffix".take(48)
+    }
+
+    private fun generateUniqueCodeForCompany(companyShortName: String): String {
+        val deaccented = Normalizer.normalize(companyShortName, Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        val slug = deaccented.uppercase(Locale.ROOT)
+            .replace(Regex("[^A-Z0-9]"), "")
+            .take(6)
+            .ifBlank { "EMP" }
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val random = SecureRandom()
+        val randPart = buildString {
+            repeat(6) {
+                append(alphabet[random.nextInt(alphabet.length)])
+            }
+        }
+        return "KLP-$slug-$randPart".take(32)
     }
 
     suspend fun setProjectSecurityPin(
@@ -1075,6 +1439,8 @@ class TeamWorkspaceRepository private constructor(
     }
 
     companion object {
+        private val CUSTOM_ROLE_REGEX = Regex("^CUSTOM_[A-Z0-9_]{1,40}$")
+
         fun normalizeCode(raw: String): String =
             raw.trim()
                 .uppercase(Locale.US)

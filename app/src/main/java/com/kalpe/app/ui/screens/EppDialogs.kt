@@ -77,7 +77,7 @@ import com.kalpe.app.ui.theme.NavyContainer
 import com.kalpe.app.ui.theme.NavyPrimary
 import java.util.Locale
 
-private val INTERNAL_CODES = listOf("UN24", "UM24")
+private val INTERNAL_CODES = listOf("NUEVO", "USADO")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -326,7 +326,6 @@ fun WorkerFormDialog(
 
 /**
  * Official Multi-Item EPP / Uniforms Delivery Note (02_NOTA_ENTREGA) & Return Registration (04_REGISTRO_RETORNOS).
- * Strictly displays ONLY raw codes UN24 / UM24 without any condition labels.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -376,9 +375,9 @@ fun EppBatchNoteDialog(
     var linkedProduct by remember { mutableStateOf<Product?>(initialDeliverableProduct) }
     var itemCode by remember {
         mutableStateOf(
-            initialReturnItem?.itemCode?.ifBlank { "UN24" }
+            initialReturnItem?.itemCode?.ifBlank { "NUEVO" }
                 ?: initialDeliverableProduct?.sku
-                ?: "UN24"
+                ?: "NUEVO"
         )
     }
     var itemDescription by remember {
@@ -415,7 +414,7 @@ fun EppBatchNoteDialog(
             if (initialReturnItem != null && initialType == EppRecordType.RETORNO) {
                 add(
                     EppBatchLineInput(
-                        itemCode = initialReturnItem.itemCode.ifBlank { "UN24" },
+                        itemCode = initialReturnItem.itemCode.ifBlank { "NUEVO" },
                         itemDescription = initialReturnItem.itemDescription,
                         size = initialReturnItem.size.ifBlank { "U" },
                         quantity = initialReturnItem.netQuantity,
@@ -582,7 +581,7 @@ fun EppBatchNoteDialog(
                                     if (!alreadyAdded) {
                                         draftLines.add(
                                             EppBatchLineInput(
-                                                itemCode = act.itemCode.ifBlank { "UN24" },
+                                                itemCode = act.itemCode.ifBlank { "NUEVO" },
                                                 itemDescription = act.itemDescription,
                                                 size = act.size.ifBlank { "U" },
                                                 quantity = act.netQuantity,
@@ -604,7 +603,7 @@ fun EppBatchNoteDialog(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(act.itemDescription, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("Ctrl ${act.controlNumber} • ${act.itemCode} • Talla ${act.size} • ${act.daysElapsed}d", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Control ${act.controlNumber} • ${act.itemCode} • Talla ${act.size} • ${act.daysElapsed} días", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     StatusPill(
                                         label = if (alreadyAdded) "Listo" else "+ x${formatQty(act.netQuantity)}",
@@ -644,9 +643,9 @@ fun EppBatchNoteDialog(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val refTag = if (line.referenceControlNumber.isNotBlank()) " • Ctrl ${line.referenceControlNumber}" else ""
+                                    val refTag = if (line.referenceControlNumber.isNotBlank()) " • Control ${line.referenceControlNumber}" else ""
                                     Text(
-                                        text = "${line.itemCode} • Talla ${line.size} • Cant. ${formatQty(line.quantity)} • ${line.reason}$refTag",
+                                        text = "${line.itemCode} • Talla ${line.size} • Cantidad ${formatQty(line.quantity)} • ${line.reason}$refTag",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -688,7 +687,7 @@ fun EppBatchNoteDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Sin inventario real de EPP / Uniformes (UN24/UM24). Carga primero tus existencias en Catálogos → Inventario Stock antes de emitir entregas.",
+                                text = "Sin inventario real de EPP y Uniformes. Carga primero tus existencias en Catálogos → Inventario General antes de emitir entregas.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CrimsonDanger,
                                 modifier = Modifier.padding(12.dp)
@@ -746,22 +745,27 @@ fun EppBatchNoteDialog(
                     )
                 }
 
-                // Code chips (UN24 / UM24) + Quantity
+                // Condition / Code chips (Nuevo / Usado) + Quantity
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Código:", style = MaterialTheme.typography.labelMedium)
+                    Text("Condición:", style = MaterialTheme.typography.labelMedium)
                     INTERNAL_CODES.forEach { code ->
+                        val legacyCode = if (code == "NUEVO") "UN24" else "UM24"
                         FilterChip(
-                            selected = itemCode.equals(code, ignoreCase = true) || itemCode.startsWith(code, ignoreCase = true),
+                            selected = itemCode.equals(code, ignoreCase = true) ||
+                                itemCode.startsWith(code, ignoreCase = true) ||
+                                itemCode.contains(legacyCode, ignoreCase = true),
                             onClick = {
                                 if (recordType == EppRecordType.RETORNO) {
                                     itemCode = code
                                 }
                             },
-                            enabled = recordType == EppRecordType.RETORNO || itemCode.startsWith(code, ignoreCase = true),
+                            enabled = recordType == EppRecordType.RETORNO ||
+                                itemCode.startsWith(code, ignoreCase = true) ||
+                                itemCode.contains(legacyCode, ignoreCase = true),
                             label = { Text(code, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.testTag("epp_code_${code.lowercase()}")
                         )
@@ -770,7 +774,7 @@ fun EppBatchNoteDialog(
                     OutlinedTextField(
                         value = qtyText,
                         onValueChange = { qtyText = it },
-                        label = { Text("Cant.") },
+                        label = { Text("Cantidad") },
                         isError = hasStockError && linkedProduct != null,
                         singleLine = true,
                         modifier = Modifier.width(84.dp)
@@ -828,7 +832,7 @@ fun EppBatchNoteDialog(
                         draftLines.add(
                             EppBatchLineInput(
                                 linkedProduct = linkedProduct,
-                                itemCode = itemCode.trim().ifBlank { "UN24" },
+                                itemCode = itemCode.trim().ifBlank { "NUEVO" },
                                 itemDescription = itemDescription.trim(),
                                 size = size.trim().ifBlank { "U" },
                                 quantity = currentLineQty,
@@ -896,7 +900,7 @@ fun EppBatchNoteDialog(
                         listOf(
                             EppBatchLineInput(
                                 linkedProduct = linkedProduct,
-                                itemCode = itemCode.trim().ifBlank { "UN24" },
+                                itemCode = itemCode.trim().ifBlank { "NUEVO" },
                                 itemDescription = itemDescription.trim(),
                                 size = size.trim().ifBlank { "U" },
                                 quantity = currentLineQty,
@@ -1115,7 +1119,7 @@ fun WorkerProfileDialog(
                                     )
                                 }
                                 Text(
-                                    text = "Ctrl ${item.controlNumber} • ${item.deliveryDateIso} • ${item.itemCode} • Talla ${item.size} • x${formatQty(item.netQuantity)}",
+                                    text = "Control ${item.controlNumber} • ${item.deliveryDateIso} • ${item.itemCode} • Talla ${item.size} • x${formatQty(item.netQuantity)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1161,7 +1165,7 @@ fun WorkerProfileDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Ctrl ${rec.controlNumber} • ${rec.itemDescription}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Control ${rec.controlNumber} • ${rec.itemDescription}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     "${rec.effectiveDateIso()} • ${rec.itemCode} • Talla ${rec.size} • ${rec.reason}",
                                     style = MaterialTheme.typography.labelSmall,

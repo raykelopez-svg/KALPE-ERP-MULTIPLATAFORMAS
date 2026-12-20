@@ -1,17 +1,32 @@
 package com.kalpe.app
 
+import com.kalpe.app.data.exporter.InventoryExcelExporter
+import com.kalpe.app.data.exporter.StockUnifiedCategory
 import com.kalpe.app.data.market.MarketSearchTokens
 import com.kalpe.app.data.model.ClientDotationItem
 import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.CompanyFixedAsset
+import com.kalpe.app.data.model.CustomRoleDefinition
 import com.kalpe.app.data.model.DeliveryNote
 import com.kalpe.app.data.model.DotationFrequency
+import com.kalpe.app.data.model.ErpActionPermission
 import com.kalpe.app.data.model.ErpLineItem
+import com.kalpe.app.data.model.ErpModuleKey
+import com.kalpe.app.data.model.ErpUserRole
+import com.kalpe.app.data.model.FixedAssetStatus
 import com.kalpe.app.data.model.LogisticsMode
+import com.kalpe.app.data.model.NoteTemplateConfig
+import com.kalpe.app.data.model.NoteTemplateType
 import com.kalpe.app.data.model.Product
 import com.kalpe.app.data.model.ProjectSecurityHelper
+import com.kalpe.app.data.model.QuoteDraftDocument
+import com.kalpe.app.data.model.QuoteDraftItemPayload
 import com.kalpe.app.data.model.QuoteDraftLine
+import com.kalpe.app.data.model.QuoteDraftStatus
+import com.kalpe.app.data.model.SharedWorkspace
 import com.kalpe.app.data.model.Supplier
 import com.kalpe.app.data.model.SupplierPriceEntry
+import com.kalpe.app.data.util.InventoryCorrelativeHelper
 import com.kalpe.app.viewmodel.ErpWorkspaceSnapshot
 import com.kalpe.app.viewmodel.HistoricalPageReducer
 import com.kalpe.app.viewmodel.MrpQuoterCalculator
@@ -272,5 +287,152 @@ class KalpeDomainUnitTest {
 
         val specialItemToMain = specialItemDefault.copy(returnTargetInventory = "MAIN")
         assertEquals("PRINCIPAL", specialItemToMain.effectiveReturnTarget())
+    }
+
+    @Test
+    fun `company fixed asset resolves status enum and computes bolivares cost safely`() {
+        val asset = CompanyFixedAsset(
+            id = "fa_1",
+            companyId = "c1",
+            assetCode = "MOB-001",
+            name = "Escritorio Ejecutivo",
+            category = "Mobiliario de Oficina",
+            locationArea = "Gerencia",
+            acquisitionCostUsd = 250.0,
+            status = FixedAssetStatus.EN_MANTENIMIENTO.code
+        )
+        assertEquals(FixedAssetStatus.EN_MANTENIMIENTO, asset.statusEnum())
+        assertEquals(25000.0, asset.costBs(100.0), 0.001)
+        // Guards against invalid <= 0 BCV rates
+        assertEquals(250.0, asset.costBs(0.0), 0.001)
+
+        val unknownStatusAsset = asset.copy(status = "INVALID_CODE")
+        assertEquals(FixedAssetStatus.OPERATIVO, unknownStatusAsset.statusEnum())
+    }
+
+    @Test
+    fun `note template config propagates colors signatures and merges fallbacks cleanly`() {
+        val template = NoteTemplateConfig(
+            templateType = NoteTemplateType.NOTA_ENTREGA.code,
+            customTitle = "NOTA DE DESPACHO CORPORATIVA",
+            customSubtitle = "",
+            legalClause = "Cláusula de custodia verificada.",
+            signatureLeftLabel = "ALMACÉN",
+            signatureCenterLabel = "CHOFER",
+            signatureRightLabel = "CLIENTE",
+            primaryColorHex = "#1E3A8A",
+            accentColorHex = "#0EA5E9",
+            showPrices = false
+        )
+        val merged = template.toOverrides().mergedWith(
+            fallbackTitle = "TÍTULO FALLBACK",
+            fallbackSubtitle = "Subtítulo por defecto",
+            fallbackObservations = "Obs fallback"
+        )
+        assertEquals("NOTA DE DESPACHO CORPORATIVA", merged.title)
+        assertEquals("Subtítulo por defecto", merged.subtitle)
+        assertEquals("Cláusula de custodia verificada.", merged.observations)
+        assertEquals("#1E3A8A", merged.primaryColorHex)
+        assertEquals("#0EA5E9", merged.accentColorHex)
+        assertEquals("ALMACÉN", merged.signatureLeftLabel)
+        assertEquals("CHOFER", merged.signatureCenterLabel)
+        assertEquals("CLIENTE", merged.signatureRightLabel)
+        assertFalse(merged.showPrices)
+    }
+
+    @Test
+    fun `inventory categories use Productos y Materiales and preserve legacy uniform classification compatibility`() {
+        assertEquals("Productos y Materiales", StockUnifiedCategory.MATERIALES.label)
+        assertTrue(
+            InventoryCorrelativeHelper.BASE_STOCK_CATEGORIES.any {
+                it.prefix == "MAT" && it.name == "Productos y Materiales"
+            }
+        )
+        assertEquals("UNIFN-001", InventoryCorrelativeHelper.suggestNextSku("Uniformes Nuevos", emptyList()))
+        assertEquals("UNIFU-001", InventoryCorrelativeHelper.suggestNextSku("Uniformes Usados", emptyList()))
+
+        val legacyNewUniform = Product(id = "u1", sku = "UN24-CAM-01", category = "un24", description = "Camisa")
+        val legacyUsedUniform = Product(id = "u2", sku = "UM24-PAN-01", category = "um24", description = "Pantalón")
+        val generalMaterial = Product(id = "m1", sku = "MAT-001", category = "Productos y Materiales", description = "Repuesto")
+
+        assertEquals(StockUnifiedCategory.UNIFORMES_UN24, InventoryExcelExporter.classifyStockCategory(legacyNewUniform))
+        assertEquals(StockUnifiedCategory.UNIFORMES_UM24, InventoryExcelExporter.classifyStockCategory(legacyUsedUniform))
+        assertEquals(StockUnifiedCategory.MATERIALES, InventoryExcelExporter.classifyStockCategory(generalMaterial))
+    }
+
+    @Test
+    fun `custom roles enforce visible modules granular actions and workspace role lookups`() {
+        val customCoord = CustomRoleDefinition(
+            code = "CUSTOM_COORDINADOR",
+            label = "Coordinador de Logística",
+            description = "Coordina cotizaciones y pagos menores",
+            allowedModules = listOf(ErpModuleKey.PURCHASES.code, ErpModuleKey.FINANCE.code),
+            canApprovePurchases = true,
+            canPayInvoices = false,
+            canManageQuotes = true,
+            canExportData = true
+        )
+        val workspace = SharedWorkspace(
+            id = "ws_test",
+            name = "Proyecto Demo",
+            ownerUid = "owner_1",
+            memberUids = listOf("owner_1", "user_2"),
+            memberRoles = mapOf("user_2" to "CUSTOM_COORDINADOR"),
+            memberCompanyIds = mapOf("user_2" to "comp_99"),
+            customRoles = mapOf("CUSTOM_COORDINADOR" to customCoord)
+        )
+
+        assertEquals("CUSTOM_COORDINADOR", workspace.roleCodeForUser("user_2"))
+        assertEquals("comp_99", workspace.companyIdForUser("user_2"))
+        assertEquals("Coordinador de Logística", workspace.roleLabelForCode("CUSTOM_COORDINADOR"))
+        assertTrue(workspace.allRoleOptions().any { it.isCustom && it.code == "CUSTOM_COORDINADOR" })
+
+        val allowed = workspace.allowedModuleCodesForRoleCode("CUSTOM_COORDINADOR")
+        assertTrue(ErpModuleKey.DASHBOARD.code in allowed)
+        assertTrue(ErpModuleKey.PURCHASES.code in allowed)
+        assertTrue(ErpModuleKey.FINANCE.code in allowed)
+        assertFalse(ErpModuleKey.TEAM_AUDIT.code in allowed)
+
+        assertTrue(workspace.hasActionPermission("CUSTOM_COORDINADOR", false, ErpActionPermission.APPROVE_PURCHASES))
+        assertTrue(workspace.hasActionPermission("CUSTOM_COORDINADOR", false, ErpActionPermission.MANAGE_QUOTES))
+        assertFalse(workspace.hasActionPermission("CUSTOM_COORDINADOR", false, ErpActionPermission.PAY_INVOICES))
+        assertTrue(workspace.hasActionPermission(ErpUserRole.ALMACEN.code, true, ErpActionPermission.PAY_INVOICES))
+    }
+
+    @Test
+    fun `quote draft document round trips status enum and line item payloads cleanly`() {
+        val payload = QuoteDraftItemPayload(
+            productId = "p_1",
+            sku = "MAT-010",
+            description = "Guante de Carnaza",
+            uom = "PAR",
+            quantity = 12.0,
+            selectedSupplierId = "sup_5",
+            selectedSupplierName = "Suministros Central",
+            unitBasePriceUsd = 3.25,
+            manualSelection = true,
+            observation = "Entrega inmediata",
+            presentation = "Paquete x 6",
+            packUnits = 6.0,
+            ivaPercent = 16
+        )
+        val restored = QuoteDraftItemPayload.fromRawMap(payload.toMap())
+        assertEquals("MAT-010", restored.sku)
+        assertEquals(12.0, restored.quantity, 0.001)
+        assertEquals("sup_5", restored.selectedSupplierId)
+        assertEquals(3.25, restored.unitBasePriceUsd, 0.001)
+        assertTrue(restored.manualSelection)
+        assertEquals(6.0, restored.packUnits, 0.001)
+
+        val draft = QuoteDraftDocument(
+            id = "qd_1",
+            quoteCode = "COT-KLP-2026-0001",
+            title = "Reposición urgente",
+            status = QuoteDraftStatus.POR_APROBACION.code,
+            items = listOf(payload.toMap())
+        )
+        assertEquals(QuoteDraftStatus.POR_APROBACION, draft.statusEnum())
+        assertEquals(QuoteDraftStatus.EN_PROCESO, draft.copy(status = "DESCONOCIDO").statusEnum())
+        assertEquals(1, draft.parsedItems().size)
     }
 }

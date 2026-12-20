@@ -346,7 +346,7 @@ fun AuthScreen(
                             icon = Icons.Rounded.Business,
                             accent = Color(0xFF38BDF8),
                             title = "Multiempresa y Fiscal",
-                            subtitle = "Empresas ilimitadas, tasa BCV, CxP y retenciones IVA.",
+                            subtitle = "Empresas ilimitadas, tasa BCV, Cuentas por Pagar y retenciones IVA.",
                             modifier = Modifier.weight(1f)
                         )
                         CommercialCapabilityCard(

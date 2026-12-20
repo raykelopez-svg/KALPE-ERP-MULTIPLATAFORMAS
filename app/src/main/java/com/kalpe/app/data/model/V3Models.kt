@@ -460,7 +460,7 @@ data class TransportTrip(
 // --- NOTE TEMPLATE STUDIO (CENTRO DE NOTAS Y PLANTILLAS) ---
 
 enum class NoteTemplateType(val code: String, val label: String, val defaultTitle: String) {
-    NOTA_ENTREGA("NOTA_ENTREGA", "Nota de Entrega", "NOTA DE ENTREGA DE MATERIALES"),
+    NOTA_ENTREGA("NOTA_ENTREGA", "Nota de Entrega", "NOTA DE ENTREGA DE PRODUCTOS Y MATERIALES"),
     NOTA_RETORNO("NOTA_RETORNO", "Nota de Retorno", "NOTA DE RETORNO A ALMACÉN"),
     SERVICIO_ESPECIAL("SERVICIO_ESPECIAL", "Nota Servicio Especial", "NOTA DE ENTREGA — SERVICIO ESPECIAL"),
     ACTA_EPP("ACTA_EPP", "Acta EPP / Uniformes (LOPCYMAT)", "ACTA DE ENTREGA DE EPP Y UNIFORMES"),
@@ -498,6 +498,8 @@ data class NoteTemplateConfig(
     val logoPosition: String = "LEFT",
     val logoScale: Double = 1.0,
     val fontScale: Double = 1.0,
+    val primaryColorHex: String = "",
+    val accentColorHex: String = "",
     val showPrices: Boolean = true,
     val showCodes: Boolean = true,
     val showSignatures: Boolean = true,
@@ -512,9 +514,14 @@ data class NoteTemplateConfig(
         introText = introText,
         observations = legalClause,
         footerNote = footerNote,
+        signatureLeftLabel = signatureLeftLabel,
+        signatureCenterLabel = signatureCenterLabel,
+        signatureRightLabel = signatureRightLabel,
         logoPosition = logoPosition.ifBlank { "LEFT" },
         logoScale = logoScale.toFloat().coerceIn(0.6f, 1.4f),
         fontScale = fontScale.toFloat().coerceIn(0.8f, 1.25f),
+        primaryColorHex = primaryColorHex,
+        accentColorHex = accentColorHex,
         showPrices = showPrices,
         showCodes = showCodes,
         showSignatures = showSignatures
