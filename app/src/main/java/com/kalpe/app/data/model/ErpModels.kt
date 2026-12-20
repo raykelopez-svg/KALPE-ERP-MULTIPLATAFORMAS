@@ -1391,9 +1391,18 @@ data class AuditLogEntry(
     val summary: String = "",
     val actorName: String = "",
     val actorRole: String = ErpUserRole.GERENCIA.code,
+    val snapshotCollection: String = "",
+    val snapshotDocId: String = "",
+    val snapshotJson: String = "",
+    val restorable: Boolean = false,
+    val restoredAt: String = "",
+    val restoredBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
     fun roleEnum(): ErpUserRole = ErpUserRole.fromCode(actorRole)
+    fun hasSnapshot(): Boolean = snapshotJson.isNotBlank()
+    fun isRestored(): Boolean = restoredAt.isNotBlank()
+    fun canRestore(): Boolean = restorable && snapshotCollection.isNotBlank() && snapshotJson.isNotBlank() && !isRestored()
 }
 
 // --- PHASE 6: MULTI-USER SHARED WORKSPACES & CUSTOM INVITE CODES / QR ---

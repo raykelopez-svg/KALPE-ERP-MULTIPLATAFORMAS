@@ -659,6 +659,20 @@ class FinanceAuditRepository private constructor(
         userRoot(uid).collection("client_invoices").document(invoice.id).delete().await()
     }
 
+    suspend fun captureDocumentSnapshot(
+        collection: String,
+        docId: String
+    ): Triple<String, String, String>? = runCatching {
+        val uid = requireUserId()
+        if (collection.isBlank() || docId.isBlank()) return@runCatching null
+        val snap = userRoot(uid).collection(collection).document(docId).get().await()
+        if (!snap.exists()) return@runCatching null
+        val json = com.kalpe.app.data.util.AuditSnapshotHelper.serializeMap(snap.data)
+        if (json.isBlank()) return@runCatching null
+        val compId = snap.getString("companyId").orEmpty()
+        Triple(compId, docId, json)
+    }.getOrNull()
+
     suspend fun recordAuditEvent(
         companyId: String,
         module: String,
@@ -666,23 +680,85 @@ class FinanceAuditRepository private constructor(
         documentRef: String,
         summary: String,
         actorName: String,
-        actorRole: String
+        actorRole: String,
+        snapshotCollection: String = "",
+        snapshotDocId: String = "",
+        snapshotJson: String = "",
+        restorable: Boolean = false
     ): Result<Unit> = runCatching {
         val uid = requireUserId()
         if (companyId.isBlank()) return@runCatching
-        userRoot(uid).collection("audit_logs").document().set(
-            mapOf(
-                "userId" to uid,
-                "companyId" to companyId,
-                "module" to module.trim().take(40).ifBlank { "SISTEMA" },
-                "action" to action.trim().take(60).ifBlank { "ACCION" },
-                "documentRef" to documentRef.trim().take(60),
-                "summary" to summary.trim().take(240).ifBlank { "Evento registrado" },
-                "actorName" to actorName.trim().take(100).ifBlank { "Administrador" },
-                "actorRole" to sanitizeActorRoleCode(actorRole),
-                "createdAt" to FieldValue.serverTimestamp()
+        val payload = mutableMapOf<String, Any>(
+            "userId" to uid,
+            "companyId" to companyId,
+            "module" to module.trim().take(40).ifBlank { "SISTEMA" },
+            "action" to action.trim().take(60).ifBlank { "ACCION" },
+            "documentRef" to documentRef.trim().take(60),
+            "summary" to summary.trim().take(240).ifBlank { "Evento registrado" },
+            "actorName" to actorName.trim().take(100).ifBlank { "Administrador" },
+            "actorRole" to sanitizeActorRoleCode(actorRole),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        if (snapshotJson.isNotBlank()) {
+            payload["snapshotCollection"] = snapshotCollection.trim().take(60)
+            payload["snapshotDocId"] = snapshotDocId.trim().take(128)
+            payload["snapshotJson"] = snapshotJson.take(24000)
+            payload["restorable"] = restorable && snapshotCollection.isNotBlank()
+        }
+        userRoot(uid).collection("audit_logs").document().set(payload).await()
+    }
+
+    suspend fun restoreFromAuditLog(
+        entry: AuditLogEntry,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        require(entry.canRestore()) {
+            "Este registro no contiene un respaldo restaurable o ya fue restaurado previamente."
+        }
+        val restoredMap = com.kalpe.app.data.util.AuditSnapshotHelper.toRestoreMap(entry.snapshotJson).toMutableMap()
+        require(restoredMap.isNotEmpty()) {
+            "El respaldo almacenado está vacío o no tiene campos válidos para restaurar."
+        }
+        val ts = FieldValue.serverTimestamp()
+        restoredMap["userId"] = uid
+        restoredMap["createdAt"] = ts
+        restoredMap["updatedAt"] = ts
+        if (entry.companyId.isNotBlank() && !restoredMap.containsKey("companyId")) {
+            restoredMap["companyId"] = entry.companyId
+        }
+        val rootRef = userRoot(uid)
+        val col = rootRef.collection(entry.snapshotCollection)
+        val preferredId = entry.snapshotDocId.trim().takeIf { it.isNotBlank() }
+        val targetRef = if (preferredId != null) {
+            val existing = col.document(preferredId).get().await()
+            if (!existing.exists()) col.document(preferredId) else col.document()
+        } else {
+            col.document()
+        }
+        val restoredAtStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
+        val batch = db.batch()
+        batch.set(targetRef, restoredMap)
+        if (entry.id.isNotBlank()) {
+            batch.update(
+                rootRef.collection("audit_logs").document(entry.id),
+                mapOf(
+                    "restoredAt" to restoredAtStr,
+                    "restoredBy" to actorName.trim().take(100).ifBlank { "Administrador" }
+                )
             )
-        ).await()
+        }
+        batch.commit().await()
+        recordAuditEvent(
+            companyId = entry.companyId.ifBlank { (restoredMap["companyId"] as? String).orEmpty() },
+            module = entry.module,
+            action = "RESTAURACION",
+            documentRef = entry.documentRef,
+            summary = "Registro restaurado desde Auditoría (${com.kalpe.app.data.util.AuditSnapshotHelper.collectionLabel(entry.snapshotCollection)}).",
+            actorName = actorName,
+            actorRole = actorRole
+        )
     }
 
     private fun sanitizeActorRoleCode(raw: String): String =

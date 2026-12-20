@@ -1486,6 +1486,7 @@ fun ErpAppShell(
                                         hasMoreAuditHistory = paginationState.auditLogsHasMore && data.auditLogs.size >= 40,
                                         isLoadingMoreAuditHistory = paginationState.auditLogsLoadingMore,
                                         onLoadMoreAuditHistory = viewModel::loadMoreAuditLogs,
+                                        onRestoreAuditSnapshot = viewModel::restoreAuditSnapshot,
                                         onNotify = viewModel::notifyMessage
                                     )
                                 }

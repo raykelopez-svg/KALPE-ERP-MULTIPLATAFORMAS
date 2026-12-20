@@ -119,32 +119,12 @@ fun AuthScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF071527),
-                        NavyPrimaryDark,
-                        Color(0xFF0F2D4E)
+                        Color(0xFF0E1117),
+                        Color(0xFF141A24),
+                        Color(0xFF10151E)
                     )
                 )
             )
-            .drawWithCache {
-                val topCenter = Offset(size.width * 0.85f, size.height * 0.14f)
-                val topRadius = (size.width * 0.72f).coerceAtLeast(1f)
-                val topBrush = Brush.radialGradient(
-                    colors = listOf(CyanSecondary.copy(alpha = 0.24f), Color.Transparent),
-                    center = topCenter,
-                    radius = topRadius
-                )
-                val bottomCenter = Offset(size.width * 0.12f, size.height * 0.82f)
-                val bottomRadius = (size.width * 0.65f).coerceAtLeast(1f)
-                val bottomBrush = Brush.radialGradient(
-                    colors = listOf(EmeraldSuccess.copy(alpha = 0.14f), Color.Transparent),
-                    center = bottomCenter,
-                    radius = bottomRadius
-                )
-                onDrawBehind {
-                    drawCircle(brush = topBrush, center = topCenter, radius = topRadius)
-                    drawCircle(brush = bottomBrush, center = bottomCenter, radius = bottomRadius)
-                }
-            }
     ) {
         Column(
             modifier = Modifier
@@ -162,14 +142,14 @@ fun AuthScreen(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = CyanSecondary.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f))
+                    color = Color.White.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
                 ) {
                     Text(
-                        text = "SUITE ERP CORPORATIVA EN LA NUBE",
+                        text = "SUITE EMPRESARIAL EN LA NUBE",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFBAE6FD),
-                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFD0D8E4),
+                        fontWeight = FontWeight.SemiBold,
                         letterSpacing = 1.2.sp,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                     )
@@ -344,7 +324,7 @@ fun AuthScreen(
                     ) {
                         CommercialCapabilityCard(
                             icon = Icons.Rounded.Business,
-                            accent = Color(0xFF38BDF8),
+                            accent = Color(0xFF9DB4D0),
                             title = "Multiempresa y Fiscal",
                             subtitle = "Empresas ilimitadas, tasa BCV, Cuentas por Pagar y retenciones IVA.",
                             modifier = Modifier.weight(1f)

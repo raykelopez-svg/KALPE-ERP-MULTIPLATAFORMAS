@@ -128,6 +128,7 @@ fun TeamAuditScreen(
     hasMoreAuditHistory: Boolean = false,
     isLoadingMoreAuditHistory: Boolean = false,
     onLoadMoreAuditHistory: () -> Unit = {},
+    onRestoreAuditSnapshot: (AuditLogEntry) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val isOwner = activeWorkspace?.isOwner(currentUserId) == true
@@ -161,6 +162,8 @@ fun TeamAuditScreen(
     var showCustomRoleDialog by remember { mutableStateOf(false) }
     var editingCustomRole by remember { mutableStateOf<CustomRoleDefinition?>(null) }
     var deletingCustomRole by remember { mutableStateOf<CustomRoleDefinition?>(null) }
+    var selectedAuditEntry by remember { mutableStateOf<AuditLogEntry?>(null) }
+    val canRestoreAudit = isOwner || activeRoleCode.equals(ErpUserRole.GERENCIA.code, true) || activeRoleCode.equals(ErpUserRole.ADMINISTRACION.code, true)
 
     Column(modifier = Modifier.fillMaxSize().testTag("team_audit_screen")) {
         PrimaryTabRow(selectedTabIndex = selectedTab) {
@@ -768,7 +771,10 @@ fun TeamAuditScreen(
                         }
                     } else {
                         items(filteredLogs, key = { it.id }) { entry ->
-                            TeamAuditLogCard(entry)
+                            TeamAuditLogCard(
+                                entry = entry,
+                                onClick = { selectedAuditEntry = entry }
+                            )
                         }
                         if (hasMoreAuditHistory || isLoadingMoreAuditHistory) {
                             item(key = "audit_load_more_footer") {
@@ -797,6 +803,15 @@ fun TeamAuditScreen(
                 }
             }
         }
+    }
+
+    selectedAuditEntry?.let { entry ->
+        AuditSnapshotDetailDialog(
+            entry = entry,
+            canRestorePermission = canRestoreAudit,
+            onRestore = onRestoreAuditSnapshot,
+            onDismiss = { selectedAuditEntry = null }
+        )
     }
 
     // Generate / Rotate Unique Company Access Code Dialog
@@ -1388,31 +1403,80 @@ private fun InviteCodeEditorDialog(
 }
 
 @Composable
-private fun TeamAuditLogCard(entry: AuditLogEntry) {
+private fun TeamAuditLogCard(
+    entry: AuditLogEntry,
+    onClick: () -> Unit
+) {
     Surface(
+        onClick = onClick,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (entry.canRestore()) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("audit_log_card_${entry.id}")
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StatusPill(label = entry.module, containerColor = CyanContainer, contentColor = NavyPrimary)
-                    Text(entry.action.replace('_', ' '), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    StatusPill(
+                        label = entry.module.replace('_', ' '),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = entry.action.replace('_', ' '),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
-                StatusPill(label = entry.roleEnum().label, containerColor = EmeraldContainer.copy(alpha = 0.7f), contentColor = EmeraldSuccess)
+                StatusPill(
+                    label = entry.roleEnum().label,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            Text(entry.summary, style = MaterialTheme.typography.bodySmall)
             Text(
-                text = "Referencia: ${entry.documentRef.ifBlank { "-" }} • ${entry.actorName} • ${formatTimestamp(entry.createdAt)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = entry.summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Referencia: ${entry.documentRef.ifBlank { "-" }} • ${entry.actorName} • ${formatTimestamp(entry.createdAt)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (entry.isRestored()) {
+                    StatusPill(label = "Restaurado", containerColor = EmeraldContainer, contentColor = EmeraldSuccess)
+                } else if (entry.canRestore()) {
+                    StatusPill(
+                        label = "Ver / Restaurar",
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                } else if (entry.hasSnapshot()) {
+                    StatusPill(
+                        label = "Ver detalle",
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }

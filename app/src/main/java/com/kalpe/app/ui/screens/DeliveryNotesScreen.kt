@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1065,12 +1066,17 @@ private fun EmitDeliveryNoteDialog(
                 if (isReturn) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = CyanContainer.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.4f)),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Nota de Entrega Origen (Obligatoria) *", style = MaterialTheme.typography.labelLarge, color = CyanSecondary, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Nota de Entrega Origen (Obligatoria) *",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
                             if (outboundNotes.isEmpty()) {
                                 Text(
                                     text = "No hay Notas de Entrega previas emitidas. Solo puedes retornar ítems previamente entregados.",
@@ -1566,133 +1572,45 @@ private fun EmitDeliveryNoteDialog(
                 }
 
                 if (!isReturn) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
-                            selected = !useSpecialPool,
-                            onClick = { useSpecialPool = false; stockError = null },
-                            leadingIcon = { Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Inventario Principal (${products.size})") },
-                            modifier = Modifier.testTag("delivery_pool_main_chip")
+                    if (products.isEmpty() && specialInventoryItems.isEmpty()) {
+                        Text(
+                            "No hay productos ni artículos retornables registrados.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FilterChip(
-                            selected = useSpecialPool,
-                            onClick = { useSpecialPool = true; stockError = null },
-                            leadingIcon = { Icon(Icons.Rounded.Recycling, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Inventario Retornable (${specialInventoryItems.size})") },
-                            modifier = Modifier.testTag("delivery_pool_special_chip")
-                        )
-                    }
-
-                    if (!useSpecialPool) {
-                        if (products.isEmpty()) {
-                            Text("No hay productos registrados en el Inventario Principal.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            OutlinedButton(onClick = { productExpanded = true }, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                val labelTxt = selectedProduct?.let { "${it.description} (Disponible: ${formatQty(it.currentStock)} ${it.uom})" } ?: "Buscar producto del inventario..."
-                                Text(text = labelTxt, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (productExpanded) {
-                                com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
-                                    title = "Seleccionar Producto (Inventario Principal)",
-                                    searchPlaceholder = "Buscar por SKU, descripción o categoría...",
-                                    items = sortedProducts,
-                                    selectedKey = selectedProduct?.id,
-                                    keyOf = { it.id },
-                                    titleOf = { it.description },
-                                    subtitleOf = { "SKU ${it.sku} • ${it.category}" },
-                                    badgeOf = { prod ->
-                                        val hasStock = prod.currentStock > 0.0
-                                        "Disponible: ${formatQty(prod.currentStock)} ${prod.uom}" to (
-                                            if (hasStock) EmeraldContainer to EmeraldSuccess else CrimsonContainer to CrimsonDanger
-                                        )
-                                    },
-                                    searchTokensOf = { listOf(it.description, it.sku, it.category, it.uom) },
-                                    onSelect = { prod ->
-                                        selectedProduct = prod
-                                        productExpanded = false
-                                    },
-                                    onDismiss = { productExpanded = false }
-                                )
-                            }
-                        }
                     } else {
-                        if (specialInventoryItems.isEmpty()) {
+                        Button(
+                            onClick = { productExpanded = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("delivery_open_unified_selector_button")
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                "No hay artículos cargados en Inventario Retornable. Ingrésalos desde Catálogos → Inventario Retornable.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Seleccionar y agregar artículos (${products.size + specialInventoryItems.size})",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        } else {
-                            OutlinedButton(onClick = { productExpanded = true }, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                val labelTxt = selectedSpecialItem?.let { "[Retornable] ${it.name} (Disponible: ${formatQty(it.availableQuantity)} ${it.uom})" } ?: "Buscar artículo retornable..."
-                                Text(text = labelTxt, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (productExpanded) {
-                                com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
-                                    title = "Seleccionar Artículo (Inventario Retornable)",
-                                    searchPlaceholder = "Buscar por código, nombre o categoría...",
-                                    items = sortedSpecialItems,
-                                    selectedKey = selectedSpecialItem?.id,
-                                    keyOf = { it.id },
-                                    titleOf = { "${it.name} [${it.statusEnum().label}]" },
-                                    subtitleOf = { "Código ${it.code} • ${it.category}" },
-                                    badgeOf = { s ->
-                                        val ok = s.availableQuantity > 0.0
-                                        "Disponible: ${formatQty(s.availableQuantity)}/${formatQty(s.totalQuantity)} ${s.uom}" to (
-                                            if (ok) CyanContainer to CyanSecondary else AmberContainer to AmberTertiary
-                                        )
-                                    },
-                                    searchTokensOf = { listOf(it.name, it.code, it.category, it.uom) },
-                                    onSelect = { sItem ->
-                                        selectedSpecialItem = sItem
-                                        productExpanded = false
-                                    },
-                                    onDismiss = { productExpanded = false }
-                                )
-                            }
                         }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = qtyInput,
-                            onValueChange = { qtyInput = it },
-                            label = { Text("Cantidad") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(onClick = {
-                            val qty = qtyInput.replace(',', '.').toDoubleOrNull() ?: 0.0
-                            if (qty <= 0.0) {
-                                stockError = "Ingresa una cantidad válida."
-                            } else if (!useSpecialPool) {
-                                val prod = selectedProduct
-                                if (prod == null) {
-                                    stockError = "Selecciona un producto del catálogo."
-                                } else if (qty > prod.currentStock) {
-                                    stockError = "Stock insuficiente (${formatQty(prod.currentStock)} ${prod.uom})."
-                                } else {
+                        if (productExpanded) {
+                            UnifiedNoteItemSelectorDialog(
+                                products = sortedProducts,
+                                specialItems = sortedSpecialItems,
+                                onAddProduct = { prod, qty ->
                                     stockError = null
                                     lines.removeAll { it.first.id == prod.id }
                                     lines.add(prod to qty)
-                                }
-                            } else {
-                                val sItem = selectedSpecialItem
-                                if (sItem == null) {
-                                    stockError = "Selecciona un material retornable."
-                                } else if (qty > sItem.availableQuantity) {
-                                    stockError = "Disponibilidad insuficiente (${formatQty(sItem.availableQuantity)} ${sItem.uom})."
-                                } else {
+                                },
+                                onAddSpecialItem = { sItem, qty ->
                                     stockError = null
                                     specialLines.removeAll { it.first.id == sItem.id }
                                     specialLines.add(sItem to qty)
-                                }
-                            }
-                        }) { Text("+ Añadir") }
+                                },
+                                onDismiss = { productExpanded = false }
+                            )
+                        }
                     }
                 }
 

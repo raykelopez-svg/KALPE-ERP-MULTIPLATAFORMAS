@@ -2993,9 +2993,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteSpecialService(serviceId: String) = runAction("Servicio Especial eliminado") {
-        erpRepository.deleteSpecialService(serviceId)
-    }
+    fun deleteSpecialService(serviceId: String) = runAuditedDelete(
+        collection = "special_services",
+        docId = serviceId,
+        module = "SERVICIOS_ESPECIALES",
+        label = "Servicio Especial",
+        successMessage = "Servicio Especial eliminado"
+    ) { erpRepository.deleteSpecialService(serviceId) }
 
     fun saveSpecialServiceInventoryItem(
         existingId: String?,
@@ -3025,9 +3029,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteSpecialServiceInventoryItem(itemId: String) = runAction("Material eliminado del inventario retornable") {
-        erpRepository.deleteSpecialServiceInventoryItem(itemId)
-    }
+    fun deleteSpecialServiceInventoryItem(itemId: String) = runAuditedDelete(
+        collection = "special_service_inventory",
+        docId = itemId,
+        module = "INVENTARIO_RETORNABLE",
+        label = "Material retornable",
+        successMessage = "Material eliminado del inventario retornable"
+    ) { erpRepository.deleteSpecialServiceInventoryItem(itemId) }
 
     fun selectExecutiveAiMode(mode: ExecutiveAiMode) {
         _executiveAiMode.value = mode
@@ -3163,9 +3171,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteWorker(workerId: String) = runAction("Trabajador eliminado del listado") {
-        eppMachineryRepository.deleteWorker(workerId)
-    }
+    fun deleteWorker(workerId: String) = runAuditedDelete(
+        collection = "workers",
+        docId = workerId,
+        module = "PERSONAL",
+        label = "Trabajador",
+        successMessage = "Trabajador eliminado del listado"
+    ) { eppMachineryRepository.deleteWorker(workerId) }
 
     fun recordEppMovement(
         companyId: String,
@@ -3286,9 +3298,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteMachineryAsset(assetId: String) = runAction("Equipo eliminado del inventario") {
-        eppMachineryRepository.deleteMachineryAsset(assetId)
-    }
+    fun deleteMachineryAsset(assetId: String) = runAuditedDelete(
+        collection = "machinery_assets",
+        docId = assetId,
+        module = "MAQUINARIA",
+        label = "Equipo de maquinaria",
+        successMessage = "Equipo eliminado del inventario"
+    ) { eppMachineryRepository.deleteMachineryAsset(assetId) }
 
     fun recordMachineryMovement(
         companyId: String,
@@ -3354,9 +3370,13 @@ class ErpViewModel(
         eppMachineryRepository.updateMaintenanceStatus(taskId, newStatus, notes, newDate)
     }
 
-    fun deleteMaintenanceTask(taskId: String) = runAction("Visita eliminada del cronograma") {
-        eppMachineryRepository.deleteMaintenanceTask(taskId)
-    }
+    fun deleteMaintenanceTask(taskId: String) = runAuditedDelete(
+        collection = "maintenance_tasks",
+        docId = taskId,
+        module = "MANTENIMIENTO",
+        label = "Visita de mantenimiento",
+        successMessage = "Visita eliminada del cronograma"
+    ) { eppMachineryRepository.deleteMaintenanceTask(taskId) }
 
     fun updateServiceScheduleConfig(updated: MachineryServiceConfig) {
         val current = _machineryCatalog.value
@@ -5042,9 +5062,13 @@ class ErpViewModel(
         }
     }
 
-    fun deleteSalesOpportunity(id: String) = runAction("Oportunidad eliminada") {
-        departmentRepository.deleteSalesOpportunity(id)
-    }
+    fun deleteSalesOpportunity(id: String) = runAuditedDelete(
+        collection = "sales_opportunities",
+        docId = id,
+        module = "VENTAS",
+        label = "Oportunidad o cotización",
+        successMessage = "Oportunidad eliminada"
+    ) { departmentRepository.deleteSalesOpportunity(id) }
 
     fun saveAccountingEntry(
         existingId: String?,
@@ -5076,9 +5100,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteAccountingEntry(id: String) = runAction("Asiento contable eliminado") {
-        departmentRepository.deleteAccountingEntry(id)
-    }
+    fun deleteAccountingEntry(id: String) = runAuditedDelete(
+        collection = "accounting_entries",
+        docId = id,
+        module = "CONTABILIDAD",
+        label = "Asiento contable",
+        successMessage = "Asiento contable eliminado"
+    ) { departmentRepository.deleteAccountingEntry(id) }
 
     fun saveCompanyFixedAsset(
         existingId: String?,
@@ -5110,9 +5138,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteCompanyFixedAsset(id: String) = runAction("Activo fijo eliminado") {
-        departmentRepository.deleteCompanyFixedAsset(id)
-    }
+    fun deleteCompanyFixedAsset(id: String) = runAuditedDelete(
+        collection = "company_fixed_assets",
+        docId = id,
+        module = "CONTABILIDAD",
+        label = "Mobiliario o equipo",
+        successMessage = "Activo fijo eliminado"
+    ) { departmentRepository.deleteCompanyFixedAsset(id) }
 
     // --- KÁLPE V3: ATTENDANCE, CLEANING SCHEDULES, RECEPTION, TRANSPORT, NOTE TEMPLATES & TECHNICIANS ---
 
@@ -5139,9 +5171,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteWorkerAttendance(id: String) = runAction("Registro de asistencia eliminado") {
-        v3OperationsRepository.deleteWorkerAttendance(id)
-    }
+    fun deleteWorkerAttendance(id: String) = runAuditedDelete(
+        collection = "worker_attendance",
+        docId = id,
+        module = "ASISTENCIA",
+        label = "Registro de asistencia",
+        successMessage = "Registro de asistencia eliminado"
+    ) { v3OperationsRepository.deleteWorkerAttendance(id) }
 
     fun saveCleaningSchedule(
         existingId: String?,
@@ -5376,9 +5412,13 @@ class ErpViewModel(
             v3OperationsRepository.toggleReceptionValidated(entry, validated)
         }
 
-    fun deleteReceptionLog(id: String) = runAction("Registro de recepción eliminado") {
-        v3OperationsRepository.deleteReceptionLog(id)
-    }
+    fun deleteReceptionLog(id: String) = runAuditedDelete(
+        collection = "reception_logs",
+        docId = id,
+        module = "RECEPCION",
+        label = "Registro de recepción",
+        successMessage = "Registro de recepción eliminado"
+    ) { v3OperationsRepository.deleteReceptionLog(id) }
 
     fun saveTransportTrip(
         existingId: String?,
@@ -5549,9 +5589,13 @@ class ErpViewModel(
         res
     }
 
-    fun deleteTransportTrip(id: String) = runAction("Viaje eliminado") {
-        v3OperationsRepository.deleteTransportTrip(id)
-    }
+    fun deleteTransportTrip(id: String) = runAuditedDelete(
+        collection = "transport_trips",
+        docId = id,
+        module = "TRANSPORTE",
+        label = "Viaje de transporte",
+        successMessage = "Viaje eliminado"
+    ) { v3OperationsRepository.deleteTransportTrip(id) }
 
     fun saveNoteTemplate(
         existingId: String?,
@@ -5961,13 +6005,81 @@ class ErpViewModel(
         )
     }
 
-    private fun runAction(successMessage: String, block: suspend () -> Result<Unit>) {
+    fun restoreAuditSnapshot(entry: AuditLogEntry) = runAction(
+        successMessage = "Registro restaurado correctamente desde Auditoría",
+        errorContext = "restaurar el registro desde Auditoría"
+    ) {
+        financeAuditRepository.restoreFromAuditLog(
+            entry = entry,
+            actorName = currentUserName,
+            actorRole = _activeRoleCode.value
+        )
+    }
+
+    private fun runAuditedDelete(
+        collection: String,
+        docId: String,
+        module: String,
+        label: String,
+        successMessage: String,
+        deleteBlock: suspend () -> Result<Unit>
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val snapshot = financeAuditRepository.captureDocumentSnapshot(collection, docId)
+            val result = deleteBlock()
+            result.onSuccess {
+                if (snapshot != null) {
+                    val (compId, capturedId, json) = snapshot
+                    val fallbackComp = (workspaceState.value as? DataLoadState.Success<ErpWorkspaceSnapshot>)?.data?.activeCompany?.id.orEmpty()
+                    val docRef = runCatching {
+                        val obj = org.json.JSONObject(json)
+                        listOf("tripCode", "controlNumber", "code", "assetCode", "sku", "proposalCode", "invoiceNumber", "requestCode", "fullName", "name", "description")
+                            .firstNotNullOfOrNull { k -> obj.optString(k).takeIf { it.isNotBlank() } }
+                            ?: capturedId.take(16)
+                    }.getOrDefault(capturedId.take(16))
+                    financeAuditRepository.recordAuditEvent(
+                        companyId = compId.ifBlank { fallbackComp },
+                        module = module,
+                        action = "ELIMINACION",
+                        documentRef = docRef.take(60),
+                        summary = "$label eliminado ($docRef). Respaldo completo disponible para consulta y restauración.",
+                        actorName = currentUserName,
+                        actorRole = _activeRoleCode.value,
+                        snapshotCollection = collection,
+                        snapshotDocId = capturedId,
+                        snapshotJson = json,
+                        restorable = true
+                    )
+                }
+                _snackbarMessage.value = successMessage
+            }.onFailure { err ->
+                _snackbarMessage.value = com.kalpe.app.data.util.ErpErrorFormatter.format(
+                    err,
+                    contextLabel = "eliminar ${label.lowercase(Locale.getDefault())}"
+                )
+            }
+            _isBusy.value = false
+        }
+    }
+
+    private fun runAction(
+        successMessage: String,
+        errorContext: String? = null,
+        block: suspend () -> Result<Unit>
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
             block().onSuccess {
                 _snackbarMessage.value = successMessage
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error al ejecutar la operación."
+                val ctx = errorContext ?: successMessage
+                    .replace(Regex("(?i)(registrad[oa]|actualizad[oa]|eliminad[oa]|completad[oa]|guardad[oa]|aprobado|enviad[oa])"), "")
+                    .trim()
+                    .lowercase(Locale.getDefault())
+                    .ifBlank { "ejecutar esta operación" }
+                    .let { "procesar: $it" }
+                _snackbarMessage.value = com.kalpe.app.data.util.ErpErrorFormatter.format(err, ctx)
             }
             _isBusy.value = false
         }

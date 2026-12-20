@@ -101,7 +101,7 @@ fun <T> ErpSearchableSelectorDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = NavyPrimary)
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
         },
@@ -158,10 +158,10 @@ fun <T> ErpSearchableSelectorDialog(
                             val sub = subtitleOf(item)
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) NavyContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surface,
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(
                                     width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) NavyPrimary else MaterialTheme.colorScheme.outlineVariant
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()

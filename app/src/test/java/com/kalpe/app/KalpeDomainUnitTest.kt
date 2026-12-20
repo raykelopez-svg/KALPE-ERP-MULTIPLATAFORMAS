@@ -435,4 +435,36 @@ class KalpeDomainUnitTest {
         assertEquals(QuoteDraftStatus.EN_PROCESO, draft.copy(status = "DESCONOCIDO").statusEnum())
         assertEquals(1, draft.parsedItems().size)
     }
+
+    @Test
+    fun `error formatter translates permission denied into clear spanish cause and solution`() {
+        val formatted = com.kalpe.app.data.util.ErpErrorFormatter.format(
+            RuntimeException("PERMISSION_DENIED: Missing or insufficient permissions."),
+            contextLabel = "iniciar la ruta de transporte"
+        )
+        assertTrue(formatted.contains("Causa:", ignoreCase = true))
+        assertTrue(formatted.contains("Solución:", ignoreCase = true))
+        assertTrue(formatted.contains("iniciar la ruta de transporte"))
+        assertFalse(formatted.contains("Missing or insufficient permissions"))
+    }
+
+    @Test
+    fun `audit snapshot helper resolves spanish labels and tracks restore eligibility`() {
+        assertEquals("Código de Viaje", com.kalpe.app.data.util.AuditSnapshotHelper.fieldLabel("tripCode"))
+        assertEquals("Chofer", com.kalpe.app.data.util.AuditSnapshotHelper.fieldLabel("driverName"))
+        assertEquals("Viajes de Transporte", com.kalpe.app.data.util.AuditSnapshotHelper.collectionLabel("transport_trips"))
+        assertEquals("Mobiliario y Equipos", com.kalpe.app.data.util.AuditSnapshotHelper.collectionLabel("company_fixed_assets"))
+
+        val entry = com.kalpe.app.data.model.AuditLogEntry(
+            id = "log_1",
+            snapshotCollection = "transport_trips",
+            snapshotDocId = "t_3",
+            snapshotJson = "{\"tripCode\":\"VIAJE-003\"}",
+            restorable = true
+        )
+        assertTrue(entry.hasSnapshot())
+        assertTrue(entry.canRestore())
+        assertFalse(entry.isRestored())
+        assertFalse(entry.copy(restoredAt = "19/12/2026 17:00").canRestore())
+    }
 }

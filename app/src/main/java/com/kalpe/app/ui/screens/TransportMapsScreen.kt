@@ -297,8 +297,8 @@ fun TransportMapsScreen(
                         editingTrip = null
                         showTripDialog = true
                     },
-                    containerColor = NavyPrimary,
-                    contentColor = Color.White,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.testTag("transport_add_trip_fab")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Programar salida de transporte")
@@ -311,7 +311,7 @@ fun TransportMapsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .testTag("transport_maps_screen"),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -415,15 +415,15 @@ fun TransportMapsScreen(
                     Surface(
                         onClick = { statusFilter = null },
                         shape = RoundedCornerShape(20.dp),
-                        color = if (statusFilter == null) NavyPrimary else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, if (statusFilter == null) NavyPrimary else MaterialTheme.colorScheme.outlineVariant),
+                        color = if (statusFilter == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, if (statusFilter == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "Todos (${trips.size})",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (statusFilter == null) Color.White else MaterialTheme.colorScheme.onSurface
+                                color = if (statusFilter == null) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -433,15 +433,15 @@ fun TransportMapsScreen(
                         Surface(
                             onClick = { statusFilter = if (sel) null else st },
                             shape = RoundedCornerShape(20.dp),
-                            color = if (sel) NavyPrimary else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (sel) NavyPrimary else MaterialTheme.colorScheme.outlineVariant),
+                            color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     "${st.label} ($count)",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (sel) Color.White else MaterialTheme.colorScheme.onSurface
+                                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -952,7 +952,7 @@ private fun TransportTripCard(
     val pendingStops = remember(trip) { trip.pendingStops() }
 
     ErpElevatedCard(
-        accentBorderColor = if (selectedOnMap) NavyPrimary else MaterialTheme.colorScheme.outlineVariant,
+        accentBorderColor = if (selectedOnMap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onSelectForMap() }
@@ -1003,7 +1003,12 @@ private fun TransportTripCard(
             }
 
             if (trip.purpose.isNotBlank()) {
-                Text(text = "Motivo: ${trip.purpose}", style = MaterialTheme.typography.labelMedium, color = NavyPrimary)
+                Text(
+                    text = "Motivo: ${trip.purpose}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
             }
 
             // Stops timeline list
@@ -1081,14 +1086,14 @@ private fun TransportTripCard(
                         Surface(
                             onClick = { onOpenNotePdf(n) },
                             shape = RoundedCornerShape(8.dp),
-                            color = NavyContainer.copy(alpha = 0.6f),
-                            border = BorderStroke(1.dp, NavyPrimary.copy(alpha = 0.3f)),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Ver ${n.controlNumber} (Sin Precios)", style = MonoStyle, color = NavyPrimary)
+                                Text("Ver ${n.controlNumber} (Sin Precios)", style = MonoStyle, color = MaterialTheme.colorScheme.onPrimaryContainer)
                             }
                         }
                     }
@@ -1096,11 +1101,32 @@ private fun TransportTripCard(
             }
 
             ErpMetadataBox(modifier = Modifier.fillMaxWidth()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Salida: ${trip.departureTime.ifBlank { "--:--" }}", style = MonoStyle)
-                        Text("Llegada: ${trip.arrivalTime.ifBlank { "--:--" }}", style = MonoStyle)
-                        Text("Retorno: ${trip.returnTime.ifBlank { "--:--" }}", style = MonoStyle)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("Salida", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(trip.departureTime.ifBlank { "--:--" }, style = MonoStyle, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("Llegada", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(trip.arrivalTime.ifBlank { "--:--" }, style = MonoStyle, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("Retorno", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(trip.returnTime.ifBlank { "--:--" }, style = MonoStyle, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        }
                     }
                     if (trip.odometerStartKm > 0 || trip.odometerEndKm > 0 || trip.fuelCostUsd > 0 || trip.tollCostUsd > 0) {
                         Text(
@@ -1125,7 +1151,10 @@ private fun TransportTripCard(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = onStartDeparture,
-                            colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("transport_depart_${trip.id}")
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1147,12 +1176,15 @@ private fun TransportTripCard(
                         if (activeStop != null && !activeStop.statusEnum().isTerminal()) {
                             Button(
                                 onClick = { onArriveActiveStop(activeStop) },
-                                colors = ButtonDefaults.buttonColors(containerColor = CyanSecondary),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("transport_arrived_${trip.id}")
                             ) {
                                 Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Llegué a P${activeStop.order}")
+                                Text("Llegué a Parada ${activeStop.order}")
                             }
                         }
                         if (pendingStops.size > 1) {

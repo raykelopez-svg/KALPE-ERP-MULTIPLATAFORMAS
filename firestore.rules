@@ -38,7 +38,10 @@ function isSuperAdmin() { return isSignedIn() && request.auth.token.get('kalpeSu
 function isValidPrivatePin(d) { return d.ownerUid == request.auth.uid && isStr(d.pinHash, 16, 128) && isValidTimestamp(d.updatedAt); }
 function isValidFcmToken(d, uid) { return d.userId == uid && isStr(d.token, 20, 512) && d.platform in ['ANDROID', 'IOS', 'WEB'] && optStr(d, 'deviceModel', 100) && d.active is bool && hasTs(d); }
 function isValidRole(role) {
-return role is string && role in ['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'ALMACEN', 'MANTENIMIENTO', 'OPERACIONES', 'VENTAS', 'RRHH', 'TRANSPORTE'];
+return role is string && (
+  role in ['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'ALMACEN', 'MANTENIMIENTO', 'OPERACIONES', 'VENTAS', 'RRHH', 'TRANSPORTE'] ||
+  (role.size() >= 9 && role.size() <= 48 && role.matches('^CUSTOM_[A-Z0-9_]+$'))
+);
 }
 function isValidInviteCodeId(code) {
 return code is string && code.size() >= 4 && code.size() <= 32 && code.matches('^[A-Z0-9_\\-]+$');
@@ -523,8 +526,14 @@ isStr(data.action,2,60) &&
 isStr(data.documentRef,0,60) &&
 isStr(data.summary,2,240) &&
 isStr(data.actorName,1,100) &&
-isStr(data.actorRole,0,30) &&
+isStr(data.actorRole,0,48) &&
 isValidRole(data.actorRole) &&
+optStr(data,'snapshotCollection',60) &&
+optStr(data,'snapshotDocId',128) &&
+optStr(data,'snapshotJson',24000) &&
+optBool(data,'restorable') &&
+optStr(data,'restoredAt',40) &&
+optStr(data,'restoredBy',100) &&
 isValidTimestamp(data.createdAt);
 }
 function isValidPayrollRecord(data, userId) {
@@ -1023,7 +1032,7 @@ isValidId(noteId) &&
 isValidDeliveryNote(incoming(), userId) &&
 incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+(!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
 (
 (existing().status == 'EMITIDA' &&
 !(existing().get('dispatchStatus', 'SIN_DESPACHO') in ['PROGRAMADA', 'EN_RUTA']) &&
@@ -1228,9 +1237,16 @@ allow list: if isOwner(userId);
 allow create: if isOwner(userId) &&
 isValidId(logId) &&
 incoming().keys().hasAll(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'createdAt']) &&
-incoming().keys().hasOnly(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'createdAt']) &&
+incoming().keys().hasOnly(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'snapshotCollection', 'snapshotDocId', 'snapshotJson', 'restorable', 'restoredAt', 'restoredBy', 'createdAt']) &&
 isValidAuditLogEntry(incoming(), userId);
-allow update, delete: if false;
+allow update: if isOwner(userId) &&
+isValidId(logId) &&
+existing().get('restorable', false) == true &&
+existing().get('restoredAt', '') == '' &&
+incoming().diff(existing()).affectedKeys().hasOnly(['restoredAt', 'restoredBy']) &&
+isStr(incoming().restoredAt, 4, 40) &&
+isStr(incoming().restoredBy, 1, 100);
+allow delete: if false;
 }
 match /payroll_records/{recordId} {
 allow get: if isOwner(userId) && isValidId(recordId);
@@ -1299,7 +1315,7 @@ match /transport_trips/{tripId} {
 allow get: if isOwner(userId) && isValidId(tripId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(tripId) && isValidTransportTrip(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(tripId) && isValidTransportTrip(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(tripId) && isValidTransportTrip(incoming(), userId) && incoming().userId == existing().userId && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt);
 allow delete: if isOwner(userId) && isValidId(tripId);
 }
 match /note_templates/{tplId} {
@@ -1591,7 +1607,7 @@ allow update: if isValidId(noteId) &&
 isValidDeliveryNote(incoming(), '') &&
 incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+(!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
 (
 (hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
 existing().status == 'EMITIDA' &&
@@ -1805,9 +1821,16 @@ allow create: if isWorkspaceMember(workspaceId) &&
 isValidId(logId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'createdAt']) &&
-incoming().keys().hasOnly(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'createdAt']) &&
+incoming().keys().hasOnly(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'snapshotCollection', 'snapshotDocId', 'snapshotJson', 'restorable', 'restoredAt', 'restoredBy', 'createdAt']) &&
 isValidAuditLogEntry(incoming(), '');
-allow update, delete: if false;
+allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+isValidId(logId) &&
+existing().get('restorable', false) == true &&
+existing().get('restoredAt', '') == '' &&
+incoming().diff(existing()).affectedKeys().hasOnly(['restoredAt', 'restoredBy']) &&
+isStr(incoming().restoredAt, 4, 40) &&
+isStr(incoming().restoredBy, 1, 100);
+allow delete: if false;
 }
 match /payroll_records/{recordId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(recordId);
@@ -1916,7 +1939,8 @@ isValidId(tripId) && incoming().userId == request.auth.uid &&
 isValidTransportTrip(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(tripId) && isValidTransportTrip(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+incoming().userId == existing().userId &&
+(!('createdAt' in existing()) || incoming().createdAt == existing().createdAt);
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'TRANSPORTE']) && isValidId(tripId);
 }
 match /note_templates/{tplId} {

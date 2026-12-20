@@ -498,6 +498,15 @@ class V3OperationsRepository private constructor(
                 payload["createdAt"] = ts
                 tx.set(tripRef, payload)
             } else {
+                val existingOwner = prevSnap.getString("userId").orEmpty()
+                if (workspaceSession.activeWorkspaceId.value.isNullOrBlank() && existingOwner.isNotBlank() && existingOwner != uid) {
+                    throw IllegalStateException(
+                        "Este viaje pertenece a otro usuario ($existingOwner) y no puede modificarse desde tu espacio personal. Cambia al proyecto compartido correspondiente."
+                    )
+                }
+                if (prevSnap.getTimestamp("createdAt") == null) {
+                    payload["createdAt"] = ts
+                }
                 tx.update(tripRef, payload)
             }
 
