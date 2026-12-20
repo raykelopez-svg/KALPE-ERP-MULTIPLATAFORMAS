@@ -1,0 +1,9 @@
+{
+  "appId": "com.kalpe.app",
+  "appName": "Kalpe ERP",
+  "webDir": "dist",
+  "ios": {
+    "contentInset": "automatic",
+    "backgroundColor": "#111318"
+  }
+}

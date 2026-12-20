@@ -1,0 +1,129 @@
+name: Build Kalpe Multiplatform (Windows, macOS, Web/iOS PWA)
+
+on:
+  push:
+    paths:
+      - 'kalpe-multiplatform/**'
+      - '.github/workflows/build-multiplatform.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0897966859' }}
+  VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || 'gen-lang-client-0897966859.firebaseapp.com' }}
+  VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET || 'gen-lang-client-0897966859.firebasestorage.app' }}
+  VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID || '1037535174419' }}
+  VITE_FIREBASE_DATABASE_ID: ${{ vars.VITE_FIREBASE_DATABASE_ID || 'ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777' }}
+  VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+  VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+
+jobs:
+  build-web-pwa:
+    name: Web & iOS PWA Bundle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: kalpe-multiplatform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install
+      - run: npm run build
+      - name: Package Web/iOS PWA ZIP
+        run: zip -r ../kalpe-web-ios-pwa.zip dist firebase.hosting.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kalpe-web-ios-pwa
+          path: kalpe-web-ios-pwa.zip
+          retention-days: 30
+
+  build-windows:
+    name: Windows PC Installer (.exe)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: kalpe-multiplatform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install
+      - run: npm run build:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kalpe-windows-installers
+          path: kalpe-multiplatform/release/*.exe
+          retention-days: 30
+
+  build-macos:
+    name: macOS Installer (.dmg)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: kalpe-multiplatform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install
+      - run: npm run build:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kalpe-macos-installers
+          path: kalpe-multiplatform/release/*.dmg
+          retention-days: 30
+
+  prepare-ios-xcode:
+    name: iOS Capacitor Xcode Project
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: kalpe-multiplatform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install
+      - run: npm run build
+      - name: Generate Capacitor iOS Xcode Workspace
+        run: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+          zip -r ../kalpe-ios-xcode-project.zip ios capacitor.config.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kalpe-ios-xcode-project
+          path: kalpe-ios-xcode-project.zip
+          retention-days: 30
+
+  publish-release:
+    name: Publish Multiplatform Release
+    needs: [build-web-pwa, build-windows, build-macos, prepare-ios-xcode]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-bundle
+          merge-multiple: true
+      - name: Upload to GitHub Release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest-multiplatform >/dev/null 2>&1; then
+            gh release upload latest-multiplatform release-bundle/* --clobber
+          else
+            gh release create latest-multiplatform release-bundle/* \
+              --title "Kálpe Multiplataforma (Windows, macOS, Web/iOS)" \
+              --notes "Instaladores generados automáticamente por GitHub Actions para Windows (.exe), macOS (.dmg), Web/iOS PWA y proyecto Xcode iOS. Para Android (.apk), revisa el release latest-apk."
+          fi

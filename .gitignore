@@ -18,4 +18,10 @@ local.properties
 debug.keystore
 .android-preview/
 *-debug.log
+kalpe-multiplatform/node_modules/
+kalpe-multiplatform/dist/
+kalpe-multiplatform/release/
+kalpe-multiplatform/.env
+kalpe-multiplatform/ios/
+
 

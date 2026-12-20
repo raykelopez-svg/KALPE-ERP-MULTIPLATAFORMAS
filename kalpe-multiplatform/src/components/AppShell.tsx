@@ -1,0 +1,501 @@
+import React, { useState } from 'react';
+import {
+  LayoutDashboard,
+  FileText,
+  ShoppingCart,
+  Package,
+  Landmark,
+  ClipboardCheck,
+  Truck,
+  Wrench,
+  Users,
+  Bell,
+  PhoneIncoming,
+  TrendingUp,
+  ShieldCheck,
+  HelpCircle,
+  Sun,
+  Moon,
+  ChevronDown,
+  AlertTriangle,
+  FolderKanban,
+  LogOut,
+  Menu,
+  X,
+} from 'lucide-react';
+import type { Company, ErpModuleId, ErpRole, ErpSnapshot } from '../lib/types';
+import { belongsToCompanyInviteCode } from '../lib/formatters';
+import { HelpCenterModal } from './HelpCenterModal';
+
+export const ERP_NAV_ITEMS: Array<{
+  id: ErpModuleId;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+  group: string;
+}> = [
+  { id: 'dashboard', label: 'Panel Ejecutivo', shortLabel: 'Panel', icon: LayoutDashboard, group: 'Principal' },
+  { id: 'deliveries', label: 'Notas de Entrega', shortLabel: 'Entregas', icon: FileText, group: 'Operación' },
+  { id: 'purchases', label: 'Compras y Cotizador', shortLabel: 'Compras', icon: ShoppingCart, group: 'Operación' },
+  { id: 'catalogs', label: 'Catálogos y Kardex', shortLabel: 'Catálogos', icon: Package, group: 'Operación' },
+  { id: 'finance', label: 'Finanzas y Contabilidad', shortLabel: 'Finanzas', icon: Landmark, group: 'Administración' },
+  { id: 'operations', label: 'Operaciones y Especiales', shortLabel: 'Operaciones', icon: ClipboardCheck, group: 'Campo' },
+  { id: 'transport', label: 'Transporte y Maps', shortLabel: 'Transporte', icon: Truck, group: 'Campo' },
+  { id: 'machinery', label: 'Maquinaria y Manto.', shortLabel: 'Maquinaria', icon: Wrench, group: 'Campo' },
+  { id: 'hr', label: 'RRHH, Nómina y EPP', shortLabel: 'RRHH', icon: Users, group: 'Talento' },
+  { id: 'reception', label: 'Recepción', shortLabel: 'Recepción', icon: PhoneIncoming, group: 'Talento' },
+  { id: 'sales', label: 'Ventas y Market B2B', shortLabel: 'Ventas', icon: TrendingUp, group: 'Comercial' },
+  { id: 'team', label: 'Equipo, Códigos y Auditoría', shortLabel: 'Equipo', icon: ShieldCheck, group: 'Control' },
+];
+
+interface AppShellProps {
+  snapshot: ErpSnapshot;
+  activeModule: ErpModuleId;
+  userRole: ErpRole;
+  userName: string;
+  darkMode: boolean;
+  onToggleTheme: () => void;
+  onSelectModule: (id: ErpModuleId) => void;
+  onConfirmSwitchCompany: (company: Company) => Promise<void>;
+  onUpdateBcvRate: (rate: number) => Promise<void>;
+  onBackToProjects: () => void;
+  onSignOut: () => void;
+  children: React.ReactNode;
+}
+
+export const AppShell: React.FC<AppShellProps> = ({
+  snapshot,
+  activeModule,
+  userRole,
+  userName,
+  darkMode,
+  onToggleTheme,
+  onSelectModule,
+  onConfirmSwitchCompany,
+  onUpdateBcvRate,
+  onBackToProjects,
+  onSignOut,
+  children,
+}) => {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [companyDropdownOpen, setCompanyDropdownOpen] = useState(false);
+  const [pendingSwitchCompany, setPendingSwitchCompany] = useState<Company | null>(null);
+  const [switchingCompany, setSwitchingCompany] = useState(false);
+  const [bcvModalOpen, setBcvModalOpen] = useState(false);
+  const [bcvInput, setBcvInput] = useState('');
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  const activeCompany = snapshot.activeCompany;
+  const bcvRate = snapshot.settings?.bcvRate || 45;
+
+  const companyProducts = snapshot.products.filter((p) => p.companyId === activeCompany?.id);
+  const lowStockCount = companyProducts.filter((p) => p.currentStock <= p.minStock).length;
+  const pendingPurchases = snapshot.purchaseRequests.filter(
+    (p) => p.companyId === activeCompany?.id && p.status === 'PENDIENTE'
+  ).length;
+  const activeCompanyCodes = new Set(
+    snapshot.inviteCodes
+      .filter((c) => belongsToCompanyInviteCode(c, activeCompany))
+      .map((c) => c.code.toUpperCase())
+  );
+  const pendingCompanyRequests = snapshot.accessRequests.filter(
+    (r) =>
+      r.status === 'PENDIENTE' &&
+      (activeCompanyCodes.size === 0 || activeCompanyCodes.has((r.inviteCode || '').toUpperCase()))
+  ).length;
+  const totalAlerts = lowStockCount + pendingPurchases + pendingCompanyRequests;
+
+  const handleRequestSwitch = (company: Company) => {
+    setCompanyDropdownOpen(false);
+    if (company.id === activeCompany?.id) return;
+    setPendingSwitchCompany(company);
+  };
+
+  const executeCompanySwitch = async () => {
+    if (!pendingSwitchCompany) return;
+    setSwitchingCompany(true);
+    try {
+      await onConfirmSwitchCompany(pendingSwitchCompany);
+      setPendingSwitchCompany(null);
+    } finally {
+      setSwitchingCompany(false);
+    }
+  };
+
+  const saveBcv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = parseFloat(bcvInput);
+    if (!Number.isFinite(val) || val <= 0) return;
+    await onUpdateBcvRate(val);
+    setBcvModalOpen(false);
+  };
+
+  return (
+    <div className="safe-top flex h-screen w-full overflow-hidden bg-kalpe-bg text-kalpe-ink">
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-kalpe-border bg-kalpe-surface lg:flex">
+        <div className="flex items-center gap-3 border-b border-kalpe-border px-4 py-4">
+          <img src="/kalpe-icon.svg" alt="Kálpe" className="h-9 w-9 rounded-xl" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-extrabold">{snapshot.workspace?.name || 'Kálpe ERP'}</div>
+            <div className="truncate font-mono text-[10px] font-semibold text-kalpe-primary">
+              {userRole} · {userName}
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+          {ERP_NAV_ITEMS.map((item) => {
+            const active = activeModule === item.id;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                onClick={() => onSelectModule(item.id)}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${
+                  active
+                    ? 'bg-kalpe-primary text-kalpe-primaryInk shadow-sm'
+                    : 'text-kalpe-inkMuted hover:bg-kalpe-surfaceAlt hover:text-kalpe-ink'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-kalpe-border p-3 space-y-1">
+          <button
+            onClick={onBackToProjects}
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-kalpe-inkMuted hover:bg-kalpe-surfaceAlt hover:text-kalpe-ink"
+          >
+            <FolderKanban className="h-4 w-4" />
+            Cambiar de proyecto
+          </button>
+          <button
+            onClick={onSignOut}
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-kalpe-crimson hover:bg-kalpe-crimson-soft"
+          >
+            <LogOut className="h-4 w-4" />
+            Cerrar sesión
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Context Bar */}
+        <header className="no-print z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-kalpe-border bg-kalpe-surface px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-ink lg:hidden"
+              aria-label="Abrir menú"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+
+            {/* Active Company Selector with Strict Confirmation */}
+            <div className="relative">
+              <button
+                onClick={() => setCompanyDropdownOpen((v) => !v)}
+                className="flex items-center gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2 text-left transition hover:border-kalpe-primary"
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-kalpe-primary text-[10px] font-extrabold text-kalpe-primaryInk">
+                  {(activeCompany?.shortName || 'KP').slice(0, 2)}
+                </span>
+                <div className="max-w-[140px] sm:max-w-[220px]">
+                  <div className="truncate text-xs font-bold leading-tight">
+                    {activeCompany?.shortName || 'Sin empresa'}
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-kalpe-inkMuted">
+                    {activeCompany?.rif || 'Selecciona empresa'}
+                  </div>
+                </div>
+                <ChevronDown className="h-4 w-4 text-kalpe-inkMuted" />
+              </button>
+
+              {companyDropdownOpen && (
+                <div className="absolute left-0 top-full z-40 mt-2 w-72 rounded-2xl border border-kalpe-border bg-kalpe-surface p-2 shadow-2xl">
+                  <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-kalpe-inkMuted">
+                    Empresas aisladas ({snapshot.companies.length})
+                  </div>
+                  {snapshot.companies.map((c) => {
+                    const isCurrent = c.id === activeCompany?.id;
+                    return (
+                      <button
+                        key={c.id}
+                        onClick={() => handleRequestSwitch(c)}
+                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs transition ${
+                          isCurrent
+                            ? 'bg-kalpe-primary-soft font-bold text-kalpe-primary'
+                            : 'hover:bg-kalpe-surfaceAlt'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold">{c.name}</div>
+                          <div className="font-mono text-[10px] text-kalpe-inkMuted">{c.rif}</div>
+                        </div>
+                        {isCurrent && (
+                          <span className="rounded-full bg-kalpe-primary px-2 py-0.5 text-[10px] font-bold text-kalpe-primaryInk">
+                            Activa
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              onClick={() => {
+                setBcvInput(bcvRate.toFixed(2));
+                setBcvModalOpen(true);
+              }}
+              className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 font-mono text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
+              title="Actualizar tasa BCV"
+            >
+              BCV {bcvRate.toFixed(2)}
+            </button>
+
+            <button
+              onClick={() => setAlertsOpen((v) => !v)}
+              className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-ink hover:border-kalpe-primary"
+              aria-label="Alertas"
+            >
+              <Bell className="h-4 w-4" />
+              {totalAlerts > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-kalpe-crimson px-1 font-mono text-[10px] font-bold text-white">
+                  {totalAlerts}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setHelpOpen(true)}
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-primary hover:border-kalpe-primary"
+              aria-label="Centro de ayuda"
+            >
+              <HelpCircle className="h-4 w-4" />
+            </button>
+
+            <button
+              onClick={onToggleTheme}
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-ink hover:border-kalpe-primary"
+              aria-label="Cambiar tema"
+            >
+              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Workspace Scroll Content */}
+        <main className="flex-1 overflow-y-auto p-4 pb-24 sm:p-6 lg:pb-8">{children}</main>
+
+        {/* Mobile/iOS Bottom Nav */}
+        <nav className="no-print safe-bottom fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-kalpe-border bg-kalpe-surface/95 px-2 py-1.5 backdrop-blur lg:hidden">
+          {(['dashboard', 'deliveries', 'purchases', 'catalogs', 'team'] as ErpModuleId[]).map((id) => {
+            const item = ERP_NAV_ITEMS.find((n) => n.id === id)!;
+            const Icon = item.icon;
+            const active = activeModule === id;
+            return (
+              <button
+                key={id}
+                onClick={() => onSelectModule(id)}
+                className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center rounded-xl px-2 py-1 text-[10px] font-semibold ${
+                  active ? 'text-kalpe-primary' : 'text-kalpe-inkMuted'
+                }`}
+              >
+                <Icon className="mb-0.5 h-5 w-5" />
+                <span>{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 flex bg-black/70 lg:hidden">
+          <div className="flex h-full w-72 flex-col bg-kalpe-surface p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-kalpe-border pb-3">
+              <div className="text-sm font-bold">{snapshot.workspace?.name || 'Kálpe ERP'}</div>
+              <button
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-kalpe-inkMuted"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-1 overflow-y-auto">
+              {ERP_NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeModule === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      onSelectModule(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold ${
+                      active ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'text-kalpe-inkMuted'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-3 space-y-1 border-t border-kalpe-border pt-3">
+              <button
+                onClick={onBackToProjects}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-kalpe-inkMuted"
+              >
+                <FolderKanban className="h-4 w-4" />
+                Cambiar de proyecto
+              </button>
+              <button
+                onClick={onSignOut}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-kalpe-crimson"
+              >
+                <LogOut className="h-4 w-4" />
+                Cerrar sesión
+              </button>
+            </div>
+          </div>
+          <div className="flex-1" onClick={() => setMobileMenuOpen(false)} />
+        </div>
+      )}
+
+      {/* Mandatory Company-Switch Confirmation Modal */}
+      {pendingSwitchCompany && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-kalpe-amber/50 bg-kalpe-surface p-6 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-kalpe-amber-soft text-kalpe-amber">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold">¿Seguro que deseas cambiar de empresa?</h3>
+                <p className="mt-1 text-xs leading-relaxed text-kalpe-inkMuted">
+                  Vas a salir de <strong className="text-kalpe-ink">{activeCompany?.name}</strong> y
+                  entrar en <strong className="text-kalpe-ink">{pendingSwitchCompany.name}</strong>.
+                  Todos los módulos, inventario, personal y códigos QR cambiarán a esa empresa para
+                  evitar mezclar información.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setPendingSwitchCompany(null)}
+                className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold text-kalpe-inkMuted"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={executeCompanySwitch}
+                disabled={switchingCompany}
+                className="rounded-xl bg-kalpe-amber px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
+              >
+                {switchingCompany ? 'Cambiando...' : `Sí, cambiar a ${pendingSwitchCompany.shortName}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BCV Rate Modal */}
+      {bcvModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <form
+            onSubmit={saveBcv}
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-kalpe-border bg-kalpe-surface p-5 shadow-2xl"
+          >
+            <h3 className="text-base font-bold">Actualizar tasa BCV</h3>
+            <input
+              type="number"
+              step="0.01"
+              required
+              value={bcvInput}
+              onChange={(e) => setBcvInput(e.target.value)}
+              className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2.5 font-mono text-base font-bold outline-none focus:border-kalpe-primary"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBcvModalOpen(false)}
+                className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold text-kalpe-inkMuted"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk"
+              >
+                Guardar tasa
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Alerts Drawer */}
+      {alertsOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/60">
+          <div className="flex h-full w-full max-w-sm flex-col bg-kalpe-surface p-5 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-kalpe-border pb-3">
+              <div>
+                <h3 className="text-sm font-bold">Alertas — {activeCompany?.shortName}</h3>
+                <p className="text-[11px] text-kalpe-inkMuted">Filtradas por empresa activa</p>
+              </div>
+              <button onClick={() => setAlertsOpen(false)} className="rounded-lg p-1 text-kalpe-inkMuted">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <button
+                onClick={() => {
+                  onSelectModule('catalogs');
+                  setAlertsOpen(false);
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3 text-left"
+              >
+                <span>Productos en stock mínimo</span>
+                <span className="font-mono font-bold text-kalpe-crimson">{lowStockCount}</span>
+              </button>
+              <button
+                onClick={() => {
+                  onSelectModule('purchases');
+                  setAlertsOpen(false);
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3 text-left"
+              >
+                <span>Compras pendientes de aprobación</span>
+                <span className="font-mono font-bold text-kalpe-amber">{pendingPurchases}</span>
+              </button>
+              <button
+                onClick={() => {
+                  onSelectModule('team');
+                  setAlertsOpen(false);
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3 text-left"
+              >
+                <span>Solicitudes de ingreso ({activeCompany?.shortName})</span>
+                <span className="font-mono font-bold text-kalpe-primary">{pendingCompanyRequests}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <HelpCenterModal open={helpOpen} onClose={() => setHelpOpen(false)} context="erp" />
+    </div>
+  );
+};

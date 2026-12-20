@@ -1,0 +1,424 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { collection, doc, onSnapshot, query, where, type Unsubscribe } from 'firebase/firestore';
+import { getKalpeFirebase, signOutKalpe } from './lib/firebase';
+import type {
+  AccountingEntry,
+  AuditLogEntry,
+  ClientInvoice,
+  ClientSite,
+  Company,
+  CompanyFixedAsset,
+  DeliveryNote,
+  EppRecord,
+  ErpModuleId,
+  ErpSnapshot,
+  KardexMovement,
+  MachineryAsset,
+  MaintenanceTask,
+  MarketListing,
+  OperationSupervision,
+  PayrollRecord,
+  Product,
+  PurchaseRequest,
+  ReceptionLog,
+  RecruitmentCandidate,
+  SalesOpportunity,
+  SharedWorkspace,
+  SpecialService,
+  Supplier,
+  SupplierPriceEntry,
+  TransportTrip,
+  VendorInvoice,
+  Worker,
+  WorkerLoan,
+  WorkspaceAccessRequest,
+  WorkspaceInviteCode,
+  WorkspaceSettings,
+} from './lib/types';
+import { updateWorkspaceSettings } from './lib/erpService';
+import { AuthScreen } from './components/AuthScreen';
+import { ProjectHubScreen } from './components/ProjectHubScreen';
+import { AppShell } from './components/AppShell';
+import {
+  CatalogsModule,
+  DashboardModule,
+  DeliveryNotesModule,
+  PurchasesModule,
+} from './components/ErpModulesCore';
+import {
+  FinanceModule,
+  MachineryModule,
+  OperationsModule,
+  TransportModule,
+} from './components/ErpModulesFinanceOps';
+import {
+  HrModule,
+  ReceptionModule,
+  SalesModule,
+  TeamAuditModule,
+} from './components/ErpModulesPeopleAdmin';
+
+const EMPTY_SNAPSHOT: ErpSnapshot = {
+  workspace: null,
+  settings: null,
+  companies: [],
+  activeCompany: null,
+  products: [],
+  suppliers: [],
+  clients: [],
+  kardex: [],
+  deliveryNotes: [],
+  purchaseRequests: [],
+  supplierPrices: [],
+  vendorInvoices: [],
+  clientInvoices: [],
+  accountingEntries: [],
+  fixedAssets: [],
+  workers: [],
+  workerLoans: [],
+  eppRecords: [],
+  payrollRecords: [],
+  candidates: [],
+  receptionLogs: [],
+  transportTrips: [],
+  machineryAssets: [],
+  maintenanceTasks: [],
+  supervisions: [],
+  specialServices: [],
+  salesOpportunities: [],
+  inviteCodes: [],
+  accessRequests: [],
+  auditLogs: [],
+  marketListings: [],
+};
+
+export function App() {
+  const [configEpoch, setConfigEpoch] = useState(0);
+  const fb = useMemo(() => getKalpeFirebase(), [configEpoch]);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [workspaces, setWorkspaces] = useState<SharedWorkspace[]>([]);
+  const [loadingWorkspaces, setLoadingWorkspaces] = useState(false);
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(() =>
+    localStorage.getItem('kalpe_selected_ws')
+  );
+  const [activeModule, setActiveModule] = useState<ErpModuleId>('dashboard');
+  const [snapshot, setSnapshot] = useState<ErpSnapshot>(EMPTY_SNAPSHOT);
+  const [darkMode, setDarkMode] = useState<boolean>(() => localStorage.getItem('kalpe_theme') !== 'light');
+  const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'error' } | null>(null);
+
+  const notify = useCallback((msg: string, tone: 'success' | 'error' = 'success') => {
+    setToast({ msg, tone });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    localStorage.setItem('kalpe_theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
+
+  // Auth listener
+  useEffect(() => {
+    if (!fb) {
+      setAuthReady(true);
+      setUser(null);
+      return;
+    }
+    const unsub = onAuthStateChanged(fb.auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, [fb]);
+
+  // Workspaces list listener (gated strictly behind auth)
+  useEffect(() => {
+    if (!fb || !user) {
+      setWorkspaces([]);
+      return;
+    }
+    setLoadingWorkspaces(true);
+    const q = query(collection(fb.db, 'workspaces'), where('memberUids', 'array-contains', user.uid));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SharedWorkspace, 'id'>) }));
+        setWorkspaces(list);
+        setLoadingWorkspaces(false);
+      },
+      (err) => {
+        notify(`Error leyendo proyectos: ${err.message}`, 'error');
+        setLoadingWorkspaces(false);
+      }
+    );
+    return () => unsub();
+  }, [fb, user, notify]);
+
+  // Active workspace real-time listeners (strictly gated behind auth + selectedWorkspaceId)
+  useEffect(() => {
+    if (!fb || !user || !selectedWorkspaceId) {
+      setSnapshot(EMPTY_SNAPSHOT);
+      return;
+    }
+    const wsId = selectedWorkspaceId;
+    const unsubs: Unsubscribe[] = [];
+    const bindCol = <T extends { id: string }>(
+      colName: string,
+      key: keyof ErpSnapshot
+    ) => {
+      const u = onSnapshot(
+        collection(fb.db, 'workspaces', wsId, colName),
+        (snap) => {
+          const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+          setSnapshot((prev) => ({ ...prev, [key]: items }));
+        },
+        () => {}
+      );
+      unsubs.push(u);
+    };
+
+    unsubs.push(
+      onSnapshot(doc(fb.db, 'workspaces', wsId), (d) => {
+        if (!d.exists()) {
+          setSelectedWorkspaceId(null);
+          localStorage.removeItem('kalpe_selected_ws');
+          return;
+        }
+        setSnapshot((prev) => ({
+          ...prev,
+          workspace: { id: d.id, ...(d.data() as Omit<SharedWorkspace, 'id'>) },
+        }));
+      })
+    );
+
+    unsubs.push(
+      onSnapshot(collection(fb.db, 'workspaces', wsId, 'settings'), (snap) => {
+        const main = snap.docs.find((d) => d.id === 'main') || snap.docs[0];
+        const settings = main ? ({ id: main.id, ...main.data() } as WorkspaceSettings) : null;
+        setSnapshot((prev) => ({ ...prev, settings }));
+      })
+    );
+
+    bindCol<Company>('companies', 'companies');
+    bindCol<Product>('products', 'products');
+    bindCol<Supplier>('suppliers', 'suppliers');
+    bindCol<ClientSite>('clients', 'clients');
+    bindCol<KardexMovement>('kardex', 'kardex');
+    bindCol<DeliveryNote>('delivery_notes', 'deliveryNotes');
+    bindCol<PurchaseRequest>('purchase_requests', 'purchaseRequests');
+    bindCol<SupplierPriceEntry>('supplier_prices', 'supplierPrices');
+    bindCol<VendorInvoice>('vendor_invoices', 'vendorInvoices');
+    bindCol<ClientInvoice>('client_invoices', 'clientInvoices');
+    bindCol<AccountingEntry>('accounting_entries', 'accountingEntries');
+    bindCol<CompanyFixedAsset>('company_fixed_assets', 'fixedAssets');
+    bindCol<Worker>('workers', 'workers');
+    bindCol<WorkerLoan>('worker_loans', 'workerLoans');
+    bindCol<EppRecord>('epp_records', 'eppRecords');
+    bindCol<PayrollRecord>('payroll_records', 'payrollRecords');
+    bindCol<RecruitmentCandidate>('recruitment_candidates', 'candidates');
+    bindCol<ReceptionLog>('reception_logs', 'receptionLogs');
+    bindCol<TransportTrip>('transport_trips', 'transportTrips');
+    bindCol<MachineryAsset>('machinery_assets', 'machineryAssets');
+    bindCol<MaintenanceTask>('maintenance_tasks', 'maintenanceTasks');
+    bindCol<OperationSupervision>('operation_supervisions', 'supervisions');
+    bindCol<SpecialService>('special_services', 'specialServices');
+    bindCol<SalesOpportunity>('sales_opportunities', 'salesOpportunities');
+    bindCol<AuditLogEntry>('audit_logs', 'auditLogs');
+
+    // Invite codes & pending access requests owned by current user
+    unsubs.push(
+      onSnapshot(
+        query(collection(fb.db, 'invite_codes'), where('ownerUid', '==', user.uid)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<WorkspaceInviteCode, 'id'>) }))
+            .filter((c) => c.workspaceId === wsId);
+          setSnapshot((prev) => ({ ...prev, inviteCodes: list }));
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(fb.db, 'workspace_access_requests'), where('ownerUid', '==', user.uid)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<WorkspaceAccessRequest, 'id'>) }))
+            .filter((r) => r.workspaceId === wsId);
+          setSnapshot((prev) => ({ ...prev, accessRequests: list }));
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        collection(fb.db, 'market_listings'),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketListing, 'id'>) }));
+          setSnapshot((prev) => ({ ...prev, marketListings: list }));
+        },
+        () => {}
+      )
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [fb, user, selectedWorkspaceId]);
+
+  const resolvedSnapshot: ErpSnapshot = useMemo(() => {
+    const activeCompany =
+      snapshot.companies.find((c) => c.id === snapshot.settings?.activeCompanyId) ||
+      snapshot.companies[0] ||
+      null;
+    return { ...snapshot, activeCompany };
+  }, [snapshot]);
+
+  const handleSelectWorkspace = (id: string) => {
+    setSelectedWorkspaceId(id);
+    localStorage.setItem('kalpe_selected_ws', id);
+    setActiveModule('dashboard');
+  };
+
+  const handleSignOut = async () => {
+    setSelectedWorkspaceId(null);
+    localStorage.removeItem('kalpe_selected_ws');
+    await signOutKalpe();
+  };
+
+  if (!authReady) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-kalpe-bg text-sm font-semibold text-kalpe-inkMuted">
+        Iniciando Kálpe ERP...
+      </div>
+    );
+  }
+
+  if (!fb || !user) {
+    return <AuthScreen onConfigSaved={() => setConfigEpoch((e) => e + 1)} />;
+  }
+
+  const activeWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId);
+
+  if (!selectedWorkspaceId || !activeWorkspace) {
+    return (
+      <>
+        <ProjectHubScreen
+          user={user}
+          db={fb.db}
+          workspaces={workspaces}
+          loading={loadingWorkspaces}
+          onSelectWorkspace={handleSelectWorkspace}
+          onSignOut={() => void handleSignOut()}
+          onNotify={notify}
+        />
+        {toast && (
+          <div
+            className={`fixed bottom-5 right-5 z-50 rounded-xl px-4 py-3 text-xs font-bold shadow-xl ${
+              toast.tone === 'error' ? 'bg-kalpe-crimson text-white' : 'bg-kalpe-emerald text-white'
+            }`}
+          >
+            {toast.msg}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  const userRole = activeWorkspace.memberRoles?.[user.uid] || 'GERENCIA';
+
+  const handleSwitchCompany = async (company: Company) => {
+    await updateWorkspaceSettings(fb.db, activeWorkspace.id, user, { activeCompanyId: company.id });
+    notify(`Empresa activa cambiada a ${company.name}.`);
+  };
+
+  const handleUpdateBcv = async (rate: number) => {
+    await updateWorkspaceSettings(fb.db, activeWorkspace.id, user, { bcvRate: rate });
+    notify(`Tasa BCV actualizada a Bs. ${rate.toFixed(2)}.`);
+  };
+
+  const commonProps = {
+    db: fb.db,
+    user,
+    role: userRole,
+    snapshot: resolvedSnapshot,
+    onNotify: notify,
+  };
+
+  return (
+    <>
+      <AppShell
+        snapshot={resolvedSnapshot}
+        activeModule={activeModule}
+        userRole={userRole}
+        userName={user.displayName || user.email || 'Usuario'}
+        darkMode={darkMode}
+        onToggleTheme={() => setDarkMode((d) => !d)}
+        onSelectModule={setActiveModule}
+        onConfirmSwitchCompany={handleSwitchCompany}
+        onUpdateBcvRate={handleUpdateBcv}
+        onBackToProjects={() => {
+          setSelectedWorkspaceId(null);
+          localStorage.removeItem('kalpe_selected_ws');
+        }}
+        onSignOut={() => void handleSignOut()}
+      >
+        {activeModule === 'dashboard' && (
+          <DashboardModule
+            {...commonProps}
+            onNavigate={setActiveModule}
+            onRequestSwitchCompany={handleSwitchCompany}
+          />
+        )}
+        {activeModule === 'deliveries' && (
+          <DeliveryNotesModule
+            {...commonProps}
+            onNavigate={setActiveModule}
+            onRequestSwitchCompany={handleSwitchCompany}
+          />
+        )}
+        {activeModule === 'purchases' && (
+          <PurchasesModule
+            {...commonProps}
+            onNavigate={setActiveModule}
+            onRequestSwitchCompany={handleSwitchCompany}
+          />
+        )}
+        {activeModule === 'catalogs' && (
+          <CatalogsModule
+            {...commonProps}
+            onNavigate={setActiveModule}
+            onRequestSwitchCompany={handleSwitchCompany}
+          />
+        )}
+        {activeModule === 'finance' && <FinanceModule {...commonProps} />}
+        {activeModule === 'operations' && <OperationsModule {...commonProps} />}
+        {activeModule === 'transport' && <TransportModule {...commonProps} />}
+        {activeModule === 'machinery' && <MachineryModule {...commonProps} />}
+        {activeModule === 'hr' && <HrModule {...commonProps} />}
+        {activeModule === 'reception' && <ReceptionModule {...commonProps} />}
+        {activeModule === 'sales' && <SalesModule {...commonProps} />}
+        {activeModule === 'team' && <TeamAuditModule {...commonProps} />}
+      </AppShell>
+
+      {toast && (
+        <div
+          className={`no-print fixed bottom-20 right-5 z-50 rounded-xl px-4 py-3 text-xs font-bold shadow-xl lg:bottom-5 ${
+            toast.tone === 'error' ? 'bg-kalpe-crimson text-white' : 'bg-kalpe-emerald text-white'
+          }`}
+        >
+          {toast.msg}
+        </div>
+      )}
+    </>
+  );
+}
