@@ -18,7 +18,8 @@ enum class ErpModuleKey(val code: String, val label: String, val departmentGroup
     GROUP_LOANS("GROUP_LOANS", "Préstamos y Grupo", "Grupo Empresarial"),
     FINANCE("FINANCE", "Administración, Cuentas por Pagar y Contabilidad", "Compras y Finanzas"),
     CATALOGS("CATALOGS", "Catálogos y Estructuras", "General"),
-    HR_PAYROLL("HR_PAYROLL", "Nómina, Selección y Recepción", "Talento Humano"),
+    HR_PAYROLL("HR_PAYROLL", "Nómina y Selección", "Talento Humano"),
+    RECEPTION("RECEPTION", "Recepción y Vigilancia", "Seguridad y Control"),
     OPERATIONS("OPERATIONS", "Operaciones y Líderes", "Operaciones y Flota"),
     SALES("SALES", "Ventas y Licitaciones", "Comercial"),
     TEAM_AUDIT("TEAM_AUDIT", "Equipo, Roles y Auditoría", "Seguridad")
@@ -101,7 +102,8 @@ data class PdfTextOverrides(
 enum class PayrollStatus(val code: String, val label: String) {
     BORRADOR("BORRADOR", "Borrador"),
     APROBADA("APROBADA", "Aprobada"),
-    PAGADA("PAGADA", "Pagada");
+    PAGADA("PAGADA", "Pagada"),
+    ANULADA("ANULADA", "Anulada");
 
     companion object {
         fun fromCode(raw: String?): PayrollStatus =
@@ -152,6 +154,7 @@ data class PayrollRecord(
     val holidaysWorked: Int = 0,
     val paymentRef: String = "",
     val status: String = PayrollStatus.BORRADOR.code,
+    val voidReason: String = "",
     val notes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -310,6 +313,14 @@ data class SalesOpportunity(
     val pricingMode: String = "AUTO_MARGIN",
     val linkedQuoteTitle: String = "",
     val selectedSupplierName: String = "",
+    val clientId: String = "",
+    val clientRif: String = "",
+    val clientLegalName: String = "",
+    val clientAddress: String = "",
+    val clientMapsUrl: String = "",
+    val corporateEmails: List<String> = emptyList(),
+    val contacts: List<Map<String, Any>> = emptyList(),
+    val paymentTerms: String = "",
     val billingNotified: Boolean = false,
     val warehouseNotified: Boolean = false,
     val transportNotified: Boolean = false,
@@ -322,6 +333,12 @@ data class SalesOpportunity(
     fun stageEnum(): SalesStage = SalesStage.fromCode(stage)
     fun weightedUsd(): Double = estimatedAmountUsd * (probabilityPercent.coerceIn(0, 100) / 100.0)
     fun parsedItems(): List<ErpLineItem> = items.map { ErpLineItem.fromRawMap(it) }
+    fun parsedContacts(): List<DirectoryContact> =
+        contacts.map { DirectoryContact.fromRawMap(it) }.filter { it.name.isNotBlank() || it.phone.isNotBlank() || it.email.isNotBlank() }
+    fun allCorporateEmails(): List<String> = (corporateEmails + parsedContacts().map { it.email })
+        .map { it.trim() }
+        .filter { it.contains("@") }
+        .distinct()
     fun effectiveCostUsd(): Double = if (costBaseUsd > 0.0) costBaseUsd else parsedItems().sumOf { it.lineTotalWithDepreciationUsd() }
     fun profitUsd(): Double = estimatedAmountUsd - effectiveCostUsd()
     fun effectiveMarginPercent(): Double {

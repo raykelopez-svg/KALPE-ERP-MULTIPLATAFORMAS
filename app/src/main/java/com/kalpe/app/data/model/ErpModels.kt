@@ -87,6 +87,34 @@ enum class LogisticsMode(val code: String, val label: String) {
 
 @Keep
 @IgnoreExtraProperties
+data class DirectoryContact(
+    val name: String = "",
+    val role: String = "",
+    val phone: String = "",
+    val email: String = "",
+    @get:PropertyName("isPrimary") @PropertyName("isPrimary") val isPrimary: Boolean = false
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "name" to name.trim().take(120),
+        "role" to role.trim().take(80),
+        "phone" to phone.trim().take(40),
+        "email" to email.trim().lowercase().take(120),
+        "isPrimary" to isPrimary
+    )
+
+    companion object {
+        fun fromRawMap(map: Map<String, Any?>): DirectoryContact = DirectoryContact(
+            name = (map["name"] as? String).orEmpty().trim(),
+            role = (map["role"] as? String).orEmpty().trim(),
+            phone = (map["phone"] as? String).orEmpty().trim(),
+            email = (map["email"] as? String).orEmpty().trim(),
+            isPrimary = (map["isPrimary"] as? Boolean) ?: false
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class Supplier(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -106,11 +134,29 @@ data class Supplier(
     val mapsUrl: String = "",
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
+    val contactName: String = "",
+    val whatsapp: String = "",
+    val category: String = "",
+    val bankDetails: String = "",
+    val notes: String = "",
+    val contacts: List<Map<String, Any>> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun logisticsEnum(): LogisticsMode = LogisticsMode.fromCode(logisticsMode)
-    fun allEmails(): List<String> = emails.map { it.trim() }.filter { it.contains("@") }.distinct()
+    fun parsedContacts(): List<DirectoryContact> =
+        contacts.map { DirectoryContact.fromRawMap(it) }.filter { it.name.isNotBlank() || it.phone.isNotBlank() || it.email.isNotBlank() }
+    fun allEmails(): List<String> = (emails + parsedContacts().map { it.email })
+        .map { it.trim() }
+        .filter { it.contains("@") }
+        .distinct()
+    fun primaryPhone(): String = whatsapp.ifBlank { phone }.ifBlank {
+        val list = parsedContacts()
+        list.firstOrNull { it.isPrimary && it.phone.isNotBlank() }?.phone
+            ?: list.firstOrNull { it.phone.isNotBlank() }?.phone.orEmpty()
+    }
+    fun primaryContactName(): String =
+        contactName.ifBlank { parsedContacts().firstOrNull { it.isPrimary }?.name ?: parsedContacts().firstOrNull()?.name.orEmpty() }
 }
 
 @Keep
@@ -141,10 +187,30 @@ data class ClientSite(
     val workDaysPattern: String = "Lun-Vie",
     @get:PropertyName("isInterdiario") @PropertyName("isInterdiario") val isInterdiario: Boolean = false,
     val visitDurationMinutes: Int = 60,
+    val rif: String = "",
+    val legalName: String = "",
+    val fiscalAddress: String = "",
+    val corporateEmails: List<String> = emptyList(),
+    val contacts: List<Map<String, Any>> = emptyList(),
+    val paymentTerms: String = "",
+    val commercialNotes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun totalStaffCount(): Int = operatorCount + utilityCount + vacationerCount
+    fun parsedContacts(): List<DirectoryContact> =
+        contacts.map { DirectoryContact.fromRawMap(it) }.filter { it.name.isNotBlank() || it.phone.isNotBlank() || it.email.isNotBlank() }
+    fun allCorporateEmails(): List<String> = (corporateEmails + parsedContacts().map { it.email })
+        .map { it.trim() }
+        .filter { it.contains("@") }
+        .distinct()
+    fun primaryPhone(): String = contactPhone.ifBlank {
+        val list = parsedContacts()
+        list.firstOrNull { it.isPrimary && it.phone.isNotBlank() }?.phone
+            ?: list.firstOrNull { it.phone.isNotBlank() }?.phone.orEmpty()
+    }
+    fun primaryContactName(): String =
+        contactName.ifBlank { parsedContacts().firstOrNull { it.isPrimary }?.name ?: parsedContacts().firstOrNull()?.name.orEmpty() }
 }
 
 enum class MovementType(val code: String, val label: String, val inbound: Boolean) {
@@ -1048,7 +1114,8 @@ data class MachineryCatalogData(
 enum class InvoiceStatus(val code: String, val label: String) {
     PENDIENTE("PENDIENTE", "Pendiente"),
     ABONADA("ABONADA", "Abonada"),
-    PAGADA("PAGADA", "Pagada");
+    PAGADA("PAGADA", "Pagada"),
+    ANULADA("ANULADA", "Anulada");
 
     companion object {
         fun fromCode(raw: String): InvoiceStatus =
@@ -1060,7 +1127,8 @@ enum class InvoiceWorkflowStage(val code: String, val label: String) {
     CARGADA_COMPRAS("CARGADA_COMPRAS", "1. Cargada por Compras"),
     SOLICITUD_PAGO_ADMIN("SOLICITUD_PAGO_ADMIN", "2. Solicitud de Pago (Administración)"),
     PAGADA_GERENCIA("PAGADA_GERENCIA", "3. Pagada con Comprobante (Gerencia)"),
-    RETENCION_ENVIADA("RETENCION_ENVIADA", "4. Retención y Correo Enviado");
+    RETENCION_ENVIADA("RETENCION_ENVIADA", "4. Retención y Correo Enviado"),
+    ANULADA("ANULADA", "Anulada");
 
     companion object {
         fun fromCode(raw: String?): InvoiceWorkflowStage =
@@ -1102,6 +1170,7 @@ data class VendorInvoice(
     val refundUsd: Double = 0.0,
     val refundRef: String = "",
     val refundReason: String = "",
+    val voidReason: String = "",
     val notes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -1343,7 +1412,7 @@ enum class ErpUserRole(
         ADMINISTRACION -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.PURCHASES, ErpModuleKey.FINANCE,
             ErpModuleKey.CATALOGS, ErpModuleKey.NOTES, ErpModuleKey.NOTE_EDITOR,
-            ErpModuleKey.HR_PAYROLL, ErpModuleKey.SALES, ErpModuleKey.GROUP_LOANS, ErpModuleKey.TEAM_AUDIT
+            ErpModuleKey.HR_PAYROLL, ErpModuleKey.RECEPTION, ErpModuleKey.SALES, ErpModuleKey.GROUP_LOANS, ErpModuleKey.TEAM_AUDIT
         ).map { it.code }
         COMPRAS -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.PURCHASES, ErpModuleKey.CATALOGS,
@@ -1352,24 +1421,24 @@ enum class ErpUserRole(
         ALMACEN -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.INVENTORY, ErpModuleKey.NOTES,
             ErpModuleKey.NOTE_EDITOR, ErpModuleKey.EPP, ErpModuleKey.CATALOGS,
-            ErpModuleKey.GROUP_LOANS, ErpModuleKey.TRANSPORT
+            ErpModuleKey.GROUP_LOANS, ErpModuleKey.TRANSPORT, ErpModuleKey.RECEPTION
         ).map { it.code }
         MANTENIMIENTO -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.MACHINERY, ErpModuleKey.OPERATIONS, ErpModuleKey.NOTE_EDITOR
         ).map { it.code }
         OPERACIONES -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.OPERATIONS, ErpModuleKey.NOTES,
-            ErpModuleKey.EPP, ErpModuleKey.MACHINERY, ErpModuleKey.GROUP_LOANS, ErpModuleKey.TRANSPORT
+            ErpModuleKey.EPP, ErpModuleKey.MACHINERY, ErpModuleKey.GROUP_LOANS, ErpModuleKey.TRANSPORT, ErpModuleKey.RECEPTION
         ).map { it.code }
         VENTAS -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.SALES, ErpModuleKey.CATALOGS, ErpModuleKey.NOTE_EDITOR
         ).map { it.code }
         RRHH -> listOf(
-            ErpModuleKey.DASHBOARD, ErpModuleKey.HR_PAYROLL, ErpModuleKey.EPP,
+            ErpModuleKey.DASHBOARD, ErpModuleKey.HR_PAYROLL, ErpModuleKey.RECEPTION, ErpModuleKey.EPP,
             ErpModuleKey.OPERATIONS, ErpModuleKey.GROUP_LOANS
         ).map { it.code }
         TRANSPORTE -> listOf(
-            ErpModuleKey.DASHBOARD, ErpModuleKey.TRANSPORT, ErpModuleKey.NOTES, ErpModuleKey.GROUP_LOANS
+            ErpModuleKey.DASHBOARD, ErpModuleKey.TRANSPORT, ErpModuleKey.RECEPTION, ErpModuleKey.NOTES, ErpModuleKey.GROUP_LOANS
         ).map { it.code }
     }
 

@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
@@ -116,6 +118,7 @@ import java.util.Locale
 fun HrPayrollScreen(
     snapshot: ErpWorkspaceSnapshot,
     onSavePayroll: (String, PayrollDialogInput, Double) -> Unit,
+    onVoidPayroll: (PayrollRecord, String) -> Unit = { _, _ -> },
     onDeletePayroll: (String) -> Unit,
     onSaveCandidate: (String, CandidateDialogInput) -> Unit,
     onRequestUniformToWarehouse: (RecruitmentCandidate, Company) -> Unit,
@@ -124,13 +127,14 @@ fun HrPayrollScreen(
     onSaveReceptionLog: (String, ReceptionDialogInput) -> Unit,
     onToggleReceptionValidated: (ReceptionLogEntry, Boolean) -> Unit,
     onDeleteReceptionLog: (String) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    initialTab: Int = 0
 ) {
     val context = LocalContext.current
     val company = snapshot.activeCompany
     val bcv = snapshot.settings.bcvRate
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Nómina, 1=Selección, 2=Recepción
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) } // 0=Nómina, 1=Selección, 2=Recepción
     var searchQuery by remember { mutableStateOf("") }
     var payrollFilter by remember { mutableStateOf<PayrollStatus?>(null) }
     var payrollClientFilter by remember { mutableStateOf<String?>(null) }
@@ -142,6 +146,7 @@ fun HrPayrollScreen(
 
     var editingPayroll by remember { mutableStateOf<PayrollRecord?>(null) }
     var showPayrollDialog by remember { mutableStateOf(false) }
+    var voidPayrollTarget by remember { mutableStateOf<PayrollRecord?>(null) }
     var editingCandidate by remember { mutableStateOf<RecruitmentCandidate?>(null) }
     var showCandidateDialog by remember { mutableStateOf(false) }
     var editingReception by remember { mutableStateOf<ReceptionLogEntry?>(null) }
@@ -161,7 +166,9 @@ fun HrPayrollScreen(
             .toSet()
     }
 
-    val totalPayrollUsd = snapshot.payrollRecords.sumOf { it.netPayUsd }
+    val totalPayrollUsd = snapshot.payrollRecords
+        .filter { it.statusEnum() != PayrollStatus.ANULADA }
+        .sumOf { it.netPayUsd }
     val paidPayrollCount = snapshot.payrollRecords.count { it.statusEnum() == PayrollStatus.PAGADA }
     val activeCandidates = snapshot.recruitmentCandidates.count {
         it.stageEnum() !in listOf(CandidateStage.CONTRATADO, CandidateStage.DESCARTADO, CandidateStage.NO_CALIFICO)
@@ -309,7 +316,7 @@ fun HrPayrollScreen(
                                     value = formatUsd(totalPayrollUsd),
                                     subtitle = formatBs(totalPayrollUsd, bcv),
                                     icon = Icons.Rounded.Payments,
-                                    accentColor = NavyPrimary,
+                                    accentColor = kalpeColors.navy,
                                     modifier = Modifier.weight(1f)
                                 )
                                 KpiCard(
@@ -317,7 +324,7 @@ fun HrPayrollScreen(
                                     value = "$paidPayrollCount / ${snapshot.payrollRecords.size}",
                                     subtitle = "${groupedClientNames.size} clientes / grupos",
                                     icon = Icons.Rounded.Badge,
-                                    accentColor = EmeraldSuccess,
+                                    accentColor = kalpeColors.success,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -372,7 +379,7 @@ fun HrPayrollScreen(
                                 item(key = "hdr_$groupTitle") {
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = NavyContainer.copy(alpha = 0.7f),
+                                        color = kalpeColors.navyContainer.copy(alpha = 0.7f),
                                         border = BorderStroke(1.dp, NavyPrimary.copy(alpha = 0.25f)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -382,12 +389,12 @@ fun HrPayrollScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(groupTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
-                                                Text("${records.size} recibo${if (records.size == 1) "" else "s"}", style = MaterialTheme.typography.labelSmall, color = NavyPrimary.copy(alpha = 0.8f))
+                                                Text(groupTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
+                                                Text("${records.size} recibo${if (records.size == 1) "" else "s"}", style = MaterialTheme.typography.labelSmall, color = kalpeColors.navy.copy(alpha = 0.8f))
                                             }
                                             Column(horizontalAlignment = Alignment.End) {
-                                                Text(formatUsd(groupSubtotal), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
-                                                Text(formatBs(groupSubtotal, bcv), style = MaterialTheme.typography.labelSmall, color = NavyPrimary.copy(alpha = 0.8f))
+                                                Text(formatUsd(groupSubtotal), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
+                                                Text(formatBs(groupSubtotal, bcv), style = MaterialTheme.typography.labelSmall, color = kalpeColors.navy.copy(alpha = 0.8f))
                                             }
                                         }
                                     }
@@ -397,6 +404,7 @@ fun HrPayrollScreen(
                                         record = rec,
                                         onEdit = { editingPayroll = rec; showPayrollDialog = true },
                                         onPdf = { pdfReceiptRecord = rec },
+                                        onVoid = { voidPayrollTarget = rec },
                                         onDelete = { onDeletePayroll(rec.id) }
                                     )
                                 }
@@ -437,7 +445,7 @@ fun HrPayrollScreen(
                                     value = "$activeCandidates",
                                     subtitle = "$waitingOrPotential en espera / potencial",
                                     icon = Icons.Rounded.PersonSearch,
-                                    accentColor = CyanSecondary,
+                                    accentColor = kalpeColors.slate,
                                     modifier = Modifier.weight(1f)
                                 )
                                 KpiCard(
@@ -445,7 +453,7 @@ fun HrPayrollScreen(
                                     value = "${snapshot.recruitmentCandidates.count { it.stageEnum() == CandidateStage.CONTRATADO }}",
                                     subtitle = "${snapshot.recruitmentCandidates.count { it.stageEnum() == CandidateStage.NO_CALIFICO }} no calificó",
                                     icon = Icons.Rounded.HowToReg,
-                                    accentColor = EmeraldSuccess,
+                                    accentColor = kalpeColors.success,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -531,7 +539,7 @@ fun HrPayrollScreen(
                                     value = "$pendingValidationCount / $waitingCount",
                                     subtitle = "Entradas/Salidas pendientes",
                                     icon = Icons.Rounded.SupportAgent,
-                                    accentColor = if (pendingValidationCount > 0) AmberTertiary else EmeraldSuccess,
+                                    accentColor = if (pendingValidationCount > 0) kalpeColors.warning else kalpeColors.success,
                                     modifier = Modifier.weight(1f)
                                 )
                                 KpiCard(
@@ -539,7 +547,7 @@ fun HrPayrollScreen(
                                     value = "${filteredLogs.size}",
                                     subtitle = "${logs.count { it.validated }} validados",
                                     icon = Icons.Rounded.Badge,
-                                    accentColor = NavyPrimary,
+                                    accentColor = kalpeColors.navy,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -812,6 +820,54 @@ fun HrPayrollScreen(
             )
         }
     }
+
+    val targetVoidPayroll = voidPayrollTarget
+    if (targetVoidPayroll != null) {
+        var voidReason by remember(targetVoidPayroll.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { voidPayrollTarget = null },
+            title = { Text("Anular Recibo de Nómina") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${targetVoidPayroll.workerName} • ${targetVoidPayroll.periodLabel} • Neto: ${formatUsd(targetVoidPayroll.netPayUsd)}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (targetVoidPayroll.statusEnum() == PayrollStatus.PAGADA && targetVoidPayroll.netPayUsd > 0.0) {
+                        Text(
+                            text = "Este recibo ya está pagado. Al anularlo se registrará un asiento de reversión automático en Contabilidad.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = kalpeColors.warning
+                        )
+                    }
+                    OutlinedTextField(
+                        value = voidReason,
+                        onValueChange = { voidReason = it },
+                        label = { Text("Motivo de anulación *") },
+                        supportingText = { Text("Mínimo 3 caracteres") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("payroll_void_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onVoidPayroll(targetVoidPayroll, voidReason.trim())
+                        voidPayrollTarget = null
+                    },
+                    enabled = voidReason.trim().length >= 3,
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonDanger),
+                    modifier = Modifier.testTag("confirm_void_payroll_button")
+                ) { Text("Anular Recibo") }
+            },
+            dismissButton = {
+                TextButton(onClick = { voidPayrollTarget = null }) { Text("Cancelar") }
+            }
+        )
+    }
 }
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
@@ -832,13 +888,15 @@ private fun PayrollRecordCard(
     record: PayrollRecord,
     onEdit: () -> Unit,
     onPdf: () -> Unit,
+    onVoid: () -> Unit,
     onDelete: () -> Unit
 ) {
     val st = record.statusEnum()
     val (bg, fg) = when (st) {
-        PayrollStatus.PAGADA -> EmeraldContainer to EmeraldSuccess
-        PayrollStatus.APROBADA -> CyanContainer to CyanSecondary
-        PayrollStatus.BORRADOR -> AmberContainer to AmberTertiary
+        PayrollStatus.PAGADA -> kalpeColors.successContainer to kalpeColors.success
+        PayrollStatus.APROBADA -> kalpeColors.slateContainer to kalpeColors.slate
+        PayrollStatus.BORRADOR -> kalpeColors.warningContainer to kalpeColors.warning
+        PayrollStatus.ANULADA -> kalpeColors.dangerContainer to kalpeColors.danger
     }
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -876,25 +934,41 @@ private fun PayrollRecordCard(
                 text = "Neto: ${formatUsd(record.netPayUsd)} (${formatBs(record.netPayUsd, record.bcvRate)})",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = NavyPrimary
+                color = kalpeColors.navy
             )
             if (record.paymentRef.isNotBlank()) {
-                Text("Ref. Pago: ${record.paymentRef}", style = MaterialTheme.typography.labelSmall, color = CyanSecondary)
+                Text("Ref. Pago: ${record.paymentRef}", style = MaterialTheme.typography.labelSmall, color = kalpeColors.slate)
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (st == PayrollStatus.ANULADA && record.voidReason.isNotBlank()) {
+                Text("Motivo anulación: ${record.voidReason}", style = MaterialTheme.typography.labelSmall, color = kalpeColors.danger, fontWeight = FontWeight.SemiBold)
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 FilledTonalButton(onClick = onPdf) {
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Recibo PDF")
                 }
-                OutlinedButton(onClick = onEdit) {
-                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Editar")
+                if (st != PayrollStatus.ANULADA) {
+                    OutlinedButton(onClick = onEdit) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Editar")
+                    }
+                    OutlinedButton(
+                        onClick = onVoid,
+                        modifier = Modifier.testTag("void_payroll_button_${record.id}")
+                    ) {
+                        Text("Anular", color = kalpeColors.danger)
+                    }
                 }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar recibo", tint = CrimsonDanger)
+                if (st == PayrollStatus.BORRADOR) {
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar recibo", tint = kalpeColors.danger)
+                    }
                 }
             }
         }
@@ -913,10 +987,10 @@ private fun CandidateCard(
 ) {
     val st = candidate.stageEnum()
     val (bg, fg) = when (st) {
-        CandidateStage.CONTRATADO -> EmeraldContainer to EmeraldSuccess
-        CandidateStage.SELECCIONADO, CandidateStage.POTENCIAL -> CyanContainer to CyanSecondary
-        CandidateStage.DESCARTADO, CandidateStage.NO_CALIFICO -> CrimsonContainer to CrimsonDanger
-        else -> AmberContainer to AmberTertiary
+        CandidateStage.CONTRATADO -> kalpeColors.successContainer to kalpeColors.success
+        CandidateStage.SELECCIONADO, CandidateStage.POTENCIAL -> kalpeColors.slateContainer to kalpeColors.slate
+        CandidateStage.DESCARTADO, CandidateStage.NO_CALIFICO -> kalpeColors.dangerContainer to kalpeColors.danger
+        else -> kalpeColors.warningContainer to kalpeColors.warning
     }
     val distanceInfo = remember(candidate.address, candidate.targetWorkCenter, clients) {
         if (candidate.address.isBlank()) null
@@ -946,7 +1020,7 @@ private fun CandidateCard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(candidate.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text("${candidate.targetRole} • ${candidate.targetWorkCenter.ifBlank { "Estructura por asignar" }}", style = MaterialTheme.typography.bodySmall, color = NavyPrimary)
+                    Text("${candidate.targetRole} • ${candidate.targetWorkCenter.ifBlank { "Estructura por asignar" }}", style = MaterialTheme.typography.bodySmall, color = kalpeColors.navy)
                     Text(
                         "CI: ${candidate.cedula.ifBlank { "-" }} • Tel: ${candidate.phone.ifBlank { "-" }}" +
                             if (candidate.interviewDate.isNotBlank()) " • Entrev: ${candidate.interviewDate}" else "",
@@ -968,8 +1042,8 @@ private fun CandidateCard(
                 )
                 StatusPill(
                     label = "${candidate.uniformCondition} • Real: ${candidate.effectiveShirtSize()}/${candidate.effectivePantsSize()}/${candidate.effectiveBootSize()}",
-                    containerColor = CyanContainer,
-                    contentColor = CyanSecondary
+                    containerColor = kalpeColors.slateContainer,
+                    contentColor = kalpeColors.slate
                 )
                 if (candidate.uniformRequestedToWarehouse) {
                     StatusPill("Uniforme Solicitado", EmeraldContainer, EmeraldSuccess)
@@ -977,8 +1051,8 @@ private fun CandidateCard(
             }
             if (candidate.address.isNotBlank()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = CyanSecondary, modifier = Modifier.size(15.dp))
-                    Text(candidate.address + (distanceInfo?.let { " • $it" } ?: ""), style = MaterialTheme.typography.labelSmall, color = CyanSecondary)
+                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = kalpeColors.slate, modifier = Modifier.size(15.dp))
+                    Text(candidate.address + (distanceInfo?.let { " • $it" } ?: ""), style = MaterialTheme.typography.labelSmall, color = kalpeColors.slate)
                 }
             }
             if (candidate.decisionReason.isNotBlank()) {
@@ -1011,7 +1085,7 @@ private fun CandidateCard(
                 }
                 OutlinedButton(onClick = onEdit) { Text("Editar") }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar postulante", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar postulante", tint = kalpeColors.danger)
                 }
             }
         }
@@ -1030,9 +1104,9 @@ private fun ReceptionLogCard(
     val st = log.statusEnum()
     val dir = log.directionEnum()
     val (bg, fg) = when (st) {
-        ReceptionStatus.EN_ESPERA -> AmberContainer to AmberTertiary
-        ReceptionStatus.ATENDIDO -> CyanContainer to CyanSecondary
-        ReceptionStatus.ENTREGADO, ReceptionStatus.CERRADO -> EmeraldContainer to EmeraldSuccess
+        ReceptionStatus.EN_ESPERA -> kalpeColors.warningContainer to kalpeColors.warning
+        ReceptionStatus.ATENDIDO -> kalpeColors.slateContainer to kalpeColors.slate
+        ReceptionStatus.ENTREGADO, ReceptionStatus.CERRADO -> kalpeColors.successContainer to kalpeColors.success
     }
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1076,7 +1150,7 @@ private fun ReceptionLogCard(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FilledTonalButton(
                     onClick = onToggleValidated,
-                    colors = if (log.validated) ButtonDefaults.filledTonalButtonColors(containerColor = EmeraldContainer) else ButtonDefaults.filledTonalButtonColors(),
+                    colors = if (log.validated) ButtonDefaults.filledTonalButtonColors(containerColor = kalpeColors.successContainer) else ButtonDefaults.filledTonalButtonColors(),
                     modifier = Modifier.testTag("validate_reception_${log.id}")
                 ) {
                     Icon(if (log.validated) Icons.Rounded.Verified else Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1095,7 +1169,7 @@ private fun ReceptionLogCard(
                 }
                 OutlinedButton(onClick = onEdit) { Text("Editar") }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar registro de recepción", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar registro de recepción", tint = kalpeColors.danger)
                 }
             }
         }

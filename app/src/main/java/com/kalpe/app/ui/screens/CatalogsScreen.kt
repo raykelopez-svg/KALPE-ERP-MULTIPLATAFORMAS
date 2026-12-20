@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -79,6 +80,7 @@ import com.kalpe.app.data.model.SupplierPriceEntry
 import com.kalpe.app.ui.screens.market.PublishProductToMarketDialog
 import com.kalpe.app.data.pdf.ErpPdfGenerator
 import com.kalpe.app.ui.components.CompanyLogoBadge
+import com.kalpe.app.ui.components.DirectoryQuickActionRow
 import com.kalpe.app.ui.components.ErpElevatedCard
 import com.kalpe.app.ui.components.ErpEmptyState
 import com.kalpe.app.ui.components.ExportFormatDialog
@@ -128,7 +130,7 @@ fun CatalogsScreen(
     initialTab: CatalogSubTab? = null,
     onConsumeInitialTab: () -> Unit = {},
     onSaveProduct: (String?, String, String, String, String, String, Int, Double, Double, Double, String) -> Unit,
-    onSaveSupplier: (String?, String, String, String, Boolean, Double, LogisticsMode, Double, String, Double, Int, String, List<String>, String, String, Double, Double) -> Unit,
+    onSaveSupplier: (String?, SupplierDirectoryInput) -> Unit,
     onSaveClient: (String?, String, ClientStructureInput) -> Unit,
     onSaveSupplierPrice: (String?, String, String, Supplier, Double, Boolean, String, String) -> Unit,
     onDeleteSupplierPrice: (String) -> Unit,
@@ -387,7 +389,7 @@ fun CatalogsScreen(
                                         value = "${filteredByCat.size}",
                                         subtitle = "Filtrados",
                                         icon = Icons.Rounded.Inventory2,
-                                        accentColor = NavyPrimary,
+                                        accentColor = kalpeColors.navy,
                                         modifier = Modifier.weight(1f)
                                     )
                                     KpiCard(
@@ -395,7 +397,7 @@ fun CatalogsScreen(
                                         value = "$lowStockCount",
                                         subtitle = "Alerta",
                                         icon = Icons.Rounded.WarningAmber,
-                                        accentColor = if (lowStockCount > 0) CrimsonDanger else EmeraldSuccess,
+                                        accentColor = if (lowStockCount > 0) kalpeColors.danger else kalpeColors.success,
                                         modifier = Modifier.weight(1f)
                                     )
                                     KpiCard(
@@ -403,7 +405,7 @@ fun CatalogsScreen(
                                         value = formatUsd(totalValUsd),
                                         subtitle = "Existencia",
                                         icon = Icons.Rounded.AttachMoney,
-                                        accentColor = CyanSecondary,
+                                        accentColor = kalpeColors.slate,
                                         modifier = Modifier.weight(1.25f)
                                     )
                                 }
@@ -472,7 +474,7 @@ fun CatalogsScreen(
                                         value = formatQty(availUnits),
                                         subtitle = "de ${formatQty(totalUnits)} unidades",
                                         icon = Icons.Rounded.Inventory2,
-                                        accentColor = EmeraldSuccess,
+                                        accentColor = kalpeColors.success,
                                         modifier = Modifier.weight(1f)
                                     )
                                     KpiCard(
@@ -480,7 +482,7 @@ fun CatalogsScreen(
                                         value = formatQty(inUseUnits),
                                         subtitle = "${allReturnables.size} artículos",
                                         icon = Icons.Rounded.LocalShipping,
-                                        accentColor = if (inUseUnits > 0.0) AmberTertiary else CyanSecondary,
+                                        accentColor = if (inUseUnits > 0.0) kalpeColors.warning else kalpeColors.slate,
                                         modifier = Modifier.weight(1f)
                                     )
                                     KpiCard(
@@ -488,7 +490,7 @@ fun CatalogsScreen(
                                         value = formatUsd(totalPoolValUsd),
                                         subtitle = "Retornable",
                                         icon = Icons.Rounded.AttachMoney,
-                                        accentColor = NavyPrimary,
+                                        accentColor = kalpeColors.navy,
                                         modifier = Modifier.weight(1.1f)
                                     )
                                 }
@@ -524,9 +526,9 @@ fun CatalogsScreen(
                             items(filteredRet, key = { it.id }) { item ->
                                 val st = item.statusEnum()
                                 val stColors = when (st) {
-                                    SpecialInventoryStatus.DISPONIBLE -> EmeraldContainer to EmeraldSuccess
-                                    SpecialInventoryStatus.EN_SERVICIO -> AmberContainer to AmberTertiary
-                                    SpecialInventoryStatus.EN_REVISION -> CrimsonContainer to CrimsonDanger
+                                    SpecialInventoryStatus.DISPONIBLE -> kalpeColors.successContainer to kalpeColors.success
+                                    SpecialInventoryStatus.EN_SERVICIO -> kalpeColors.warningContainer to kalpeColors.warning
+                                    SpecialInventoryStatus.EN_REVISION -> kalpeColors.dangerContainer to kalpeColors.danger
                                 }
                                 ErpElevatedCard(
                                     accentBorderColor = stColors.second.copy(alpha = 0.4f),
@@ -537,7 +539,7 @@ fun CatalogsScreen(
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                    Text(item.code, style = MaterialTheme.typography.labelMedium, color = NavyPrimary, fontWeight = FontWeight.Bold)
+                                                    Text(item.code, style = MaterialTheme.typography.labelMedium, color = kalpeColors.navy, fontWeight = FontWeight.Bold)
                                                     StatusPill(st.label, stColors.first, stColors.second)
                                                     StatusPill(item.category.ifBlank { "Reutilizable" }, CyanContainer, CyanSecondary)
                                                 }
@@ -546,7 +548,7 @@ fun CatalogsScreen(
                                                 Icon(Icons.Rounded.Edit, contentDescription = "Editar ${item.name}")
                                             }
                                             IconButton(onClick = { onDeleteSpecialServiceInventoryItem(item.id) }) {
-                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar ${item.name}", tint = CrimsonDanger)
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar ${item.name}", tint = kalpeColors.danger)
                                             }
                                         }
                                         Row(
@@ -557,7 +559,7 @@ fun CatalogsScreen(
                                                 text = "Disponible: ${formatQty(item.availableQuantity)} / ${formatQty(item.totalQuantity)} ${item.uom}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (item.availableQuantity > 0.0) EmeraldSuccess else AmberTertiary
+                                                color = if (item.availableQuantity > 0.0) kalpeColors.success else kalpeColors.warning
                                             )
                                             Text(
                                                 text = "Referencia: ${formatUsd(item.unitValueUsd)} / ${item.uom}",
@@ -607,15 +609,23 @@ fun CatalogsScreen(
                     }
 
                     CatalogSubTab.SUPPLIERS -> {
-                        val filtered = snapshot.suppliers.filter {
-                            SearchUtils.matchesNormalized(searchQuery, it.name, it.rif, it.corridor, it.address, it.phone)
+                        val filtered = snapshot.suppliers.filter { sup ->
+                            val contactFields = sup.parsedContacts().flatMap { listOf(it.name, it.role, it.phone, it.email) }
+                            SearchUtils.matchesNormalized(
+                                searchQuery,
+                                sup.name, sup.rif, sup.category, sup.contactName,
+                                sup.corridor, sup.address, sup.phone, sup.whatsapp,
+                                sup.paymentTerms,
+                                *sup.allEmails().toTypedArray(),
+                                *contactFields.toTypedArray()
+                            )
                         }
                         if (filtered.isEmpty()) {
                             item {
                                 ErpEmptyState(
                                     icon = Icons.Rounded.LocalShipping,
                                     title = "Sin proveedores",
-                                    subtitle = "Registra proveedores con dirección, enlace Google Maps y corredor vial."
+                                    subtitle = "Registra proveedores con RIF, rubro, encargados, correos corporativos y ubicación en Maps."
                                 )
                             }
                         } else {
@@ -647,22 +657,31 @@ fun CatalogsScreen(
                                             lat = sup.latitude,
                                             lng = sup.longitude
                                         )
-                                    }
+                                    },
+                                    onNotify = onNotifyMessage
                                 )
                             }
                         }
                     }
 
                     CatalogSubTab.CLIENTS -> {
-                        val filtered = snapshot.clients.filter {
-                            SearchUtils.matchesNormalized(searchQuery, it.name, it.address, it.contactName, it.assignedLeaderName, it.contactPhone)
+                        val filtered = snapshot.clients.filter { cli ->
+                            val contactFields = cli.parsedContacts().flatMap { listOf(it.name, it.role, it.phone, it.email) }
+                            SearchUtils.matchesNormalized(
+                                searchQuery,
+                                cli.name, cli.legalName, cli.rif, cli.address, cli.fiscalAddress,
+                                cli.contactName, cli.assignedLeaderName, cli.contactPhone,
+                                cli.paymentTerms,
+                                *cli.allCorporateEmails().toTypedArray(),
+                                *contactFields.toTypedArray()
+                            )
                         }
                         if (filtered.isEmpty()) {
                             item {
                                 ErpEmptyState(
                                     icon = Icons.Rounded.LocationCity,
                                     title = "Sin estructuras de clientes",
-                                    subtitle = "Agrega estructuras con dirección, líder asignado, plantilla de operarios/utilities/vacacionistas y perfil de uniformes."
+                                    subtitle = "Agrega estructuras con RIF, correos corporativos, encargados, líder asignado, plantilla y perfil de uniformes."
                                 )
                             }
                         } else {
@@ -679,7 +698,8 @@ fun CatalogsScreen(
                                             lat = client.latitude,
                                             lng = client.longitude
                                         )
-                                    }
+                                    },
+                                    onNotify = onNotifyMessage
                                 )
                             }
                         }
@@ -788,8 +808,8 @@ fun CatalogsScreen(
         SupplierEditorDialog(
             existing = editingSupplier,
             onDismiss = { showSupplierDialog = false },
-            onSave = { name, rif, terms, incIva, minOrd, mode, freight, corridor, km, mins, phone, emails, addr, maps, lat, lng ->
-                onSaveSupplier(editingSupplier?.id, name, rif, terms, incIva, minOrd, mode, freight, corridor, km, mins, phone, emails, addr, maps, lat, lng)
+            onSave = { payload ->
+                onSaveSupplier(editingSupplier?.id, payload)
                 showSupplierDialog = false
             }
         )
@@ -980,10 +1000,10 @@ private fun ProductCard(
     val critical = product.belowMinimum()
     val stockCat = remember(product) { InventoryExcelExporter.classifyStockCategory(product) }
     val catColors = when (stockCat) {
-        StockUnifiedCategory.UNIFORMES_UN24 -> CyanContainer to CyanSecondary
-        StockUnifiedCategory.UNIFORMES_UM24 -> AmberContainer to AmberTertiary
-        StockUnifiedCategory.EPP -> NavyContainer to NavyPrimary
-        StockUnifiedCategory.OFICINA -> EmeraldContainer to EmeraldSuccess
+        StockUnifiedCategory.UNIFORMES_UN24 -> kalpeColors.slateContainer to kalpeColors.slate
+        StockUnifiedCategory.UNIFORMES_UM24 -> kalpeColors.warningContainer to kalpeColors.warning
+        StockUnifiedCategory.EPP -> kalpeColors.navyContainer to kalpeColors.navy
+        StockUnifiedCategory.OFICINA -> kalpeColors.successContainer to kalpeColors.success
         else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
     ErpElevatedCard(
@@ -1017,7 +1037,7 @@ private fun ProductCard(
                         Icon(
                             imageVector = Icons.Rounded.Storefront,
                             contentDescription = "Publicar ${product.description} en Kálpe Market",
-                            tint = CyanSecondary
+                            tint = kalpeColors.slate
                         )
                     }
                 }
@@ -1049,8 +1069,8 @@ private fun ProductCard(
                 }
                 StatusPill(
                     label = "Stock: ${formatQty(product.currentStock)} ${product.uom} (Mín ${formatQty(product.minStock)})",
-                    containerColor = if (critical) CrimsonContainer else EmeraldContainer,
-                    contentColor = if (critical) CrimsonDanger else EmeraldSuccess
+                    containerColor = if (critical) kalpeColors.dangerContainer else kalpeColors.successContainer,
+                    contentColor = if (critical) kalpeColors.danger else kalpeColors.success
                 )
             }
         }
@@ -1093,8 +1113,8 @@ private fun SupplierPriceCard(
                         }
                         StatusPill(
                             label = if (entry.includesIva) "Inc. IVA" else "+ IVA",
-                            containerColor = CyanContainer,
-                            contentColor = CyanSecondary
+                            containerColor = kalpeColors.slateContainer,
+                            contentColor = kalpeColors.slate
                         )
                     }
                     Text(
@@ -1107,7 +1127,7 @@ private fun SupplierPriceCard(
                     Icon(Icons.Rounded.Edit, contentDescription = "Editar precio")
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar precio", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar precio", tint = kalpeColors.danger)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -1140,45 +1160,77 @@ private fun SupplierCard(
     marketIsBusy: Boolean = false,
     onSyncMarket: () -> Unit = {},
     onEdit: () -> Unit,
-    onOpenMaps: () -> Unit
+    onOpenMaps: () -> Unit,
+    onNotify: (String) -> Unit = {}
 ) {
+    val parsedContacts = remember(supplier.contacts) { supplier.parsedContacts() }
+    val allEmails = remember(supplier.emails, supplier.contacts) { supplier.allEmails() }
+    val primaryContact = remember(supplier.contactName, supplier.contacts) { supplier.primaryContactName() }
+    val primaryPhone = remember(supplier.phone, supplier.whatsapp, supplier.contacts) { supplier.primaryPhone() }
+
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
-            if (hasMarketUpdates) AmberTertiary.copy(alpha = 0.55f)
-            else if (marketConnection != null) EmeraldSuccess.copy(alpha = 0.45f)
+            if (hasMarketUpdates) kalpeColors.warning.copy(alpha = 0.55f)
+            else if (marketConnection != null) kalpeColors.success.copy(alpha = 0.45f)
             else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(supplier.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("${supplier.rif} • ${supplier.paymentTerms} • ${supplier.phone}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = listOf(supplier.rif, supplier.paymentTerms, primaryPhone).filter { it.isNotBlank() }.joinToString(" • "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (primaryContact.isNotBlank() || parsedContacts.isNotEmpty()) {
+                        val extra = if (parsedContacts.size > 1) " (+${parsedContacts.size - 1} más)" else ""
+                        Text(
+                            text = "Encargado: ${primaryContact.ifBlank { parsedContacts.first().name }}$extra",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = kalpeColors.navy,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     if (supplier.address.isNotBlank()) {
                         Text(supplier.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    if (supplier.allEmails().isNotEmpty()) {
+                    if (allEmails.isNotEmpty()) {
                         Text(
-                            text = "Correos (${supplier.allEmails().size}): ${supplier.allEmails().joinToString(", ")}",
+                            text = "Correos (${allEmails.size}): ${allEmails.joinToString(", ")}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = CyanSecondary,
+                            color = kalpeColors.slate,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-                IconButton(onClick = onOpenMaps) {
-                    Icon(Icons.Rounded.Map, contentDescription = "Abrir proveedor en Google Maps", tint = CyanSecondary)
+                    if (supplier.bankDetails.isNotBlank()) {
+                        Text(
+                            text = "Banco: ${supplier.bankDetails}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 IconButton(onClick = onEdit) {
                     Icon(Icons.Rounded.Edit, contentDescription = "Editar proveedor")
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (supplier.category.isNotBlank()) {
+                    StatusPill(
+                        label = supplier.category,
+                        containerColor = kalpeColors.navyContainer,
+                        contentColor = kalpeColors.navy
+                    )
+                }
                 val mode = supplier.logisticsEnum()
                 StatusPill(
                     label = when (mode) {
@@ -1186,31 +1238,41 @@ private fun SupplierCard(
                         LogisticsMode.FLETE_FIJO -> "Flete ${formatUsd(supplier.fixedFreightUsd)}"
                         LogisticsMode.RETIRO_PROPIO -> "Retiro Propio"
                     },
-                    containerColor = if (mode == LogisticsMode.DELIVERY_GRATIS) EmeraldContainer else AmberContainer,
-                    contentColor = if (mode == LogisticsMode.DELIVERY_GRATIS) EmeraldSuccess else AmberTertiary
+                    containerColor = if (mode == LogisticsMode.DELIVERY_GRATIS) kalpeColors.successContainer else kalpeColors.warningContainer,
+                    contentColor = if (mode == LogisticsMode.DELIVERY_GRATIS) kalpeColors.success else kalpeColors.warning
                 )
                 if (supplier.corridor.isNotBlank()) {
                     StatusPill(
                         label = "${supplier.corridor} (${formatQty(supplier.distanceKm)} km)",
-                        containerColor = CyanContainer,
-                        contentColor = CyanSecondary
+                        containerColor = kalpeColors.slateContainer,
+                        contentColor = kalpeColors.slate
                     )
                 }
                 if (marketConnection != null) {
                     StatusPill(
                         label = "Kálpe Market",
-                        containerColor = EmeraldContainer,
-                        contentColor = EmeraldSuccess
+                        containerColor = kalpeColors.successContainer,
+                        contentColor = kalpeColors.success
                     )
                 }
                 if (hasMarketUpdates) {
                     StatusPill(
                         label = "Precios actualizados en Market",
-                        containerColor = AmberContainer,
-                        contentColor = AmberTertiary
+                        containerColor = kalpeColors.warningContainer,
+                        contentColor = kalpeColors.warning
                     )
                 }
             }
+            DirectoryQuickActionRow(
+                phone = primaryPhone,
+                whatsapp = supplier.whatsapp.ifBlank { primaryPhone },
+                emails = allEmails,
+                rif = supplier.rif,
+                mapsUrl = supplier.mapsUrl,
+                address = supplier.address.ifBlank { "${supplier.name}, Venezuela" },
+                entityLabel = supplier.name,
+                onNotify = onNotify
+            )
             if (marketConnection != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1237,8 +1299,13 @@ private fun ClientCard(
     client: ClientSite,
     productsBySku: Map<String, Product>,
     onEdit: () -> Unit,
-    onOpenMaps: () -> Unit
+    onOpenMaps: () -> Unit,
+    onNotify: (String) -> Unit = {}
 ) {
+    val parsedContacts = remember(client.contacts) { client.parsedContacts() }
+    val allEmails = remember(client.corporateEmails, client.contacts) { client.allCorporateEmails() }
+    val primaryContact = remember(client.contactName, client.contacts) { client.primaryContactName() }
+    val primaryPhone = remember(client.contactPhone, client.contacts) { client.primaryPhone() }
     val readableDotation = remember(client.dotationSummary, productsBySku) {
         if (client.dotationSummary.isBlank()) ""
         else if (!client.dotationSummary.contains(":")) client.dotationSummary
@@ -1268,80 +1335,120 @@ private fun ClientCard(
         border = BorderStroke(
             1.dp,
             if (client.active) MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-            else CrimsonDanger.copy(alpha = 0.35f)
+            else kalpeColors.danger.copy(alpha = 0.35f)
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(client.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
                         StatusPill(
                             label = if (client.active) "Activa" else "Inactiva",
-                            containerColor = if (client.active) EmeraldContainer else CrimsonContainer,
-                            contentColor = if (client.active) EmeraldSuccess else CrimsonDanger
+                            containerColor = if (client.active) kalpeColors.successContainer else kalpeColors.dangerContainer,
+                            contentColor = if (client.active) kalpeColors.success else kalpeColors.danger
+                        )
+                    }
+                    if (client.legalName.isNotBlank() || client.rif.isNotBlank()) {
+                        Text(
+                            text = listOf(client.legalName, client.rif.takeIf { it.isNotBlank() }?.let { "RIF $it" }.orEmpty())
+                                .filter { it.isNotBlank() }.joinToString(" • "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = kalpeColors.navy,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Text(
-                        text = listOf(client.address, client.contactName, client.contactPhone)
+                        text = listOf(client.address, primaryContact, primaryPhone)
                             .filter { it.isNotBlank() }.joinToString(" • "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-                if (client.mapsUrl.isNotBlank() || client.address.isNotBlank()) {
-                    IconButton(onClick = onOpenMaps) {
-                        Icon(Icons.Rounded.Map, contentDescription = "Abrir estructura en Google Maps", tint = CyanSecondary)
+                    if (parsedContacts.size > 1) {
+                        Text(
+                            text = "Encargados (${parsedContacts.size}): ${parsedContacts.joinToString(", ") { c -> if (c.role.isNotBlank()) "${c.name} (${c.role})" else c.name }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (allEmails.isNotEmpty()) {
+                        Text(
+                            text = "Correos (${allEmails.size}): ${allEmails.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = kalpeColors.slate,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
                 IconButton(onClick = onEdit) {
                     Icon(Icons.Rounded.Edit, contentDescription = "Editar estructura")
                 }
             }
+            if (client.paymentTerms.isNotBlank()) {
+                StatusPill(
+                    label = "Condición: ${client.paymentTerms}",
+                    containerColor = kalpeColors.slateContainer,
+                    contentColor = kalpeColors.slate
+                )
+            }
+            DirectoryQuickActionRow(
+                phone = primaryPhone,
+                emails = allEmails,
+                rif = client.rif,
+                mapsUrl = client.mapsUrl,
+                address = client.address.ifBlank { client.fiscalAddress.ifBlank { "${client.name}, Venezuela" } },
+                entityLabel = client.name,
+                onNotify = onNotify
+            )
 
             // Estructura operational badges: Leader, Headcount, Uniform/EPP frequency, Distance
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (client.assignedLeaderName.isNotBlank()) {
                     StatusPill(
                         label = "Líder: ${client.assignedLeaderName}",
-                        containerColor = NavyContainer,
-                        contentColor = NavyPrimary
+                        containerColor = kalpeColors.navyContainer,
+                        contentColor = kalpeColors.navy
                     )
                 }
                 if (client.totalStaffCount() > 0) {
                     StatusPill(
                         label = "${client.operatorCount} Op • ${client.utilityCount} Ut • ${client.vacationerCount} Vac",
-                        containerColor = EmeraldContainer,
-                        contentColor = EmeraldSuccess
+                        containerColor = kalpeColors.successContainer,
+                        contentColor = kalpeColors.success
                     )
                 }
                 if (client.eppFrequency.isNotBlank()) {
                     StatusPill(
                         label = "EPP: ${client.eppFrequency}",
-                        containerColor = AmberContainer,
-                        contentColor = AmberTertiary
+                        containerColor = kalpeColors.warningContainer,
+                        contentColor = kalpeColors.warning
                     )
                 }
                 if (resolvedPt.hasValidCoords()) {
                     StatusPill(
                         label = "GPS verificado",
-                        containerColor = CyanContainer,
-                        contentColor = CyanSecondary
+                        containerColor = kalpeColors.slateContainer,
+                        contentColor = kalpeColors.slate
                     )
                 } else if (client.mapsUrl.isNotBlank()) {
                     StatusPill(
                         label = "Pin Maps guardado",
-                        containerColor = CyanContainer,
-                        contentColor = CyanSecondary
+                        containerColor = kalpeColors.slateContainer,
+                        contentColor = kalpeColors.slate
                     )
                 }
                 StatusPill(
                     label = "${client.workStartTime}-${client.workEndTime} • ${if (client.isInterdiario) "Interdiario" else client.workDaysPattern}",
-                    containerColor = NavyContainer.copy(alpha = 0.7f),
-                    contentColor = NavyPrimary
+                    containerColor = kalpeColors.navyContainer.copy(alpha = 0.7f),
+                    contentColor = kalpeColors.navy
                 )
             }
 
@@ -1395,13 +1502,13 @@ private fun CompanyCard(
                     Text("RIF ${company.rif} • ${company.warehouseName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (active) {
-                    StatusPill("Activa", EmeraldContainer, EmeraldSuccess)
+                    StatusPill("Activa", kalpeColors.successContainer, kalpeColors.success)
                 } else {
                     TextButton(onClick = onActivate) { Text("Activar") }
                 }
                 if (company.mapsUrl.isNotBlank() || company.fiscalAddress.isNotBlank() || GeoDistanceHelper.hasValidCoords(company.latitude, company.longitude)) {
                     IconButton(onClick = onOpenMaps) {
-                        Icon(Icons.Rounded.Map, contentDescription = "Abrir empresa en Google Maps", tint = CyanSecondary)
+                        Icon(Icons.Rounded.Map, contentDescription = "Abrir empresa en Google Maps", tint = kalpeColors.slate)
                     }
                 }
                 IconButton(
@@ -1431,8 +1538,8 @@ private fun CompanyCard(
                     } else {
                         "NO Agente de Retención (0%)"
                     },
-                    containerColor = if (company.withholdingAgent) CyanContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (company.withholdingAgent) CyanSecondary else MaterialTheme.colorScheme.onSurfaceVariant
+                    containerColor = if (company.withholdingAgent) kalpeColors.slateContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (company.withholdingAgent) kalpeColors.slate else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = "Prefijos: ${company.prefixOc} / ${company.prefixNe}",

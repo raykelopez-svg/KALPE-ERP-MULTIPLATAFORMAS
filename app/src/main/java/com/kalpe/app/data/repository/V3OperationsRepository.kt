@@ -365,15 +365,27 @@ class V3OperationsRepository private constructor(
         tollCostUsd: Double = 0.0,
         cancelReason: String = "",
         earlyReturnReason: String = "",
-        requestNonce: String = ""
+        requestNonce: String = "",
+        driverUserId: String = "",
+        driverWorkerId: String = "",
+        driverLat: Double = 0.0,
+        driverLng: Double = 0.0,
+        driverLocationAddress: String = "",
+        driverLocationUpdatedAt: String = ""
     ): Result<Unit> = runFirestoreWrite("transport_trips", existingId) { uid, col, ts ->
-        require(companyId.isNotBlank()) { "Empresa requerida." }
-        require(driverName.trim().length >= 2) { "Indica el nombre del chofer." }
-        require(vehicleName.trim().length >= 2) { "Indica el vehículo utilizado." }
+        fun Double.safeFinite(default: Double = 0.0): Double = if (this.isFinite()) this else default
+
+        require(companyId.isNotBlank() && companyId.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$"))) {
+            "Identificador de empresa no válido ($companyId)."
+        }
+        require(driverName.trim().length >= 2) { "Indica el nombre del chofer (mínimo 2 caracteres)." }
+        require(vehicleName.trim().length >= 2) { "Indica el vehículo utilizado (mínimo 2 caracteres)." }
         val normalizedStops = stops.mapIndexed { idx, s ->
             s.copy(
                 stopId = s.stopId.ifBlank { "stop_${idx + 1}" },
-                order = idx + 1
+                order = idx + 1,
+                latitude = s.latitude.safeFinite(0.0).coerceIn(-90.0, 90.0),
+                longitude = s.longitude.safeFinite(0.0).coerceIn(-180.0, 180.0)
             )
         }
         val firstStop = normalizedStops.firstOrNull()
@@ -382,8 +394,28 @@ class V3OperationsRepository private constructor(
 
         val effectiveDestAddr = destinationAddress.trim().ifBlank { firstStop?.address.orEmpty().trim() }
         val effectiveDestUrl = destinationMapsUrl.trim().ifBlank { firstStop?.mapsUrl.orEmpty().trim() }
-        val effectiveDestLat = if (destinationLat != 0.0 || destinationLng != 0.0) destinationLat else (firstStop?.latitude ?: 0.0)
-        val effectiveDestLng = if (destinationLat != 0.0 || destinationLng != 0.0) destinationLng else (firstStop?.longitude ?: 0.0)
+        val rawDestLat = if (destinationLat.safeFinite() != 0.0 || destinationLng.safeFinite() != 0.0) {
+            destinationLat.safeFinite()
+        } else {
+            firstStop?.latitude?.safeFinite() ?: 0.0
+        }
+        val rawDestLng = if (destinationLat.safeFinite() != 0.0 || destinationLng.safeFinite() != 0.0) {
+            destinationLng.safeFinite()
+        } else {
+            firstStop?.longitude?.safeFinite() ?: 0.0
+        }
+        val safeOriginLat = originLat.safeFinite(0.0).coerceIn(-90.0, 90.0)
+        val safeOriginLng = originLng.safeFinite(0.0).coerceIn(-180.0, 180.0)
+        val safeDestLat = rawDestLat.coerceIn(-90.0, 90.0)
+        val safeDestLng = rawDestLng.coerceIn(-180.0, 180.0)
+        val safeDriverLat = driverLat.safeFinite(0.0).coerceIn(-90.0, 90.0)
+        val safeDriverLng = driverLng.safeFinite(0.0).coerceIn(-180.0, 180.0)
+        val safeDistanceKm = distanceKm.safeFinite(0.0).coerceIn(0.0, 10000.0)
+        val safeEstMinutes = estimatedMinutes.coerceIn(0, 10000)
+        val safeOdoStart = odometerStartKm.safeFinite(0.0).coerceIn(0.0, 10000000.0)
+        val safeOdoEnd = odometerEndKm.safeFinite(0.0).coerceIn(0.0, 10000000.0)
+        val safeFuelCost = fuelCostUsd.safeFinite(0.0).coerceIn(0.0, 1000000.0)
+        val safeTollCost = tollCostUsd.safeFinite(0.0).coerceIn(0.0, 1000000.0)
 
         val effectiveNoteIds = (linkedDeliveryNoteIds + normalizedStops.map { it.linkedDeliveryNoteId })
             .map { it.trim() }
@@ -393,6 +425,8 @@ class V3OperationsRepository private constructor(
             normalizedStops.map { it.linkedDeliveryNoteCode.trim() }.filter { it.isNotBlank() }.joinToString(", ")
         }.take(60)
         val cleanCode = tripCode.trim().ifBlank { "VIA-${System.currentTimeMillis() % 10000}" }.take(40)
+        require(cleanCode.length >= 2) { "El código del viaje debe tener al menos 2 caracteres." }
+
         val effectiveActiveStopId = activeStopId.trim().ifBlank {
             normalizedStops.firstOrNull { it.statusEnum() == com.kalpe.app.data.model.TransportStopStatus.EN_CURSO }?.stopId
                 ?: normalizedStops.firstOrNull { it.statusEnum() == com.kalpe.app.data.model.TransportStopStatus.PENDIENTE }?.stopId
@@ -402,158 +436,239 @@ class V3OperationsRepository private constructor(
         val userRoot = root(uid)
         val notesCol = userRoot.collection("delivery_notes")
         val tripRef = if (existingId.isNullOrBlank()) col.document() else col.document(existingId)
+        val activeWsId = workspaceSession.activeWorkspaceId.value
 
-        db.runTransaction { tx ->
-            // Read previous trip to release previously locked notes if removed or cancelled
-            val prevSnap = if (!existingId.isNullOrBlank()) tx.get(tripRef) else null
-            val prevNoteIds: List<String> = if (prevSnap != null && prevSnap.exists()) {
-                val rawIds = (prevSnap.get("linkedDeliveryNoteIds") as? List<*>)
-                    ?.mapNotNull { it as? String }
-                    .orEmpty()
-                val rawStops = (prevSnap.get("stops") as? List<*>)
-                    ?.mapNotNull { (it as? Map<*, *>)?.get("linkedDeliveryNoteId") as? String }
-                    .orEmpty()
-                (rawIds + rawStops).map { it.trim() }.filter { it.isNotBlank() }.distinct()
-            } else emptyList()
+        try {
+            db.runTransaction { tx ->
+                // Read previous trip to release previously locked notes if removed or cancelled
+                val prevSnap = if (!existingId.isNullOrBlank()) tx.get(tripRef) else null
+                val prevNoteIds: List<String> = if (prevSnap != null && prevSnap.exists()) {
+                    val rawIds = (prevSnap.get("linkedDeliveryNoteIds") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        .orEmpty()
+                    val rawStops = (prevSnap.get("stops") as? List<*>)
+                        ?.mapNotNull { (it as? Map<*, *>)?.get("linkedDeliveryNoteId") as? String }
+                        .orEmpty()
+                    (rawIds + rawStops).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                } else emptyList()
 
-            // Read all affected DeliveryNotes before any writes (Firestore transaction rule)
-            val allNoteIdsToRead = (prevNoteIds + effectiveNoteIds).distinct()
-            val noteSnaps = allNoteIdsToRead.associateWith { nId -> tx.get(notesCol.document(nId)) }
+                // Read all affected DeliveryNotes before any writes (Firestore transaction rule)
+                val allNoteIdsToRead = (prevNoteIds + effectiveNoteIds).distinct()
+                val noteSnaps = allNoteIdsToRead.associateWith { nId -> tx.get(notesCol.document(nId)) }
 
-            // Strict 1:1 Dispatch Lock validation for every note attached to this trip
-            val isCancelling = status == TransportTripStatus.CANCELADO
-            val stopByNoteId = normalizedStops
-                .filter { it.linkedDeliveryNoteId.isNotBlank() }
-                .associateBy { it.linkedDeliveryNoteId.trim() }
+                // Strict 1:1 Dispatch Lock validation for every note attached to this trip
+                val isCancelling = status == TransportTripStatus.CANCELADO
+                val stopByNoteId = normalizedStops
+                    .filter { it.linkedDeliveryNoteId.isNotBlank() }
+                    .associateBy { it.linkedDeliveryNoteId.trim() }
 
-            if (!isCancelling) {
+                if (!isCancelling) {
+                    effectiveNoteIds.forEach { nId ->
+                        val nSnap = noteSnaps[nId]
+                        if (nSnap != null && nSnap.exists()) {
+                            val noteStatus = nSnap.getString("status").orEmpty()
+                            val noteCtrl = nSnap.getString("controlNumber").orEmpty().ifBlank { nId }
+                            require(!noteStatus.equals("ANULADA", ignoreCase = true)) {
+                                "La nota $noteCtrl está ANULADA y no puede despacharse."
+                            }
+                            if (noteStatus.isNotBlank() && !noteStatus.equals("EMITIDA", ignoreCase = true)) {
+                                throw IllegalStateException(
+                                    "La nota vinculada $noteCtrl tiene estado '$noteStatus'. Solo las notas en estado EMITIDA pueden vincularse a un viaje."
+                                )
+                            }
+                            val noteTripId = nSnap.getString("transportTripId").orEmpty()
+                            val noteDispatchStatus = nSnap.getString("dispatchStatus").orEmpty()
+                            val stopStatus = stopByNoteId[nId]?.statusEnum()
+                            // Block if locked by a DIFFERENT active trip (unless that stop is being skipped)
+                            if (noteTripId.isNotBlank() &&
+                                noteTripId != tripRef.id &&
+                                noteDispatchStatus != "REPROGRAMAR" &&
+                                noteDispatchStatus != "SIN_DESPACHO" &&
+                                stopStatus != com.kalpe.app.data.model.TransportStopStatus.OMITIDA
+                            ) {
+                                val otherCode = nSnap.getString("transportTripCode").orEmpty().ifBlank { noteTripId }
+                                throw IllegalStateException(
+                                    "Candado 1:1: La nota $noteCtrl ya tiene un despacho asignado ($otherCode). Cancela u omite esa parada antes de reasignar."
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Prepare trip payload
+                val payload = mutableMapOf<String, Any>(
+                    "companyId" to companyId,
+                    "tripCode" to cleanCode,
+                    "driverName" to driverName.trim().take(100),
+                    "vehicleName" to vehicleName.trim().take(100),
+                    "vehiclePlate" to vehiclePlate.trim().uppercase().take(30),
+                    "originName" to originName.trim().ifBlank { "Sede Principal" }.take(140),
+                    "originAddress" to originAddress.trim().take(250),
+                    "originLat" to safeOriginLat,
+                    "originLng" to safeOriginLng,
+                    "destinationName" to effectiveDestName.take(140),
+                    "destinationAddress" to effectiveDestAddr.take(250),
+                    "destinationMapsUrl" to effectiveDestUrl.take(350),
+                    "destinationLat" to safeDestLat,
+                    "destinationLng" to safeDestLng,
+                    "purpose" to purpose.trim().take(240),
+                    "tripDate" to tripDate.trim().ifBlank { "2026-01-01" }.take(30),
+                    "departureTime" to departureTime.trim().take(20),
+                    "arrivalTime" to arrivalTime.trim().take(20),
+                    "returnTime" to returnTime.trim().take(20),
+                    "distanceKm" to safeDistanceKm,
+                    "estimatedMinutes" to safeEstMinutes,
+                    "status" to status.code,
+                    "notes" to notes.trim().take(300),
+                    "linkedDocumentRef" to effectiveDocRef,
+                    "linkedDeliveryNoteIds" to effectiveNoteIds.take(30),
+                    "stops" to normalizedStops.take(25).map { it.toMap() },
+                    "activeStopId" to effectiveActiveStopId,
+                    "odometerStartKm" to safeOdoStart,
+                    "odometerEndKm" to safeOdoEnd,
+                    "fuelCostUsd" to safeFuelCost,
+                    "tollCostUsd" to safeTollCost,
+                    "cancelReason" to cancelReason.trim().take(240),
+                    "earlyReturnReason" to earlyReturnReason.trim().take(240),
+                    "requestNonce" to requestNonce.trim().take(80),
+                    "driverUserId" to driverUserId.trim().take(128),
+                    "driverWorkerId" to driverWorkerId.trim().take(128),
+                    "driverLat" to safeDriverLat,
+                    "driverLng" to safeDriverLng,
+                    "driverLocationAddress" to driverLocationAddress.trim().take(250),
+                    "driverLocationUpdatedAt" to driverLocationUpdatedAt.trim().take(40),
+                    "updatedAt" to ts
+                )
+
+                if (prevSnap == null || !prevSnap.exists()) {
+                    payload["userId"] = uid
+                    payload["createdAt"] = ts
+                    tx.set(tripRef, payload)
+                } else {
+                    val existingOwner = prevSnap.getString("userId").orEmpty()
+                    if (existingOwner.isBlank()) {
+                        // Repair legacy records created without userId
+                        payload["userId"] = uid
+                    } else if (activeWsId.isNullOrBlank() && existingOwner != uid) {
+                        throw IllegalStateException(
+                            "Este viaje pertenece a otro usuario ($existingOwner) y no puede modificarse desde tu espacio personal. Cambia al proyecto compartido correspondiente."
+                        )
+                    }
+                    if (prevSnap.getTimestamp("createdAt") == null) {
+                        payload["createdAt"] = ts
+                    }
+                    tx.update(tripRef, payload)
+                }
+
+                // Release notes that were detached from this trip
+                val detachedIds = prevNoteIds.filter { it !in effectiveNoteIds }
+                detachedIds.forEach { nId ->
+                    val nSnap = noteSnaps[nId]
+                    if (nSnap != null && nSnap.exists() && nSnap.getString("transportTripId") == tripRef.id) {
+                        tx.update(
+                            notesCol.document(nId),
+                            mapOf(
+                                "transportTripId" to "",
+                                "transportTripCode" to "",
+                                "dispatchStatus" to "SIN_DESPACHO",
+                                "updatedAt" to ts
+                            )
+                        )
+                    }
+                }
+
+                // Sync dispatchStatus on every note linked to this trip
                 effectiveNoteIds.forEach { nId ->
                     val nSnap = noteSnaps[nId]
                     if (nSnap != null && nSnap.exists()) {
-                        val noteStatus = nSnap.getString("status").orEmpty()
-                        val noteCtrl = nSnap.getString("controlNumber").orEmpty().ifBlank { nId }
-                        require(!noteStatus.equals("ANULADA", ignoreCase = true)) {
-                            "La nota $noteCtrl está ANULADA y no puede despacharse."
-                        }
-                        val noteTripId = nSnap.getString("transportTripId").orEmpty()
-                        val noteDispatchStatus = nSnap.getString("dispatchStatus").orEmpty()
                         val stopStatus = stopByNoteId[nId]?.statusEnum()
-                        // Block if locked by a DIFFERENT active trip (unless that stop is being skipped)
-                        if (noteTripId.isNotBlank() &&
-                            noteTripId != tripRef.id &&
-                            noteDispatchStatus != "REPROGRAMAR" &&
-                            noteDispatchStatus != "SIN_DESPACHO" &&
-                            stopStatus != com.kalpe.app.data.model.TransportStopStatus.OMITIDA
-                        ) {
-                            val otherCode = nSnap.getString("transportTripCode").orEmpty().ifBlank { noteTripId }
-                            throw IllegalStateException(
-                                "Candado 1:1: La nota $noteCtrl ya tiene un despacho asignado ($otherCode). Cancela u omite esa parada antes de reasignar."
-                            )
+                        val (newDispatchStatus, keepTripLink) = when {
+                            isCancelling -> "REPROGRAMAR" to false
+                            stopStatus == com.kalpe.app.data.model.TransportStopStatus.OMITIDA -> "REPROGRAMAR" to false
+                            stopStatus == com.kalpe.app.data.model.TransportStopStatus.LLEGADO -> "ENTREGADA" to true
+                            status == TransportTripStatus.COMPLETADO -> "ENTREGADA" to true
+                            status == TransportTripStatus.EN_RUTA ||
+                                status == TransportTripStatus.LLEGO ||
+                                status == TransportTripStatus.RETORNANDO -> "EN_RUTA" to true
+                            else -> "PROGRAMADA" to true
                         }
+                        tx.update(
+                            notesCol.document(nId),
+                            mapOf(
+                                "transportTripId" to (if (keepTripLink) tripRef.id else ""),
+                                "transportTripCode" to (if (keepTripLink) cleanCode else ""),
+                                "dispatchStatus" to newDispatchStatus,
+                                "updatedAt" to ts
+                            )
+                        )
                     }
                 }
+            }.await()
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                val diagnostic = buildTransportPermissionDiagnostic(
+                    uid = uid,
+                    workspaceId = activeWsId,
+                    tripRef = tripRef,
+                    noteIds = effectiveNoteIds
+                )
+                throw IllegalStateException(
+                    "No se pudo actualizar el viaje $cleanCode (permiso denegado).\n" +
+                        "Causa: $diagnostic\n" +
+                        "Solución: Corrige el dato indicado, verifica tu rol en Equipo y Auditoría o vuelve a iniciar sesión con Google.",
+                    e
+                )
             }
+            throw e
+        }
+    }
 
-            // Prepare trip payload
-            val payload = mutableMapOf<String, Any>(
-                "companyId" to companyId,
-                "tripCode" to cleanCode,
-                "driverName" to driverName.trim().take(100),
-                "vehicleName" to vehicleName.trim().take(100),
-                "vehiclePlate" to vehiclePlate.trim().uppercase().take(30),
-                "originName" to originName.trim().ifBlank { "Sede Principal" }.take(140),
-                "originAddress" to originAddress.trim().take(250),
-                "originLat" to originLat.coerceIn(-90.0, 90.0),
-                "originLng" to originLng.coerceIn(-180.0, 180.0),
-                "destinationName" to effectiveDestName.take(140),
-                "destinationAddress" to effectiveDestAddr.take(250),
-                "destinationMapsUrl" to effectiveDestUrl.take(350),
-                "destinationLat" to effectiveDestLat.coerceIn(-90.0, 90.0),
-                "destinationLng" to effectiveDestLng.coerceIn(-180.0, 180.0),
-                "purpose" to purpose.trim().take(240),
-                "tripDate" to tripDate.trim().ifBlank { "2026-01-01" }.take(30),
-                "departureTime" to departureTime.trim().take(20),
-                "arrivalTime" to arrivalTime.trim().take(20),
-                "returnTime" to returnTime.trim().take(20),
-                "distanceKm" to distanceKm.coerceAtLeast(0.0).coerceAtMost(10000.0),
-                "estimatedMinutes" to estimatedMinutes.coerceIn(0, 10000),
-                "status" to status.code,
-                "notes" to notes.trim().take(300),
-                "linkedDocumentRef" to effectiveDocRef,
-                "linkedDeliveryNoteIds" to effectiveNoteIds.take(30),
-                "stops" to normalizedStops.take(25).map { it.toMap() },
-                "activeStopId" to effectiveActiveStopId,
-                "odometerStartKm" to odometerStartKm.coerceAtLeast(0.0),
-                "odometerEndKm" to odometerEndKm.coerceAtLeast(0.0),
-                "fuelCostUsd" to fuelCostUsd.coerceAtLeast(0.0),
-                "tollCostUsd" to tollCostUsd.coerceAtLeast(0.0),
-                "cancelReason" to cancelReason.trim().take(240),
-                "earlyReturnReason" to earlyReturnReason.trim().take(240),
-                "requestNonce" to requestNonce.trim().take(80),
-                "updatedAt" to ts
-            )
-
-            if (prevSnap == null || !prevSnap.exists()) {
-                payload["userId"] = uid
-                payload["createdAt"] = ts
-                tx.set(tripRef, payload)
+    private suspend fun buildTransportPermissionDiagnostic(
+        uid: String,
+        workspaceId: String?,
+        tripRef: com.google.firebase.firestore.DocumentReference,
+        noteIds: List<String>
+    ): String {
+        val reasons = mutableListOf<String>()
+        if (!workspaceId.isNullOrBlank()) {
+            val wsSnap = runCatching { db.collection("workspaces").document(workspaceId).get().await() }.getOrNull()
+            if (wsSnap == null) {
+                reasons += "No se pudo verificar tu membresía en el proyecto compartido ($workspaceId)."
+            } else if (!wsSnap.exists()) {
+                reasons += "El proyecto compartido ($workspaceId) ya no existe."
             } else {
-                val existingOwner = prevSnap.getString("userId").orEmpty()
-                if (workspaceSession.activeWorkspaceId.value.isNullOrBlank() && existingOwner.isNotBlank() && existingOwner != uid) {
-                    throw IllegalStateException(
-                        "Este viaje pertenece a otro usuario ($existingOwner) y no puede modificarse desde tu espacio personal. Cambia al proyecto compartido correspondiente."
-                    )
-                }
-                if (prevSnap.getTimestamp("createdAt") == null) {
-                    payload["createdAt"] = ts
-                }
-                tx.update(tripRef, payload)
-            }
-
-            // Release notes that were detached from this trip
-            val detachedIds = prevNoteIds.filter { it !in effectiveNoteIds }
-            detachedIds.forEach { nId ->
-                val nSnap = noteSnaps[nId]
-                if (nSnap != null && nSnap.exists() && nSnap.getString("transportTripId") == tripRef.id) {
-                    tx.update(
-                        notesCol.document(nId),
-                        mapOf(
-                            "transportTripId" to "",
-                            "transportTripCode" to "",
-                            "dispatchStatus" to "SIN_DESPACHO",
-                            "updatedAt" to ts
-                        )
-                    )
-                }
-            }
-
-            // Sync dispatchStatus on every note linked to this trip
-            effectiveNoteIds.forEach { nId ->
-                val nSnap = noteSnaps[nId]
-                if (nSnap != null && nSnap.exists()) {
-                    val stopStatus = stopByNoteId[nId]?.statusEnum()
-                    val (newDispatchStatus, keepTripLink) = when {
-                        isCancelling -> "REPROGRAMAR" to false
-                        stopStatus == com.kalpe.app.data.model.TransportStopStatus.OMITIDA -> "REPROGRAMAR" to false
-                        stopStatus == com.kalpe.app.data.model.TransportStopStatus.LLEGADO -> "ENTREGADA" to true
-                        status == TransportTripStatus.COMPLETADO -> "ENTREGADA" to true
-                        status == TransportTripStatus.EN_RUTA ||
-                            status == TransportTripStatus.LLEGO ||
-                            status == TransportTripStatus.RETORNANDO -> "EN_RUTA" to true
-                        else -> "PROGRAMADA" to true
+                val memberUids = (wsSnap.get("memberUids") as? List<*>).orEmpty()
+                val blockedUids = (wsSnap.get("blockedUids") as? List<*>).orEmpty()
+                val roles = (wsSnap.get("memberRoles") as? Map<*, *>).orEmpty()
+                when {
+                    uid in blockedUids -> reasons += "Tu usuario está bloqueado en este proyecto compartido."
+                    uid !in memberUids -> reasons += "Tu usuario ($uid) no aparece en la lista de miembros activos del proyecto."
+                    else -> {
+                        val role = roles[uid]?.toString().orEmpty().ifBlank { "SIN_ROL" }
+                        reasons += "Miembro activo con rol $role."
                     }
-                    tx.update(
-                        notesCol.document(nId),
-                        mapOf(
-                            "transportTripId" to (if (keepTripLink) tripRef.id else ""),
-                            "transportTripCode" to (if (keepTripLink) cleanCode else ""),
-                            "dispatchStatus" to newDispatchStatus,
-                            "updatedAt" to ts
-                        )
-                    )
                 }
             }
-        }.await()
+        }
+        val tripSnap = runCatching { tripRef.get().await() }.getOrNull()
+        if (tripSnap != null && tripSnap.exists()) {
+            val owner = tripSnap.getString("userId").orEmpty()
+            val compId = tripSnap.getString("companyId").orEmpty()
+            val createdObj = tripSnap.get("createdAt")
+            val createdTs = tripSnap.getTimestamp("createdAt")
+            if (owner.isBlank()) reasons += "El viaje guardado no tiene propietario (userId vacío)."
+            else if (workspaceId.isNullOrBlank() && owner != uid) reasons += "El viaje pertenece a otro usuario ($owner)."
+            if (compId.isBlank()) reasons += "El viaje guardado no tiene empresa válida (companyId)."
+            if (createdObj == null) reasons += "El viaje guardado tiene fecha de creación (createdAt) nula o faltante."
+            else if (createdTs == null) reasons += "El campo createdAt tiene un formato inválido (${createdObj.javaClass.simpleName})."
+        }
+        if (noteIds.isNotEmpty()) {
+            reasons += "Viaje con ${noteIds.size} nota(s) de entrega vinculada(s); verifica que sigan en estado EMITIDA."
+        }
+        if (reasons.isEmpty()) {
+            return "El servidor rechazó la escritura de transporte en ${tripRef.path} por reglas de seguridad."
+        }
+        return reasons.joinToString(" ")
     }
 
     suspend fun deleteTransportTrip(id: String): Result<Unit> {

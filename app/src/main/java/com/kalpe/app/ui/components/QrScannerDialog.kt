@@ -187,12 +187,13 @@ fun QrScannerDialog(
                     }
                 }
 
+                val reticleColor = MaterialTheme.colorScheme.primary
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(280.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFF0D1B2A)),
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
                     if (hasCameraPermission && cameraError == null) {
@@ -209,7 +210,7 @@ fun QrScannerDialog(
                             val left = (size.width - boxSize) / 2f
                             val top = (size.height - boxSize) / 2f
                             drawRoundRect(
-                                color = Color(0xFF2EC4B6),
+                                color = reticleColor,
                                 topLeft = Offset(left, top),
                                 size = Size(boxSize, boxSize),
                                 cornerRadius = CornerRadius(18f, 18f),

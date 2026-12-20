@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -207,7 +208,7 @@ fun TeamAuditScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Icon(Icons.Rounded.Security, contentDescription = null, tint = NavyPrimary)
+                                        Icon(Icons.Rounded.Security, contentDescription = null, tint = kalpeColors.navy)
                                         Spacer(Modifier.width(8.dp))
                                         Column {
                                             Text(
@@ -224,8 +225,8 @@ fun TeamAuditScreen(
                                     }
                                     StatusPill(
                                         label = if (isOwner) "PROPIETARIO" else activeRoleLabel,
-                                        containerColor = EmeraldContainer,
-                                        contentColor = EmeraldSuccess
+                                        containerColor = kalpeColors.successContainer,
+                                        contentColor = kalpeColors.success
                                     )
                                 }
                                 FilledTonalButton(
@@ -245,7 +246,7 @@ fun TeamAuditScreen(
                         item {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = AmberContainer.copy(alpha = 0.45f),
+                                color = kalpeColors.warningContainer.copy(alpha = 0.45f),
                                 border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.55f)),
                                 modifier = Modifier.fillMaxWidth().testTag("pending_access_requests_section")
                             ) {
@@ -257,7 +258,7 @@ fun TeamAuditScreen(
                                         text = "Solicitudes de Acceso Pendientes (${pendingRequestsForWs.size})",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = AmberTertiary
+                                        color = kalpeColors.warning
                                     )
                                     Text(
                                         text = "Revisa el correo Google del solicitante, aprueba su ingreso y asígnale 1 usuario y clave exclusivos para este proyecto.",
@@ -289,14 +290,14 @@ fun TeamAuditScreen(
                                                         Text(
                                                             text = req.applicantEmail.ifBlank { "Sin correo visible" },
                                                             style = MaterialTheme.typography.bodySmall,
-                                                            color = NavyPrimary,
+                                                            color = kalpeColors.navy,
                                                             fontWeight = FontWeight.Medium
                                                         )
                                                     }
                                                     StatusPill(
                                                         label = activeWorkspace.roleLabelForCode(req.requestedRole),
-                                                        containerColor = CyanContainer,
-                                                        contentColor = CyanSecondary
+                                                        containerColor = kalpeColors.slateContainer,
+                                                        contentColor = kalpeColors.slate
                                                     )
                                                 }
                                                 Text(
@@ -315,7 +316,7 @@ fun TeamAuditScreen(
                                                         onClick = { rejectTargetRequest = req },
                                                         modifier = Modifier.testTag("reject_request_button_${req.applicantUid}")
                                                     ) {
-                                                        Text("Rechazar", color = CrimsonDanger)
+                                                        Text("Rechazar", color = kalpeColors.danger)
                                                     }
                                                 }
                                             }
@@ -463,7 +464,7 @@ fun TeamAuditScreen(
                             item {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = CrimsonContainer.copy(alpha = 0.4f),
+                                    color = kalpeColors.dangerContainer.copy(alpha = 0.4f),
                                     border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.4f)),
                                     modifier = Modifier.fillMaxWidth().testTag("blocked_users_section")
                                 ) {
@@ -472,13 +473,13 @@ fun TeamAuditScreen(
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Rounded.Block, contentDescription = null, tint = CrimsonDanger, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.Block, contentDescription = null, tint = kalpeColors.danger, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp))
                                             Text(
                                                 text = "Usuarios Bloqueados / Acceso Prohibido",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = CrimsonDanger
+                                                color = kalpeColors.danger
                                             )
                                         }
                                         Text(
@@ -542,7 +543,7 @@ fun TeamAuditScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = NavyPrimary)
+                                        Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = kalpeColors.navy)
                                         Spacer(Modifier.width(8.dp))
                                         Column {
                                             Text(
@@ -598,7 +599,7 @@ fun TeamAuditScreen(
                                     Text(
                                         text = "${activeSelectedRole.label}: ${activeSelectedRole.description}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = NavyPrimary,
+                                        color = kalpeColors.navy,
                                         fontWeight = FontWeight.Medium,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -608,10 +609,10 @@ fun TeamAuditScreen(
                                                 editingCustomRole = activeCustomDef
                                                 showCustomRoleDialog = true
                                             }) {
-                                                Icon(Icons.Rounded.Edit, contentDescription = "Editar rol personalizado", tint = NavyPrimary)
+                                                Icon(Icons.Rounded.Edit, contentDescription = "Editar rol personalizado", tint = kalpeColors.navy)
                                             }
                                             IconButton(onClick = { deletingCustomRole = activeCustomDef }) {
-                                                Icon(Icons.Rounded.Delete, contentDescription = "Eliminar rol personalizado", tint = CrimsonDanger)
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Eliminar rol personalizado", tint = kalpeColors.danger)
                                             }
                                         }
                                     }
@@ -743,7 +744,7 @@ fun TeamAuditScreen(
                 ) {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.HistoryEdu, contentDescription = null, tint = CyanSecondary)
+                            Icon(Icons.Rounded.HistoryEdu, contentDescription = null, tint = kalpeColors.slate)
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "Bitácora de Auditoría (${filteredLogs.size})",
@@ -920,7 +921,7 @@ fun TeamAuditScreen(
     blockingTarget?.let { (uid, name, email) ->
         AlertDialog(
             onDismissRequest = { blockingTarget = null },
-            icon = { Icon(Icons.Rounded.Block, contentDescription = null, tint = CrimsonDanger) },
+            icon = { Icon(Icons.Rounded.Block, contentDescription = null, tint = kalpeColors.danger) },
             title = { Text("Bloquear a $name") },
             text = {
                 Text(
@@ -1064,7 +1065,7 @@ private fun InviteCodeCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(codeDoc.code, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = NavyPrimary)
+                    Text(codeDoc.code, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = kalpeColors.navy)
                     Text(
                         text = "Rol: $roleLabel • Cupos: ${codeDoc.usedCount}/${codeDoc.maxUses}",
                         style = MaterialTheme.typography.bodySmall
@@ -1092,7 +1093,7 @@ private fun InviteCodeCard(
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Eliminar código ${codeDoc.code}", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.Delete, contentDescription = "Eliminar código ${codeDoc.code}", tint = kalpeColors.danger)
                 }
             }
         }
@@ -1138,7 +1139,7 @@ private fun AssignMemberCredentialDialog(
                     text = "$targetName (${targetEmail.ifBlank { "sin correo" }})",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = NavyPrimary
+                    color = kalpeColors.navy
                 )
                 Text("Rol dentro del proyecto:", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1183,7 +1184,7 @@ private fun AssignMemberCredentialDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("assign_member_confirm_password_input")
                 )
-                errorMsg?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.labelSmall) }
+                errorMsg?.let { Text(it, color = kalpeColors.danger, style = MaterialTheme.typography.labelSmall) }
             }
         },
         confirmButton = {
@@ -1261,7 +1262,7 @@ private fun MemberRoleCard(
                         )
                     }
                 }
-                StatusPill(label = roleLabel, containerColor = NavyContainer, contentColor = NavyPrimary)
+                StatusPill(label = roleLabel, containerColor = kalpeColors.navyContainer, contentColor = kalpeColors.navy)
             }
             if (canManage) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1283,8 +1284,8 @@ private fun MemberRoleCard(
                     FilledTonalButton(
                         onClick = onBlock,
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = CrimsonContainer,
-                            contentColor = CrimsonDanger
+                            containerColor = kalpeColors.dangerContainer,
+                            contentColor = kalpeColors.danger
                         )
                     ) {
                         Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1462,7 +1463,7 @@ private fun TeamAuditLogCard(
                     modifier = Modifier.weight(1f)
                 )
                 if (entry.isRestored()) {
-                    StatusPill(label = "Restaurado", containerColor = EmeraldContainer, contentColor = EmeraldSuccess)
+                    StatusPill(label = "Restaurado", containerColor = kalpeColors.successContainer, contentColor = kalpeColors.success)
                 } else if (entry.canRestore()) {
                     StatusPill(
                         label = "Ver / Restaurar",

@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kalpe.app.data.model.ClientSite
 import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.DirectoryContact
 import com.kalpe.app.data.model.LogisticsMode
 import com.kalpe.app.data.model.Product
 import com.kalpe.app.data.model.Supplier
@@ -72,6 +74,8 @@ import com.kalpe.app.data.model.Worker
 import com.kalpe.app.data.util.GeoDistanceHelper
 import com.kalpe.app.ui.components.CompanyBrandHelper
 import com.kalpe.app.ui.components.CompanyLogoBadge
+import com.kalpe.app.ui.components.CorporateEmailsEditor
+import com.kalpe.app.ui.components.DirectoryContactsEditor
 import com.kalpe.app.ui.components.formatQty
 import com.kalpe.app.ui.theme.CrimsonDanger
 import com.kalpe.app.ui.theme.CyanContainer
@@ -110,24 +114,47 @@ data class ClientStructureInput(
     val workEndTime: String = "16:00",
     val workDaysPattern: String = "Lun-Vie",
     val isInterdiario: Boolean = false,
-    val visitDurationMinutes: Int = 60
+    val visitDurationMinutes: Int = 60,
+    val rif: String = "",
+    val legalName: String = "",
+    val fiscalAddress: String = "",
+    val corporateEmails: List<String> = emptyList(),
+    val contacts: List<DirectoryContact> = emptyList(),
+    val paymentTerms: String = "",
+    val commercialNotes: String = ""
+)
+
+data class SupplierDirectoryInput(
+    val name: String,
+    val rif: String,
+    val paymentTerms: String,
+    val pricesIncludeIva: Boolean,
+    val minOrderUsd: Double,
+    val logisticsMode: LogisticsMode,
+    val fixedFreightUsd: Double,
+    val corridor: String,
+    val distanceKm: Double,
+    val travelMinutes: Int,
+    val phone: String,
+    val emails: List<String>,
+    val address: String,
+    val mapsUrl: String,
+    val latitude: Double,
+    val longitude: Double,
+    val contactName: String = "",
+    val whatsapp: String = "",
+    val category: String = "",
+    val bankDetails: String = "",
+    val notes: String = "",
+    val contacts: List<DirectoryContact> = emptyList()
 )
 
 internal fun openGoogleMapsLocation(context: Context, mapsUrl: String, address: String, label: String) {
-    val cleanUrl = mapsUrl.trim()
-    val targetUri = when {
-        cleanUrl.startsWith("http://", ignoreCase = true) ||
-            cleanUrl.startsWith("https://", ignoreCase = true) ||
-            cleanUrl.startsWith("geo:", ignoreCase = true) -> Uri.parse(cleanUrl)
-        address.isNotBlank() || label.isNotBlank() -> {
-            val query = URLEncoder.encode(address.ifBlank { label }, "UTF-8")
-            Uri.parse("https://www.google.com/maps/search/?api=1&query=$query")
-        }
-        else -> return
-    }
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, targetUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
+    com.kalpe.app.data.util.GeoDistanceHelper.openGoogleMapsLocation(
+        context = context,
+        mapsUrl = mapsUrl,
+        address = address.ifBlank { label }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -402,11 +429,12 @@ internal fun SupplierPriceEditorDialog(
 internal fun SupplierEditorDialog(
     existing: Supplier?,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, Boolean, Double, LogisticsMode, Double, String, Double, Int, String, List<String>, String, String, Double, Double) -> Unit
+    onSave: (SupplierDirectoryInput) -> Unit
 ) {
     val context = LocalContext.current
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var rif by remember { mutableStateOf(existing?.rif ?: "J-") }
+    var category by remember { mutableStateOf(existing?.category ?: "") }
     var terms by remember { mutableStateOf(existing?.paymentTerms ?: "Contado") }
     var incIva by remember { mutableStateOf(existing?.pricesIncludeIva ?: false) }
     var minOrd by remember { mutableStateOf(existing?.minOrderUsd?.toString() ?: "150") }
@@ -415,13 +443,17 @@ internal fun SupplierEditorDialog(
     var corridor by remember { mutableStateOf(existing?.corridor ?: "") }
     var km by remember { mutableStateOf(existing?.distanceKm?.toString() ?: "10") }
     var mins by remember { mutableStateOf(existing?.travelMinutes?.toString() ?: "30") }
+    var contactName by remember { mutableStateOf(existing?.contactName ?: "") }
     var phone by remember { mutableStateOf(existing?.phone ?: "") }
-    val emailsList = remember(existing?.id) {
-        mutableStateListOf<String>().apply {
-            existing?.allEmails()?.let { addAll(it) }
-        }
+    var whatsapp by remember { mutableStateOf(existing?.whatsapp ?: "") }
+    var bankDetails by remember { mutableStateOf(existing?.bankDetails ?: "") }
+    var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var emailsList by remember(existing?.id) {
+        mutableStateOf(existing?.allEmails() ?: emptyList())
     }
-    var emailInput by remember { mutableStateOf("") }
+    var contactsList by remember(existing?.id) {
+        mutableStateOf(existing?.parsedContacts() ?: emptyList())
+    }
     var address by remember { mutableStateOf(existing?.address ?: "") }
     var mapsUrl by remember { mutableStateOf(existing?.mapsUrl ?: "") }
     var pickedLat by remember { mutableStateOf(existing?.latitude ?: 0.0) }
@@ -447,8 +479,15 @@ internal fun SupplierEditorDialog(
                 OutlinedTextField(name, { name = it }, label = { Text("Razón Social *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(rif, { rif = it }, label = { Text("RIF *") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(terms, { terms = it }, label = { Text("Pago") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(terms, { terms = it }, label = { Text("Condición pago") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = { category = it },
+                    label = { Text("Categoría / Rubro (Ej. Químicos, EPP, Ferretería)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("supplier_category_input")
+                )
                 OutlinedTextField(
                     value = address,
                     onValueChange = { address = it },
@@ -494,6 +533,46 @@ internal fun SupplierEditorDialog(
                         Text("Abrir en Google Maps")
                     }
                 }
+                HorizontalDivider()
+                Text("Cartera Comercial y Contactos", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
+                OutlinedTextField(
+                    value = contactName,
+                    onValueChange = { contactName = it },
+                    label = { Text("Encargado principal (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("supplier_contact_name_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(phone, { phone = it }, label = { Text("Teléfono") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(whatsapp, { whatsapp = it }, label = { Text("WhatsApp") }, singleLine = true, modifier = Modifier.weight(1f).testTag("supplier_whatsapp_input"))
+                }
+                CorporateEmailsEditor(
+                    title = "Correos del Proveedor (pagos, retenciones y pedidos)",
+                    emails = emailsList,
+                    onEmailsChange = { emailsList = it },
+                    testTagPrefix = "supplier_email"
+                )
+                DirectoryContactsEditor(
+                    title = "Encargados del Proveedor",
+                    contacts = contactsList,
+                    onContactsChange = { contactsList = it },
+                    testTagPrefix = "supplier_contact"
+                )
+                OutlinedTextField(
+                    value = bankDetails,
+                    onValueChange = { bankDetails = it },
+                    label = { Text("Datos bancarios / Pago móvil (opcional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("supplier_bank_input")
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Observaciones comerciales (opcional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("supplier_notes_input")
+                )
+                HorizontalDivider()
                 Text("Modalidad Logística", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     LogisticsMode.entries.forEach { m ->
@@ -513,47 +592,6 @@ internal fun SupplierEditorDialog(
                     OutlinedTextField(km, { km = it }, label = { Text("Dist. km") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(mins, { mins = it }, label = { Text("Tiempo min") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
-                OutlinedTextField(phone, { phone = it }, label = { Text("Teléfono") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                HorizontalDivider()
-                Text("Correos del Proveedor (para envío de pagos y retenciones)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = emailInput,
-                        onValueChange = { emailInput = it },
-                        label = { Text("Agregar correo(s)") },
-                        placeholder = { Text("cobranzas@prov.com, admin@prov.com") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("supplier_email_input")
-                    )
-                    Button(
-                        onClick = {
-                            emailInput.split(',', ';', ' ', '\n')
-                                .map { it.trim() }
-                                .filter { it.contains("@") && !emailsList.any { e -> e.equals(it, ignoreCase = true) } }
-                                .forEach { emailsList.add(it) }
-                            emailInput = ""
-                        },
-                        enabled = emailInput.contains("@")
-                    ) {
-                        Text("+")
-                    }
-                }
-                if (emailsList.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        emailsList.forEach { mail ->
-                            FilterChip(
-                                selected = true,
-                                onClick = { emailsList.remove(mail) },
-                                label = { Text("$mail ✕", style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = incIva, onCheckedChange = { incIva = it })
                     Text("Precios incluyen IVA")
@@ -563,24 +601,36 @@ internal fun SupplierEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val pendingExtras = emailInput.split(',', ';', ' ', '\n')
-                        .map { it.trim() }
+                    val primaryFromList = contactsList.firstOrNull { it.isPrimary } ?: contactsList.firstOrNull()
+                    val finalEmails = (emailsList + contactsList.map { it.email })
+                        .map { it.trim().lowercase(Locale.ROOT) }
                         .filter { it.contains("@") }
-                    val finalEmails = (emailsList.toList() + pendingExtras).distinctBy { it.lowercase(Locale.ROOT) }
+                        .distinct()
                     onSave(
-                        name, rif, terms, incIva,
-                        minOrd.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        mode,
-                        freight.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        corridor,
-                        km.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        mins.toIntOrNull() ?: 0,
-                        phone,
-                        finalEmails,
-                        address,
-                        mapsUrl,
-                        resolvedGeo.latitude,
-                        resolvedGeo.longitude
+                        SupplierDirectoryInput(
+                            name = name.trim(),
+                            rif = rif.trim(),
+                            paymentTerms = terms.trim(),
+                            pricesIncludeIva = incIva,
+                            minOrderUsd = minOrd.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                            logisticsMode = mode,
+                            fixedFreightUsd = freight.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                            corridor = corridor.trim(),
+                            distanceKm = km.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                            travelMinutes = mins.toIntOrNull() ?: 0,
+                            phone = phone.trim().ifBlank { primaryFromList?.phone.orEmpty() },
+                            emails = finalEmails,
+                            address = address.trim(),
+                            mapsUrl = mapsUrl.trim(),
+                            latitude = resolvedGeo.latitude,
+                            longitude = resolvedGeo.longitude,
+                            contactName = contactName.trim().ifBlank { primaryFromList?.name.orEmpty() },
+                            whatsapp = whatsapp.trim().ifBlank { phone.trim() },
+                            category = category.trim(),
+                            bankDetails = bankDetails.trim(),
+                            notes = notes.trim(),
+                            contacts = contactsList
+                        )
                     )
                 },
                 enabled = name.trim().length >= 2 && rif.trim().length >= 4
@@ -613,6 +663,17 @@ internal fun ClientEditorDialog(
     var pickedLng by remember { mutableStateOf(existing?.longitude ?: 0.0) }
     var contact by remember { mutableStateOf(existing?.contactName ?: "") }
     var phone by remember { mutableStateOf(existing?.contactPhone ?: "") }
+    var rif by remember { mutableStateOf(existing?.rif ?: "") }
+    var legalName by remember { mutableStateOf(existing?.legalName ?: "") }
+    var fiscalAddress by remember { mutableStateOf(existing?.fiscalAddress ?: "") }
+    var paymentTerms by remember { mutableStateOf(existing?.paymentTerms ?: "") }
+    var commercialNotes by remember { mutableStateOf(existing?.commercialNotes ?: "") }
+    var corporateEmails by remember(existing?.id) {
+        mutableStateOf(existing?.allCorporateEmails() ?: emptyList())
+    }
+    var directoryContacts by remember(existing?.id) {
+        mutableStateOf(existing?.parsedContacts() ?: emptyList())
+    }
     var active by remember { mutableStateOf(existing?.active ?: true) }
 
     // Estructura fields: Hired Project Leader, headcounts, shift schedule, uniform & EPP profile
@@ -735,9 +796,62 @@ internal fun ClientEditorDialog(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(contact, { contact = it }, label = { Text("Contacto Cliente") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(phone, { phone = it }, label = { Text("Teléfono") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(contact, { contact = it }, label = { Text("Contacto principal") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(phone, { phone = it }, label = { Text("Teléfono / WhatsApp") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                HorizontalDivider()
+                Text("Cartera Comercial del Cliente", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = rif,
+                        onValueChange = { rif = it },
+                        label = { Text("RIF (opcional)") },
+                        placeholder = { Text("J-00000000-0") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("client_rif_input")
+                    )
+                    OutlinedTextField(
+                        value = paymentTerms,
+                        onValueChange = { paymentTerms = it },
+                        label = { Text("Condición de pago") },
+                        placeholder = { Text("Ej. Crédito 15 días") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("client_payment_terms_input")
+                    )
+                }
+                OutlinedTextField(
+                    value = legalName,
+                    onValueChange = { legalName = it },
+                    label = { Text("Razón social (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("client_legal_name_input")
+                )
+                OutlinedTextField(
+                    value = fiscalAddress,
+                    onValueChange = { fiscalAddress = it },
+                    label = { Text("Dirección fiscal (si difiere de la sede)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("client_fiscal_address_input")
+                )
+                CorporateEmailsEditor(
+                    title = "Correos Corporativos del Cliente",
+                    emails = corporateEmails,
+                    onEmailsChange = { corporateEmails = it },
+                    testTagPrefix = "client_corp_email"
+                )
+                DirectoryContactsEditor(
+                    title = "Encargados del Cliente",
+                    contacts = directoryContacts,
+                    onContactsChange = { directoryContacts = it },
+                    testTagPrefix = "client_contact"
+                )
+                OutlinedTextField(
+                    value = commercialNotes,
+                    onValueChange = { commercialNotes = it },
+                    label = { Text("Notas comerciales / facturación (opcional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("client_commercial_notes_input")
+                )
 
                 HorizontalDivider()
                 Text("Personal y Líder de Proyecto Asignado", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -1061,7 +1175,7 @@ internal fun ClientEditorDialog(
                                         )
                                     }
                                     IconButton(onClick = { dotationLines.removeAt(idx) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar producto", tint = CrimsonDanger)
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar producto", tint = kalpeColors.danger)
                                     }
                                 }
                             }
@@ -1077,14 +1191,19 @@ internal fun ClientEditorDialog(
                         val cleanQty = if (qty % 1.0 == 0.0) qty.toInt().toString() else String.format(Locale.US, "%.2f", qty)
                         "$sku:$cleanQty"
                     }
+                    val primaryFromList = directoryContacts.firstOrNull { it.isPrimary } ?: directoryContacts.firstOrNull()
+                    val finalEmails = (corporateEmails + directoryContacts.map { it.email })
+                        .map { it.trim().lowercase(Locale.ROOT) }
+                        .filter { it.contains("@") }
+                        .distinct()
                     onSave(
                         ClientStructureInput(
-                            name = name,
-                            address = address,
-                            contactName = contact,
-                            contactPhone = phone,
+                            name = name.trim(),
+                            address = address.trim(),
+                            contactName = contact.trim().ifBlank { primaryFromList?.name.orEmpty() },
+                            contactPhone = phone.trim().ifBlank { primaryFromList?.phone.orEmpty() },
                             dotationSummary = encodedDotation,
-                            mapsUrl = mapsUrl,
+                            mapsUrl = mapsUrl.trim(),
                             active = active,
                             latitude = resolvedGeo.latitude,
                             longitude = resolvedGeo.longitude,
@@ -1100,7 +1219,14 @@ internal fun ClientEditorDialog(
                             workEndTime = workEndTime.trim().ifBlank { "16:00" },
                             workDaysPattern = workDaysPattern.trim().ifBlank { if (isInterdiario) "Interdiario" else "Lun-Vie" },
                             isInterdiario = isInterdiario,
-                            visitDurationMinutes = visitDurationText.toIntOrNull()?.coerceIn(15, 480) ?: 60
+                            visitDurationMinutes = visitDurationText.toIntOrNull()?.coerceIn(15, 480) ?: 60,
+                            rif = rif.trim(),
+                            legalName = legalName.trim(),
+                            fiscalAddress = fiscalAddress.trim(),
+                            corporateEmails = finalEmails,
+                            contacts = directoryContacts,
+                            paymentTerms = paymentTerms.trim(),
+                            commercialNotes = commercialNotes.trim()
                         )
                     )
                 },
@@ -1240,7 +1366,7 @@ fun CompanyCreateDialog(
                                 }
                                 if (customLogoBase64.isNotBlank()) {
                                     IconButton(onClick = { customLogoBase64 = "" }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Quitar logo personalizado", tint = CrimsonDanger)
+                                        Icon(Icons.Rounded.Close, contentDescription = "Quitar logo personalizado", tint = kalpeColors.danger)
                                     }
                                 }
                             }
@@ -1286,7 +1412,7 @@ fun CompanyCreateDialog(
                 }
                 OutlinedTextField(warehouse, { warehouse = it }, label = { Text("Almacén Principal") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(prefixOc, { prefixOc = it }, label = { Text("Prefijo OC") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(prefixOc, { prefixOc = it }, label = { Text("Prefijo de Orden") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(prefixNe, { prefixNe = it }, label = { Text("Prefijo NE") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
 

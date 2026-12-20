@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.components
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -100,7 +101,7 @@ fun OperatorAccountDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = CyanSecondary) },
+        icon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = kalpeColors.slate) },
         title = { Text("Usuario y Clave Vinculados", fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -170,7 +171,7 @@ fun OperatorAccountDialog(
                                     }
                                 ) { Text("Usar") }
                             } else {
-                                Text("Activo", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = EmeraldSuccess)
+                                Text("Activo", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = kalpeColors.success)
                             }
                             IconButton(
                                 onClick = {

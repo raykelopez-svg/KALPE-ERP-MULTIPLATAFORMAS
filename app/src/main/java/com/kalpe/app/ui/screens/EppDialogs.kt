@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -567,7 +568,7 @@ fun EppBatchNoteDialog(
                         "Equipos actuales del trabajador (toca para agregar al retorno):",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = NavyPrimary
+                        color = kalpeColors.navy
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         activeEquipmentForWorker.take(8).forEach { act ->
@@ -607,8 +608,8 @@ fun EppBatchNoteDialog(
                                     }
                                     StatusPill(
                                         label = if (alreadyAdded) "Listo" else "+ x${formatQty(act.netQuantity)}",
-                                        containerColor = if (alreadyAdded) EmeraldContainer else AmberContainer,
-                                        contentColor = if (alreadyAdded) EmeraldSuccess else AmberTertiary
+                                        containerColor = if (alreadyAdded) kalpeColors.successContainer else kalpeColors.warningContainer,
+                                        contentColor = if (alreadyAdded) kalpeColors.success else kalpeColors.warning
                                     )
                                 }
                             }
@@ -622,12 +623,12 @@ fun EppBatchNoteDialog(
                     Text(
                         "Ítems en esta nota (${draftLines.size}):",
                         style = MaterialTheme.typography.titleSmall,
-                        color = NavyPrimary
+                        color = kalpeColors.navy
                     )
                     draftLines.forEachIndexed { idx, line ->
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = CyanContainer.copy(alpha = 0.45f),
+                            color = kalpeColors.slateContainer.copy(alpha = 0.45f),
                             border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -653,7 +654,7 @@ fun EppBatchNoteDialog(
                                 IconButton(
                                     onClick = { draftLines.removeAt(idx) }
                                 ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Quitar ítem", tint = CrimsonDanger, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Quitar ítem", tint = kalpeColors.danger, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -683,13 +684,13 @@ fun EppBatchNoteDialog(
                     if (realEppInventory.isEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = CrimsonContainer,
+                            color = kalpeColors.dangerContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = "Sin inventario real de EPP y Uniformes. Carga primero tus existencias en Catálogos → Inventario General antes de emitir entregas.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = CrimsonDanger,
+                                color = kalpeColors.danger,
                                 modifier = Modifier.padding(12.dp)
                             )
                         }
@@ -714,7 +715,7 @@ fun EppBatchNoteDialog(
                                 text = "Stock insuficiente: disponible ${formatQty(remainingStock)} vs requerido ${formatQty(requestedQtyNow)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = CrimsonDanger
+                                color = kalpeColors.danger
                             )
                         }
                     }
@@ -862,7 +863,7 @@ fun EppBatchNoteDialog(
                 if (recordType == EppRecordType.ENTREGA) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = NavyContainer.copy(alpha = 0.55f),
+                        color = kalpeColors.navyContainer.copy(alpha = 0.55f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -870,11 +871,11 @@ fun EppBatchNoteDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.Gavel, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Gavel, contentDescription = null, tint = kalpeColors.navy, modifier = Modifier.size(18.dp))
                             Text(
                                 text = "El PDF oficial incluirá automáticamente la Declaración Jurada LOPCYMAT (Art. 53 num. 4 y Art. 54 num. 3), logo corporativo y casilla de Huella Dactilar.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = NavyPrimary
+                                color = kalpeColors.navy
                             )
                         }
                     }
@@ -948,7 +949,7 @@ fun EppBatchNoteDialog(
             badgeOf = { prod ->
                 val res = draftLines.filter { it.linkedProduct?.id == prod.id }.sumOf { it.quantity }
                 val rem = (prod.currentStock - res).coerceAtLeast(0.0)
-                val colors = if (rem > 0.0) EmeraldContainer to EmeraldSuccess else CrimsonContainer to CrimsonDanger
+                val colors = if (rem > 0.0) com.kalpe.app.ui.theme.EmeraldContainer to com.kalpe.app.ui.theme.EmeraldSuccess else com.kalpe.app.ui.theme.CrimsonContainer to com.kalpe.app.ui.theme.CrimsonDanger
                 "Disp: ${formatQty(rem)} ${prod.uom}" to colors
             },
             emptyMessage = if (recordType == EppRecordType.ENTREGA) {
@@ -1075,8 +1076,8 @@ fun WorkerProfileDialog(
                     if (overdueCount > 0) {
                         StatusPill(
                             label = "$overdueCount Vencido${if (overdueCount == 1) "" else "s"}",
-                            containerColor = CrimsonContainer,
-                            contentColor = CrimsonDanger
+                            containerColor = kalpeColors.dangerContainer,
+                            contentColor = kalpeColors.danger
                         )
                     }
                 }
@@ -1090,9 +1091,9 @@ fun WorkerProfileDialog(
                 } else {
                     activeEquipment.forEach { item ->
                         val (bgCol, fgCol) = when (item.renewalStatus) {
-                            EppRenewalStatus.VENCIDO -> CrimsonContainer to CrimsonDanger
-                            EppRenewalStatus.PROXIMO -> AmberContainer to AmberTertiary
-                            EppRenewalStatus.VIGENTE -> EmeraldContainer to EmeraldSuccess
+                            EppRenewalStatus.VENCIDO -> kalpeColors.dangerContainer to kalpeColors.danger
+                            EppRenewalStatus.PROXIMO -> kalpeColors.warningContainer to kalpeColors.warning
+                            EppRenewalStatus.VIGENTE -> kalpeColors.successContainer to kalpeColors.success
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -1174,8 +1175,8 @@ fun WorkerProfileDialog(
                             }
                             StatusPill(
                                 label = "-${formatQty(rec.quantity)}",
-                                containerColor = AmberContainer,
-                                contentColor = AmberTertiary
+                                containerColor = kalpeColors.warningContainer,
+                                contentColor = kalpeColors.warning
                             )
                         }
                     }

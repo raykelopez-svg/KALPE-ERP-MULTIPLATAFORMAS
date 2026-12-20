@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -330,7 +331,7 @@ fun ImportCenterDialog(
                 // Consolidated Universal File Dropzone (Excel, PDF, Word, CSV, TXT, Images, Drive)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = CyanContainer.copy(alpha = 0.28f),
+                    color = kalpeColors.slateContainer.copy(alpha = 0.28f),
                     border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -347,7 +348,7 @@ fun ImportCenterDialog(
                                 text = "Carga Unificada (Cualquier Archivo)",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = NavyPrimary
+                                color = kalpeColors.navy
                             )
                             TextButton(
                                 onClick = { GoogleDriveSyncHelper.openDriveFolder(context, driveFolderUrl) },
@@ -501,14 +502,14 @@ fun ImportCenterDialog(
 
                 if (errorMessage != null) {
                     Surface(
-                        color = CrimsonContainer,
+                        color = kalpeColors.dangerContainer,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = errorMessage!!,
                             style = MaterialTheme.typography.bodySmall,
-                            color = CrimsonDanger,
+                            color = kalpeColors.danger,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -573,8 +574,8 @@ fun ImportCenterDialog(
                                 Text("Vista previa (${activePreview.sheetName})", style = MaterialTheme.typography.titleSmall)
                                 StatusPill(
                                     label = "${activePreview.validCount} válidos",
-                                    containerColor = if (activePreview.validCount > 0) EmeraldContainer else AmberContainer,
-                                    contentColor = if (activePreview.validCount > 0) EmeraldSuccess else AmberTertiary
+                                    containerColor = if (activePreview.validCount > 0) kalpeColors.successContainer else kalpeColors.warningContainer,
+                                    contentColor = if (activePreview.validCount > 0) kalpeColors.success else kalpeColors.warning
                                 )
                             }
                             if (activePreview.detectedHeaders.isNotEmpty()) {
@@ -588,14 +589,14 @@ fun ImportCenterDialog(
                                 Text(
                                     text = "${activePreview.skippedRows} fila(s) incompletas omitidas automáticamente.",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = AmberTertiary
+                                    color = kalpeColors.warning
                                 )
                             }
                             activePreview.warnings.forEach { w ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberTertiary, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = kalpeColors.warning, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(w, style = MaterialTheme.typography.bodySmall, color = AmberTertiary)
+                                    Text(w, style = MaterialTheme.typography.bodySmall, color = kalpeColors.warning)
                                 }
                             }
 
@@ -736,7 +737,7 @@ fun ImportCenterDialog(
                                 ) { Text("Ninguno") }
                             }
                             activeBatch.warnings.forEach { w ->
-                                Text("• $w", style = MaterialTheme.typography.labelSmall, color = AmberTertiary)
+                                Text("• $w", style = MaterialTheme.typography.labelSmall, color = kalpeColors.warning)
                             }
                         }
                     }
@@ -780,8 +781,8 @@ fun ImportCenterDialog(
                                     ) {
                                         StatusPill(
                                             label = if (cand.isDuplicate) "POSIBLE DUPLICADO" else "NUEVO",
-                                            containerColor = if (cand.isDuplicate) AmberContainer else EmeraldContainer,
-                                            contentColor = if (cand.isDuplicate) AmberTertiary else EmeraldSuccess
+                                            containerColor = if (cand.isDuplicate) kalpeColors.warningContainer else kalpeColors.successContainer,
+                                            contentColor = if (cand.isDuplicate) kalpeColors.warning else kalpeColors.success
                                         )
                                         StatusPill(
                                             label = if (approved) "APROBADO" else "OMITIDO",
@@ -803,7 +804,7 @@ fun ImportCenterDialog(
                                         Text(
                                             text = "Alerta duplicado: ${cand.duplicateReason} (si marcas Aprobado actualizará el existente)",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = AmberTertiary
+                                            color = kalpeColors.warning
                                         )
                                     }
                                 }
@@ -870,7 +871,7 @@ fun ImportCenterDialog(
             onDismissRequest = { showFormatGuideDialog = false },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Description, contentDescription = null, tint = NavyPrimary)
+                    Icon(Icons.Rounded.Description, contentDescription = null, tint = kalpeColors.navy)
                     Spacer(Modifier.width(8.dp))
                     Text("Formato — ${spec.entityType.label}")
                 }

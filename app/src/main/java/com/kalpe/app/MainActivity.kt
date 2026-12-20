@@ -154,8 +154,7 @@ private fun KalpeRoot(
         } catch (e: Exception) {
             KalpeTelemetry.recordNonFatal("MainActivityInit", e)
             authState = RootAuthState.InitError(
-                e.localizedMessage?.takeIf { it.isNotBlank() }
-                    ?: "No se pudo inicializar los servicios en la nube de Kálpe."
+                com.kalpe.app.data.util.ErpErrorFormatter.format(e, "inicializar los servicios en la nube de Kálpe")
             )
         }
     }

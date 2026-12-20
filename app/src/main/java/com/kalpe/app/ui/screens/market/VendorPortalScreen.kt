@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens.market
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -203,7 +204,7 @@ fun VendorPortalScreen(
                         Text(
                             text = "Kálpe Market B2B",
                             style = MaterialTheme.typography.labelSmall,
-                            color = CyanSecondary
+                            color = kalpeColors.slate
                         )
                     }
                 },
@@ -599,7 +600,7 @@ private fun VendorHeroSummaryCard(
             .fillMaxWidth()
             .background(
                 brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFF071527), NavyPrimaryDark, Color(0xFF0E4F74))
+                    colors = listOf(Color(0xFF0E141D), NavyPrimaryDark, Color(0xFF1F344D))
                 ),
                 shape = RoundedCornerShape(18.dp)
             )
@@ -643,7 +644,7 @@ private fun VendorHeroSummaryCard(
                                 Icon(
                                     imageVector = Icons.Rounded.Verified,
                                     contentDescription = "Proveedor Verificado",
-                                    tint = EmeraldSuccess,
+                                    tint = kalpeColors.success,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -652,7 +653,7 @@ private fun VendorHeroSummaryCard(
                             text = "${vendor.rif} • ${vendor.vendorTypeEnum().label}",
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
-                            color = Color(0xFFBAE6FD)
+                            color = Color(0xFFB6C8DF)
                         )
                     }
                 }
@@ -709,7 +710,7 @@ private fun VendorHeroSummaryCard(
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onCreateAnotherVendor) {
-                    Text("+ Otra Razón Social", color = Color(0xFF7DD3FC))
+                    Text("+ Otra Razón Social", color = Color(0xFFB6C8DF))
                 }
             }
         }
@@ -726,9 +727,9 @@ private fun VendorListingCard(
     val stale = listing.isPriceStale15Days()
     val avail = listing.availabilityEnum()
     val availColors = when (avail) {
-        MarketAvailability.EN_STOCK -> EmeraldContainer to EmeraldSuccess
-        MarketAvailability.BAJO_PEDIDO -> AmberContainer to AmberTertiary
-        MarketAvailability.AGOTADO -> CrimsonContainer to CrimsonDanger
+        MarketAvailability.EN_STOCK -> kalpeColors.successContainer to kalpeColors.success
+        MarketAvailability.BAJO_PEDIDO -> kalpeColors.warningContainer to kalpeColors.warning
+        MarketAvailability.AGOTADO -> kalpeColors.dangerContainer to kalpeColors.danger
     }
 
     ErpElevatedCard(
@@ -758,7 +759,7 @@ private fun VendorListingCard(
                     Icon(Icons.Rounded.Edit, contentDescription = "Editar ${listing.title}")
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.testTag("delete_listing_${listing.id}")) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar ${listing.title}", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar ${listing.title}", tint = kalpeColors.danger)
                 }
             }
 
@@ -773,7 +774,7 @@ private fun VendorListingCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        color = NavyPrimary
+                        color = kalpeColors.navy
                     )
                 } else {
                     StatusPill("Solo Cotizar", CyanContainer, CyanSecondary)
@@ -842,7 +843,7 @@ private fun VendorProfileFormContent(
     ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = NavyContainer.copy(alpha = 0.45f),
+            color = kalpeColors.navyContainer.copy(alpha = 0.45f),
             border = BorderStroke(1.dp, NavyPrimary.copy(alpha = 0.25f)),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -851,7 +852,7 @@ private fun VendorProfileFormContent(
                     text = "Activa tu Perfil de Proveedor B2B Gratuito",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = NavyPrimary
+                    color = kalpeColors.navy
                 )
                 Text(
                     text = "Publica tus productos, servicios o alquiler de maquinaria para que empresas en Kálpe te encuentren, sincronicen tus precios y te envíen solicitudes de cotización.",
@@ -1082,7 +1083,7 @@ private fun VendorProfileFormEmbedded(
         } else {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = AmberContainer.copy(alpha = 0.4f),
+                color = kalpeColors.warningContainer.copy(alpha = 0.4f),
                 border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {

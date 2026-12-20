@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens.market
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -215,7 +216,7 @@ fun MarketExplorerScreen(
                     .fillMaxWidth()
                     .background(
                         brush = Brush.linearGradient(
-                            colors = listOf(Color(0xFF071527), NavyPrimaryDark, Color(0xFF0B4F71))
+                            colors = listOf(Color(0xFF0E141D), NavyPrimaryDark, Color(0xFF1F344D))
                         ),
                         shape = RoundedCornerShape(18.dp)
                     )
@@ -428,13 +429,13 @@ fun MarketExplorerScreen(
             item(key = "market_error") {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = CrimsonContainer,
+                    color = kalpeColors.dangerContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = explorerState.errorMessage.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = CrimsonDanger,
+                        color = kalpeColors.danger,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
@@ -773,7 +774,7 @@ private fun MarketExplorerListingCard(
                             style = MaterialTheme.typography.titleMedium,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.ExtraBold,
-                            color = if (isVip) EmeraldSuccess else NavyPrimary
+                            color = if (isVip) kalpeColors.success else kalpeColors.navy
                         )
                         Text(
                             text = "/ ${listing.uom} " + if (listing.includesIva) "(Inc. IVA)" else "(+ IVA)",
@@ -817,7 +818,7 @@ private fun MarketExplorerListingCard(
                         Icon(
                             imageVector = Icons.Rounded.Verified,
                             contentDescription = "Proveedor Verificado",
-                            tint = EmeraldSuccess,
+                            tint = kalpeColors.success,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -827,14 +828,14 @@ private fun MarketExplorerListingCard(
                         Icon(
                             imageVector = Icons.Rounded.LocationOn,
                             contentDescription = null,
-                            tint = CyanSecondary,
+                            tint = kalpeColors.slate,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "${String.format(Locale.US, "%.1f", distanceKm)} km",
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
-                            color = CyanSecondary
+                            color = kalpeColors.slate
                         )
                     }
                 }
@@ -947,7 +948,7 @@ private fun ConnectVendorImportDialog(
                 Text(
                     text = "${vendor.companyName} (${vendor.rif.ifBlank { "B2B" }})",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CyanSecondary
+                    color = kalpeColors.slate
                 )
             }
         },
@@ -977,11 +978,11 @@ private fun ConnectVendorImportDialog(
                         Text("Cargando catálogo del proveedor...", style = MaterialTheme.typography.bodySmall)
                     }
                 } else if (errorMsg != null) {
-                    Text(errorMsg.orEmpty(), color = CrimsonDanger, style = MaterialTheme.typography.bodySmall)
+                    Text(errorMsg.orEmpty(), color = kalpeColors.danger, style = MaterialTheme.typography.bodySmall)
                 } else if (listings.isEmpty()) {
-                    Surface(shape = RoundedCornerShape(10.dp), color = AmberContainer.copy(alpha = 0.45f)) {
+                    Surface(shape = RoundedCornerShape(10.dp), color = kalpeColors.warningContainer.copy(alpha = 0.45f)) {
                         Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberTertiary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = kalpeColors.warning, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "Este proveedor solo tiene ítems 'Solo Cotizar'. Puedes conectarlo ahora para solicitarle cotizaciones.",
@@ -1109,7 +1110,7 @@ fun PublishProductToMarketDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(shape = RoundedCornerShape(10.dp), color = EmeraldContainer.copy(alpha = 0.45f)) {
+                Surface(shape = RoundedCornerShape(10.dp), color = kalpeColors.successContainer.copy(alpha = 0.45f)) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(product.description, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
@@ -1120,7 +1121,7 @@ fun PublishProductToMarketDialog(
                         Text(
                             text = "Privacidad ERP: tu costo interno (${formatUsd(product.averageCostUsd)}) y stock exacto (${formatQty(product.currentStock)}) NUNCA se envían al Market.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldSuccess
+                            color = kalpeColors.success
                         )
                     }
                 }

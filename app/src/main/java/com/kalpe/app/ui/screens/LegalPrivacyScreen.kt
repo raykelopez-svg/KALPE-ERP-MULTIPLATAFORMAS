@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -183,11 +184,11 @@ fun LegalPrivacyScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Surface(shape = RoundedCornerShape(10.dp), color = NavyContainer) {
+                                Surface(shape = RoundedCornerShape(10.dp), color = kalpeColors.navyContainer) {
                                     Icon(
                                         imageVector = Icons.Rounded.NotificationsActive,
                                         contentDescription = null,
-                                        tint = NavyPrimary,
+                                        tint = kalpeColors.navy,
                                         modifier = Modifier.padding(8.dp).size(22.dp)
                                     )
                                 }
@@ -205,8 +206,8 @@ fun LegalPrivacyScreen(
                                 }
                                 StatusPill(
                                     label = if (notificationsGranted) "Activas" else "Inactivas",
-                                    containerColor = if (notificationsGranted) EmeraldContainer else CyanContainer,
-                                    contentColor = if (notificationsGranted) EmeraldSuccess else CyanSecondary
+                                    containerColor = if (notificationsGranted) kalpeColors.successContainer else kalpeColors.slateContainer,
+                                    contentColor = if (notificationsGranted) kalpeColors.success else kalpeColors.slate
                                 )
                             }
                             if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -235,11 +236,11 @@ fun LegalPrivacyScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Surface(shape = RoundedCornerShape(10.dp), color = EmeraldContainer) {
+                                Surface(shape = RoundedCornerShape(10.dp), color = kalpeColors.successContainer) {
                                     Icon(
                                         imageVector = Icons.Rounded.Security,
                                         contentDescription = null,
-                                        tint = EmeraldSuccess,
+                                        tint = kalpeColors.success,
                                         modifier = Modifier.padding(8.dp).size(22.dp)
                                     )
                                 }
@@ -270,11 +271,11 @@ fun LegalPrivacyScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Surface(shape = RoundedCornerShape(10.dp), color = CyanContainer) {
+                                Surface(shape = RoundedCornerShape(10.dp), color = kalpeColors.slateContainer) {
                                     Icon(
                                         imageVector = Icons.Rounded.Gavel,
                                         contentDescription = null,
-                                        tint = CyanSecondary,
+                                        tint = kalpeColors.slate,
                                         modifier = Modifier.padding(8.dp).size(22.dp)
                                     )
                                 }
@@ -305,11 +306,11 @@ fun LegalPrivacyScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Surface(shape = RoundedCornerShape(10.dp), color = NavyContainer) {
+                                Surface(shape = RoundedCornerShape(10.dp), color = kalpeColors.navyContainer) {
                                     Icon(
                                         imageVector = Icons.Rounded.PrivacyTip,
                                         contentDescription = null,
-                                        tint = NavyPrimary,
+                                        tint = kalpeColors.navy,
                                         modifier = Modifier.padding(8.dp).size(22.dp)
                                     )
                                 }
@@ -334,14 +335,14 @@ fun LegalPrivacyScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Lock,
                                     contentDescription = null,
-                                    tint = CrimsonDanger,
+                                    tint = kalpeColors.danger,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = "Eliminación Permanente de Cuenta y Datos",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = CrimsonDanger
+                                    color = kalpeColors.danger
                                 )
                             }
                             Text(
@@ -353,7 +354,7 @@ fun LegalPrivacyScreen(
                                 onClick = { showDeleteStepOne = true },
                                 enabled = !isDeletingAccount,
                                 border = BorderStroke(1.dp, CrimsonDanger),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = kalpeColors.danger),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("legal_request_delete_account_button")
@@ -377,11 +378,11 @@ fun LegalPrivacyScreen(
         AlertDialog(
             onDismissRequest = { showDeleteStepOne = false },
             icon = {
-                Surface(shape = RoundedCornerShape(12.dp), color = CrimsonContainer) {
+                Surface(shape = RoundedCornerShape(12.dp), color = kalpeColors.dangerContainer) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteForever,
                         contentDescription = null,
-                        tint = CrimsonDanger,
+                        tint = kalpeColors.danger,
                         modifier = Modifier.padding(10.dp).size(24.dp)
                     )
                 }

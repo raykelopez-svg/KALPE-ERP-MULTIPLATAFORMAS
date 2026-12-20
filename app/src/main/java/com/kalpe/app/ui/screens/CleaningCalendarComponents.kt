@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -221,7 +222,7 @@ fun CleaningMonthlyCalendarCard(
                         text = d,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = NavyPrimary,
+                        color = kalpeColors.navy,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f)
                     )
@@ -278,7 +279,7 @@ fun CleaningMonthlyCalendarCard(
                                             text = "${dayTasks.size}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = NavyPrimary,
+                                            color = kalpeColors.navy,
                                             maxLines = 1
                                         )
                                     }
@@ -545,11 +546,11 @@ fun GenerateCleaningLeaderScheduleDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 selectedLeaderWorker?.let { w ->
-                    Surface(shape = RoundedCornerShape(8.dp), color = NavyContainer.copy(alpha = 0.65f), modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.navyContainer.copy(alpha = 0.65f), modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = "Horario del Líder: ${w.formattedShift()} • Patrón: ${w.workDaysPattern}${if (w.isInterdiario) " (Interdiario)" else ""}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = NavyPrimary,
+                            color = kalpeColors.navy,
                             modifier = Modifier.padding(8.dp)
                         )
                     }
@@ -566,7 +567,7 @@ fun GenerateCleaningLeaderScheduleDialog(
                 if (existingInMonthCount > 0) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = AmberContainer.copy(alpha = 0.7f),
+                        color = kalpeColors.warningContainer.copy(alpha = 0.7f),
                         border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -575,16 +576,16 @@ fun GenerateCleaningLeaderScheduleDialog(
                                 "$cleanLeader ya tiene $existingInMonthCount visitas en $cleanYm.",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = AmberTertiary
+                                color = kalpeColors.warning
                             )
                             Text("Puedes borrar ese mes planificado o sobrescribirlo.", style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(
                                 onClick = { onClearMonth(cleanYm, cleanLeader) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = CrimsonDanger)
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = kalpeColors.danger)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Borrar Mes ($cleanYm)", color = CrimsonDanger)
+                                Text("Borrar Mes ($cleanYm)", color = kalpeColors.danger)
                             }
                         }
                     }
@@ -610,7 +611,7 @@ fun GenerateCleaningLeaderScheduleDialog(
                 }
 
                 if (includeAdministrative) {
-                    Text("Días Administrativos en Oficina (Lun–Dom):", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
+                    Text("Días Administrativos en Oficina (Lun–Dom):", style = MaterialTheme.typography.labelSmall, color = kalpeColors.navy)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         weekdayLabels.forEach { (iso, lbl) ->
                             val selected = iso in adminWeekdays
@@ -627,7 +628,7 @@ fun GenerateCleaningLeaderScheduleDialog(
                         Text(
                             text = "Aviso: Marcaste sábado o domingo en días administrativos, activa 'Incluir Sábados / Domingos' para incluirlos en el mes.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = AmberTertiary
+                            color = kalpeColors.warning
                         )
                     }
                 }
@@ -678,14 +679,14 @@ fun GenerateCleaningLeaderScheduleDialog(
                     Switch(checked = workWeekends, onCheckedChange = { workWeekends = it })
                 }
                 if (!workWeekends && (6 in selectedWeekdays || 7 in selectedWeekdays)) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = AmberContainer.copy(alpha = 0.7f), modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.warningContainer.copy(alpha = 0.7f), modifier = Modifier.fillMaxWidth()) {
                         Row(modifier = Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberTertiary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = kalpeColors.warning, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 "Sáb/Dom seleccionados en días de recorrido pero el switch de fines de semana está apagado.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = AmberTertiary
+                                color = kalpeColors.warning
                             )
                         }
                     }
@@ -745,7 +746,7 @@ fun GenerateCleaningLeaderScheduleDialog(
                     )
                 }
                 if (activeSites.isEmpty()) {
-                    Text("No hay estructuras de clientes activas.", style = MaterialTheme.typography.bodySmall, color = AmberTertiary)
+                    Text("No hay estructuras de clientes activas.", style = MaterialTheme.typography.bodySmall, color = kalpeColors.warning)
                 } else {
                     val assignedSites = filteredSites.filter {
                         cleanLeader.isNotBlank() && it.assignedLeaderName.equals(cleanLeader, ignoreCase = true)
@@ -753,12 +754,12 @@ fun GenerateCleaningLeaderScheduleDialog(
                     val otherSites = filteredSites.filter { it !in assignedSites }
 
                     if (assignedSites.isNotEmpty()) {
-                        Surface(shape = RoundedCornerShape(8.dp), color = EmeraldContainer.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth()) {
+                        Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.successContainer.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 text = "Sedes Asignadas a este Líder (${assignedSites.size})",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = EmeraldSuccess,
+                                color = kalpeColors.success,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -784,7 +785,7 @@ fun GenerateCleaningLeaderScheduleDialog(
                                         if (site.isInterdiario) append(" • Interdiario")
                                         append(" • Asignada ✓")
                                     }
-                                    Text(sub, style = MaterialTheme.typography.labelSmall, color = EmeraldSuccess)
+                                    Text(sub, style = MaterialTheme.typography.labelSmall, color = kalpeColors.success)
                                 }
                             }
                         }
@@ -896,9 +897,9 @@ fun GenerateCleaningLeaderScheduleDialog(
                             } else {
                                 planPreview.capacityWarnings.take(4).forEach { w ->
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberTertiary, modifier = Modifier.size(14.dp))
+                                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = kalpeColors.warning, modifier = Modifier.size(14.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text(w, style = MaterialTheme.typography.labelSmall, color = AmberTertiary)
+                                        Text(w, style = MaterialTheme.typography.labelSmall, color = kalpeColors.warning)
                                     }
                                 }
                             }

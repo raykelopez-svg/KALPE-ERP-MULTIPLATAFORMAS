@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -250,7 +251,7 @@ fun PurchaseApprovalsScreen(
                 Tab(
                     selected = selectedSubTab == 0,
                     onClick = { onSelectSubTab(0) },
-                    text = { Text("Órdenes OC (${snapshot.purchaseRequests.size})") },
+                    text = { Text("Órdenes (${snapshot.purchaseRequests.size})") },
                     modifier = Modifier.testTag("purchases_tab_orders")
                 )
                 Tab(
@@ -313,7 +314,7 @@ fun PurchaseApprovalsScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar OC por código, proveedor, título o solicitante...") },
+                    placeholder = { Text("Buscar orden por código, proveedor, título o solicitante...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotBlank()) {
@@ -351,7 +352,7 @@ fun PurchaseApprovalsScreen(
                 if (criticalCount > 0) {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = AmberContainer.copy(alpha = 0.7f),
+                        color = kalpeColors.warningContainer.copy(alpha = 0.7f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -365,7 +366,7 @@ fun PurchaseApprovalsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberTertiary)
+                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = kalpeColors.warning)
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "$criticalCount producto(s) bajo stock mínimo.",
@@ -378,7 +379,7 @@ fun PurchaseApprovalsScreen(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("generate_critical_oc_button")
                             ) {
-                                Text("Auto-OC")
+                                Text("Automática")
                             }
                         }
                     }
@@ -614,10 +615,10 @@ private fun PurchaseRequestCard(
     val items = request.parsedItems()
 
     val (statusBg, statusFg) = when (status) {
-        PurchaseStatus.PENDIENTE -> AmberContainer to AmberTertiary
-        PurchaseStatus.APROBADA -> CyanContainer to CyanSecondary
-        PurchaseStatus.RECIBIDA -> EmeraldContainer to EmeraldSuccess
-        PurchaseStatus.RECHAZADA -> CrimsonContainer to CrimsonDanger
+        PurchaseStatus.PENDIENTE -> kalpeColors.warningContainer to kalpeColors.warning
+        PurchaseStatus.APROBADA -> kalpeColors.slateContainer to kalpeColors.slate
+        PurchaseStatus.RECIBIDA -> kalpeColors.successContainer to kalpeColors.success
+        PurchaseStatus.RECHAZADA -> kalpeColors.dangerContainer to kalpeColors.danger
     }
 
     Surface(
@@ -681,7 +682,7 @@ private fun PurchaseRequestCard(
             if (uncatalogedItems.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    color = AmberContainer.copy(alpha = 0.55f),
+                    color = kalpeColors.warningContainer.copy(alpha = 0.55f),
                     border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.45f)),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -691,7 +692,7 @@ private fun PurchaseRequestCard(
                             text = "Ítems de Ventas/RFQ aún fuera de catálogo (${uncatalogedItems.size})",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = AmberTertiary
+                            color = kalpeColors.warning
                         )
                         uncatalogedItems.take(3).forEach { line ->
                             Row(
@@ -808,7 +809,7 @@ private fun PurchaseRequestCard(
             if (request.aiRecommendation.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Surface(
-                    color = CyanContainer.copy(alpha = 0.5f),
+                    color = kalpeColors.slateContainer.copy(alpha = 0.5f),
                     border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.4f)),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -820,9 +821,9 @@ private fun PurchaseRequestCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = CyanSecondary, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = kalpeColors.slate, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Dictamen IA", style = MaterialTheme.typography.titleSmall, color = CyanSecondary)
+                                Text("Dictamen IA", style = MaterialTheme.typography.titleSmall, color = kalpeColors.slate)
                             }
                             StatusPill("Puntaje ${request.aiDecisionScore}/100", EmeraldContainer, EmeraldSuccess)
                         }
@@ -843,7 +844,7 @@ private fun PurchaseRequestCard(
             if (request.hasPaymentInfo()) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    color = EmeraldContainer.copy(alpha = 0.45f),
+                    color = kalpeColors.successContainer.copy(alpha = 0.45f),
                     border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -861,14 +862,14 @@ private fun PurchaseRequestCard(
                                 text = "Pago: $methodLabel",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = EmeraldSuccess
+                                color = kalpeColors.success
                             )
                             if (request.paidAmountUsd > 0.0) {
                                 Text(
                                     text = formatUsd(request.paidAmountUsd),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = EmeraldSuccess
+                                    color = kalpeColors.success
                                 )
                             }
                         }
@@ -893,7 +894,7 @@ private fun PurchaseRequestCard(
             if (request.hasRefund()) {
                 Spacer(Modifier.height(6.dp))
                 Surface(
-                    color = AmberContainer.copy(alpha = 0.55f),
+                    color = kalpeColors.warningContainer.copy(alpha = 0.55f),
                     border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.45f)),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -908,13 +909,13 @@ private fun PurchaseRequestCard(
                                 text = "Reintegro de Dinero",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = AmberTertiary
+                                color = kalpeColors.warning
                             )
                             Text(
                                 text = "+${formatUsd(request.refundAmountUsd)}",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = AmberTertiary
+                                color = kalpeColors.warning
                             )
                         }
                         Text(
@@ -1000,7 +1001,7 @@ private fun PurchaseRequestCard(
                 ) {
                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Compartir OC")
+                    Text("Compartir Orden")
                 }
             }
 
@@ -1043,7 +1044,7 @@ private fun PurchaseRequestCard(
                                 }
                                 OutlinedButton(
                                     onClick = onReject,
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = kalpeColors.danger),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("reject_purchase_${request.id}")
@@ -1056,13 +1057,13 @@ private fun PurchaseRequestCard(
                         } else {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = AmberContainer.copy(alpha = 0.55f),
+                                color = kalpeColors.warningContainer.copy(alpha = 0.55f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     text = "Solo Gerencia General puede aprobar o rechazar Órdenes de Compra.",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = AmberTertiary,
+                                    color = kalpeColors.warning,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                 )
@@ -1076,13 +1077,13 @@ private fun PurchaseRequestCard(
                         if (existingMarketOrder != null) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = EmeraldContainer.copy(alpha = 0.55f),
+                                color = kalpeColors.successContainer.copy(alpha = 0.55f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     text = "Enviada a Kálpe Market: ${existingMarketOrder.orderCode} • ${existingMarketOrder.statusEnum().label}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = EmeraldSuccess,
+                                    color = kalpeColors.success,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                 )
@@ -1129,18 +1130,18 @@ private fun PurchaseRequestCard(
                     ) {
                         Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Editar OC")
+                        Text("Editar Orden")
                     }
                     OutlinedButton(
                         onClick = onGerenciaDelete,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = kalpeColors.danger),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("gerencia_delete_oc_${request.id}")
                     ) {
                         Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Eliminar OC")
+                        Text("Eliminar Orden")
                     }
                 }
             }
@@ -1257,7 +1258,7 @@ private fun CreatePurchaseRequestDialog(
                         titleOf = { it.description },
                         subtitleOf = { "${it.sku} • ${it.category} • Stock: ${formatQty(it.currentStock)} ${it.uom}" },
                         badgeOf = { prod ->
-                            formatUsd(prod.averageCostUsd) to (CyanContainer to CyanSecondary)
+                            formatUsd(prod.averageCostUsd) to (com.kalpe.app.ui.theme.CyanContainer to com.kalpe.app.ui.theme.CyanSecondary)
                         },
                         searchTokensOf = { listOf(it.description, it.sku, it.category, it.uom) },
                         onSelect = { prod ->
@@ -1409,7 +1410,7 @@ private fun PurchasePaymentRefundDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "${request.supplierName} • Total OC: ${formatUsd(request.totalUsd)} (${formatBs(request.totalUsd, bcvRate)})",
+                    text = "${request.supplierName} • Total: ${formatUsd(request.totalUsd)} (${formatBs(request.totalUsd, bcvRate)})",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1461,7 +1462,7 @@ private fun PurchasePaymentRefundDialog(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-                Text("2. Reintegro de Plata (Devolución / Nota de Crédito)", style = MaterialTheme.typography.titleSmall, color = AmberTertiary)
+                Text("2. Reintegro de Plata (Devolución / Nota de Crédito)", style = MaterialTheme.typography.titleSmall, color = kalpeColors.warning)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = refundAmountText,

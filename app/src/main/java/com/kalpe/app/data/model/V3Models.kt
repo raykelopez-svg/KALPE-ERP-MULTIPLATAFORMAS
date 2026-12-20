@@ -383,6 +383,12 @@ data class TransportTrip(
     val cancelReason: String = "",
     val earlyReturnReason: String = "",
     val requestNonce: String = "",
+    val driverUserId: String = "",
+    val driverWorkerId: String = "",
+    val driverLat: Double = 0.0,
+    val driverLng: Double = 0.0,
+    val driverLocationAddress: String = "",
+    val driverLocationUpdatedAt: String = "",
     val departureTime: String = "",
     val arrivalTime: String = "",
     val returnTime: String = "",
@@ -391,6 +397,9 @@ data class TransportTrip(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun hasDriverGps(): Boolean =
+        (driverLat != 0.0 || driverLng != 0.0) && driverLat in -90.0..90.0 && driverLng in -180.0..180.0
+
     fun statusEnum(): TransportTripStatus = TransportTripStatus.fromCode(status)
 
     fun parsedStops(): List<TransportRouteStop> {

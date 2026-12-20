@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -311,7 +312,7 @@ fun AttendanceEditorDialog(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = CyanContainer.copy(alpha = 0.55f),
+                    color = kalpeColors.slateContainer.copy(alpha = 0.55f),
                     border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -585,11 +586,11 @@ fun CleaningScheduleEditorDialog(
                     }
                 }
                 selectedClient?.let { cl ->
-                    Surface(shape = RoundedCornerShape(8.dp), color = NavyContainer.copy(alpha = 0.7f), modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.navyContainer.copy(alpha = 0.7f), modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = "Estructura: ${cl.operatorCount} Op. • ${cl.utilityCount} Util. • Horario ${cl.workStartTime}-${cl.workEndTime} • Líder: ${cl.assignedLeaderName.ifBlank { "Por asignar" }}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = NavyPrimary,
+                            color = kalpeColors.navy,
                             modifier = Modifier.padding(8.dp)
                         )
                     }

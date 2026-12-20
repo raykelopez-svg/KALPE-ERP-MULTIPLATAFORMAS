@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +78,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.PersonOutline
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.rememberCoroutineScope
+import com.kalpe.app.data.model.SharedWorkspace
+import com.kalpe.app.data.util.DeviceLocationHelper
+import com.kalpe.app.data.util.DeviceLocationResult
+import com.kalpe.app.data.util.GeoGeocoderService
+import kotlinx.coroutines.launch
 import com.kalpe.app.data.model.ClientSite
 import com.kalpe.app.data.model.Company
 import com.kalpe.app.data.model.DeliveryNote
@@ -162,13 +176,22 @@ private data class TransportTripSubmit(
     val tollCostUsd: Double = 0.0,
     val cancelReason: String = "",
     val earlyReturnReason: String = "",
-    val requestNonce: String = ""
+    val requestNonce: String = "",
+    val driverUserId: String = "",
+    val driverWorkerId: String = "",
+    val driverLat: Double = 0.0,
+    val driverLng: Double = 0.0,
+    val driverLocationAddress: String = "",
+    val driverLocationUpdatedAt: String = ""
 )
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransportMapsScreen(
     snapshot: ErpWorkspaceSnapshot,
+    activeWorkspace: SharedWorkspace? = null,
+    currentUserId: String = "",
+    currentUserName: String = "",
     onSaveTrip: (
         existingId: String?,
         companyId: String,
@@ -204,21 +227,32 @@ fun TransportMapsScreen(
         tollCostUsd: Double,
         cancelReason: String,
         earlyReturnReason: String,
-        requestNonce: String
+        requestNonce: String,
+        driverUserId: String,
+        driverWorkerId: String,
+        driverLat: Double,
+        driverLng: Double,
+        driverLocationAddress: String,
+        driverLocationUpdatedAt: String
     ) -> Unit,
     onDeleteTrip: (String) -> Unit,
     onNotify: (String) -> Unit,
     onOpenDeliveryNotePdf: ((DeliveryNote) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val company = snapshot.activeCompany
     val trips = snapshot.transportTrips
 
     var statusFilter by remember { mutableStateOf<TransportTripStatus?>(null) }
+    var onlyMyTrips by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTripIdForMap by remember { mutableStateOf<String?>(null) }
     var showTripDialog by remember { mutableStateOf(false) }
     var editingTrip by remember { mutableStateOf<TransportTrip?>(null) }
+    var isFetchingGps by remember { mutableStateOf(false) }
+    var isGeocodingStops by remember { mutableStateOf(false) }
+    var pendingGpsCallback by remember { mutableStateOf<((DeviceLocationResult.Success) -> Unit)?>(null) }
 
     // Reason dialogs for Cancel / Skip Stop / Early Return
     var cancelTargetTrip by remember { mutableStateOf<TransportTrip?>(null) }
@@ -232,40 +266,223 @@ fun TransportMapsScreen(
         Calendar.getInstance().let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
     }
 
-    fun dispatchTripSave(trip: TransportTrip, newStatus: TransportTripStatus, stops: List<TransportRouteStop>, activeStopId: String, dep: String = trip.departureTime, arr: String = trip.arrivalTime, ret: String = trip.returnTime, cancelReason: String = trip.cancelReason, earlyReason: String = trip.earlyReturnReason) {
+    fun executeGpsFetch(onSuccess: (DeviceLocationResult.Success) -> Unit) {
+        if (isFetchingGps) return
+        scope.launch {
+            isFetchingGps = true
+            when (val res = DeviceLocationHelper.fetchCurrentLocation(context)) {
+                is DeviceLocationResult.Success -> onSuccess(res)
+                DeviceLocationResult.PermissionDenied ->
+                    onNotify("Permiso de ubicación denegado. Actívalo en Ajustes para usar la dirección GPS real del chofer.")
+                DeviceLocationResult.LocationDisabled ->
+                    onNotify("El GPS del teléfono está apagado. Enciende la ubicación del dispositivo e intenta de nuevo.")
+                is DeviceLocationResult.Unavailable ->
+                    onNotify(res.reason)
+            }
+            isFetchingGps = false
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val callback = pendingGpsCallback
+        pendingGpsCallback = null
+        if (granted && callback != null) {
+            executeGpsFetch(callback)
+        } else if (!granted) {
+            onNotify("Se necesita permiso de ubicación para obtener tu dirección actual de salida.")
+        }
+    }
+
+    fun requestCurrentGps(onSuccess: (DeviceLocationResult.Success) -> Unit) {
+        if (DeviceLocationHelper.hasLocationPermission(context)) {
+            executeGpsFetch(onSuccess)
+        } else {
+            pendingGpsCallback = onSuccess
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                )
+            )
+        }
+    }
+
+    fun dispatchTripSave(
+        trip: TransportTrip,
+        newStatus: TransportTripStatus,
+        stops: List<TransportRouteStop>,
+        activeStopId: String,
+        dep: String = trip.departureTime,
+        arr: String = trip.arrivalTime,
+        ret: String = trip.returnTime,
+        cancelReason: String = trip.cancelReason,
+        earlyReason: String = trip.earlyReturnReason,
+        originNameOverride: String = trip.originName,
+        originAddrOverride: String = trip.originAddress,
+        originLatOverride: Double = trip.originLat,
+        originLngOverride: Double = trip.originLng,
+        driverUserIdOverride: String = trip.driverUserId,
+        driverWorkerIdOverride: String = trip.driverWorkerId,
+        driverLatOverride: Double = trip.driverLat,
+        driverLngOverride: Double = trip.driverLng,
+        driverLocationAddrOverride: String = trip.driverLocationAddress,
+        driverLocationUpdatedOverride: String = trip.driverLocationUpdatedAt
+    ) {
         if (company == null) return
         val effectiveActive = stops.firstOrNull { it.stopId == activeStopId } ?: stops.firstOrNull()
-        val km = if (trip.distanceKm > 0.0) trip.distanceKm else {
-            val orig = GeoDistanceHelper.resolveCoordinates(trip.originLat, trip.originLng, "", trip.originAddress, trip.originName)
-            var sum = 0.0
-            var prev = orig
-            stops.forEach { s ->
-                val pt = GeoDistanceHelper.resolveCoordinates(s.latitude, s.longitude, s.mapsUrl, s.address, s.destinationName)
-                sum += GeoDistanceHelper.calculateRoute(prev, pt).distanceKm
-                prev = pt
-            }
-            sum
+        val orig = GeoDistanceHelper.resolveCoordinates(originLatOverride, originLngOverride, "", originAddrOverride, originNameOverride)
+        var calculatedKm = 0.0
+        var calculatedMins = 0
+        var prev = orig
+        stops.forEach { s ->
+            val pt = GeoDistanceHelper.resolveCoordinates(s.latitude, s.longitude, s.mapsUrl, s.address, s.destinationName)
+            val m = GeoDistanceHelper.calculateRoute(prev, pt)
+            calculatedKm += m.distanceKm
+            calculatedMins += m.estimatedMinutes
+            if (pt.hasValidCoords()) prev = pt
         }
+        val km = if (calculatedKm > 0.0) calculatedKm else trip.distanceKm
+        val mins = if (calculatedMins > 0) calculatedMins else trip.estimatedMinutes
         onSaveTrip(
             trip.id, company.id, trip.tripCode, trip.driverName, trip.vehicleName, trip.vehiclePlate,
-            trip.originName, trip.originAddress, trip.originLat, trip.originLng,
+            originNameOverride, originAddrOverride, originLatOverride, originLngOverride,
             effectiveActive?.destinationName ?: trip.destinationName,
             effectiveActive?.address ?: trip.destinationAddress,
             effectiveActive?.mapsUrl ?: trip.destinationMapsUrl,
             effectiveActive?.latitude ?: trip.destinationLat,
             effectiveActive?.longitude ?: trip.destinationLng,
             trip.purpose, trip.tripDate.ifBlank { todayDateStr() }, dep, arr, ret,
-            km, trip.estimatedMinutes, newStatus, trip.notes,
+            km, mins, newStatus, trip.notes,
             trip.linkedDocumentRef, trip.effectiveLinkedNoteIds(),
             stops, activeStopId,
             trip.odometerStartKm, trip.odometerEndKm, trip.fuelCostUsd, trip.tollCostUsd,
-            cancelReason, earlyReason, trip.requestNonce
+            cancelReason, earlyReason, trip.requestNonce,
+            driverUserIdOverride, driverWorkerIdOverride,
+            driverLatOverride, driverLngOverride,
+            driverLocationAddrOverride, driverLocationUpdatedOverride
         )
     }
 
-    val filteredTrips = remember(trips, statusFilter, searchQuery) {
+    fun openTripInGoogleMaps(trip: TransportTrip, navigateToNextStopOnly: Boolean = false) {
+        val allStops = trip.parsedStops()
+        val orderedStops = allStops.filter { it.statusEnum() != TransportStopStatus.OMITIDA }
+            .ifEmpty { allStops }
+        val originLatEff = if (trip.hasDriverGps()) trip.driverLat else trip.originLat
+        val originLngEff = if (trip.hasDriverGps()) trip.driverLng else trip.originLng
+        val originAddrEff = if (trip.hasDriverGps()) trip.driverLocationAddress else trip.originAddress.ifBlank { trip.originName }
+        val originPt = GeoDistanceHelper.resolveCoordinates(originLatEff, originLngEff, "", originAddrEff, trip.originName)
+        val hasRealOrigin = originPt.hasValidCoords()
+
+        if (navigateToNextStopOnly) {
+            val targetStop = trip.activeStop()?.takeIf { !it.statusEnum().isTerminal() }
+                ?: orderedStops.firstOrNull { !it.statusEnum().isTerminal() }
+                ?: orderedStops.firstOrNull()
+            GeoDistanceHelper.openGoogleMapsDirections(
+                context = context,
+                originAddress = originAddrEff,
+                originLat = if (hasRealOrigin) originPt.latitude else 0.0,
+                originLng = if (hasRealOrigin) originPt.longitude else 0.0,
+                destAddress = (targetStop?.address ?: trip.destinationAddress).ifBlank { targetStop?.destinationName ?: trip.destinationName },
+                destMapsUrl = targetStop?.mapsUrl ?: trip.destinationMapsUrl,
+                destLat = targetStop?.latitude ?: trip.destinationLat,
+                destLng = targetStop?.longitude ?: trip.destinationLng,
+                fallbackRegion = "Venezuela",
+                useMyLocationFallback = !hasRealOrigin,
+                navigateAction = true
+            )
+            return
+        }
+
+        if (orderedStops.size >= 2) {
+            val destinationList = orderedStops.map {
+                GeoDistanceHelper.resolveCoordinates(it.latitude, it.longitude, it.mapsUrl, it.address, it.destinationName)
+            }
+            if (orderedStops.size > 10) {
+                onNotify("Google Maps muestra hasta 10 paradas por ruta. Navega por tramos para las paradas adicionales.")
+            }
+            GeoDistanceHelper.openGoogleMapsMultiStopDirections(
+                context = context,
+                origin = if (hasRealOrigin) originPt else com.kalpe.app.data.util.GeoPoint(0.0, 0.0),
+                originAddress = originAddrEff,
+                orderedStops = destinationList,
+                stopAddresses = orderedStops.map { it.address.ifBlank { it.destinationName } },
+                fallbackRegion = "Venezuela",
+                useMyLocationFallback = !hasRealOrigin,
+                navigateAction = false
+            )
+        } else {
+            val single = orderedStops.firstOrNull()
+            GeoDistanceHelper.openGoogleMapsDirections(
+                context = context,
+                originAddress = originAddrEff,
+                originLat = if (hasRealOrigin) originPt.latitude else 0.0,
+                originLng = if (hasRealOrigin) originPt.longitude else 0.0,
+                destAddress = (single?.address ?: trip.destinationAddress).ifBlank { single?.destinationName ?: trip.destinationName },
+                destMapsUrl = single?.mapsUrl ?: trip.destinationMapsUrl,
+                destLat = single?.latitude ?: trip.destinationLat,
+                destLng = single?.longitude ?: trip.destinationLng,
+                fallbackRegion = "Venezuela",
+                useMyLocationFallback = !hasRealOrigin,
+                navigateAction = false
+            )
+        }
+    }
+
+    fun geocodeMissingStopsAndSave(trip: TransportTrip) {
+        if (isGeocodingStops) return
+        val stops = trip.parsedStops()
+        val missingIndices = stops.mapIndexedNotNull { idx, stop ->
+            val pt = GeoDistanceHelper.resolveCoordinates(stop.latitude, stop.longitude, stop.mapsUrl, stop.address, stop.destinationName)
+            if (!pt.hasValidCoords()) idx else null
+        }
+        if (missingIndices.isEmpty()) {
+            onNotify("Todas las paradas de ${trip.tripCode} ya tienen coordenadas exactas.")
+            return
+        }
+        scope.launch {
+            isGeocodingStops = true
+            var foundCount = 0
+            val updated = stops.toMutableList()
+            for (idx in missingIndices) {
+                val s = updated[idx]
+                val query = GeoDistanceHelper.contextualizeAddress(s.address.ifBlank { s.destinationName }, "Venezuela")
+                val match = GeoGeocoderService.searchPlaces(query, limit = 1, countryBias = "ve").firstOrNull()
+                if (match != null) {
+                    foundCount++
+                    updated[idx] = s.copy(
+                        latitude = match.latitude,
+                        longitude = match.longitude,
+                        address = s.address.ifBlank { match.displayName },
+                        mapsUrl = GeoDistanceHelper.buildGoogleMapsSearchUrl(match.displayName, match.latitude, match.longitude)
+                    )
+                }
+            }
+            isGeocodingStops = false
+            if (foundCount > 0) {
+                dispatchTripSave(
+                    trip = trip,
+                    newStatus = trip.statusEnum(),
+                    stops = updated,
+                    activeStopId = trip.activeStopId
+                )
+                onNotify("Se ubicaron $foundCount de ${missingIndices.size} parada(s) en el mapa para mayor precisión.")
+            } else {
+                onNotify("No se encontraron coordenadas automáticas. Edita la parada y selecciona el pin manualmente.")
+            }
+        }
+    }
+
+    val myTripsCount = remember(trips, currentUserId) {
+        if (currentUserId.isBlank()) 0 else trips.count { it.driverUserId == currentUserId }
+    }
+    val filteredTrips = remember(trips, statusFilter, onlyMyTrips, currentUserId, searchQuery) {
         trips.filter { trip ->
             val matchesStatus = statusFilter == null || trip.statusEnum() == statusFilter
+            val matchesMine = !onlyMyTrips || (currentUserId.isNotBlank() && trip.driverUserId == currentUserId)
             val stopText = trip.parsedStops().joinToString(" ") { "${it.destinationName} ${it.address} ${it.linkedDeliveryNoteCode}" }
             val matchesQuery = SearchUtils.matchesNormalized(
                 searchQuery,
@@ -279,7 +496,7 @@ fun TransportMapsScreen(
                 trip.linkedDocumentRef,
                 stopText
             )
-            matchesStatus && matchesQuery
+            matchesStatus && matchesMine && matchesQuery
         }
     }
     val selectedTripForMap = remember(trips, filteredTrips, selectedTripIdForMap) {
@@ -336,7 +553,7 @@ fun TransportMapsScreen(
                         value = activeCount.toString(),
                         subtitle = "$pendingDispatchCount por salir",
                         icon = Icons.Rounded.DirectionsCar,
-                        accentColor = CyanSecondary,
+                        accentColor = kalpeColors.slate,
                         modifier = Modifier.weight(1f)
                     )
                     KpiCard(
@@ -344,7 +561,7 @@ fun TransportMapsScreen(
                         value = "%.1f km".format(totalKm),
                         subtitle = "${trips.size} viajes totales",
                         icon = Icons.Rounded.Route,
-                        accentColor = EmeraldSuccess,
+                        accentColor = kalpeColors.success,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -356,38 +573,9 @@ fun TransportMapsScreen(
                 InteractiveRouteMapCard(
                     company = company,
                     trip = activeTrip,
-                    onOpenGoogleMaps = { trip ->
-                        val stops = trip.parsedStops()
-                        val orderedWaypoints = stops.filter { it.statusEnum() != TransportStopStatus.OMITIDA }
-                            .ifEmpty { stops }
-                        val destinationList = orderedWaypoints.map {
-                            GeoDistanceHelper.resolveCoordinates(it.latitude, it.longitude, it.mapsUrl, it.address, it.destinationName)
-                        }
-                        val originPt = GeoDistanceHelper.resolveCoordinates(
-                            trip.originLat, trip.originLng, "", trip.originAddress, trip.originName
-                        )
-                        if (destinationList.size >= 2) {
-                            GeoDistanceHelper.openGoogleMapsMultiStopDirections(
-                                context = context,
-                                origin = originPt,
-                                originAddress = trip.originAddress.ifBlank { trip.originName },
-                                orderedStops = destinationList,
-                                stopAddresses = orderedWaypoints.map { it.address.ifBlank { it.destinationName } }
-                            )
-                        } else {
-                            val single = stops.firstOrNull()
-                            GeoDistanceHelper.openGoogleMapsDirections(
-                                context = context,
-                                originAddress = trip.originAddress.ifBlank { trip.originName },
-                                originLat = trip.originLat,
-                                originLng = trip.originLng,
-                                destAddress = (single?.address ?: trip.destinationAddress).ifBlank { single?.destinationName ?: trip.destinationName },
-                                destMapsUrl = single?.mapsUrl ?: trip.destinationMapsUrl,
-                                destLat = single?.latitude ?: trip.destinationLat,
-                                destLng = single?.longitude ?: trip.destinationLng
-                            )
-                        }
-                    }
+                    isGeocodingStops = isGeocodingStops,
+                    onGeocodeMissingStops = { trip -> geocodeMissingStopsAndSave(trip) },
+                    onOpenGoogleMaps = { trip -> openTripInGoogleMaps(trip, navigateToNextStopOnly = false) }
                 )
             }
 
@@ -413,18 +601,37 @@ fun TransportMapsScreen(
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Surface(
-                        onClick = { statusFilter = null },
+                        onClick = { statusFilter = null; onlyMyTrips = false },
                         shape = RoundedCornerShape(20.dp),
-                        color = if (statusFilter == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, if (statusFilter == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                        color = if (statusFilter == null && !onlyMyTrips) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, if (statusFilter == null && !onlyMyTrips) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "Todos (${trips.size})",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (statusFilter == null) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                color = if (statusFilter == null && !onlyMyTrips) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                    }
+                    if (currentUserId.isNotBlank()) {
+                        Surface(
+                            onClick = { onlyMyTrips = !onlyMyTrips },
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (onlyMyTrips) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (onlyMyTrips) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("transport_my_trips_chip")
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "Mis viajes ($myTripsCount)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (onlyMyTrips) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                     TransportTripStatus.entries.forEach { st ->
@@ -469,7 +676,28 @@ fun TransportMapsScreen(
                         linkedNotes = linkedNotes,
                         selectedOnMap = isSelected,
                         isDelayed = trip.isRouteDelayed(nowMinutes),
+                        isAssignedToCurrentUser = currentUserId.isNotBlank() && trip.driverUserId == currentUserId,
+                        isFetchingGps = isFetchingGps,
                         onSelectForMap = { selectedTripIdForMap = trip.id },
+                        onUpdateDriverGps = {
+                            requestCurrentGps { loc ->
+                                dispatchTripSave(
+                                    trip = trip,
+                                    newStatus = trip.statusEnum(),
+                                    stops = trip.parsedStops(),
+                                    activeStopId = trip.activeStopId,
+                                    originNameOverride = "Ubicación GPS Chofer",
+                                    originAddrOverride = loc.address,
+                                    originLatOverride = loc.latitude,
+                                    originLngOverride = loc.longitude,
+                                    driverLatOverride = loc.latitude,
+                                    driverLngOverride = loc.longitude,
+                                    driverLocationAddrOverride = loc.address,
+                                    driverLocationUpdatedOverride = loc.timestampIso
+                                )
+                                onNotify("Ubicación actual del chofer actualizada: ${loc.address.take(70)}")
+                            }
+                        },
                         onStartDeparture = {
                             if (trip.driverName.isBlank() || trip.driverName.equals("Chofer por asignar", true)) {
                                 onNotify("Asigna un chofer real editando el viaje antes de salir.")
@@ -483,13 +711,38 @@ fun TransportMapsScreen(
                                 }
                                 val firstId = stops.firstOrNull { it.statusEnum() == TransportStopStatus.EN_CURSO }?.stopId
                                     ?: stops.firstOrNull()?.stopId.orEmpty()
-                                dispatchTripSave(
-                                    trip = trip,
-                                    newStatus = TransportTripStatus.EN_RUTA,
-                                    stops = stops,
-                                    activeStopId = firstId,
-                                    dep = trip.departureTime.ifBlank { nowTimeStr() }
-                                )
+                                val shouldGrabGps = DeviceLocationHelper.hasLocationPermission(context) &&
+                                    DeviceLocationHelper.isLocationEnabled(context) &&
+                                    (trip.driverUserId.isBlank() || trip.driverUserId == currentUserId)
+                                if (shouldGrabGps) {
+                                    scope.launch {
+                                        val locRes = DeviceLocationHelper.fetchCurrentLocation(context, timeoutMs = 4_500L)
+                                        val gpsOk = locRes as? DeviceLocationResult.Success
+                                        dispatchTripSave(
+                                            trip = trip,
+                                            newStatus = TransportTripStatus.EN_RUTA,
+                                            stops = stops,
+                                            activeStopId = firstId,
+                                            dep = trip.departureTime.ifBlank { nowTimeStr() },
+                                            originNameOverride = if (gpsOk != null) "Ubicación GPS de Salida" else trip.originName,
+                                            originAddrOverride = gpsOk?.address ?: trip.originAddress,
+                                            originLatOverride = gpsOk?.latitude ?: trip.originLat,
+                                            originLngOverride = gpsOk?.longitude ?: trip.originLng,
+                                            driverLatOverride = gpsOk?.latitude ?: trip.driverLat,
+                                            driverLngOverride = gpsOk?.longitude ?: trip.driverLng,
+                                            driverLocationAddrOverride = gpsOk?.address ?: trip.driverLocationAddress,
+                                            driverLocationUpdatedOverride = gpsOk?.timestampIso ?: trip.driverLocationUpdatedAt
+                                        )
+                                    }
+                                } else {
+                                    dispatchTripSave(
+                                        trip = trip,
+                                        newStatus = TransportTripStatus.EN_RUTA,
+                                        stops = stops,
+                                        activeStopId = firstId,
+                                        dep = trip.departureTime.ifBlank { nowTimeStr() }
+                                    )
+                                }
                             }
                         },
                         onArriveActiveStop = { stop ->
@@ -533,34 +786,8 @@ fun TransportMapsScreen(
                             )
                         },
                         onCancelTrip = { cancelTargetTrip = trip },
-                        onOpenMaps = {
-                            val stops = trip.parsedStops().filter { it.statusEnum() != TransportStopStatus.OMITIDA }
-                            val originPt = GeoDistanceHelper.resolveCoordinates(trip.originLat, trip.originLng, "", trip.originAddress, trip.originName)
-                            if (stops.size >= 2) {
-                                val resolved = stops.map {
-                                    GeoDistanceHelper.resolveCoordinates(it.latitude, it.longitude, it.mapsUrl, it.address, it.destinationName)
-                                }
-                                GeoDistanceHelper.openGoogleMapsMultiStopDirections(
-                                    context = context,
-                                    origin = originPt,
-                                    originAddress = trip.originAddress.ifBlank { trip.originName },
-                                    orderedStops = resolved,
-                                    stopAddresses = stops.map { it.address.ifBlank { it.destinationName } }
-                                )
-                            } else {
-                                val single = stops.firstOrNull()
-                                GeoDistanceHelper.openGoogleMapsDirections(
-                                    context = context,
-                                    originAddress = trip.originAddress.ifBlank { trip.originName },
-                                    originLat = trip.originLat,
-                                    originLng = trip.originLng,
-                                    destAddress = (single?.address ?: trip.destinationAddress).ifBlank { single?.destinationName ?: trip.destinationName },
-                                    destMapsUrl = single?.mapsUrl ?: trip.destinationMapsUrl,
-                                    destLat = single?.latitude ?: trip.destinationLat,
-                                    destLng = single?.longitude ?: trip.destinationLng
-                                )
-                            }
-                        },
+                        onOpenMaps = { openTripInGoogleMaps(trip, navigateToNextStopOnly = false) },
+                        onNavigateNextStop = { openTripInGoogleMaps(trip, navigateToNextStopOnly = true) },
                         onOpenNotePdf = onOpenDeliveryNotePdf,
                         onEdit = {
                             editingTrip = trip
@@ -607,12 +834,12 @@ fun TransportMapsScreen(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Navigation, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Navigation, contentDescription = null, tint = kalpeColors.navy, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text("${stop.order}. ${stop.destinationName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     if (stop.linkedDeliveryNoteCode.isNotBlank()) {
-                                        Text("Nota: ${stop.linkedDeliveryNoteCode}", style = MonoStyle, color = CyanSecondary)
+                                        Text("Nota: ${stop.linkedDeliveryNoteCode}", style = MonoStyle, color = kalpeColors.slate)
                                     }
                                 }
                             }
@@ -728,7 +955,7 @@ fun TransportMapsScreen(
                     Text(
                         "Aún quedan $pendingCount parada(s) pendiente(s). Si retornas ahora, esas paradas se marcarán como OMITIDA y sus Notas de Entrega quedarán en REPROGRAMAR.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = AmberTertiary
+                        color = kalpeColors.warning
                     )
                     OutlinedTextField(
                         value = reason,
@@ -767,6 +994,9 @@ fun TransportMapsScreen(
         TransportTripDialog(
             company = company,
             companies = snapshot.companies,
+            activeWorkspace = activeWorkspace,
+            currentUserId = currentUserId,
+            currentUserName = currentUserName,
             existing = editingTrip,
             existingCount = trips.size,
             workers = snapshot.workers,
@@ -777,6 +1007,9 @@ fun TransportMapsScreen(
             suppliers = snapshot.suppliers,
             specialServices = snapshot.specialServices,
             deliveryNotes = snapshot.deliveryNotes,
+            isFetchingGps = isFetchingGps,
+            onRequestCurrentGps = ::requestCurrentGps,
+            onNotify = onNotify,
             onDismiss = { showTripDialog = false },
             onSave = { sub ->
                 onSaveTrip(
@@ -787,7 +1020,10 @@ fun TransportMapsScreen(
                     sub.distanceKm, sub.estimatedMinutes, sub.status, sub.notes,
                     sub.linkedDocumentRef, sub.linkedDeliveryNoteIds, sub.stops, sub.activeStopId,
                     sub.odometerStartKm, sub.odometerEndKm, sub.fuelCostUsd, sub.tollCostUsd,
-                    sub.cancelReason, sub.earlyReturnReason, sub.requestNonce
+                    sub.cancelReason, sub.earlyReturnReason, sub.requestNonce,
+                    sub.driverUserId, sub.driverWorkerId,
+                    sub.driverLat, sub.driverLng,
+                    sub.driverLocationAddress, sub.driverLocationUpdatedAt
                 )
                 showTripDialog = false
             }
@@ -799,13 +1035,20 @@ fun TransportMapsScreen(
 private fun InteractiveRouteMapCard(
     company: Company?,
     trip: TransportTrip?,
+    isGeocodingStops: Boolean,
+    onGeocodeMissingStops: (TransportTrip) -> Unit,
     onOpenGoogleMaps: (TransportTrip) -> Unit
 ) {
     val originPt = remember(trip, company) {
-        if (trip != null) {
-            GeoDistanceHelper.resolveCoordinates(trip.originLat, trip.originLng, "", trip.originAddress, trip.originName)
-        } else {
-            GeoDistanceHelper.resolveCoordinates(
+        when {
+            trip != null && trip.hasDriverGps() -> GeoDistanceHelper.resolveCoordinates(
+                explicitLat = trip.driverLat,
+                explicitLng = trip.driverLng,
+                address = trip.driverLocationAddress,
+                name = "GPS Chofer"
+            )
+            trip != null -> GeoDistanceHelper.resolveCoordinates(trip.originLat, trip.originLng, "", trip.originAddress, trip.originName)
+            else -> GeoDistanceHelper.resolveCoordinates(
                 explicitLat = company?.latitude ?: 0.0,
                 explicitLng = company?.longitude ?: 0.0,
                 mapsUrl = company?.mapsUrl.orEmpty(),
@@ -815,13 +1058,18 @@ private fun InteractiveRouteMapCard(
         }
     }
     val stops = remember(trip) { trip?.parsedStops().orEmpty() }
-    val pins = remember(originPt, stops) {
+    val missingCoordCount = remember(stops) {
+        stops.count { stop ->
+            !GeoDistanceHelper.resolveCoordinates(stop.latitude, stop.longitude, stop.mapsUrl, stop.address, stop.destinationName).hasValidCoords()
+        }
+    }
+    val pins = remember(trip, originPt, stops) {
         val list = mutableListOf(
             MapRoutePin(
-                label = "Sede: ${originPt.label}",
+                label = if (trip?.hasDriverGps() == true) "GPS Chofer: ${originPt.label}" else "Sede: ${originPt.label}",
                 latitude = originPt.latitude,
                 longitude = originPt.longitude,
-                role = "ORIGIN",
+                role = if (trip?.hasDriverGps() == true) "DRIVER_GPS" else "ORIGIN",
                 orderNumber = 0
             )
         )
@@ -852,7 +1100,7 @@ private fun InteractiveRouteMapCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.Map, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Map, contentDescription = null, tint = kalpeColors.navy, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = if (trip != null) "Ruta OSM • ${trip.tripCode}" else "Mapa Operativo OSM",
@@ -865,8 +1113,8 @@ private fun InteractiveRouteMapCard(
                 if (trip != null && trip.distanceKm > 0.0) {
                     ErpStatusPill(
                         label = if (trip.estimatedMinutes > 0) "${"%.1f".format(trip.distanceKm)} km • ~${trip.estimatedMinutes} min" else "${"%.1f".format(trip.distanceKm)} km",
-                        containerColor = CyanContainer,
-                        contentColor = CyanSecondary
+                        containerColor = kalpeColors.slateContainer,
+                        contentColor = kalpeColors.slate
                     )
                 }
             }
@@ -875,6 +1123,40 @@ private fun InteractiveRouteMapCard(
                 pins = pins,
                 height = 240.dp
             )
+
+            if (trip != null && missingCoordCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = kalpeColors.warning, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "$missingCoordCount parada(s) sin coordenadas exactas.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            enabled = !isGeocodingStops,
+                            onClick = { onGeocodeMissingStops(trip) },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("transport_geocode_stops_button")
+                        ) {
+                            if (isGeocodingStops) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text("Ubicar en mapa", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
 
             if (trip != null) {
                 Row(
@@ -925,7 +1207,10 @@ private fun TransportTripCard(
     linkedNotes: List<DeliveryNote>,
     selectedOnMap: Boolean,
     isDelayed: Boolean,
+    isAssignedToCurrentUser: Boolean,
+    isFetchingGps: Boolean,
     onSelectForMap: () -> Unit,
+    onUpdateDriverGps: () -> Unit,
     onStartDeparture: () -> Unit,
     onArriveActiveStop: (TransportRouteStop) -> Unit,
     onPickNextStop: () -> Unit,
@@ -934,18 +1219,19 @@ private fun TransportTripCard(
     onCompleteReturn: () -> Unit,
     onCancelTrip: () -> Unit,
     onOpenMaps: () -> Unit,
+    onNavigateNextStop: () -> Unit,
     onOpenNotePdf: ((DeliveryNote) -> Unit)?,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val st = trip.statusEnum()
     val (bg, fg) = when (st) {
-        TransportTripStatus.PROGRAMADO -> NavyContainer to NavyPrimary
-        TransportTripStatus.EN_RUTA -> AmberContainer to AmberTertiary
-        TransportTripStatus.LLEGO -> CyanContainer to CyanSecondary
-        TransportTripStatus.RETORNANDO -> CyanContainer to NavyPrimary
-        TransportTripStatus.COMPLETADO -> EmeraldContainer to EmeraldSuccess
-        TransportTripStatus.CANCELADO -> CrimsonContainer to CrimsonDanger
+        TransportTripStatus.PROGRAMADO -> kalpeColors.navyContainer to kalpeColors.navy
+        TransportTripStatus.EN_RUTA -> kalpeColors.warningContainer to kalpeColors.warning
+        TransportTripStatus.LLEGO -> kalpeColors.slateContainer to kalpeColors.slate
+        TransportTripStatus.RETORNANDO -> kalpeColors.slateContainer to kalpeColors.navy
+        TransportTripStatus.COMPLETADO -> kalpeColors.successContainer to kalpeColors.success
+        TransportTripStatus.CANCELADO -> kalpeColors.dangerContainer to kalpeColors.danger
     }
     val stops = remember(trip) { trip.parsedStops() }
     val activeStop = remember(trip) { trip.activeStop() }
@@ -966,23 +1252,38 @@ private fun TransportTripCard(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ErpStatusPill(label = trip.tripCode, containerColor = NavyContainer, contentColor = NavyPrimary)
+                        ErpStatusPill(label = trip.tripCode, containerColor = kalpeColors.navyContainer, contentColor = kalpeColors.navy)
                         if (trip.distanceKm > 0) {
-                            ErpStatusPill(label = "%.1f km".format(trip.distanceKm), containerColor = CyanContainer, contentColor = CyanSecondary)
+                            ErpStatusPill(label = "%.1f km".format(trip.distanceKm), containerColor = kalpeColors.slateContainer, contentColor = kalpeColors.slate)
+                        }
+                        if (isAssignedToCurrentUser) {
+                            ErpStatusPill(
+                                label = "Tu ruta asignada",
+                                containerColor = kalpeColors.successContainer,
+                                contentColor = kalpeColors.success,
+                                icon = Icons.Rounded.PersonOutline
+                            )
+                        } else if (trip.driverUserId.isNotBlank()) {
+                            ErpStatusPill(
+                                label = "Chofer vinculado",
+                                containerColor = kalpeColors.navyContainer,
+                                contentColor = kalpeColors.navy,
+                                icon = Icons.Rounded.PersonOutline
+                            )
                         }
                         if (trip.effectiveLinkedNoteIds().isNotEmpty()) {
                             ErpStatusPill(
                                 label = "Nota Vinculada (${trip.effectiveLinkedNoteIds().size})",
-                                containerColor = EmeraldContainer,
-                                contentColor = EmeraldSuccess,
+                                containerColor = kalpeColors.successContainer,
+                                contentColor = kalpeColors.success,
                                 icon = Icons.Rounded.Lock
                             )
                         }
                         if (isDelayed) {
                             ErpStatusPill(
                                 label = "RETRASO",
-                                containerColor = CrimsonContainer,
-                                contentColor = CrimsonDanger,
+                                containerColor = kalpeColors.dangerContainer,
+                                contentColor = kalpeColors.danger,
                                 icon = Icons.Rounded.WarningAmber
                             )
                         }
@@ -1002,6 +1303,29 @@ private fun TransportTripCard(
                 ErpStatusPill(label = st.label, containerColor = bg, contentColor = fg)
             }
 
+            if (trip.hasDriverGps()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = kalpeColors.successContainer.copy(alpha = 0.25f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.GpsFixed, contentDescription = null, tint = kalpeColors.success, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = "Salida GPS: ${trip.driverLocationAddress.ifBlank { "%.5f, %.5f".format(trip.driverLat, trip.driverLng) }}${if (trip.driverLocationUpdatedAt.isNotBlank()) " (${trip.driverLocationUpdatedAt.takeLast(5)})" else ""}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             if (trip.purpose.isNotBlank()) {
                 Text(
                     text = "Motivo: ${trip.purpose}",
@@ -1017,17 +1341,17 @@ private fun TransportTripCard(
                     stops.forEach { stop ->
                         val sEnum = stop.statusEnum()
                         val (sBg, sFg) = when (sEnum) {
-                            TransportStopStatus.LLEGADO -> EmeraldContainer to EmeraldSuccess
-                            TransportStopStatus.EN_CURSO -> CyanContainer to CyanSecondary
-                            TransportStopStatus.OMITIDA -> CrimsonContainer to CrimsonDanger
-                            TransportStopStatus.PENDIENTE -> AmberContainer to AmberTertiary
+                            TransportStopStatus.LLEGADO -> kalpeColors.successContainer to kalpeColors.success
+                            TransportStopStatus.EN_CURSO -> kalpeColors.slateContainer to kalpeColors.slate
+                            TransportStopStatus.OMITIDA -> kalpeColors.dangerContainer to kalpeColors.danger
+                            TransportStopStatus.PENDIENTE -> kalpeColors.warningContainer to kalpeColors.warning
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = sBg.copy(alpha = 0.35f),
                             border = BorderStroke(
                                 width = if (stop.stopId == activeStop?.stopId && st.occupiesResources()) 1.5.dp else 1.dp,
-                                color = if (stop.stopId == activeStop?.stopId && st.occupiesResources()) NavyPrimary else sFg.copy(alpha = 0.3f)
+                                color = if (stop.stopId == activeStop?.stopId && st.occupiesResources()) kalpeColors.navy else sFg.copy(alpha = 0.3f)
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1069,7 +1393,7 @@ private fun TransportTripCard(
                                 if (st == TransportTripStatus.EN_RUTA || st == TransportTripStatus.LLEGO) {
                                     if (!sEnum.isTerminal()) {
                                         IconButton(onClick = { onSkipStop(stop) }) {
-                                            Icon(Icons.Rounded.SkipNext, contentDescription = "Omitir parada", tint = AmberTertiary, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.SkipNext, contentDescription = "Omitir parada", tint = kalpeColors.warning, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
@@ -1139,10 +1463,10 @@ private fun TransportTripCard(
             }
 
             if (trip.cancelReason.isNotBlank()) {
-                Text("Cancelado: ${trip.cancelReason}", style = MaterialTheme.typography.labelSmall, color = CrimsonDanger)
+                Text("Cancelado: ${trip.cancelReason}", style = MaterialTheme.typography.labelSmall, color = kalpeColors.danger)
             }
             if (trip.earlyReturnReason.isNotBlank()) {
-                Text("Retorno anticipado: ${trip.earlyReturnReason}", style = MaterialTheme.typography.labelSmall, color = AmberTertiary)
+                Text("Retorno anticipado: ${trip.earlyReturnReason}", style = MaterialTheme.typography.labelSmall, color = kalpeColors.warning)
             }
 
             // Strict sequential state machine action buttons
@@ -1165,9 +1489,9 @@ private fun TransportTripCard(
                             onClick = onCancelTrip,
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Icon(Icons.Rounded.Cancel, contentDescription = null, tint = CrimsonDanger, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Cancel, contentDescription = null, tint = kalpeColors.danger, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Cancelar", color = CrimsonDanger)
+                            Text("Cancelar", color = kalpeColors.danger)
                         }
                     }
                 }
@@ -1266,6 +1590,31 @@ private fun TransportTripCard(
                     Spacer(Modifier.width(4.dp))
                     Text("Ruta Maps")
                 }
+                if (st == TransportTripStatus.PROGRAMADO || st == TransportTripStatus.EN_RUTA || st == TransportTripStatus.LLEGO) {
+                    OutlinedButton(
+                        enabled = !isFetchingGps,
+                        onClick = onUpdateDriverGps,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("transport_gps_${trip.id}")
+                    ) {
+                        if (isFetchingGps) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text("Mi GPS")
+                    }
+                    if (stops.isNotEmpty() && pendingStops.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = onNavigateNextStop,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("transport_nav_next_${trip.id}")
+                        ) {
+                            Icon(Icons.Rounded.Route, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Ir a Parada")
+                        }
+                    }
+                }
                 OutlinedButton(onClick = onEdit, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -1273,7 +1622,7 @@ private fun TransportTripCard(
                 }
                 if (st == TransportTripStatus.PROGRAMADO || st == TransportTripStatus.COMPLETADO || st == TransportTripStatus.CANCELADO) {
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar viaje", tint = CrimsonDanger)
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar viaje", tint = kalpeColors.danger)
                     }
                 }
             }
@@ -1286,6 +1635,9 @@ private fun TransportTripCard(
 private fun TransportTripDialog(
     company: Company,
     companies: List<Company>,
+    activeWorkspace: SharedWorkspace?,
+    currentUserId: String,
+    currentUserName: String,
     existing: TransportTrip?,
     existingCount: Int,
     workers: List<Worker>,
@@ -1296,11 +1648,15 @@ private fun TransportTripDialog(
     suppliers: List<Supplier>,
     specialServices: List<SpecialService>,
     deliveryNotes: List<DeliveryNote>,
+    isFetchingGps: Boolean,
+    onRequestCurrentGps: ((DeviceLocationResult.Success) -> Unit) -> Unit,
+    onNotify: (String) -> Unit,
     onDismiss: () -> Unit,
     onSave: (TransportTripSubmit) -> Unit
 ) {
     val nowTime = remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) }
     val todayDate = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date()) }
+    val scope = rememberCoroutineScope()
     val companiesById = remember(companies) { companies.associateBy { it.id } }
     val requestNonce = remember(existing?.id) { existing?.requestNonce?.ifBlank { UUID.randomUUID().toString() } ?: UUID.randomUUID().toString() }
 
@@ -1326,7 +1682,7 @@ private fun TransportTripDialog(
         val allById = allWorkers.associateBy { it.id }
         val native = workers
             .filter { it.statusEnum() == WorkerStatus.ACTIVO && it.role.contains("CHOFER", ignoreCase = true) }
-            .map { it.fullName to "${it.fullName} • Chofer (${company.shortName})" }
+            .map { Triple(it.fullName, it.id, "${it.fullName} • Chofer (${company.shortName})") }
         val loaned = workerLoans
             .filter { loan ->
                 if (!loan.isCurrentlyActive() || loan.borrowingCompanyId != company.id) return@filter false
@@ -1335,10 +1691,27 @@ private fun TransportTripDialog(
                 val isActive = linkedWorker == null || linkedWorker.statusEnum() == WorkerStatus.ACTIVO
                 isActive && effectiveRole.contains("CHOFER", ignoreCase = true)
             }
-            .map { it.workerName to "${it.workerName} • Chofer (Prestado por ${it.hiringCompanyName})" }
+            .map { Triple(it.workerName, it.workerId, "${it.workerName} • Chofer (Prestado por ${it.hiringCompanyName})") }
         (native + loaned)
             .distinctBy { it.first.trim().lowercase(Locale.ROOT) }
-            .filter { (name, _) -> name.trim().lowercase(Locale.ROOT) !in busyDriversMap }
+            .filter { (name, _, _) -> name.trim().lowercase(Locale.ROOT) !in busyDriversMap }
+    }
+
+    val workspaceUsers = remember(activeWorkspace, currentUserId, currentUserName) {
+        if (activeWorkspace != null && activeWorkspace.memberUids.isNotEmpty()) {
+            activeWorkspace.memberUids.map { uid ->
+                val name = activeWorkspace.memberNames[uid]?.trim().orEmpty()
+                    .ifBlank { activeWorkspace.memberEmails[uid]?.substringBefore("@").orEmpty() }
+                    .ifBlank { "Usuario" }
+                val roleLabel = activeWorkspace.roleLabelForCode(activeWorkspace.roleCodeForUser(uid))
+                Triple(uid, name, "$name • $roleLabel")
+            }
+        } else if (currentUserId.isNotBlank()) {
+            val cleanName = currentUserName.ifBlank { "Mi usuario" }
+            listOf(Triple(currentUserId, cleanName, "$cleanName • Tu cuenta"))
+        } else {
+            emptyList()
+        }
     }
 
     // Notes eligible to attach (showing locked ones with lock label)
@@ -1348,10 +1721,18 @@ private fun TransportTripDialog(
 
     var tripCode by remember { mutableStateOf(existing?.tripCode ?: "VIAJE-%03d".format(existingCount + 1)) }
     var driverName by remember { mutableStateOf(existing?.driverName ?: "") }
+    var driverUserId by remember { mutableStateOf(existing?.driverUserId ?: "") }
+    var driverWorkerId by remember { mutableStateOf(existing?.driverWorkerId ?: "") }
+    var driverLat by remember { mutableStateOf(existing?.driverLat ?: 0.0) }
+    var driverLng by remember { mutableStateOf(existing?.driverLng ?: 0.0) }
+    var driverLocationAddress by remember { mutableStateOf(existing?.driverLocationAddress ?: "") }
+    var driverLocationUpdatedAt by remember { mutableStateOf(existing?.driverLocationUpdatedAt ?: "") }
     var showDriverPicker by remember { mutableStateOf(false) }
+    var showUserLinkPicker by remember { mutableStateOf(false) }
     var driverSearch by remember { mutableStateOf("") }
     var vehicleName by remember { mutableStateOf(existing?.vehicleName ?: "") }
     var vehiclePlate by remember { mutableStateOf(existing?.vehiclePlate ?: "") }
+    var isGeocodingDraft by remember { mutableStateOf(false) }
 
     var originName by remember { mutableStateOf(existing?.originName ?: company.warehouseName.ifBlank { "Almacén Principal" }) }
     var originAddress by remember { mutableStateOf(existing?.originAddress ?: company.fiscalAddress) }
@@ -1403,7 +1784,7 @@ private fun TransportTripDialog(
     }
 
     val filteredChoferes = remember(availableChoferes, driverSearch) {
-        availableChoferes.filter { (name, label) -> SearchUtils.matchesNormalized(driverSearch, name, label) }
+        availableChoferes.filter { (name, _, label) -> SearchUtils.matchesNormalized(driverSearch, name, label) }
     }
     val filteredClients = remember(clients, stopSearch) {
         clients.filter { SearchUtils.matchesNormalized(stopSearch, it.name, it.address, it.contactName) }
@@ -1493,10 +1874,11 @@ private fun TransportTripDialog(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        filteredChoferes.forEach { (name, label) ->
+                        filteredChoferes.forEach { (name, workerId, label) ->
                             Surface(
                                 onClick = {
                                     driverName = name
+                                    driverWorkerId = workerId
                                     showDriverPicker = false
                                 },
                                 shape = RoundedCornerShape(10.dp),
@@ -1509,12 +1891,98 @@ private fun TransportTripDialog(
                         }
                     }
                 }
+                if (workspaceUsers.isNotEmpty()) {
+                    val linkedUserLabel = workspaceUsers.firstOrNull { it.first == driverUserId }?.third
+                        ?: if (driverUserId.isNotBlank()) "Usuario vinculado" else "Vincular usuario del sistema (opcional)"
+                    ErpSelectorTrigger(
+                        label = "Cuenta de usuario del chofer (para salida GPS)",
+                        value = linkedUserLabel,
+                        leadingIcon = Icons.Rounded.PersonOutline,
+                        onClick = { showUserLinkPicker = !showUserLinkPicker },
+                        modifier = Modifier.testTag("transport_link_driver_user_button")
+                    )
+                    if (showUserLinkPicker) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    driverUserId = ""
+                                    showUserLinkPicker = false
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Text("Sin vincular a usuario", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                            }
+                            workspaceUsers.forEach { (uid, name, label) ->
+                                Surface(
+                                    onClick = {
+                                        driverUserId = uid
+                                        if (driverName.isBlank()) driverName = name
+                                        showUserLinkPicker = false
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (driverUserId == uid) NavyContainer else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Salida: ${originAddress.ifBlank { originName }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        FilledTonalButton(
+                            enabled = !isFetchingGps,
+                            onClick = {
+                                onRequestCurrentGps { loc ->
+                                    originName = "Mi ubicación GPS actual"
+                                    originAddress = loc.address
+                                    originLat = loc.latitude
+                                    originLng = loc.longitude
+                                    driverLat = loc.latitude
+                                    driverLng = loc.longitude
+                                    driverLocationAddress = loc.address
+                                    driverLocationUpdatedAt = loc.timestampIso
+                                    onNotify("Dirección de salida actualizada con GPS real.")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("transport_dialog_use_gps_button")
+                        ) {
+                            if (isFetchingGps) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("Usar mi ubicación GPS actual como salida")
+                        }
+                    }
+                }
                 if (manualBusyDriver != null) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = CrimsonContainer, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.dangerContainer, modifier = Modifier.fillMaxWidth()) {
                         Text(
                             "Candado chofer: ocupado actualmente en $manualBusyDriver.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = CrimsonDanger,
+                            color = kalpeColors.danger,
                             modifier = Modifier.padding(8.dp)
                         )
                     }
@@ -1525,29 +1993,29 @@ private fun TransportTripDialog(
                     OutlinedTextField(value = vehiclePlate, onValueChange = { vehiclePlate = it.uppercase() }, label = { Text("Placa") }, singleLine = true, modifier = Modifier.weight(0.9f))
                 }
                 if (manualBusyPlate != null) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = CrimsonContainer, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.dangerContainer, modifier = Modifier.fillMaxWidth()) {
                         Text(
                             "Candado vehículo: placa asignada al viaje activo en $manualBusyPlate.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = CrimsonDanger,
+                            color = kalpeColors.danger,
                             modifier = Modifier.padding(8.dp)
                         )
                     }
                 }
 
                 HorizontalDivider()
-                Text("Paradas de la Ruta (${stopsList.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                Text("Paradas de la Ruta (${stopsList.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
                 if (stopsList.isEmpty()) {
                     Text(
                         "Agrega al menos 1 parada (Cliente, Proveedor, Servicio Especial o Mapa Interactivo).",
                         style = MaterialTheme.typography.bodySmall,
-                        color = AmberTertiary
+                        color = kalpeColors.warning
                     )
                 } else {
                     stopsList.forEachIndexed { idx, stop ->
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = NavyContainer.copy(alpha = 0.3f),
+                            color = kalpeColors.navyContainer.copy(alpha = 0.3f),
                             border = BorderStroke(1.dp, NavyPrimary.copy(alpha = 0.3f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1579,15 +2047,57 @@ private fun TransportTripDialog(
                                     }
                                 }
                                 IconButton(onClick = { stopsList.removeAt(idx) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar parada", tint = CrimsonDanger, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar parada", tint = kalpeColors.danger, modifier = Modifier.size(18.dp))
                                 }
                             }
+                        }
+                    }
+                    val draftMissingGps = stopsList.count { !GeoDistanceHelper.hasValidCoords(it.latitude, it.longitude) }
+                    if (draftMissingGps > 0) {
+                        FilledTonalButton(
+                            enabled = !isGeocodingDraft,
+                            onClick = {
+                                scope.launch {
+                                    isGeocodingDraft = true
+                                    var located = 0
+                                    for (i in stopsList.indices) {
+                                        val s = stopsList[i]
+                                        if (!GeoDistanceHelper.hasValidCoords(s.latitude, s.longitude)) {
+                                            val q = GeoDistanceHelper.contextualizeAddress(s.address.ifBlank { s.destinationName }, "Venezuela")
+                                            val match = GeoGeocoderService.searchPlaces(q, limit = 1, countryBias = "ve").firstOrNull()
+                                            if (match != null) {
+                                                located++
+                                                stopsList[i] = s.copy(
+                                                    latitude = match.latitude,
+                                                    longitude = match.longitude,
+                                                    address = s.address.ifBlank { match.displayName },
+                                                    mapsUrl = GeoDistanceHelper.buildGoogleMapsSearchUrl(match.displayName, match.latitude, match.longitude)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    isGeocodingDraft = false
+                                    onNotify(
+                                        if (located > 0) "Se ubicaron $located parada(s) con coordenadas reales."
+                                        else "No se hallaron coordenadas automáticas; puedes fijar el pin manualmente."
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            if (isGeocodingDraft) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ubicar $draftMissingGps parada(s) sin coordenadas")
                         }
                     }
                     Text(
                         text = "Ruta estimada total: ${"%.1f".format(totalMetrics.first)} km • ~${totalMetrics.second} min",
                         style = MonoStyle,
-                        color = CyanSecondary
+                        color = kalpeColors.slate
                     )
                 }
 
@@ -1615,7 +2125,7 @@ private fun TransportTripDialog(
                             ) {
                                 Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (lockedByOther) {
-                                        Icon(Icons.Rounded.Lock, contentDescription = "Nota bloqueada", modifier = Modifier.size(14.dp), tint = CrimsonDanger)
+                                        Icon(Icons.Rounded.Lock, contentDescription = "Nota bloqueada", modifier = Modifier.size(14.dp), tint = kalpeColors.danger)
                                         Spacer(Modifier.width(4.dp))
                                     }
                                     Text(
@@ -1670,7 +2180,7 @@ private fun TransportTripDialog(
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                     ) {
                                         Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Rounded.Add, contentDescription = "Agregar", tint = NavyPrimary, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.Add, contentDescription = "Agregar", tint = kalpeColors.navy, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp))
                                             Column {
                                                 Text(c.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -1687,7 +2197,7 @@ private fun TransportTripDialog(
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                     ) {
                                         Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Rounded.Add, contentDescription = "Agregar", tint = NavyPrimary, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.Add, contentDescription = "Agregar", tint = kalpeColors.navy, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp))
                                             Column {
                                                 Text(s.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -1704,7 +2214,7 @@ private fun TransportTripDialog(
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                     ) {
                                         Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Rounded.Add, contentDescription = "Agregar", tint = NavyPrimary, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Rounded.Add, contentDescription = "Agregar", tint = kalpeColors.navy, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp))
                                             Column {
                                                 Text("${sp.serviceCode} — ${sp.clientName}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -1800,7 +2310,13 @@ private fun TransportTripDialog(
                             tollCostUsd = tollCost.replace(",", ".").toDoubleOrNull() ?: 0.0,
                             cancelReason = existing?.cancelReason.orEmpty(),
                             earlyReturnReason = existing?.earlyReturnReason.orEmpty(),
-                            requestNonce = requestNonce
+                            requestNonce = requestNonce,
+                            driverUserId = driverUserId,
+                            driverWorkerId = driverWorkerId,
+                            driverLat = driverLat,
+                            driverLng = driverLng,
+                            driverLocationAddress = driverLocationAddress,
+                            driverLocationUpdatedAt = driverLocationUpdatedAt
                         )
                     )
                 },

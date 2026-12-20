@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -90,7 +91,7 @@ internal fun CompanyAccessCodeCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Rounded.Business, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Business, contentDescription = null, tint = kalpeColors.navy, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text(
@@ -109,8 +110,8 @@ internal fun CompanyAccessCodeCard(
                 }
                 StatusPill(
                     label = if (activeCode != null) "Código Único Activo" else "Sin Código",
-                    containerColor = if (activeCode != null) EmeraldContainer else AmberContainer,
-                    contentColor = if (activeCode != null) EmeraldSuccess else AmberTertiary
+                    containerColor = if (activeCode != null) kalpeColors.successContainer else kalpeColors.warningContainer,
+                    contentColor = if (activeCode != null) kalpeColors.success else kalpeColors.warning
                 )
             }
 
@@ -126,7 +127,7 @@ internal fun CompanyAccessCodeCard(
                             text = activeCode.code,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
-                            color = NavyPrimary
+                            color = kalpeColors.navy
                         )
                         Text(
                             text = "Cupos usados: ${activeCode.usedCount} / ${activeCode.maxUses} • Rol base: $roleLabel",
@@ -394,7 +395,7 @@ internal fun CustomRoleConstructorDialog(
                     }
                 }
 
-                errorMsg?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = CrimsonDanger) }
+                errorMsg?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = kalpeColors.danger) }
             }
         },
         confirmButton = {

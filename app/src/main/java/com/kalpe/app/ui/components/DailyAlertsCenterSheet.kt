@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.components
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -96,7 +97,7 @@ fun DailyAlertsCenterSheet(
                     Icon(
                         imageVector = Icons.Rounded.NotificationsActive,
                         contentDescription = null,
-                        tint = if (alerts.any { it.severity == ErpAlertSeverity.CRITICA }) CrimsonDanger else CyanSecondary,
+                        tint = if (alerts.any { it.severity == ErpAlertSeverity.CRITICA }) kalpeColors.danger else kalpeColors.slate,
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(Modifier.width(10.dp))
@@ -140,7 +141,7 @@ fun DailyAlertsCenterSheet(
             if (filteredAlerts.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = EmeraldContainer.copy(alpha = 0.5f),
+                    color = kalpeColors.successContainer.copy(alpha = 0.5f),
                     border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)
                 ) {
@@ -149,7 +150,7 @@ fun DailyAlertsCenterSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(28.dp))
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = kalpeColors.success, modifier = Modifier.size(28.dp))
                         Column {
                             Text("Todo al día en esta categoría", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
@@ -369,7 +370,7 @@ fun DashboardDailyAlertsBanner(
                             Text(
                                 text = alert.actionLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CyanSecondary,
+                                color = kalpeColors.slate,
                                 fontWeight = FontWeight.Bold
                             )
                         }

@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -186,9 +187,9 @@ fun ProjectSelectorScreen(
                             .background(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        Color(0xFF071527),
+                                        Color(0xFF0E141D),
                                         NavyPrimaryDark,
-                                        Color(0xFF0D4F7A)
+                                        Color(0xFF1F344D)
                                     )
                                 ),
                                 shape = RoundedCornerShape(22.dp)
@@ -232,7 +233,7 @@ fun ProjectSelectorScreen(
                                         Text(
                                             text = "Suite Corporativa en la Nube",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFF7DD3FC),
+                                            color = Color(0xFFB6C8DF),
                                             letterSpacing = 0.5.sp
                                         )
                                     }
@@ -333,7 +334,7 @@ fun ProjectSelectorScreen(
                     item {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = CyanContainer,
+                            color = kalpeColors.slateContainer,
                             border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -345,7 +346,7 @@ fun ProjectSelectorScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(22.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = CyanSecondary
+                                    color = kalpeColors.slate
                                 )
                                 Text(
                                     text = syncStatusMessage,
@@ -381,12 +382,12 @@ fun ProjectSelectorScreen(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
-                                        color = CyanContainer
+                                        color = kalpeColors.slateContainer
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Storefront,
                                             contentDescription = null,
-                                            tint = CyanSecondary,
+                                            tint = kalpeColors.slate,
                                             modifier = Modifier
                                                 .padding(11.dp)
                                                 .size(24.dp)
@@ -413,7 +414,7 @@ fun ProjectSelectorScreen(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Verified,
                                                     contentDescription = "Verificado",
-                                                    tint = EmeraldSuccess,
+                                                    tint = kalpeColors.success,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
@@ -497,27 +498,27 @@ fun ProjectSelectorScreen(
                                 is ProjectsLoadState.Success -> {
                                     StatusPill(
                                         label = if (verifiedFromServer) "Nube sincronizada" else "Actualizando...",
-                                        containerColor = if (verifiedFromServer) EmeraldContainer else CyanContainer,
-                                        contentColor = if (verifiedFromServer) EmeraldSuccess else CyanSecondary
+                                        containerColor = if (verifiedFromServer) kalpeColors.successContainer else kalpeColors.slateContainer,
+                                        contentColor = if (verifiedFromServer) kalpeColors.success else kalpeColors.slate
                                     )
                                     StatusPill(
                                         label = "${projects.size} activo(s)",
-                                        containerColor = NavyContainer,
-                                        contentColor = NavyPrimary
+                                        containerColor = kalpeColors.navyContainer,
+                                        contentColor = kalpeColors.navy
                                     )
                                 }
                                 is ProjectsLoadState.Loading -> {
                                     StatusPill(
                                         label = "Sincronizando...",
-                                        containerColor = CyanContainer,
-                                        contentColor = CyanSecondary
+                                        containerColor = kalpeColors.slateContainer,
+                                        contentColor = kalpeColors.slate
                                     )
                                 }
                                 is ProjectsLoadState.Error -> {
                                     StatusPill(
                                         label = "Sin conexión",
-                                        containerColor = CrimsonContainer,
-                                        contentColor = CrimsonDanger
+                                        containerColor = kalpeColors.dangerContainer,
+                                        contentColor = kalpeColors.danger
                                     )
                                 }
                             }
@@ -536,7 +537,7 @@ fun ProjectSelectorScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    CircularProgressIndicator(color = CyanSecondary)
+                                    CircularProgressIndicator(color = kalpeColors.slate)
                                     Text(
                                         text = projectsLoadState.message,
                                         style = MaterialTheme.typography.bodyMedium,
@@ -567,11 +568,11 @@ fun ProjectSelectorScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Surface(shape = CircleShape, color = CrimsonContainer) {
+                                    Surface(shape = CircleShape, color = kalpeColors.dangerContainer) {
                                         Icon(
                                             imageVector = Icons.Rounded.CloudOff,
                                             contentDescription = "Error de conexión",
-                                            tint = CrimsonDanger,
+                                            tint = kalpeColors.danger,
                                             modifier = Modifier
                                                 .padding(14.dp)
                                                 .size(28.dp)
@@ -616,11 +617,11 @@ fun ProjectSelectorScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Surface(shape = CircleShape, color = NavyContainer) {
+                                    Surface(shape = CircleShape, color = kalpeColors.navyContainer) {
                                         Icon(
                                             imageVector = Icons.Rounded.FolderOpen,
                                             contentDescription = null,
-                                            tint = NavyPrimary,
+                                            tint = kalpeColors.navy,
                                             modifier = Modifier
                                                 .padding(14.dp)
                                                 .size(28.dp)
@@ -703,12 +704,12 @@ fun ProjectSelectorScreen(
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
-                                            color = NavyContainer
+                                            color = kalpeColors.navyContainer
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Apartment,
                                                 contentDescription = null,
-                                                tint = NavyPrimary,
+                                                tint = kalpeColors.navy,
                                                 modifier = Modifier
                                                     .padding(11.dp)
                                                     .size(24.dp)
@@ -754,8 +755,8 @@ fun ProjectSelectorScreen(
                                     Spacer(Modifier.width(8.dp))
                                     StatusPill(
                                         label = if (isOwner) "Admin" else role.shortLabel,
-                                        containerColor = if (isOwner) EmeraldContainer else CyanContainer,
-                                        contentColor = if (isOwner) EmeraldSuccess else CyanSecondary
+                                        containerColor = if (isOwner) kalpeColors.successContainer else kalpeColors.slateContainer,
+                                        contentColor = if (isOwner) kalpeColors.success else kalpeColors.slate
                                     )
                                 }
 
@@ -882,14 +883,14 @@ fun ProjectSelectorScreen(
                                                     text = "Aprobada • Usuario asignado: @${req.assignedUsername.ifBlank { "por confirmar" }}. Toca 'Ingresar c/ Clave' arriba.",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = EmeraldSuccess
+                                                    color = kalpeColors.success
                                                 )
                                             }
                                             AccessRequestStatus.RECHAZADA -> {
                                                 Text(
                                                     text = req.rejectionReason.ifBlank { "Solicitud rechazada por Gerencia." },
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = CrimsonDanger
+                                                    color = kalpeColors.danger
                                                 )
                                             }
                                         }
@@ -1034,7 +1035,7 @@ fun ProjectSelectorScreen(
         var authError by remember(targetWs.id) { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { memberLoginTarget = null },
-            icon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = NavyPrimary) },
+            icon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = kalpeColors.navy) },
             title = { Text("Ingresar a ${targetWs.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1073,7 +1074,7 @@ fun ProjectSelectorScreen(
                     authError?.let { err ->
                         Text(
                             text = err,
-                            color = CrimsonDanger,
+                            color = kalpeColors.danger,
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
@@ -1147,7 +1148,7 @@ private fun ProjectPinAdminDialog(
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = null,
-                tint = NavyPrimary
+                tint = kalpeColors.navy
             )
         },
         title = {
@@ -1202,7 +1203,7 @@ private fun ProjectPinAdminDialog(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("project_pin_confirm_input")
                         )
-                        pinError?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.labelSmall) }
+                        pinError?.let { Text(it, color = kalpeColors.danger, style = MaterialTheme.typography.labelSmall) }
                     }
 
                     PinAdminStage.VERIFY_PIN -> {
@@ -1224,14 +1225,14 @@ private fun ProjectPinAdminDialog(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("project_pin_verify_input")
                         )
-                        pinError?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.labelSmall) }
+                        pinError?.let { Text(it, color = kalpeColors.danger, style = MaterialTheme.typography.labelSmall) }
                     }
 
                     PinAdminStage.UNLOCKED_MENU -> {
                         StatusPill(
                             label = "PIN Verificado • Control de Propietario",
-                            containerColor = EmeraldContainer,
-                            contentColor = EmeraldSuccess
+                            containerColor = kalpeColors.successContainer,
+                            contentColor = kalpeColors.success
                         )
                         FilledTonalButton(
                             onClick = { stage = PinAdminStage.EDIT_FORM },
@@ -1257,7 +1258,7 @@ private fun ProjectPinAdminDialog(
                         HorizontalDivider()
                         OutlinedButton(
                             onClick = { stage = PinAdminStage.CONFIRM_DELETE },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = kalpeColors.danger),
                             border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth().testTag("pin_action_delete_project")
                         ) {
@@ -1285,11 +1286,11 @@ private fun ProjectPinAdminDialog(
                     }
 
                     PinAdminStage.CONFIRM_DELETE -> {
-                        Surface(color = CrimsonContainer, shape = RoundedCornerShape(10.dp)) {
+                        Surface(color = kalpeColors.dangerContainer, shape = RoundedCornerShape(10.dp)) {
                             Text(
                                 text = "PELIGRO: Estás a punto de eliminar definitivamente el espacio '${workspace.name}' y sus códigos de invitación. Esta acción no se puede deshacer.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = CrimsonDanger,
+                                color = kalpeColors.danger,
                                 modifier = Modifier.padding(12.dp)
                             )
                         }

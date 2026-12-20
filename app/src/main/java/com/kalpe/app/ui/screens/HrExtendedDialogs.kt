@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -246,11 +247,11 @@ fun PayrollEditorDialog(
                     }
                 }
                 if (activeLoan != null) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = CyanContainer.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.slateContainer.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = "Prestado operativamente a ${activeLoan.borrowingCompanyName} (${activeLoan.targetClientName.ifBlank { activeLoan.durationEnum().label }}) — su nómina sigue bajo $companyShortName.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = CyanSecondary,
+                            color = kalpeColors.slate,
                             modifier = Modifier.padding(8.dp)
                         )
                     }
@@ -285,11 +286,11 @@ fun PayrollEditorDialog(
                     }
                 }
                 if (workCenter in weekendSiteNames) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = NavyContainer, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.navyContainer, modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = "Operaciones reporta turno de Fines de Semana / Feriados activo en $workCenter.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = NavyPrimary,
+                            color = kalpeColors.navy,
                             modifier = Modifier.padding(8.dp)
                         )
                     }
@@ -327,12 +328,12 @@ fun PayrollEditorDialog(
                     OutlinedTextField(value = dedText, onValueChange = { dedText = it }, label = { Text("Deducciones $") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                 }
 
-                Surface(shape = RoundedCornerShape(8.dp), color = NavyContainer, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.navyContainer, modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Neto Total: ${formatUsd(net)} (${formatBs(net, bcvRate)})",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = NavyPrimary,
+                        color = kalpeColors.navy,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -472,8 +473,8 @@ fun CandidateEditorDialog(
                     }
                 }
                 if (distancePreview != null) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = CyanContainer.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
-                        Text(distancePreview, style = MaterialTheme.typography.labelSmall, color = CyanSecondary, modifier = Modifier.padding(8.dp))
+                    Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.slateContainer.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
+                        Text(distancePreview, style = MaterialTheme.typography.labelSmall, color = kalpeColors.slate, modifier = Modifier.padding(8.dp))
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -487,7 +488,7 @@ fun CandidateEditorDialog(
                 OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Correo") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                 HorizontalDivider()
-                Text("Evaluación Técnica y Examen Médico", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                Text("Evaluación Técnica y Examen Médico", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = techScoreText, onValueChange = { techScoreText = it.filter(Char::isDigit) }, label = { Text("Prueba Técnica (0-100)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(0.9f))
                     OutlinedTextField(value = techNotes, onValueChange = { techNotes = it }, label = { Text("Conocimientos / Maquinaria") }, singleLine = true, modifier = Modifier.weight(1.3f))
@@ -501,16 +502,16 @@ fun CandidateEditorDialog(
                 OutlinedTextField(value = medicalNotes, onValueChange = { medicalNotes = it }, label = { Text("Detalle evaluación médica") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                 HorizontalDivider()
-                Text("Prueba Física de Uniforme (Tallas Declaradas vs Reales)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                Text("Prueba Física de Uniforme (Tallas Declaradas vs Reales)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = declShirt, onValueChange = { declShirt = it }, label = { Text("Camisa Decl.") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = declPants, onValueChange = { declPants = it }, label = { Text("Pant. Decl.") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = declBoot, onValueChange = { declBoot = it }, label = { Text("Bota Decl.") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = declShirt, onValueChange = { declShirt = it }, label = { Text("Camisa declarada") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = declPants, onValueChange = { declPants = it }, label = { Text("Pantalón declarado") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = declBoot, onValueChange = { declBoot = it }, label = { Text("Bota declarada") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = fitShirt, onValueChange = { fitShirt = it }, label = { Text("Camisa Real") }, placeholder = { Text(declShirt) }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = fitPants, onValueChange = { fitPants = it }, label = { Text("Pant. Real") }, placeholder = { Text(declPants) }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = fitBoot, onValueChange = { fitBoot = it }, label = { Text("Bota Real") }, placeholder = { Text(declBoot) }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = fitShirt, onValueChange = { fitShirt = it }, label = { Text("Camisa real") }, placeholder = { Text(declShirt) }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = fitPants, onValueChange = { fitPants = it }, label = { Text("Pantalón real") }, placeholder = { Text(declPants) }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = fitBoot, onValueChange = { fitBoot = it }, label = { Text("Bota real") }, placeholder = { Text(declBoot) }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Text("Condición del uniforme probado:", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

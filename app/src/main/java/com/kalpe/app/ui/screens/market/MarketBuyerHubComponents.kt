@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens.market
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -177,7 +178,7 @@ fun CreateMarketRfqDialog(
                 Text(
                     text = "Cotización a ciegas • Origen: ${draft.sourceModule}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CyanSecondary
+                    color = kalpeColors.slate
                 )
             }
         },
@@ -240,7 +241,7 @@ fun CreateMarketRfqDialog(
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = NavyContainer.copy(alpha = 0.45f),
+                    color = kalpeColors.navyContainer.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -304,7 +305,7 @@ fun CreateMarketRfqDialog(
                                 )
                                 if (lines.size > 1) {
                                     IconButton(onClick = { lines.removeAt(idx) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar ítem", tint = CrimsonDanger)
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar ítem", tint = kalpeColors.danger)
                                     }
                                 }
                             }
@@ -459,10 +460,10 @@ fun LazyListScope.buyerRfqsSection(
         items(rfqs, key = { "rfq_${it.id}" }) { rfq ->
             val st = rfq.statusEnum()
             val (bg, fg) = when (st) {
-                MarketRfqStatus.ABIERTA -> CyanContainer to CyanSecondary
-                MarketRfqStatus.EN_EVALUACION -> AmberContainer to AmberTertiary
-                MarketRfqStatus.ADJUDICADA -> EmeraldContainer to EmeraldSuccess
-                MarketRfqStatus.CANCELADA -> CrimsonContainer to CrimsonDanger
+                MarketRfqStatus.ABIERTA -> kalpeColors.slateContainer to kalpeColors.slate
+                MarketRfqStatus.EN_EVALUACION -> kalpeColors.warningContainer to kalpeColors.warning
+                MarketRfqStatus.ADJUDICADA -> kalpeColors.successContainer to kalpeColors.success
+                MarketRfqStatus.CANCELADA -> kalpeColors.dangerContainer to kalpeColors.danger
             }
             ErpElevatedCard(
                 accentBorderColor = fg.copy(alpha = 0.4f),
@@ -575,7 +576,7 @@ fun RfqComparisonMatrixDialog(
                 Text(
                     text = "${rfq.title} (${quotes.size} cotización(es) recibida(s))",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CyanSecondary
+                    color = kalpeColors.slate
                 )
             }
         },
@@ -628,7 +629,7 @@ fun RfqComparisonMatrixDialog(
                                         style = MaterialTheme.typography.titleMedium,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (isLowest) EmeraldSuccess else NavyPrimary
+                                        color = if (isLowest) kalpeColors.success else kalpeColors.navy
                                     )
                                 }
 
@@ -769,20 +770,20 @@ fun LazyListScope.buyerOrdersSection(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = NavyPrimary
+                                color = kalpeColors.navy
                             )
                             StatusPill(st.label, bg, fg)
                         }
                     }
 
                     if (order.vendorInvoiceNumber.isNotBlank()) {
-                        Surface(shape = RoundedCornerShape(8.dp), color = EmeraldContainer.copy(alpha = 0.45f)) {
+                        Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.successContainer.copy(alpha = 0.45f)) {
                             Text(
                                 text = "Factura Proveedor: ${order.vendorInvoiceNumber}" +
                                     if (order.vendorControlNumber.isNotBlank()) " • Control: ${order.vendorControlNumber}" else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
-                                color = EmeraldSuccess,
+                                color = kalpeColors.success,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -800,8 +801,8 @@ fun LazyListScope.buyerOrdersSection(
                     if (order.buyerRatingDeliveredOnTime != null) {
                         StatusPill(
                             label = if (order.buyerRatingDeliveredOnTime) "Calificado: Entregado a tiempo" else "Calificado: Con retraso",
-                            containerColor = if (order.buyerRatingDeliveredOnTime) EmeraldContainer else AmberContainer,
-                            contentColor = if (order.buyerRatingDeliveredOnTime) EmeraldSuccess else AmberTertiary
+                            containerColor = if (order.buyerRatingDeliveredOnTime) kalpeColors.successContainer else kalpeColors.warningContainer,
+                            contentColor = if (order.buyerRatingDeliveredOnTime) kalpeColors.success else kalpeColors.warning
                         )
                     }
 
@@ -967,10 +968,10 @@ fun LazyListScope.buyerVipConnectionsSection(
         items(connections, key = { "conn_${it.id}" }) { conn ->
             val st = conn.statusEnum()
             val (bg, fg) = when (st) {
-                MarketConnectionStatus.VIP_APROBADO -> EmeraldContainer to EmeraldSuccess
-                MarketConnectionStatus.SOLICITUD_VIP -> AmberContainer to AmberTertiary
-                MarketConnectionStatus.CONECTADO -> CyanContainer to CyanSecondary
-                MarketConnectionStatus.BLOQUEADO -> CrimsonContainer to CrimsonDanger
+                MarketConnectionStatus.VIP_APROBADO -> kalpeColors.successContainer to kalpeColors.success
+                MarketConnectionStatus.SOLICITUD_VIP -> kalpeColors.warningContainer to kalpeColors.warning
+                MarketConnectionStatus.CONECTADO -> kalpeColors.slateContainer to kalpeColors.slate
+                MarketConnectionStatus.BLOQUEADO -> kalpeColors.dangerContainer to kalpeColors.danger
             }
             val matchedSupplier = snapshot.suppliers.firstOrNull {
                 it.id == conn.localSupplierId || it.name.equals(conn.vendorName, ignoreCase = true)
@@ -1002,8 +1003,8 @@ fun LazyListScope.buyerVipConnectionsSection(
                         if (conn.vipDiscountPercent > 0.0) {
                             StatusPill(
                                 label = "Desc. VIP ${String.format(Locale.US, "%.1f", conn.vipDiscountPercent)}%",
-                                containerColor = EmeraldContainer,
-                                contentColor = EmeraldSuccess
+                                containerColor = kalpeColors.successContainer,
+                                contentColor = kalpeColors.success
                             )
                         }
                         if (conn.approvedCreditDays > 0) {
@@ -1047,11 +1048,12 @@ fun LazyListScope.buyerVipConnectionsSection(
     }
 }
 
+@androidx.compose.runtime.Composable
 fun orderStatusColors(status: MarketOrderStatus) = when (status) {
-    MarketOrderStatus.ENVIADA -> AmberContainer to AmberTertiary
-    MarketOrderStatus.ACEPTADA_PROVEEDOR -> CyanContainer to CyanSecondary
-    MarketOrderStatus.EN_DESPACHO -> NavyContainer to NavyPrimary
-    MarketOrderStatus.ENTREGADA -> EmeraldContainer to EmeraldSuccess
-    MarketOrderStatus.FACTURADA -> EmeraldContainer to EmeraldSuccess
-    MarketOrderStatus.RECHAZADA_PROVEEDOR, MarketOrderStatus.CANCELADA -> CrimsonContainer to CrimsonDanger
+    MarketOrderStatus.ENVIADA -> kalpeColors.warningContainer to kalpeColors.warning
+    MarketOrderStatus.ACEPTADA_PROVEEDOR -> kalpeColors.slateContainer to kalpeColors.slate
+    MarketOrderStatus.EN_DESPACHO -> kalpeColors.navyContainer to kalpeColors.navy
+    MarketOrderStatus.ENTREGADA -> kalpeColors.successContainer to kalpeColors.success
+    MarketOrderStatus.FACTURADA -> kalpeColors.successContainer to kalpeColors.success
+    MarketOrderStatus.RECHAZADA_PROVEEDOR, MarketOrderStatus.CANCELADA -> kalpeColors.dangerContainer to kalpeColors.danger
 }

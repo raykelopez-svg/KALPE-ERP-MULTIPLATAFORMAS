@@ -87,24 +87,43 @@ object UniversalExporter {
     }
 
     fun suppliersTable(suppliers: List<Supplier>): Pair<List<String>, List<List<String>>> {
-        val headers = listOf("Proveedor", "RIF", "Pago", "Logística", "Mínimo USD", "Corredor", "Dirección", "Teléfono", "Maps")
+        val headers = listOf(
+            "Proveedor", "RIF", "Categoría", "Pago", "Encargado Principal",
+            "Encargados", "Teléfono", "WhatsApp", "Correos",
+            "Logística", "Mínimo USD", "Corredor", "Dirección", "Maps"
+        )
         val rows = suppliers.map { s ->
+            val contactsText = s.parsedContacts().joinToString(" | ") { c ->
+                listOf(c.name, c.role, c.phone, c.email).filter { it.isNotBlank() }.joinToString(" - ")
+            }
             listOf(
-                s.name, s.rif, s.paymentTerms, s.logisticsEnum().label,
+                s.name, s.rif, s.category, s.paymentTerms, s.primaryContactName(),
+                contactsText, s.primaryPhone(), s.whatsapp.ifBlank { s.primaryPhone() },
+                s.allEmails().joinToString(", "),
+                s.logisticsEnum().label,
                 String.format(Locale.US, "%.2f", s.minOrderUsd),
-                s.corridor, s.address, s.phone, s.mapsUrl
+                s.corridor, s.address, s.mapsUrl
             )
         }
         return headers to rows
     }
 
     fun clientsTable(clients: List<ClientSite>): Pair<List<String>, List<List<String>>> {
-        val headers = listOf("Cliente / Sede", "Estado", "Dirección", "Contacto", "Teléfono", "Maps", "Dotación")
+        val headers = listOf(
+            "Cliente / Sede", "Razón Social", "RIF", "Estado", "Condición Pago",
+            "Encargado Principal", "Encargados", "Teléfono", "Correos Corporativos",
+            "Dirección", "Dirección Fiscal", "Maps", "Dotación"
+        )
         val rows = clients.map { c ->
+            val contactsText = c.parsedContacts().joinToString(" | ") { ct ->
+                listOf(ct.name, ct.role, ct.phone, ct.email).filter { it.isNotBlank() }.joinToString(" - ")
+            }
             listOf(
-                c.name,
+                c.name, c.legalName, c.rif,
                 if (c.active) "Activo" else "Inactivo",
-                c.address, c.contactName, c.contactPhone, c.mapsUrl, c.dotationSummary
+                c.paymentTerms, c.primaryContactName(), contactsText,
+                c.primaryPhone(), c.allCorporateEmails().joinToString(", "),
+                c.address, c.fiscalAddress, c.mapsUrl, c.dotationSummary
             )
         }
         return headers to rows

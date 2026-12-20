@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -109,7 +110,7 @@ internal fun GerenciaEditPurchaseDialog(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text("Editar OC (Gerencia) — ${request.requestCode}")
+                Text("Editar Orden (Gerencia) — ${request.requestCode}")
             }
         },
         text = {
@@ -119,13 +120,13 @@ internal fun GerenciaEditPurchaseDialog(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = AmberContainer.copy(alpha = 0.55f),
+                    color = kalpeColors.warningContainer.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Privilegio de Gerencia General: los cambios en órdenes aprobadas o emitidas quedan registrados en Auditoría.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = AmberTertiary,
+                        color = kalpeColors.warning,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -187,7 +188,7 @@ internal fun GerenciaEditPurchaseDialog(
                                 }
                                 if (editableItems.size > 1) {
                                     IconButton(onClick = { editableItems.removeAt(idx) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar ítem", tint = CrimsonDanger)
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar ítem", tint = kalpeColors.danger)
                                     }
                                 }
                             }
@@ -265,21 +266,21 @@ internal fun GerenciaDeletePurchaseDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = CrimsonDanger)
-                Text("Eliminar OC ${request.requestCode}")
+                Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = kalpeColors.danger)
+                Text("Eliminar Orden ${request.requestCode}")
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = CrimsonContainer.copy(alpha = 0.65f),
+                    color = kalpeColors.dangerContainer.copy(alpha = 0.65f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Esta acción eliminará permanentemente la orden ${request.requestCode} (${request.supplierName}) por ${formatUsd(request.totalUsd)} y registrará el motivo en Auditoría.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = CrimsonDanger,
+                        color = kalpeColors.danger,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -424,14 +425,14 @@ internal fun VehicleRoutePlannerDialog(
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = EmeraldContainer.copy(alpha = 0.45f),
+                    color = kalpeColors.successContainer.copy(alpha = 0.45f),
                     border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.LocalGasStation, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(16.dp))
-                            Text("Resumen de Costo Operativo", style = MaterialTheme.typography.titleSmall, color = EmeraldSuccess, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Rounded.LocalGasStation, contentDescription = null, tint = kalpeColors.success, modifier = Modifier.size(16.dp))
+                            Text("Resumen de Costo Operativo", style = MaterialTheme.typography.titleSmall, color = kalpeColors.success, fontWeight = FontWeight.Bold)
                         }
                         Text("Combustible estimado: ${String.format(Locale.US, "%.2f", litersNeeded)} L = ${formatUsd(fuelCostUsd)}", style = MaterialTheme.typography.bodySmall)
                         Text("Desgaste vehicular (${String.format(Locale.US, "%.1f", totalKm)} km): ${formatUsd(wearCostUsd)}", style = MaterialTheme.typography.bodySmall)
@@ -449,7 +450,7 @@ internal fun VehicleRoutePlannerDialog(
                                 text = if (diff >= 0.0) "Retiro propio ahorra ${formatUsd(diff)} vs. flete cotizado (${formatUsd(estimatedFreightUsd)})."
                                 else "Flete del proveedor (${formatUsd(estimatedFreightUsd)}) es más económico por ${formatUsd(-diff)}.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (diff >= 0.0) EmeraldSuccess else AmberTertiary
+                                color = if (diff >= 0.0) kalpeColors.success else kalpeColors.warning
                             )
                         }
                     }
@@ -461,7 +462,7 @@ internal fun VehicleRoutePlannerDialog(
                         .fillMaxWidth()
                         .testTag("open_route_google_maps_button")
                 ) {
-                    Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(18.dp), tint = CyanSecondary)
+                    Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(18.dp), tint = kalpeColors.slate)
                     Spacer(Modifier.width(6.dp))
                     Text("Abrir Ruta de Paradas en Google Maps")
                 }

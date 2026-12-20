@@ -117,11 +117,48 @@ object GeoDistanceHelper {
         )
     }
 
+    internal fun encodeQueryComponent(raw: String): String =
+        URLEncoder.encode(raw.trim(), "UTF-8")
+            .replace("+", "%20")
+            .replace("%7E", "~")
+
+    /**
+     * Appends country/city context to bare stop names (e.g., "EPA", "EL GAMA", "FARMATODO")
+     * when coordinates are missing so Google Maps resolves them locally instead of jumping abroad.
+     */
+    fun contextualizeAddress(rawAddress: String, fallbackRegion: String = "Venezuela"): String {
+        val clean = rawAddress.trim()
+        if (clean.isBlank()) return fallbackRegion.trim().ifBlank { "Venezuela" }
+        val region = fallbackRegion.trim().ifBlank { "Venezuela" }
+        val lower = clean.lowercase()
+        val hasCountry = lower.contains("venezuela") || lower.contains(", ve") || lower.endsWith(" ve")
+        val hasRegion = lower.contains(region.lowercase())
+        return if (hasCountry || hasRegion) clean else "$clean, $region"
+    }
+
+    private fun launchMapsUrl(context: Context, url: String) {
+        val uri = Uri.parse(url)
+        val mapsAppIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val openedInApp = runCatching {
+            context.startActivity(mapsAppIntent)
+            true
+        }.getOrDefault(false)
+        if (!openedInApp) {
+            val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(fallbackIntent) }
+        }
+    }
+
     fun buildGoogleMapsSearchUrl(address: String, lat: Double = 0.0, lng: Double = 0.0): String {
         return if (hasValidCoords(lat, lng)) {
             "https://www.google.com/maps/search/?api=1&query=$lat,$lng"
         } else {
-            val encoded = URLEncoder.encode(address.trim().ifBlank { "Venezuela" }, "UTF-8")
+            val encoded = encodeQueryComponent(contextualizeAddress(address))
             "https://www.google.com/maps/search/?api=1&query=$encoded"
         }
     }
@@ -134,7 +171,10 @@ object GeoDistanceHelper {
         destMapsUrl: String,
         destLat: Double,
         destLng: Double,
-        travelMode: String = "driving"
+        travelMode: String = "driving",
+        fallbackRegion: String = "Venezuela",
+        useMyLocationFallback: Boolean = false,
+        navigateAction: Boolean = false
     ): String {
         val resolvedDestPt = resolveCoordinates(
             explicitLat = destLat,
@@ -150,20 +190,23 @@ object GeoDistanceHelper {
         val cleanOriginAddr = originAddress.trim()
         val originParam = when {
             resolvedOriginPt.hasValidCoords() -> "${resolvedOriginPt.latitude},${resolvedOriginPt.longitude}"
-            cleanOriginAddr.isNotBlank() -> URLEncoder.encode(cleanOriginAddr, "UTF-8")
+            useMyLocationFallback -> "My%20Location"
+            cleanOriginAddr.isNotBlank() -> encodeQueryComponent(contextualizeAddress(cleanOriginAddr, fallbackRegion))
             else -> null
         }
         val cleanDestAddr = destAddress.trim()
         val destParam = when {
             resolvedDestPt.hasValidCoords() -> "${resolvedDestPt.latitude},${resolvedDestPt.longitude}"
-            cleanDestAddr.isNotBlank() -> URLEncoder.encode(cleanDestAddr, "UTF-8")
-            else -> URLEncoder.encode("Venezuela", "UTF-8")
+            cleanDestAddr.isNotBlank() -> encodeQueryComponent(contextualizeAddress(cleanDestAddr, fallbackRegion))
+            else -> encodeQueryComponent(fallbackRegion.ifBlank { "Venezuela" })
         }
         val mode = travelMode.trim().ifBlank { "driving" }
-        return if (originParam != null) {
-            "https://www.google.com/maps/dir/?api=1&origin=$originParam&destination=$destParam&travelmode=$mode"
-        } else {
-            "https://www.google.com/maps/dir/?api=1&destination=$destParam&travelmode=$mode"
+        return buildString {
+            append("https://www.google.com/maps/dir/?api=1")
+            if (originParam != null) append("&origin=").append(originParam)
+            append("&destination=").append(destParam)
+            append("&travelmode=").append(mode)
+            if (navigateAction) append("&dir_action=navigate")
         }
     }
 
@@ -176,7 +219,10 @@ object GeoDistanceHelper {
         destMapsUrl: String,
         destLat: Double,
         destLng: Double,
-        travelMode: String = "driving"
+        travelMode: String = "driving",
+        fallbackRegion: String = "Venezuela",
+        useMyLocationFallback: Boolean = false,
+        navigateAction: Boolean = false
     ) {
         val url = buildGoogleMapsDirectionsUrl(
             originAddress = originAddress,
@@ -186,12 +232,12 @@ object GeoDistanceHelper {
             destMapsUrl = destMapsUrl,
             destLat = destLat,
             destLng = destLng,
-            travelMode = travelMode
+            travelMode = travelMode,
+            fallbackRegion = fallbackRegion,
+            useMyLocationFallback = useMyLocationFallback,
+            navigateAction = navigateAction
         )
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(intent) }
+        launchMapsUrl(context, url)
     }
 
     fun openGoogleMapsLocation(
@@ -210,10 +256,7 @@ object GeoDistanceHelper {
             parsed.hasValidCoords() -> buildGoogleMapsSearchUrl(address, parsed.latitude, parsed.longitude)
             else -> buildGoogleMapsSearchUrl(address, lat, lng)
         }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(intent) }
+        launchMapsUrl(context, target)
     }
 
     fun buildGoogleMapsMultiStopDirectionsUrl(
@@ -221,23 +264,30 @@ object GeoDistanceHelper {
         originAddress: String,
         orderedStops: List<GeoPoint>,
         stopAddresses: List<String> = emptyList(),
-        travelMode: String = "driving"
+        travelMode: String = "driving",
+        fallbackRegion: String = "Venezuela",
+        useMyLocationFallback: Boolean = false,
+        navigateAction: Boolean = false
     ): String {
         val originParam = when {
             origin.hasValidCoords() -> "${origin.latitude},${origin.longitude}"
-            originAddress.isNotBlank() -> URLEncoder.encode(originAddress.trim(), "UTF-8")
+            useMyLocationFallback -> "My%20Location"
+            originAddress.isNotBlank() -> encodeQueryComponent(contextualizeAddress(originAddress, fallbackRegion))
             else -> null
         }
         val targets = orderedStops.mapIndexed { idx, pt ->
             val fallbackAddr = stopAddresses.getOrNull(idx).orEmpty().ifBlank { pt.label }
             if (pt.hasValidCoords()) "${pt.latitude},${pt.longitude}"
-            else URLEncoder.encode(fallbackAddr.trim().ifBlank { "Venezuela" }, "UTF-8")
+            else encodeQueryComponent(contextualizeAddress(fallbackAddr, fallbackRegion))
         }
         if (targets.isEmpty()) {
             return buildGoogleMapsSearchUrl(originAddress, origin.latitude, origin.longitude)
         }
         val destinationParam = targets.last()
-        val waypoints = targets.dropLast(1).joinToString("%7C")
+        // Google Maps mobile URLs reliably plot up to 9 intermediate waypoints + 1 final destination
+        val rawWaypoints = targets.dropLast(1)
+        val cappedWaypoints = if (rawWaypoints.size > 9) rawWaypoints.take(9) else rawWaypoints
+        val waypoints = cappedWaypoints.joinToString("%7C")
         val mode = travelMode.trim().ifBlank { "driving" }
         return buildString {
             append("https://www.google.com/maps/dir/?api=1")
@@ -245,6 +295,7 @@ object GeoDistanceHelper {
             append("&destination=").append(destinationParam)
             if (waypoints.isNotBlank()) append("&waypoints=").append(waypoints)
             append("&travelmode=").append(mode)
+            if (navigateAction) append("&dir_action=navigate")
         }
     }
 
@@ -254,12 +305,21 @@ object GeoDistanceHelper {
         originAddress: String,
         orderedStops: List<GeoPoint>,
         stopAddresses: List<String> = emptyList(),
-        travelMode: String = "driving"
+        travelMode: String = "driving",
+        fallbackRegion: String = "Venezuela",
+        useMyLocationFallback: Boolean = false,
+        navigateAction: Boolean = false
     ) {
-        val url = buildGoogleMapsMultiStopDirectionsUrl(origin, originAddress, orderedStops, stopAddresses, travelMode)
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(intent) }
+        val url = buildGoogleMapsMultiStopDirectionsUrl(
+            origin = origin,
+            originAddress = originAddress,
+            orderedStops = orderedStops,
+            stopAddresses = stopAddresses,
+            travelMode = travelMode,
+            fallbackRegion = fallbackRegion,
+            useMyLocationFallback = useMyLocationFallback,
+            navigateAction = navigateAction
+        )
+        launchMapsUrl(context, url)
     }
 }

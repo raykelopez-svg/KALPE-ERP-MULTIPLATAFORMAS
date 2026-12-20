@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -163,7 +164,7 @@ fun ClientBillingTabContent(
                     value = formatUsd(totalBilledUsd),
                     subtitle = "Cobrado: ${formatUsd(totalCollectedUsd)}",
                     icon = Icons.Rounded.TrendingUp,
-                    accentColor = NavyPrimary,
+                    accentColor = kalpeColors.navy,
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
@@ -171,7 +172,7 @@ fun ClientBillingTabContent(
                     value = formatUsd(pendingReceivableUsd),
                     subtitle = formatBs(pendingReceivableUsd, bcvRate),
                     icon = Icons.Rounded.AccountBalanceWallet,
-                    accentColor = if (pendingReceivableUsd > 0.0) AmberTertiary else EmeraldSuccess,
+                    accentColor = if (pendingReceivableUsd > 0.0) kalpeColors.warning else kalpeColors.success,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -181,7 +182,7 @@ fun ClientBillingTabContent(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.large,
-                    color = EmeraldContainer.copy(alpha = 0.45f),
+                    color = kalpeColors.successContainer.copy(alpha = 0.45f),
                     border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -190,7 +191,7 @@ fun ClientBillingTabContent(
                             text = "Ventas Aprobadas / Ganadas por Facturar (${pendingWonSales.size})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = NavyPrimary
+                            color = kalpeColors.navy
                         )
                         pendingWonSales.forEach { opp ->
                             Row(
@@ -296,10 +297,10 @@ private fun ClientInvoiceCard(
 ) {
     val status = invoice.statusEnum()
     val (bg, fg) = when (status) {
-        ClientInvoiceStatus.EMITIDA -> AmberContainer to AmberTertiary
-        ClientInvoiceStatus.ABONADA -> CyanContainer to CyanSecondary
-        ClientInvoiceStatus.COBRADA -> EmeraldContainer to EmeraldSuccess
-        ClientInvoiceStatus.ANULADA -> CrimsonContainer to CrimsonDanger
+        ClientInvoiceStatus.EMITIDA -> kalpeColors.warningContainer to kalpeColors.warning
+        ClientInvoiceStatus.ABONADA -> kalpeColors.slateContainer to kalpeColors.slate
+        ClientInvoiceStatus.COBRADA -> kalpeColors.successContainer to kalpeColors.success
+        ClientInvoiceStatus.ANULADA -> kalpeColors.dangerContainer to kalpeColors.danger
     }
     val progress = if (invoice.totalUsd > 0.0) {
         (invoice.collectedUsd / invoice.totalUsd).toFloat().coerceIn(0f, 1f)
@@ -350,7 +351,7 @@ private fun ClientInvoiceCard(
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Total Factura", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(formatUsd(invoice.totalUsd), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                    Text(formatUsd(invoice.totalUsd), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Saldo por Cobrar", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -366,7 +367,7 @@ private fun ClientInvoiceCard(
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier.fillMaxWidth().height(6.dp),
-                color = if (status == ClientInvoiceStatus.COBRADA) EmeraldSuccess else CyanSecondary
+                color = if (status == ClientInvoiceStatus.COBRADA) kalpeColors.success else kalpeColors.slate
             )
             Text(
                 text = "Cobrado: ${formatUsd(invoice.collectedUsd)} • Equiv. Total: ${formatBs(invoice.totalUsd, effRate)}" +
@@ -401,12 +402,12 @@ private fun ClientInvoiceCard(
                         Text("Cobrar / Abonar")
                     }
                     IconButton(onClick = onVoid) {
-                        Icon(Icons.Rounded.Block, contentDescription = "Anular factura", tint = CrimsonDanger)
+                        Icon(Icons.Rounded.Block, contentDescription = "Anular factura", tint = kalpeColors.danger)
                     }
                 }
                 if (status == ClientInvoiceStatus.EMITIDA && invoice.collectedUsd == 0.0) {
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar factura", tint = CrimsonDanger)
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar factura", tint = kalpeColors.danger)
                     }
                 }
             }
@@ -615,7 +616,7 @@ fun ClientInvoiceCreateDialog(
                         }
                         Text(formatUsd(item.lineTotalWithDepreciationUsd()), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         IconButton(onClick = { lineItems.removeAt(idx) }) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar concepto", tint = CrimsonDanger)
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar concepto", tint = kalpeColors.danger)
                         }
                     }
                 }
@@ -683,7 +684,7 @@ fun ClientInvoiceCreateDialog(
                 }
 
                 Surface(
-                    color = CyanContainer.copy(alpha = 0.4f),
+                    color = kalpeColors.slateContainer.copy(alpha = 0.4f),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -693,7 +694,7 @@ fun ClientInvoiceCreateDialog(
                             "Total a Facturar: ${formatUsd(totalUsd)} (${formatBs(totalUsd, bcvRate)})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = NavyPrimary
+                            color = kalpeColors.navy
                         )
                     }
                 }

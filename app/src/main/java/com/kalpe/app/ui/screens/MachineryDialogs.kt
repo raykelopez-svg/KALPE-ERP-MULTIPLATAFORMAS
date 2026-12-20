@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import java.util.Locale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -575,7 +576,7 @@ fun MaintenanceTaskDialog(
                     Text(
                         text = "Disponibilidad de ${selectedTechProfile.fullName}: ${selectedTechProfile.formattedWeekdays()} (${if (selectedTechProfile.allowWeekends) "incl. fin de semana" else "sin fines de semana"})",
                         style = MaterialTheme.typography.labelSmall,
-                        color = CyanSecondary
+                        color = kalpeColors.slate
                     )
                 }
                 OutlinedTextField(
@@ -632,7 +633,7 @@ fun MaintenanceTaskDialog(
                     Text(
                         text = dateMismatchWarning,
                         style = MaterialTheme.typography.labelSmall,
-                        color = AmberTertiary
+                        color = kalpeColors.warning
                     )
                 }
 
@@ -840,7 +841,7 @@ fun ServiceScheduleConfigDialog(
                     Text(
                         text = "Días permitidos (${p1.fullName}): ${p1.formattedWeekdays()} • Al generar el mes se ajustará si cae fuera de sus días.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = CyanSecondary
+                        color = kalpeColors.slate
                     )
                 }
                 OutlinedTextField(
@@ -872,7 +873,7 @@ fun ServiceScheduleConfigDialog(
                         Text(
                             text = "Días permitidos (${p2.fullName}): ${p2.formattedWeekdays()}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = CyanSecondary
+                            color = kalpeColors.slate
                         )
                     }
                     OutlinedTextField(
@@ -949,7 +950,7 @@ fun GenerateScheduleDialog(
                 if (existingInMonthCount > 0) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = AmberContainer.copy(alpha = 0.7f),
+                        color = kalpeColors.warningContainer.copy(alpha = 0.7f),
                         border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.5f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -961,7 +962,7 @@ fun GenerateScheduleDialog(
                                 text = "Ya existe un cronograma planificado para $cleanYm ($existingInMonthCount visitas).",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = AmberTertiary
+                                color = kalpeColors.warning
                             )
                             Text(
                                 text = "No se generará uno duplicado automáticamente. Puedes borrar el mes planificado o sobrescribirlo.",
@@ -971,9 +972,9 @@ fun GenerateScheduleDialog(
                                 onClick = { onClearMonth(cleanYm) },
                                 modifier = Modifier.fillMaxWidth().testTag("clear_schedule_month_from_dialog")
                             ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = CrimsonDanger)
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = kalpeColors.danger)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Borrar Mes Planificado ($cleanYm)", color = CrimsonDanger)
+                                Text("Borrar Mes Planificado ($cleanYm)", color = kalpeColors.danger)
                             }
                         }
                     }
@@ -1100,13 +1101,13 @@ fun TechniciansManagerDialog(
                     if (technicians.isEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = NavyContainer.copy(alpha = 0.35f),
+                            color = kalpeColors.navyContainer.copy(alpha = 0.35f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 "No hay técnicos registrados aún. Agrega técnicos desde Trabajadores o manualmente como Externo y selecciona sus días disponibles.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = NavyPrimary,
+                                color = kalpeColors.navy,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
@@ -1131,7 +1132,7 @@ fun TechniciansManagerDialog(
                                         Text(
                                             text = "Días: ${tech.formattedWeekdays()} • ${if (tech.allowWeekends) "Incl. Fin de Semana" else "Sin Fines de Semana"}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = CyanSecondary
+                                            color = kalpeColors.slate
                                         )
                                         val meta = listOfNotNull(
                                             tech.specialty.takeIf { it.isNotBlank() },
@@ -1160,10 +1161,10 @@ fun TechniciansManagerDialog(
                                             printSymbol = tech.printSymbol.ifBlank { MachineryTechnician.PRINT_SYMBOLS.first() }
                                             showForm = true
                                         }) {
-                                            Icon(Icons.Rounded.Edit, contentDescription = "Editar técnico", tint = NavyPrimary)
+                                            Icon(Icons.Rounded.Edit, contentDescription = "Editar técnico", tint = kalpeColors.navy)
                                         }
                                         IconButton(onClick = { onDelete(tech.id) }) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar técnico", tint = CrimsonDanger)
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar técnico", tint = kalpeColors.danger)
                                         }
                                     }
                                 }

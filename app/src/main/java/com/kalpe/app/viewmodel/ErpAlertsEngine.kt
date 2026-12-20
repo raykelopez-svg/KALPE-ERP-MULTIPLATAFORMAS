@@ -154,16 +154,17 @@ object ErpAlertsEngine {
 
         // 3. Cuentas por Pagar (4 etapas: Carga Compras -> Sol. Pago Admin -> Pago Gerencia -> Retención SENIAT)
         if (ErpDestination.FINANCE in allowedDestinations) {
-            val loadedByCompras = snapshot.vendorInvoices.filter {
+            val activeVendorInvoices = snapshot.vendorInvoices.filter { it.statusEnum() != InvoiceStatus.ANULADA }
+            val loadedByCompras = activeVendorInvoices.filter {
                 it.workflowStageEnum() == InvoiceWorkflowStage.CARGADA_COMPRAS && it.statusEnum() != InvoiceStatus.PAGADA
             }
-            val awaitingGerenciaPay = snapshot.vendorInvoices.filter {
+            val awaitingGerenciaPay = activeVendorInvoices.filter {
                 it.workflowStageEnum() == InvoiceWorkflowStage.SOLICITUD_PAGO_ADMIN && it.statusEnum() != InvoiceStatus.PAGADA
             }
-            val pendingRetentionEmail = snapshot.vendorInvoices.filter {
+            val pendingRetentionEmail = activeVendorInvoices.filter {
                 it.workflowStageEnum() == InvoiceWorkflowStage.PAGADA_GERENCIA
             }
-            val overdueInvoices = snapshot.vendorInvoices.filter {
+            val overdueInvoices = activeVendorInvoices.filter {
                 it.statusEnum() != InvoiceStatus.PAGADA && it.dueDate.isNotBlank() && it.dueDate <= todayIso
             }
 

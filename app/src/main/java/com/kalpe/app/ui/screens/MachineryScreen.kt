@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -364,7 +365,7 @@ fun MachineryScreen(
                         value = "$operationalUnits / $totalUnits",
                         subtitle = if (totalUnits > 0) "${(operationalUnits * 100 / totalUnits)}% disponible" else "Sin equipos",
                         icon = Icons.Rounded.PrecisionManufacturing,
-                        accentColor = EmeraldSuccess,
+                        accentColor = kalpeColors.success,
                         modifier = Modifier.weight(1f)
                     )
                     KpiCard(
@@ -372,7 +373,7 @@ fun MachineryScreen(
                         value = "$repairUnits / $outUnits",
                         subtitle = "$executedTasks/${tasks.size} visitas ejec.",
                         icon = Icons.Rounded.Build,
-                        accentColor = if (repairUnits > 0) AmberTertiary else CyanSecondary,
+                        accentColor = if (repairUnits > 0) kalpeColors.warning else kalpeColors.slate,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -665,7 +666,7 @@ fun MachineryScreen(
                                         text = "Visitas del día $selectedCalendarDay/${String.format(Locale.US, "%02d", calendarMonth)}/$calendarYear (${displayedTasks.size})",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = NavyPrimary
+                                        color = kalpeColors.navy
                                     )
                                     OutlinedButton(onClick = { selectedCalendarDay = null }) {
                                         Text("Ver todo el mes")
@@ -1043,9 +1044,9 @@ private fun MachineryAssetCard(
 ) {
     val st = asset.statusEnum()
     val (bg, fg) = when (st) {
-        MachineryStatus.OPERATIVA -> EmeraldContainer to EmeraldSuccess
-        MachineryStatus.POR_REPARAR -> AmberContainer to AmberTertiary
-        MachineryStatus.SIN_REPARACION -> CrimsonContainer to CrimsonDanger
+        MachineryStatus.OPERATIVA -> kalpeColors.successContainer to kalpeColors.success
+        MachineryStatus.POR_REPARAR -> kalpeColors.warningContainer to kalpeColors.warning
+        MachineryStatus.SIN_REPARACION -> kalpeColors.dangerContainer to kalpeColors.danger
     }
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -1063,8 +1064,8 @@ private fun MachineryAssetCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        StatusPill(label = asset.code, containerColor = NavyContainer, contentColor = NavyPrimary)
-                        StatusPill(label = asset.category, containerColor = CyanContainer, contentColor = CyanSecondary)
+                        StatusPill(label = asset.code, containerColor = kalpeColors.navyContainer, contentColor = kalpeColors.navy)
+                        StatusPill(label = asset.category, containerColor = kalpeColors.slateContainer, contentColor = kalpeColors.slate)
                     }
                     Text(
                         text = asset.description,
@@ -1084,10 +1085,10 @@ private fun MachineryAssetCard(
                     StatusPill(label = st.label, containerColor = bg, contentColor = fg)
                     Row {
                         IconButton(onClick = onShowQr) {
-                            Icon(Icons.Rounded.QrCode2, contentDescription = "Etiqueta QR ${asset.code}", tint = CyanSecondary)
+                            Icon(Icons.Rounded.QrCode2, contentDescription = "Etiqueta QR ${asset.code}", tint = kalpeColors.slate)
                         }
                         IconButton(onClick = onEdit) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Editar equipo ${asset.code}", tint = NavyPrimary)
+                            Icon(Icons.Rounded.Edit, contentDescription = "Editar equipo ${asset.code}", tint = kalpeColors.navy)
                         }
                     }
                 }
@@ -1160,13 +1161,13 @@ private fun MachineryMovementCard(
                 ) {
                     StatusPill(
                         label = movement.controlNumber,
-                        containerColor = if (isTransfer) CyanContainer else AmberContainer,
-                        contentColor = if (isTransfer) CyanSecondary else AmberTertiary
+                        containerColor = if (isTransfer) kalpeColors.slateContainer else kalpeColors.warningContainer,
+                        contentColor = if (isTransfer) kalpeColors.slate else kalpeColors.warning
                     )
                     StatusPill(
                         label = movement.assetCode,
-                        containerColor = NavyContainer,
-                        contentColor = NavyPrimary
+                        containerColor = kalpeColors.navyContainer,
+                        contentColor = kalpeColors.navy
                     )
                 }
                 Spacer(Modifier.width(8.dp))

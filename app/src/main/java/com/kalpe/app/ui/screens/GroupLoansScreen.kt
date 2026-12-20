@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -202,7 +203,7 @@ fun GroupLoansScreen(
                         value = activeLoans.toString(),
                         subtitle = "${snapshot.workerLoans.size} registros históricos",
                         icon = Icons.Rounded.People,
-                        accentColor = NavyPrimary,
+                        accentColor = kalpeColors.navy,
                         modifier = Modifier.weight(1f)
                     )
                     KpiCard(
@@ -210,7 +211,7 @@ fun GroupLoansScreen(
                         value = pendingStockReqs.toString(),
                         subtitle = "${snapshot.interCompanyRequests.size} solicitudes totales",
                         icon = Icons.Rounded.SwapHoriz,
-                        accentColor = CyanSecondary,
+                        accentColor = kalpeColors.slate,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -533,9 +534,9 @@ private fun WorkerLoanCard(
     val pending = st == WorkerLoanStatus.PENDIENTE
     val isReceivedHere = loan.borrowingCompanyId == activeCompanyId
     val (stBg, stFg) = when (st) {
-        WorkerLoanStatus.PENDIENTE -> AmberContainer to AmberTertiary
-        WorkerLoanStatus.ACTIVO -> EmeraldContainer to EmeraldSuccess
-        WorkerLoanStatus.RECHAZADO -> CrimsonContainer to CrimsonDanger
+        WorkerLoanStatus.PENDIENTE -> kalpeColors.warningContainer to kalpeColors.warning
+        WorkerLoanStatus.ACTIVO -> kalpeColors.successContainer to kalpeColors.success
+        WorkerLoanStatus.RECHAZADO -> kalpeColors.dangerContainer to kalpeColors.danger
         WorkerLoanStatus.FINALIZADO -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
     ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("worker_loan_card_${loan.id}")) {
@@ -545,13 +546,13 @@ private fun WorkerLoanCard(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         StatusPill(
                             label = if (isReceivedHere) "Recibido en préstamo" else "Cedido en préstamo",
-                            containerColor = if (isReceivedHere) CyanContainer else AmberContainer,
-                            contentColor = if (isReceivedHere) CyanSecondary else AmberTertiary
+                            containerColor = if (isReceivedHere) kalpeColors.slateContainer else kalpeColors.warningContainer,
+                            contentColor = if (isReceivedHere) kalpeColors.slate else kalpeColors.warning
                         )
                         StatusPill(
                             label = loan.durationEnum().label,
-                            containerColor = NavyContainer,
-                            contentColor = NavyPrimary
+                            containerColor = kalpeColors.navyContainer,
+                            contentColor = kalpeColors.navy
                         )
                     }
                     Text(loan.workerName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -578,7 +579,7 @@ private fun WorkerLoanCard(
                         text = "Contratante (Nómina): ${loan.hiringCompanyName}  ->  Operando en: ${loan.borrowingCompanyName}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = NavyPrimary
+                        color = kalpeColors.navy
                     )
                     if (loan.targetClientName.isNotBlank()) {
                         Text("Servicio / Cliente destino: ${loan.targetClientName}", style = MaterialTheme.typography.labelSmall)
@@ -594,7 +595,7 @@ private fun WorkerLoanCard(
                         Text(
                             text = "$verb: ${loan.approvedBy}${if (loan.approvedAt.isNotBlank()) " (${loan.approvedAt})" else ""}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (st == WorkerLoanStatus.RECHAZADO) CrimsonDanger else EmeraldSuccess,
+                            color = if (st == WorkerLoanStatus.RECHAZADO) kalpeColors.danger else kalpeColors.success,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -602,7 +603,7 @@ private fun WorkerLoanCard(
                         Text(
                             text = "Motivo rechazo: ${loan.rejectionReason}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = CrimsonDanger
+                            color = kalpeColors.danger
                         )
                     }
                     if (loan.notes.isNotBlank()) {
@@ -630,12 +631,12 @@ private fun WorkerLoanCard(
                         onClick = onReject,
                         modifier = Modifier.testTag("reject_worker_loan_${loan.id}")
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = null, tint = CrimsonDanger, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = null, tint = kalpeColors.danger, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Rechazar", color = CrimsonDanger)
+                        Text("Rechazar", color = kalpeColors.danger)
                     }
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar préstamo", tint = CrimsonDanger)
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar préstamo", tint = kalpeColors.danger)
                     }
                 }
             } else {
@@ -650,7 +651,7 @@ private fun WorkerLoanCard(
                         Spacer(Modifier.width(1.dp))
                     }
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar préstamo", tint = CrimsonDanger)
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar préstamo", tint = kalpeColors.danger)
                     }
                 }
             }
@@ -669,9 +670,9 @@ private fun InterCompanyStockRequestCard(
 ) {
     val st = req.statusEnum()
     val (bg, fg) = when (st) {
-        InterCompanyRequestStatus.PENDIENTE -> AmberContainer to AmberTertiary
-        InterCompanyRequestStatus.APROBADA, InterCompanyRequestStatus.DESPACHADA -> EmeraldContainer to EmeraldSuccess
-        InterCompanyRequestStatus.RECHAZADA -> CrimsonContainer to CrimsonDanger
+        InterCompanyRequestStatus.PENDIENTE -> kalpeColors.warningContainer to kalpeColors.warning
+        InterCompanyRequestStatus.APROBADA, InterCompanyRequestStatus.DESPACHADA -> kalpeColors.successContainer to kalpeColors.success
+        InterCompanyRequestStatus.RECHAZADA -> kalpeColors.dangerContainer to kalpeColors.danger
     }
     val items = remember(req.items) { req.parsedItems() }
 
@@ -680,9 +681,9 @@ private fun InterCompanyStockRequestCard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        StatusPill(label = req.requestCode, containerColor = NavyContainer, contentColor = NavyPrimary)
+                        StatusPill(label = req.requestCode, containerColor = kalpeColors.navyContainer, contentColor = kalpeColors.navy)
                         if (req.linkedDeliveryNoteCode.isNotBlank()) {
-                            StatusPill(label = req.linkedDeliveryNoteCode, containerColor = CyanContainer, contentColor = CyanSecondary)
+                            StatusPill(label = req.linkedDeliveryNoteCode, containerColor = kalpeColors.slateContainer, contentColor = kalpeColors.slate)
                         }
                     }
                     Text(
@@ -849,7 +850,7 @@ private fun WorkerLoanCreateDialog(
                     text = "Empresa activa: ${activeCompany.shortName}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = NavyPrimary
+                    color = kalpeColors.navy
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     FilterChip(
@@ -993,11 +994,11 @@ private fun WorkerLoanCreateDialog(
                 }
 
                 if (selectedWorkerActiveTrip != null) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = CrimsonContainer, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.dangerContainer, modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = "Este trabajador (Chofer) tiene una ruta activa ($selectedWorkerActiveTrip). No puede prestarse a otra empresa hasta completar o cerrar su recorrido.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = CrimsonDanger,
+                            color = kalpeColors.danger,
                             modifier = Modifier.padding(8.dp)
                         )
                     }
@@ -1025,7 +1026,7 @@ private fun WorkerLoanCreateDialog(
                         text = "Empresa Receptora: ${activeCompany.shortName}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = CyanSecondary
+                        color = kalpeColors.slate
                     )
                 }
 
@@ -1073,11 +1074,11 @@ private fun WorkerLoanCreateDialog(
                 }
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Motivo / Observaciones") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
 
-                Surface(shape = RoundedCornerShape(8.dp), color = CyanContainer.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(8.dp), color = kalpeColors.slateContainer.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Su ficha laboral y nómina siguen en ${selectedWorker?.let { companiesById[it.companyId]?.shortName } ?: "su empresa origen"} sin mezclar los inventarios.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = CyanSecondary,
+                        color = kalpeColors.slate,
                         modifier = Modifier.padding(8.dp)
                     )
                 }
@@ -1140,7 +1141,7 @@ private fun InterCompanyStockRequestDialog(
                     text = "Solicitante: ${requestingCompany.shortName}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = NavyPrimary
+                    color = kalpeColors.navy
                 )
                 Box(modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(onClick = { sourceMenuExpanded = true }, modifier = Modifier.fillMaxWidth()) {

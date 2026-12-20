@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.components
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -72,7 +73,7 @@ fun InventoryExportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.TableChart, contentDescription = null, tint = EmeraldSuccess) },
+        icon = { Icon(Icons.Rounded.TableChart, contentDescription = null, tint = kalpeColors.success) },
         title = { Text("Exportar Inventarios a Excel (.xlsx)") },
         text = {
             Column(
@@ -121,8 +122,8 @@ fun InventoryExportDialog(
                                     )
                                     StatusPill(
                                         label = "$count reg.",
-                                        containerColor = CyanContainer,
-                                        contentColor = CyanSecondary
+                                        containerColor = kalpeColors.slateContainer,
+                                        contentColor = kalpeColors.slate
                                     )
                                 }
                                 Spacer(Modifier.height(2.dp))

@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -497,9 +498,9 @@ fun OperationsScreen(
                                             onClick = { confirmClearCleaningMonth = activeCleaningYm to cleaningLeaderFilter },
                                             modifier = Modifier.testTag("clear_cleaning_month_button")
                                         ) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = CrimsonDanger)
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = kalpeColors.danger)
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Borrar $activeCleaningYm", color = CrimsonDanger)
+                                            Text("Borrar $activeCleaningYm", color = kalpeColors.danger)
                                         }
                                     }
                                 }
@@ -512,7 +513,7 @@ fun OperationsScreen(
                                     value = "$uncoveredCount",
                                     subtitle = "${itemsList.count { it.backupWorkerName.isNotBlank() }} cubiertas c/ Backup",
                                     icon = Icons.Rounded.WarningAmber,
-                                    accentColor = if (uncoveredCount > 0) CrimsonDanger else EmeraldSuccess,
+                                    accentColor = if (uncoveredCount > 0) kalpeColors.danger else kalpeColors.success,
                                     modifier = Modifier.weight(1f)
                                 )
                                 KpiCard(
@@ -520,7 +521,7 @@ fun OperationsScreen(
                                     value = "$weekendHolidayCount",
                                     subtitle = "Sincronizado a Nómina",
                                     icon = Icons.Rounded.CleaningServices,
-                                    accentColor = NavyPrimary,
+                                    accentColor = kalpeColors.navy,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -570,7 +571,7 @@ fun OperationsScreen(
                                             text = "Visitas/tareas del día $cleaningSelectedDay/${String.format(Locale.US, "%02d", cleaningCalMonth)}/$cleaningCalYear (${displayedCleaningItems.size})",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = NavyPrimary
+                                            color = kalpeColors.navy
                                         )
                                         OutlinedButton(onClick = { cleaningSelectedDay = null }) {
                                             Text("Ver todo el mes")
@@ -812,9 +813,9 @@ fun OperationsScreen(
 private fun SupervisionReportCard(report: OperationSupervision, onEdit: () -> Unit, onDelete: () -> Unit) {
     val st = report.statusEnum()
     val (bg, fg) = when (st) {
-        SupervisionStatus.CONFORME -> EmeraldContainer to EmeraldSuccess
-        SupervisionStatus.OBSERVACION -> AmberContainer to AmberTertiary
-        SupervisionStatus.NOVEDAD_CRITICA -> CrimsonContainer to CrimsonDanger
+        SupervisionStatus.CONFORME -> kalpeColors.successContainer to kalpeColors.success
+        SupervisionStatus.OBSERVACION -> kalpeColors.warningContainer to kalpeColors.warning
+        SupervisionStatus.NOVEDAD_CRITICA -> kalpeColors.dangerContainer to kalpeColors.danger
     }
     val pct = report.attendancePercent()
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -829,11 +830,11 @@ private fun SupervisionReportCard(report: OperationSupervision, onEdit: () -> Un
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Operarios presentes: ${report.presentOperators} / ${report.assignedOperators}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                Text("$pct%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (pct >= 90) EmeraldSuccess else AmberTertiary)
+                Text("$pct%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (pct >= 90) kalpeColors.success else kalpeColors.warning)
             }
-            LinearProgressIndicator(progress = { (pct / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(6.dp), color = if (pct >= 90) EmeraldSuccess else AmberTertiary)
+            LinearProgressIndicator(progress = { (pct / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(6.dp), color = if (pct >= 90) kalpeColors.success else kalpeColors.warning)
             if (report.checklistSummary.isNotBlank()) Text("Checklist: ${report.checklistSummary}", style = MaterialTheme.typography.bodySmall)
-            if (report.incidents.isNotBlank()) Text("Novedades: ${report.incidents}", style = MaterialTheme.typography.bodySmall, color = CrimsonDanger)
+            if (report.incidents.isNotBlank()) Text("Novedades: ${report.incidents}", style = MaterialTheme.typography.bodySmall, color = kalpeColors.danger)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 OutlinedButton(onClick = onEdit) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -842,7 +843,7 @@ private fun SupervisionReportCard(report: OperationSupervision, onEdit: () -> Un
                 }
                 Spacer(Modifier.width(6.dp))
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar reporte", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar reporte", tint = kalpeColors.danger)
                 }
             }
         }
@@ -859,10 +860,10 @@ private fun AttendanceEntryCard(
 ) {
     val st = entry.statusEnum()
     val (bg, fg) = when (st) {
-        AttendanceStatus.PRESENTE -> EmeraldContainer to EmeraldSuccess
-        AttendanceStatus.BACKUP_CUBIERTO -> CyanContainer to CyanSecondary
-        AttendanceStatus.RETARDO, AttendanceStatus.PERMISO -> AmberContainer to AmberTertiary
-        AttendanceStatus.AUSENTE -> CrimsonContainer to CrimsonDanger
+        AttendanceStatus.PRESENTE -> kalpeColors.successContainer to kalpeColors.success
+        AttendanceStatus.BACKUP_CUBIERTO -> kalpeColors.slateContainer to kalpeColors.slate
+        AttendanceStatus.RETARDO, AttendanceStatus.PERMISO -> kalpeColors.warningContainer to kalpeColors.warning
+        AttendanceStatus.AUSENTE -> kalpeColors.dangerContainer to kalpeColors.danger
     }
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -886,7 +887,7 @@ private fun AttendanceEntryCard(
                 OutlinedButton(onClick = onEdit) { Text("Editar") }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar asistencia", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar asistencia", tint = kalpeColors.danger)
                 }
             }
         }
@@ -907,14 +908,14 @@ private fun CleaningTaskCard(
     val st = item.statusEnum()
     val cov = item.coverageEnum()
     val (bg, fg) = when (st) {
-        CleaningTaskStatus.EJECUTADO -> EmeraldContainer to EmeraldSuccess
-        CleaningTaskStatus.EN_PROCESO -> CyanContainer to CyanSecondary
-        CleaningTaskStatus.PENDIENTE -> AmberContainer to AmberTertiary
+        CleaningTaskStatus.EJECUTADO -> kalpeColors.successContainer to kalpeColors.success
+        CleaningTaskStatus.EN_PROCESO -> kalpeColors.slateContainer to kalpeColors.slate
+        CleaningTaskStatus.PENDIENTE -> kalpeColors.warningContainer to kalpeColors.warning
     }
     val (covBg, covFg) = when (cov) {
-        CleaningCoverageStatus.ASIGNADO -> EmeraldContainer to EmeraldSuccess
-        CleaningCoverageStatus.FALTA_CUBIERTA_BACKUP, CleaningCoverageStatus.VACANTE_CUBIERTA_BACKUP -> CyanContainer to CyanSecondary
-        CleaningCoverageStatus.FALTA_NO_CUBIERTA, CleaningCoverageStatus.VACANTE_NO_CUBIERTA -> CrimsonContainer to CrimsonDanger
+        CleaningCoverageStatus.ASIGNADO -> kalpeColors.successContainer to kalpeColors.success
+        CleaningCoverageStatus.FALTA_CUBIERTA_BACKUP, CleaningCoverageStatus.VACANTE_CUBIERTA_BACKUP -> kalpeColors.slateContainer to kalpeColors.slate
+        CleaningCoverageStatus.FALTA_NO_CUBIERTA, CleaningCoverageStatus.VACANTE_NO_CUBIERTA -> kalpeColors.dangerContainer to kalpeColors.danger
     }
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -942,7 +943,7 @@ private fun CleaningTaskCard(
                 if (item.estimatedTransitMinutes > 0) StatusPill("Traslado ~${item.estimatedTransitMinutes}m", CyanContainer, CyanSecondary)
             }
             if (clientSite != null && clientSite.totalStaffCount() > 0) {
-                Text("Estructura: ${clientSite.operatorCount} Op. • ${clientSite.utilityCount} Util. • ${clientSite.vacationerCount} Vac.", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
+                Text("Estructura: ${clientSite.operatorCount} Op. • ${clientSite.utilityCount} Util. • ${clientSite.vacationerCount} Vac.", style = MaterialTheme.typography.labelSmall, color = kalpeColors.navy)
             }
             if (item.leaderName.isNotBlank() || item.assignedOperatorNames.isNotBlank() || item.backupWorkerName.isNotBlank()) {
                 Text(
@@ -960,7 +961,7 @@ private fun CleaningTaskCard(
             } else {
                 "Ruta Líder: Chofer ${item.leaderDriverName.ifBlank { "por asignar" }}"
             }
-            Text(transportDesc, style = MaterialTheme.typography.labelSmall, color = CyanSecondary)
+            Text(transportDesc, style = MaterialTheme.typography.labelSmall, color = kalpeColors.slate)
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Button(onClick = onToggleDone) { Text(if (st == CleaningTaskStatus.EJECUTADO) "Reabrir" else "Ejecutado") }
@@ -975,7 +976,7 @@ private fun CleaningTaskCard(
                 }
                 OutlinedButton(onClick = onEdit) { Text("Editar") }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar tarea de limpieza", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar tarea de limpieza", tint = kalpeColors.danger)
                 }
             }
         }

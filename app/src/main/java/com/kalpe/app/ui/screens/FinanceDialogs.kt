@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -144,7 +145,7 @@ fun VendorInvoiceCreateDialog(
                             .testTag("select_oc_for_invoice_button")
                     ) {
                         Text(
-                            selectedOrder?.let { "OC Vinculada: ${it.requestCode} (${formatUsd(it.subtotalUsd)})" }
+                            selectedOrder?.let { "Orden vinculada: ${it.requestCode} (${formatUsd(it.subtotalUsd)})" }
                                 ?: "Vincular desde Orden de Compra (Opcional)"
                         )
                     }
@@ -152,13 +153,13 @@ fun VendorInvoiceCreateDialog(
                         OutlinedTextField(
                             value = orderSearch,
                             onValueChange = { orderSearch = it },
-                            placeholder = { Text("Buscar OC o proveedor...") },
+                            placeholder = { Text("Buscar orden de compra o proveedor...") },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                         DropdownMenuItem(
-                            text = { Text("Factura Directa (Sin OC)") },
+                            text = { Text("Factura directa (sin orden de compra)") },
                             onClick = {
                                 selectedOrder = null
                                 editableLines.clear()
@@ -194,10 +195,10 @@ fun VendorInvoiceCreateDialog(
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Precios de ítems (edita si varió vs. OC para actualizar costos del sistema):",
+                                text = "Precios de ítems (edita si varió respecto a la orden para actualizar costos):",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = AmberTertiary
+                                color = kalpeColors.warning
                             )
                             editableLines.forEachIndexed { idx, line ->
                                 var unitPriceInput by remember(selectedOrder?.id, idx) {
@@ -344,7 +345,7 @@ fun VendorInvoiceCreateDialog(
                 }
 
                 Surface(
-                    color = CyanContainer.copy(alpha = 0.45f),
+                    color = kalpeColors.slateContainer.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -353,7 +354,7 @@ fun VendorInvoiceCreateDialog(
                             "Resumen Fiscal (BCV ${String.format(Locale.US, "%.2f", bcvRate)})",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = NavyPrimary
+                            color = kalpeColors.navy
                         )
                         Text("Base: ${formatUsd(subtotalVal)}  •  IVA 16%: ${formatUsd(ivaVal)}", style = MaterialTheme.typography.bodySmall)
                         Text("Retención SENIAT ($withholdingPct%): -${formatUsd(retentionVal)}", style = MaterialTheme.typography.bodySmall)
@@ -361,7 +362,7 @@ fun VendorInvoiceCreateDialog(
                             "Neto a Pagar: ${formatUsd(netPayableVal)} (${formatBs(netPayableVal, bcvRate)})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = NavyPrimary
+                            color = kalpeColors.navy
                         )
                     }
                 }
@@ -604,7 +605,7 @@ fun InvoiceRefundDialog(
                     value = refundRef,
                     onValueChange = { refundRef = it },
                     label = { Text("N° Referencia / Nota de Crédito / Transferencia") },
-                    placeholder = { Text("Ej. Transf. Banesco #99812 / NC-0041") },
+                    placeholder = { Text("Ej. Transferencia Banesco #99812 / Nota de Crédito 0041") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()

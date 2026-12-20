@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.components
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -165,7 +166,7 @@ fun InteractiveTutorialOverlay(
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = CyanSecondary,
+                            tint = kalpeColors.slate,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
@@ -173,7 +174,7 @@ fun InteractiveTutorialOverlay(
                             text = "Tour ${activeGuide.moduleTitle} • Paso ${safeStepIdx + 1}/$totalSteps",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            color = CyanSecondary
+                            color = kalpeColors.slate
                         )
                     }
                     TextButton(
@@ -189,20 +190,20 @@ fun InteractiveTutorialOverlay(
                 LinearProgressIndicator(
                     progress = { (safeStepIdx + 1).toFloat() / totalSteps.toFloat() },
                     modifier = Modifier.fillMaxWidth().height(6.dp),
-                    color = CyanSecondary,
+                    color = kalpeColors.slate,
                     trackColor = CyanContainer
                 )
 
                 // Area spotlight badge + step title
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = NavyContainer.copy(alpha = 0.7f)
+                    color = kalpeColors.navyContainer.copy(alpha = 0.7f)
                 ) {
                     Text(
                         text = currentStep.areaBadge,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = NavyPrimary,
+                        color = kalpeColors.navy,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
@@ -224,7 +225,7 @@ fun InteractiveTutorialOverlay(
                             text = "¿PARA QUÉ SIRVE ESTA ÁREA?",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = CyanSecondary
+                            color = kalpeColors.slate
                         )
                         Text(
                             text = currentStep.whatItIsFor,
@@ -255,7 +256,7 @@ fun InteractiveTutorialOverlay(
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
                                     contentDescription = null,
-                                    tint = EmeraldSuccess,
+                                    tint = kalpeColors.success,
                                     modifier = Modifier.padding(top = 2.dp).size(15.dp)
                                 )
                                 Text(
@@ -342,7 +343,7 @@ private fun ModuleTourDirectoryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.HelpOutline, contentDescription = null, tint = CyanSecondary) },
+        icon = { Icon(Icons.Rounded.HelpOutline, contentDescription = null, tint = kalpeColors.slate) },
         title = { Text("Guía Interactiva por Módulo", fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -387,7 +388,7 @@ private fun ModuleTourDirectoryDialog(
                                 modifier = Modifier
                                     .size(28.dp)
                                     .background(
-                                        color = if (isDone) EmeraldContainer else NavyContainer,
+                                        color = if (isDone) kalpeColors.successContainer else kalpeColors.navyContainer,
                                         shape = CircleShape
                                     ),
                                 contentAlignment = Alignment.Center
@@ -395,7 +396,7 @@ private fun ModuleTourDirectoryDialog(
                                 Icon(
                                     imageVector = if (isDone) Icons.Rounded.CheckCircle else Icons.Rounded.PlayArrow,
                                     contentDescription = null,
-                                    tint = if (isDone) EmeraldSuccess else NavyPrimary,
+                                    tint = if (isDone) kalpeColors.success else kalpeColors.navy,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }

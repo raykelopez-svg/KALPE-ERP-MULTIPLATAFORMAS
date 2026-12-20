@@ -60,11 +60,13 @@ return (request.auth.uid in wsData.get('blockedUids', [])) ||
 request.auth.token.email is string &&
 request.auth.token.email.lower() in wsData.get('blockedEmails', []));
 }
+function isAllowedWorkspaceDoc(wsData) {
+return request.auth.uid in wsData.memberUids && !isBlockedInWorkspaceData(wsData);
+}
 function isWorkspaceMember(workspaceId) {
 return isSignedIn() &&
 exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
-request.auth.uid in workspaceData(workspaceId).memberUids &&
-!isBlockedInWorkspaceData(workspaceData(workspaceId));
+isAllowedWorkspaceDoc(workspaceData(workspaceId));
 }
 function isWorkspaceOwner(workspaceId) {
 return isSignedIn() &&
@@ -78,6 +80,34 @@ function hasWorkspaceRole(workspaceId, allowedRoles) {
 return isWorkspaceMember(workspaceId) &&
 memberRoleOf(workspaceId) in allowedRoles;
 }
+function isCustomRoleWithModule(ws, role, moduleKey) {
+return role is string &&
+role.matches('^CUSTOM_[A-Z0-9_]+$') &&
+role in ws.get('customRoles', {}) &&
+moduleKey in ws.customRoles[role].get('allowedModules', []);
+}
+function isCustomRoleWithAction(ws, role, actionKey) {
+return role is string &&
+role.matches('^CUSTOM_[A-Z0-9_]+$') &&
+role in ws.get('customRoles', {}) &&
+ws.customRoles[role].get(actionKey, false) == true;
+}
+function hasWorkspaceModule(workspaceId, allowedRoles, moduleKey) {
+return isWorkspaceMember(workspaceId) && (
+memberRoleOf(workspaceId) in allowedRoles ||
+isCustomRoleWithModule(workspaceData(workspaceId), memberRoleOf(workspaceId), moduleKey)
+);
+}
+function hasWorkspaceAction(workspaceId, allowedRoles, actionKey) {
+return isWorkspaceMember(workspaceId) && (
+memberRoleOf(workspaceId) in allowedRoles ||
+isCustomRoleWithAction(workspaceData(workspaceId), memberRoleOf(workspaceId), actionKey)
+);
+}
+function isLegacySafeUpdate(existingData, incomingData) {
+return (!('userId' in existingData) || !(existingData.userId is string) || existingData.userId == '' || incomingData.userId == existingData.userId) &&
+(!('createdAt' in existingData) || !(existingData.createdAt is timestamp) || incomingData.createdAt == existingData.createdAt);
+}
 function isValidSharedWorkspace(data) {
 return isStr(data.ownerUid,1,128) &&
 isStr(data.name,2,100) &&
@@ -87,9 +117,11 @@ data.ownerUid in data.memberUids &&
 data.memberRoles is map &&
 data.memberNames is map &&
 data.memberEmails is map &&
+(!('memberCompanyIds' in data) || (data.memberCompanyIds is map)) &&
 optList(data,'blockedUids',200) &&
 optList(data,'blockedEmails',200) &&
 (!('rolePermissions' in data) || (data.rolePermissions is map)) &&
+(!('customRoles' in data) || (data.customRoles is map)) &&
 optStr(data,'description',240) &&
 (!('securityPinHash' in data) || data.securityPinHash == '') &&
 optBool(data,'hasSecurityPin') &&
@@ -188,6 +220,12 @@ optStr(data,'address',250) &&
 optStr(data,'mapsUrl',350) &&
 optNum(data,'latitude',-90,90) &&
 optNum(data,'longitude',-180,180) &&
+optStr(data,'contactName',120) &&
+optStr(data,'whatsapp',40) &&
+optStr(data,'category',80) &&
+optStr(data,'bankDetails',300) &&
+optStr(data,'notes',500) &&
+optList(data,'contacts',30) &&
 hasTs(data);
 }
 function isValidClientSite(data, userId) {
@@ -215,6 +253,13 @@ optStr(data,'workEndTime',16) &&
 optStr(data,'workDaysPattern',60) &&
 optBool(data,'isInterdiario') &&
 optInt(data,'visitDurationMinutes',15,480) &&
+optStr(data,'rif',30) &&
+optStr(data,'legalName',160) &&
+optStr(data,'fiscalAddress',300) &&
+optList(data,'corporateEmails',15) &&
+optList(data,'contacts',30) &&
+optStr(data,'paymentTerms',80) &&
+optStr(data,'commercialNotes',500) &&
 hasTs(data);
 }
 function isValidKardexMovement(data, userId) {
@@ -302,17 +347,20 @@ optStr(data,'refundDate',30) &&
 hasTs(data);
 }
 function isValidSharedPurchaseRequestUpdate(workspaceId) {
-let role = memberRoleOf(workspaceId);
+let ws = workspaceData(workspaceId);
+let role = ws.memberRoles[request.auth.uid];
+let canApprove = role == 'GERENCIA' || isCustomRoleWithAction(ws, role, 'canApprovePurchases');
+let canPay = role in ['GERENCIA', 'ADMINISTRACION', 'COMPRAS'] || isCustomRoleWithAction(ws, role, 'canPayInvoices');
 let changed = incoming().diff(existing()).affectedKeys();
 return (existing().status == 'PENDIENTE' && incoming().status == 'PENDIENTE' &&
 changed.hasOnly(['aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'supplierId', 'supplierName', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt'])) ||
-(role == 'GERENCIA' && existing().status == 'PENDIENTE' && incoming().status in ['APROBADA', 'RECHAZADA'] &&
+(canApprove && existing().status == 'PENDIENTE' && incoming().status in ['APROBADA', 'RECHAZADA'] &&
 changed.hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt'])) ||
 (existing().status == 'APROBADA' && incoming().status == 'RECIBIDA' &&
 changed.hasOnly(['status', 'approverNotes', 'updatedAt'])) ||
-(role in ['GERENCIA', 'ADMINISTRACION', 'COMPRAS'] && existing().status in ['PENDIENTE', 'APROBADA', 'RECIBIDA'] && incoming().status == existing().status &&
+(canPay && existing().status in ['PENDIENTE', 'APROBADA', 'RECIBIDA'] && incoming().status == existing().status &&
 changed.hasOnly(['paymentMethod', 'paymentReference', 'paymentBank', 'paymentDate', 'paidAmountUsd', 'refundAmountUsd', 'refundReference', 'refundReason', 'refundDate', 'updatedAt'])) ||
-(role == 'GERENCIA' && incoming().status == existing().status &&
+(canApprove && incoming().status == existing().status &&
 changed.hasOnly(['title', 'supplierId', 'supplierName', 'urgency', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'approverNotes', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt']));
 }
 function isValidSupplierPrice(data, userId) {
@@ -457,10 +505,10 @@ isNonNegNumber(data.netPayableUsd) && data.netPayableUsd <= 100000000 &&
 isNonNegNumber(data.paidUsd) && data.paidUsd <= data.netPayableUsd + 0.01 &&
 isPosNumber(data.bcvRate) && data.bcvRate <= 1000000 &&
 isStr(data.status,0,20) &&
-data.status in ['PENDIENTE', 'ABONADA', 'PAGADA'] &&
+data.status in ['PENDIENTE', 'ABONADA', 'PAGADA', 'ANULADA'] &&
 (data.status != 'PAGADA' || data.paidUsd >= data.netPayableUsd - 0.01) &&
 (data.status != 'ABONADA' || data.paidUsd > 0) &&
-(!('workflowStage' in data) || (data.workflowStage is string && data.workflowStage in ['CARGADA_COMPRAS', 'SOLICITUD_PAGO_ADMIN', 'PAGADA_GERENCIA', 'RETENCION_ENVIADA'])) &&
+(!('workflowStage' in data) || (data.workflowStage is string && data.workflowStage in ['CARGADA_COMPRAS', 'SOLICITUD_PAGO_ADMIN', 'PAGADA_GERENCIA', 'RETENCION_ENVIADA', 'ANULADA'])) &&
 optStr(data,'paymentProofRef',120) &&
 optNonNeg(data,'paymentBsAmount',100000000000) &&
 optStr(data,'retencionSentAt',40) &&
@@ -470,6 +518,7 @@ isStr(data.lastPaymentRef,0,120) &&
 optNonNeg(data,'refundUsd',100000000) &&
 optStr(data,'refundRef',120) &&
 optStr(data,'refundReason',240) &&
+optStr(data,'voidReason',240) &&
 isStr(data.notes,0,300) &&
 hasTs(data);
 }
@@ -561,7 +610,8 @@ isPosNumber(data.bcvRate) && data.bcvRate <= 1000000 &&
 optInt(data,'weekendDaysWorked',0,31) &&
 optInt(data,'holidaysWorked',0,31) &&
 isStr(data.paymentRef,0,120) &&
-data.status is string && data.status in ['BORRADOR', 'APROBADA', 'PAGADA'] &&
+data.status is string && data.status in ['BORRADOR', 'APROBADA', 'PAGADA', 'ANULADA'] &&
+optStr(data,'voidReason',240) &&
 isStr(data.notes,0,300) &&
 hasTs(data);
 }
@@ -639,8 +689,39 @@ optNum(data,'marginPercent',-100,10000) &&
 (!('pricingMode' in data) || (data.pricingMode is string && data.pricingMode in ['AUTO_MARGIN', 'MANUAL_PRICE'])) &&
 optStr(data,'linkedQuoteTitle',120) &&
 optStr(data,'selectedSupplierName',100) &&
+optStr(data,'clientId',128) &&
+optStr(data,'clientRif',30) &&
+optStr(data,'clientLegalName',160) &&
+optStr(data,'clientAddress',300) &&
+optStr(data,'clientMapsUrl',350) &&
+optList(data,'corporateEmails',15) &&
+optList(data,'contacts',30) &&
+optStr(data,'paymentTerms',80) &&
 isStr(data.notes,0,400) &&
 hasTs(data);
+}
+function isValidQuoteDraft(data, userId) {
+return isValidOwnerField(data, userId) &&
+isValidId(data.companyId) &&
+isStr(data.quoteCode,2,40) &&
+isStr(data.title,2,160) &&
+data.status is string && data.status in ['EN_PROCESO', 'POR_APROBACION', 'APROBADA', 'RECHAZADA', 'CANCELADA'] &&
+optStr(data,'batchMode',40) &&
+optStr(data,'requesterName',120) &&
+optStr(data,'observation',600) &&
+optList(data,'items',300) &&
+optNonNeg(data,'subtotalUsd',100000000) &&
+optNonNeg(data,'ivaUsd',100000000) &&
+optNonNeg(data,'withholdingUsd',100000000) &&
+optNonNeg(data,'totalUsd',100000000) &&
+optBool(data,'respectMinOrder') &&
+optNum(data,'proximityWeight',0,1) &&
+optStr(data,'approverNotes',500) &&
+optStr(data,'rejectionReason',500) &&
+optStr(data,'cancelReason',500) &&
+optList(data,'linkedPurchaseCodes',50) &&
+(!('createdAt' in data) || !(data.createdAt is timestamp) || isValidTimestamp(data.createdAt)) &&
+isValidTimestamp(data.updatedAt);
 }
 function isValidAccountingEntry(data, userId) {
 return isValidOwnerField(data, userId) &&
@@ -741,42 +822,31 @@ isStr(data.notes,0,300) &&
 hasTs(data);
 }
 function isValidTransportTrip(data, userId) {
-return isValidOwnerField(data, userId) &&
-isValidId(data.companyId) &&
-isStr(data.tripCode,2,40) &&
-isStr(data.driverName,2,100) &&
-isStr(data.vehicleName,2,100) &&
-isStr(data.vehiclePlate,0,30) &&
-isStr(data.originName,0,140) &&
-isStr(data.originAddress,0,250) &&
+return (userId != '' ? data.userId == userId : (data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128)) &&
+data.companyId is string && data.companyId.size() > 0 && data.companyId.size() <= 128 &&
+data.tripCode is string && data.tripCode.size() >= 2 && data.tripCode.size() <= 40 &&
+data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 100 &&
+data.vehicleName is string && data.vehicleName.size() >= 2 && data.vehicleName.size() <= 100 &&
+data.destinationName is string && data.destinationName.size() >= 2 && data.destinationName.size() <= 140 &&
 data.originLat is number && data.originLat >= -90 && data.originLat <= 90 &&
 data.originLng is number && data.originLng >= -180 && data.originLng <= 180 &&
-isStr(data.destinationName,2,140) &&
-isStr(data.destinationAddress,0,250) &&
-isStr(data.destinationMapsUrl,0,1000) &&
 data.destinationLat is number && data.destinationLat >= -90 && data.destinationLat <= 90 &&
 data.destinationLng is number && data.destinationLng >= -180 && data.destinationLng <= 180 &&
-isStr(data.purpose,0,240) &&
-optStr(data,'tripDate',30) &&
-isStr(data.departureTime,0,20) &&
-isStr(data.arrivalTime,0,20) &&
-isStr(data.returnTime,0,20) &&
-isNonNegNumber(data.distanceKm) && data.distanceKm <= 10000 &&
-optInt(data,'estimatedMinutes',0,10000) &&
-data.status is string && data.status in ['PROGRAMADO', 'EN_RUTA', 'LLEGO', 'RETORNANDO', 'COMPLETADO', 'CANCELADO'] &&
-optStr(data,'linkedDocumentRef',120) &&
-optList(data,'linkedDeliveryNoteIds',50) &&
-optList(data,'stops',30) &&
-optStr(data,'activeStopId',128) &&
-optNonNeg(data,'odometerStartKm',10000000) &&
-optNonNeg(data,'odometerEndKm',10000000) &&
-optNonNeg(data,'fuelCostUsd',1000000) &&
-optNonNeg(data,'tollCostUsd',1000000) &&
-optStr(data,'cancelReason',300) &&
-optStr(data,'earlyReturnReason',300) &&
-optStr(data,'requestNonce',128) &&
-isStr(data.notes,0,300) &&
-hasTs(data);
+data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 10000 &&
+data.status in ['PROGRAMADO', 'EN_RUTA', 'LLEGO', 'RETORNANDO', 'COMPLETADO', 'CANCELADO'] &&
+(!('stops' in data) || (data.stops is list && data.stops.size() <= 30)) &&
+(!('linkedDeliveryNoteIds' in data) || (data.linkedDeliveryNoteIds is list && data.linkedDeliveryNoteIds.size() <= 50)) &&
+(!('driverLat' in data) || (data.driverLat is number && data.driverLat >= -90 && data.driverLat <= 90)) &&
+(!('driverLng' in data) || (data.driverLng is number && data.driverLng >= -180 && data.driverLng <= 180)) &&
+(!('odometerStartKm' in data) || (data.odometerStartKm is number && data.odometerStartKm >= 0 && data.odometerStartKm <= 10000000)) &&
+(!('odometerEndKm' in data) || (data.odometerEndKm is number && data.odometerEndKm >= 0 && data.odometerEndKm <= 10000000)) &&
+(!('fuelCostUsd' in data) || (data.fuelCostUsd is number && data.fuelCostUsd >= 0 && data.fuelCostUsd <= 1000000)) &&
+(!('tollCostUsd' in data) || (data.tollCostUsd is number && data.tollCostUsd >= 0 && data.tollCostUsd <= 1000000)) &&
+(!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+(!('driverUserId' in data) || (data.driverUserId is string && data.driverUserId.size() <= 128)) &&
+(!('driverLocationAddress' in data) || (data.driverLocationAddress is string && data.driverLocationAddress.size() <= 250)) &&
+data.createdAt is timestamp && data.createdAt <= request.time &&
+data.updatedAt is timestamp && data.updatedAt <= request.time;
 }
 function isValidNoteTemplate(data, userId) {
 return isValidOwnerField(data, userId) &&
@@ -929,8 +999,7 @@ isValidSettings(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(settingId) &&
 isValidSettings(incoming(), userId) &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['bcvRate', 'bcvLastSyncDate', 'bcvSource', 'activeCompanyId', 'seeded', 'dataVersion', 'customStockCategories', 'customMachineryCategories', 'updatedAt']);
 allow delete: if false;
 }
@@ -945,8 +1014,7 @@ isValidCompany(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(companyId) &&
 isValidCompany(incoming(), userId) &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'rif', 'fiscalAddress', 'mapsUrl', 'latitude', 'longitude', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'updatedAt']) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['nextNeNumber', 'updatedAt']) ||
@@ -965,9 +1033,8 @@ isValidProduct(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(productId) &&
 isValidProduct(incoming(), userId) &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'updatedAt']) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedAt']) ||
@@ -981,14 +1048,13 @@ allow list: if isOwner(userId);
 allow create: if isOwner(userId) &&
 isValidId(supplierId) &&
 incoming().keys().hasAll(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'createdAt', 'updatedAt']) &&
-incoming().keys().hasOnly(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'latitude', 'longitude', 'createdAt', 'updatedAt']) &&
+incoming().keys().hasOnly(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'latitude', 'longitude', 'contactName', 'whatsapp', 'category', 'bankDetails', 'notes', 'contacts', 'createdAt', 'updatedAt']) &&
 isValidSupplier(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(supplierId) &&
 isValidSupplier(incoming(), userId) &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
-incoming().diff(existing()).affectedKeys().hasOnly(['name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'latitude', 'longitude', 'updatedAt']);
+isLegacySafeUpdate(existing(), incoming()) &&
+incoming().diff(existing()).affectedKeys().hasOnly(['name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'latitude', 'longitude', 'contactName', 'whatsapp', 'category', 'bankDetails', 'notes', 'contacts', 'updatedAt']);
 allow delete: if isOwner(userId) && isValidId(supplierId);
 }
 match /clients/{clientId} {
@@ -997,15 +1063,14 @@ allow list: if isOwner(userId);
 allow create: if isOwner(userId) &&
 isValidId(clientId) &&
 incoming().keys().hasAll(['userId', 'companyId', 'name', 'address', 'contactName', 'contactPhone', 'dotationSummary', 'createdAt', 'updatedAt']) &&
-incoming().keys().hasOnly(['userId', 'companyId', 'name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'visitDurationMinutes', 'createdAt', 'updatedAt']) &&
+incoming().keys().hasOnly(['userId', 'companyId', 'name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'visitDurationMinutes', 'rif', 'legalName', 'fiscalAddress', 'corporateEmails', 'contacts', 'paymentTerms', 'commercialNotes', 'createdAt', 'updatedAt']) &&
 isValidClientSite(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(clientId) &&
 isValidClientSite(incoming(), userId) &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
-incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'visitDurationMinutes', 'updatedAt']);
+isLegacySafeUpdate(existing(), incoming()) &&
+incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'visitDurationMinutes', 'rif', 'legalName', 'fiscalAddress', 'corporateEmails', 'contacts', 'paymentTerms', 'commercialNotes', 'updatedAt']);
 allow delete: if isOwner(userId) && isValidId(clientId);
 }
 match /kardex/{movementId} {
@@ -1032,7 +1097,7 @@ isValidId(noteId) &&
 isValidDeliveryNote(incoming(), userId) &&
 incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-(!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+(!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
 (
 (existing().status == 'EMITIDA' &&
 !(existing().get('dispatchStatus', 'SIN_DESPACHO') in ['PROGRAMADA', 'EN_RUTA']) &&
@@ -1057,9 +1122,8 @@ isValidPurchaseRequest(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(requestId) &&
 isValidPurchaseRequest(incoming(), userId) &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 (existing().status == 'PENDIENTE' && incoming().status == 'PENDIENTE' &&
 incoming().diff(existing()).affectedKeys().hasOnly(['aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'supplierId', 'supplierName', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt'])) ||
@@ -1074,6 +1138,18 @@ incoming().diff(existing()).affectedKeys().hasOnly(['title', 'supplierId', 'supp
 );
 allow delete: if isOwner(userId) && isValidId(requestId);
 }
+match /quote_drafts/{draftId} {
+allow get: if isOwner(userId) && isValidId(draftId);
+allow list: if isOwner(userId);
+allow create: if isOwner(userId) &&
+isValidId(draftId) &&
+isValidQuoteDraft(incoming(), userId);
+allow update: if isOwner(userId) &&
+isValidId(draftId) &&
+isLegacySafeUpdate(existing(), incoming()) &&
+isValidQuoteDraft(incoming(), userId);
+allow delete: if isOwner(userId) && isValidId(draftId);
+}
 match /supplier_prices/{priceId} {
 allow get: if isOwner(userId) && isValidId(priceId);
 allow list: if isOwner(userId);
@@ -1085,8 +1161,7 @@ isValidSupplierPrice(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(priceId) &&
 isValidSupplierPrice(incoming(), userId) &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'updatedAt']);
 allow delete: if isOwner(userId) && isValidId(priceId);
 }
@@ -1101,9 +1176,8 @@ isValidClientDotation(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(dotationId) &&
 isValidClientDotation(incoming(), userId) &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'nextDeliveryDate', 'updatedAt']);
 allow delete: if isOwner(userId) && isValidId(dotationId);
 }
@@ -1118,8 +1192,7 @@ isValidWorker(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(workerId) &&
 isValidWorker(incoming(), userId) &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['companyId', 'companyName', 'cedula', 'fullName', 'role', 'workCenter', 'status', 'hireDate', 'exitDate', 'shirtSize', 'pantsSize', 'bootSize', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'updatedAt']);
 allow delete: if isOwner(userId) && isValidId(workerId);
 }
@@ -1144,8 +1217,7 @@ isValidMachineryAsset(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(assetId) &&
 isValidMachineryAsset(incoming(), userId) &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 incoming().diff(existing()).affectedKeys().hasOnly(['companyId', 'code', 'previousCode', 'category', 'description', 'model', 'quantity', 'currentLocation', 'status', 'observations', 'updatedAt']) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['currentLocation', 'status', 'observations', 'updatedAt']) ||
@@ -1174,8 +1246,7 @@ isValidMaintenanceTask(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(taskId) &&
 isValidMaintenanceTask(incoming(), userId) &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'assetCode', 'assetDescription', 'location', 'technicianName', 'frequency', 'shift', 'scheduledDate', 'status', 'notes', 'updatedAt']) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']) ||
@@ -1189,17 +1260,20 @@ allow list: if isOwner(userId);
 allow create: if isOwner(userId) &&
 isValidId(invoiceId) &&
 incoming().keys().hasAll(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'lastPaymentRef', 'notes', 'createdAt', 'updatedAt']) &&
-incoming().keys().hasOnly(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'retencionSentAt', 'sentToEmails', 'editableLineItems', 'lastPaymentRef', 'refundUsd', 'refundRef', 'refundReason', 'notes', 'createdAt', 'updatedAt']) &&
+incoming().keys().hasOnly(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'retencionSentAt', 'sentToEmails', 'editableLineItems', 'lastPaymentRef', 'refundUsd', 'refundRef', 'refundReason', 'voidReason', 'notes', 'createdAt', 'updatedAt']) &&
 isValidVendorInvoice(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(invoiceId) &&
 isValidVendorInvoice(incoming(), userId) &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 (existing().status in ['PENDIENTE', 'ABONADA'] &&
 incoming().diff(existing()).affectedKeys().hasOnly(['paidUsd', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'lastPaymentRef', 'notes', 'withholdingVoucherNo', 'dueDate', 'updatedAt'])) ||
+(existing().status in ['PENDIENTE', 'ABONADA', 'PAGADA'] &&
+incoming().status == 'ANULADA' &&
+incoming().get('voidReason', '').size() >= 3 &&
+incoming().diff(existing()).affectedKeys().hasOnly(['status', 'workflowStage', 'voidReason', 'notes', 'updatedAt'])) ||
 (incoming().status == existing().status &&
 incoming().diff(existing()).affectedKeys().hasOnly(['workflowStage', 'paymentBsAmount', 'withholdingVoucherNo', 'retencionSentAt', 'sentToEmails', 'notes', 'updatedAt'])) ||
 (incoming().status == existing().status &&
@@ -1218,9 +1292,8 @@ isValidSpecialService(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(serviceId) &&
 isValidSpecialService(incoming(), userId) &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['clientName', 'siteLocation', 'siteMapsUrl', 'siteLatitude', 'siteLongitude', 'serviceDescription', 'scheduledDate', 'durationDays', 'endDate', 'supervisorName', 'linkedSalesId', 'linkedSalesCode', 'transportModality', 'assignedWorkers', 'estimatedCostUsd', 'billedAmountUsd', 'status', 'assignedMachineryIds', 'assignedMachinerySummary', 'dispatchedItems', 'returnedItems', 'missingObservation', 'dispatchedNoteId', 'returnClosed', 'notes', 'updatedAt']);
 allow delete: if isOwner(userId) && isValidId(serviceId);
 }
@@ -1252,98 +1325,98 @@ match /payroll_records/{recordId} {
 allow get: if isOwner(userId) && isValidId(recordId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(recordId) && isValidPayrollRecord(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(recordId) && isValidPayrollRecord(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(recordId) && isValidPayrollRecord(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(recordId);
 }
 match /recruitment_candidates/{candidateId} {
 allow get: if isOwner(userId) && isValidId(candidateId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(candidateId) && isValidRecruitmentCandidate(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(candidateId) && isValidRecruitmentCandidate(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(candidateId) && isValidRecruitmentCandidate(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(candidateId);
 }
 match /operation_supervisions/{reportId} {
 allow get: if isOwner(userId) && isValidId(reportId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(reportId) && isValidOperationSupervision(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(reportId) && isValidOperationSupervision(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(reportId) && isValidOperationSupervision(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(reportId);
 }
 match /sales_opportunities/{oppId} {
 allow get: if isOwner(userId) && isValidId(oppId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(oppId) && isValidSalesOpportunity(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(oppId) && isValidSalesOpportunity(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(oppId) && isValidSalesOpportunity(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(oppId);
 }
 match /accounting_entries/{entryId} {
 allow get: if isOwner(userId) && isValidId(entryId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(entryId) && isValidAccountingEntry(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(entryId) && isValidAccountingEntry(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(entryId) && isValidAccountingEntry(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(entryId);
 }
 match /company_fixed_assets/{assetId} {
 allow get: if isOwner(userId) && isValidId(assetId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(assetId) && isValidCompanyFixedAsset(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(assetId) && isValidCompanyFixedAsset(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(assetId) && isValidCompanyFixedAsset(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(assetId);
 }
 match /worker_attendance/{entryId} {
 allow get: if isOwner(userId) && isValidId(entryId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(entryId) && isValidWorkerAttendance(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(entryId) && isValidWorkerAttendance(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(entryId) && isValidWorkerAttendance(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(entryId);
 }
 match /cleaning_schedules/{itemId} {
 allow get: if isOwner(userId) && isValidId(itemId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(itemId) && isValidCleaningSchedule(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(itemId) && isValidCleaningSchedule(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(itemId) && isValidCleaningSchedule(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(itemId);
 }
 match /reception_logs/{logId} {
 allow get: if isOwner(userId) && isValidId(logId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(logId) && isValidReceptionLog(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(logId) && isValidReceptionLog(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(logId) && isValidReceptionLog(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(logId);
 }
 match /transport_trips/{tripId} {
 allow get: if isOwner(userId) && isValidId(tripId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(tripId) && isValidTransportTrip(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(tripId) && isValidTransportTrip(incoming(), userId) && incoming().userId == existing().userId && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt);
+allow update: if isOwner(userId) && isValidId(tripId) && isValidTransportTrip(incoming(), userId) && (!('userId' in existing()) || !(existing().userId is string) || existing().userId == '' || incoming().userId == existing().userId) && (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt);
 allow delete: if isOwner(userId) && isValidId(tripId);
 }
 match /note_templates/{tplId} {
 allow get: if isOwner(userId) && isValidId(tplId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(tplId) && isValidNoteTemplate(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(tplId) && isValidNoteTemplate(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(tplId) && isValidNoteTemplate(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(tplId);
 }
 match /machinery_technicians/{techId} {
 allow get: if isOwner(userId) && isValidId(techId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(techId) && isValidMachineryTechnician(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(techId) && isValidMachineryTechnician(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(techId) && isValidMachineryTechnician(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(techId);
 }
 match /worker_loans/{loanId} {
 allow get: if isOwner(userId) && isValidId(loanId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(loanId) && isValidWorkerLoan(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(loanId) && isValidWorkerLoan(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(loanId) && isValidWorkerLoan(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(loanId);
 }
 match /inter_company_requests/{reqId} {
 allow get: if isOwner(userId) && isValidId(reqId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(reqId) && isValidInterCompanyStockRequest(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(reqId) && isValidInterCompanyStockRequest(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(reqId) && isValidInterCompanyStockRequest(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(reqId);
 }
 match /operator_profiles/{profileId} {
@@ -1365,14 +1438,14 @@ match /client_invoices/{invoiceId} {
 allow get: if isOwner(userId) && isValidId(invoiceId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(invoiceId) && isValidClientInvoice(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(invoiceId) && isValidClientInvoice(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(invoiceId) && isValidClientInvoice(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(invoiceId);
 }
 match /fcm_tokens/{deviceId} {
 allow get: if isOwner(userId) && isValidId(deviceId);
 allow list: if isOwner(userId);
 allow create: if isOwner(userId) && isValidId(deviceId) && isValidFcmToken(incoming(), userId);
-allow update: if isOwner(userId) && isValidId(deviceId) && isValidFcmToken(incoming(), userId) && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
+allow update: if isOwner(userId) && isValidId(deviceId) && isValidFcmToken(incoming(), userId) && isLegacySafeUpdate(existing(), incoming());
 allow delete: if isOwner(userId) && isValidId(deviceId);
 }
 match /counters/{docType} {
@@ -1450,7 +1523,7 @@ allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
 allow create: if isSignedIn() &&
 isValidId(workspaceId) &&
 incoming().keys().hasAll(['ownerUid', 'name', 'ownerName', 'memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'lastJoinCode', 'active', 'createdAt', 'updatedAt']) &&
-incoming().keys().hasOnly(['ownerUid', 'name', 'ownerName', 'description', 'securityPinHash', 'hasSecurityPin', 'memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'blockedUids', 'blockedEmails', 'rolePermissions', 'lastJoinCode', 'active', 'createdAt', 'updatedAt']) &&
+incoming().keys().hasOnly(['ownerUid', 'name', 'ownerName', 'description', 'securityPinHash', 'hasSecurityPin', 'memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'memberCompanyIds', 'blockedUids', 'blockedEmails', 'rolePermissions', 'customRoles', 'lastJoinCode', 'active', 'createdAt', 'updatedAt']) &&
 incoming().ownerUid == request.auth.uid &&
 incoming().memberUids.size() == 1 &&
 request.auth.uid in incoming().memberUids &&
@@ -1464,7 +1537,7 @@ incoming().createdAt == existing().createdAt &&
 incoming().memberRoles[existing().ownerUid] == 'GERENCIA' &&
 (
 (existing().ownerUid == request.auth.uid &&
-incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'securityPinHash', 'hasSecurityPin', 'memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'blockedUids', 'blockedEmails', 'rolePermissions', 'lastJoinCode', 'active', 'updatedAt'])) ||
+incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'securityPinHash', 'hasSecurityPin', 'memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'memberCompanyIds', 'blockedUids', 'blockedEmails', 'rolePermissions', 'customRoles', 'lastJoinCode', 'active', 'updatedAt'])) ||
 (!(request.auth.uid in existing().memberUids) &&
 !isBlockedInWorkspaceData(existing()) &&
 (request.auth.uid in incoming().memberUids) &&
@@ -1498,8 +1571,7 @@ isValidSettings(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(settingId) &&
 isValidSettings(incoming(), '') &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['bcvRate', 'bcvLastSyncDate', 'bcvSource', 'activeCompanyId', 'seeded', 'dataVersion', 'customStockCategories', 'customMachineryCategories', 'updatedAt']);
 allow delete: if false;
 }
@@ -1515,8 +1587,7 @@ isValidCompany(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(companyId) &&
 isValidCompany(incoming(), '') &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 (hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'rif', 'fiscalAddress', 'mapsUrl', 'latitude', 'longitude', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'updatedAt'])) ||
@@ -1537,9 +1608,8 @@ isValidProduct(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(productId) &&
 isValidProduct(incoming(), '') &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'updatedAt']) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedAt']) ||
@@ -1554,15 +1624,14 @@ allow create: if isWorkspaceMember(workspaceId) &&
 isValidId(supplierId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'createdAt', 'updatedAt']) &&
-incoming().keys().hasOnly(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'latitude', 'longitude', 'createdAt', 'updatedAt']) &&
+incoming().keys().hasOnly(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'latitude', 'longitude', 'contactName', 'whatsapp', 'category', 'bankDetails', 'notes', 'contacts', 'createdAt', 'updatedAt']) &&
 isValidSupplier(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(supplierId) &&
 isValidSupplier(incoming(), '') &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
-incoming().diff(existing()).affectedKeys().hasOnly(['name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'latitude', 'longitude', 'updatedAt']);
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(supplierId);
+isLegacySafeUpdate(existing(), incoming()) &&
+incoming().diff(existing()).affectedKeys().hasOnly(['name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'latitude', 'longitude', 'contactName', 'whatsapp', 'category', 'bankDetails', 'notes', 'contacts', 'updatedAt']);
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'CATALOGS') && isValidId(supplierId);
 }
 match /clients/{clientId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(clientId);
@@ -1571,16 +1640,15 @@ allow create: if isWorkspaceMember(workspaceId) &&
 isValidId(clientId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'name', 'address', 'contactName', 'contactPhone', 'dotationSummary', 'createdAt', 'updatedAt']) &&
-incoming().keys().hasOnly(['userId', 'companyId', 'name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'visitDurationMinutes', 'createdAt', 'updatedAt']) &&
+incoming().keys().hasOnly(['userId', 'companyId', 'name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'visitDurationMinutes', 'rif', 'legalName', 'fiscalAddress', 'corporateEmails', 'contacts', 'paymentTerms', 'commercialNotes', 'createdAt', 'updatedAt']) &&
 isValidClientSite(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(clientId) &&
 isValidClientSite(incoming(), '') &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
-incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'visitDurationMinutes', 'updatedAt']);
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(clientId);
+isLegacySafeUpdate(existing(), incoming()) &&
+incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'visitDurationMinutes', 'rif', 'legalName', 'fiscalAddress', 'corporateEmails', 'contacts', 'paymentTerms', 'commercialNotes', 'updatedAt']);
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'CATALOGS') && isValidId(clientId);
 }
 match /kardex/{movementId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(movementId);
@@ -1605,11 +1673,10 @@ incoming().status == 'EMITIDA' &&
 isValidDeliveryNote(incoming(), '');
 allow update: if isValidId(noteId) &&
 isValidDeliveryNote(incoming(), '') &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-(!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
-(hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+(hasWorkspaceAction(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'canVoidNotes') &&
 existing().status == 'EMITIDA' &&
 !(existing().get('dispatchStatus', 'SIN_DESPACHO') in ['PROGRAMADA', 'EN_RUTA']) &&
 incoming().status == 'ANULADA' &&
@@ -1630,19 +1697,36 @@ isValidId(requestId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'requestCode', 'title', 'requesterName', 'supplierId', 'supplierName', 'urgency', 'status', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'approverNotes', 'createdAt', 'updatedAt']) &&
 incoming().keys().hasOnly(['userId', 'companyId', 'requestCode', 'title', 'requesterName', 'supplierId', 'supplierName', 'urgency', 'status', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'approverNotes', 'comparisonNotes', 'selectedSupplierReason', 'paymentMethod', 'paymentReference', 'paymentBank', 'paymentDate', 'paidAmountUsd', 'refundAmountUsd', 'refundReference', 'refundReason', 'refundDate', 'createdAt', 'updatedAt']) &&
-(incoming().status == 'PENDIENTE' || (hasWorkspaceRole(workspaceId, ['GERENCIA']) && incoming().status == 'APROBADA')) &&
+(incoming().status == 'PENDIENTE' || (hasWorkspaceAction(workspaceId, ['GERENCIA'], 'canApprovePurchases') && incoming().status == 'APROBADA')) &&
 isValidPurchaseRequest(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(requestId) &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 isValidSharedPurchaseRequestUpdate(workspaceId) &&
 isValidPurchaseRequest(incoming(), '');
 allow delete: if isWorkspaceMember(workspaceId) &&
 isValidId(requestId) &&
-(memberRoleOf(workspaceId) == 'GERENCIA' ||
+(hasWorkspaceAction(workspaceId, ['GERENCIA'], 'canApprovePurchases') ||
 (memberRoleOf(workspaceId) == 'ADMINISTRACION' && existing().status == 'PENDIENTE'));
+}
+match /quote_drafts/{draftId} {
+allow get: if isWorkspaceMember(workspaceId) && isValidId(draftId);
+allow list: if isWorkspaceMember(workspaceId);
+allow create: if (hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'OPERACIONES', 'VENTAS'], 'PURCHASES') ||
+hasWorkspaceAction(workspaceId, ['GERENCIA', 'COMPRAS'], 'canManageQuotes')) &&
+isValidId(draftId) &&
+incoming().userId == request.auth.uid &&
+isValidQuoteDraft(incoming(), '');
+allow update: if (hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'OPERACIONES', 'VENTAS'], 'PURCHASES') ||
+hasWorkspaceAction(workspaceId, ['GERENCIA', 'COMPRAS'], 'canManageQuotes') ||
+hasWorkspaceAction(workspaceId, ['GERENCIA'], 'canApprovePurchases')) &&
+isValidId(draftId) &&
+isLegacySafeUpdate(existing(), incoming()) &&
+isValidQuoteDraft(incoming(), '');
+allow delete: if (hasWorkspaceAction(workspaceId, ['GERENCIA', 'COMPRAS'], 'canManageQuotes') ||
+hasWorkspaceAction(workspaceId, ['GERENCIA'], 'canApprovePurchases') ||
+existing().userId == request.auth.uid) && isValidId(draftId);
 }
 match /supplier_prices/{priceId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(priceId);
@@ -1656,8 +1740,7 @@ isValidSupplierPrice(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(priceId) &&
 isValidSupplierPrice(incoming(), '') &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'updatedAt']);
 allow delete: if isWorkspaceMember(workspaceId) && isValidId(priceId);
 }
@@ -1673,9 +1756,8 @@ isValidClientDotation(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(dotationId) &&
 isValidClientDotation(incoming(), '') &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'nextDeliveryDate', 'updatedAt']);
 allow delete: if isWorkspaceMember(workspaceId) && isValidId(dotationId);
 }
@@ -1691,8 +1773,7 @@ isValidWorker(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(workerId) &&
 isValidWorker(incoming(), '') &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['companyId', 'companyName', 'cedula', 'fullName', 'role', 'workCenter', 'status', 'hireDate', 'exitDate', 'shirtSize', 'pantsSize', 'bootSize', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'updatedAt']);
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(workerId);
 }
@@ -1719,8 +1800,7 @@ isValidMachineryAsset(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(assetId) &&
 isValidMachineryAsset(incoming(), '') &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 incoming().diff(existing()).affectedKeys().hasOnly(['companyId', 'code', 'previousCode', 'category', 'description', 'model', 'quantity', 'currentLocation', 'status', 'observations', 'updatedAt']) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['currentLocation', 'status', 'observations', 'updatedAt']) ||
@@ -1751,8 +1831,7 @@ isValidMaintenanceTask(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(taskId) &&
 isValidMaintenanceTask(incoming(), '') &&
-incoming().userId == existing().userId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 incoming().diff(existing()).affectedKeys().hasOnly(['assetId', 'assetCode', 'assetDescription', 'location', 'technicianName', 'frequency', 'shift', 'scheduledDate', 'status', 'notes', 'updatedAt']) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']) ||
@@ -1767,17 +1846,20 @@ allow create: if isWorkspaceMember(workspaceId) &&
 isValidId(invoiceId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'lastPaymentRef', 'notes', 'createdAt', 'updatedAt']) &&
-incoming().keys().hasOnly(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'retencionSentAt', 'sentToEmails', 'editableLineItems', 'lastPaymentRef', 'refundUsd', 'refundRef', 'refundReason', 'notes', 'createdAt', 'updatedAt']) &&
+incoming().keys().hasOnly(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'retencionSentAt', 'sentToEmails', 'editableLineItems', 'lastPaymentRef', 'refundUsd', 'refundRef', 'refundReason', 'voidReason', 'notes', 'createdAt', 'updatedAt']) &&
 isValidVendorInvoice(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+allow update: if hasWorkspaceAction(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'canPayInvoices') &&
 isValidId(invoiceId) &&
 isValidVendorInvoice(incoming(), '') &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 (
 (existing().status in ['PENDIENTE', 'ABONADA'] &&
 incoming().diff(existing()).affectedKeys().hasOnly(['paidUsd', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'lastPaymentRef', 'notes', 'withholdingVoucherNo', 'dueDate', 'updatedAt'])) ||
+(existing().status in ['PENDIENTE', 'ABONADA', 'PAGADA'] &&
+incoming().status == 'ANULADA' &&
+incoming().get('voidReason', '').size() >= 3 &&
+incoming().diff(existing()).affectedKeys().hasOnly(['status', 'workflowStage', 'voidReason', 'notes', 'updatedAt'])) ||
 (incoming().status == existing().status &&
 incoming().diff(existing()).affectedKeys().hasOnly(['workflowStage', 'paymentBsAmount', 'withholdingVoucherNo', 'retencionSentAt', 'sentToEmails', 'notes', 'updatedAt'])) ||
 (incoming().status == existing().status &&
@@ -1797,22 +1879,21 @@ isValidSpecialService(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(serviceId) &&
 isValidSpecialService(incoming(), '') &&
-incoming().userId == existing().userId &&
 incoming().companyId == existing().companyId &&
-incoming().createdAt == existing().createdAt &&
+isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['clientName', 'siteLocation', 'siteMapsUrl', 'siteLatitude', 'siteLongitude', 'serviceDescription', 'scheduledDate', 'durationDays', 'endDate', 'supervisorName', 'linkedSalesId', 'linkedSalesCode', 'transportModality', 'assignedWorkers', 'estimatedCostUsd', 'billedAmountUsd', 'status', 'assignedMachineryIds', 'assignedMachinerySummary', 'dispatchedItems', 'returnedItems', 'missingObservation', 'dispatchedNoteId', 'returnClosed', 'notes', 'updatedAt']);
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(serviceId);
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'NOTES') && isValidId(serviceId);
 }
 match /special_service_inventory/{itemId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(itemId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'OPERACIONES']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'OPERACIONES'], 'CATALOGS') &&
 isValidId(itemId) && incoming().userId == request.auth.uid &&
 isValidSpecialServiceInventory(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'OPERACIONES']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'OPERACIONES'], 'CATALOGS') &&
 isValidId(itemId) && isValidSpecialServiceInventory(incoming(), '') &&
-incoming().userId == existing().userId && incoming().companyId == existing().companyId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(itemId);
+incoming().companyId == existing().companyId && isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'CATALOGS') && isValidId(itemId);
 }
 match /audit_logs/{logId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(logId);
@@ -1823,7 +1904,7 @@ incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'createdAt']) &&
 incoming().keys().hasOnly(['userId', 'companyId', 'module', 'action', 'documentRef', 'summary', 'actorName', 'actorRole', 'snapshotCollection', 'snapshotDocId', 'snapshotJson', 'restorable', 'restoredAt', 'restoredBy', 'createdAt']) &&
 isValidAuditLogEntry(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'TEAM_AUDIT') &&
 isValidId(logId) &&
 existing().get('restorable', false) == true &&
 existing().get('restoredAt', '') == '' &&
@@ -1835,90 +1916,92 @@ allow delete: if false;
 match /payroll_records/{recordId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(recordId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH'], 'HR_PAYROLL') &&
 isValidId(recordId) && incoming().userId == request.auth.uid &&
 isValidPayrollRecord(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH'], 'HR_PAYROLL') &&
 isValidId(recordId) && isValidPayrollRecord(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) && isValidId(recordId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH'], 'HR_PAYROLL') && isValidId(recordId);
 }
 match /recruitment_candidates/{candidateId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(candidateId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH', 'VENTAS']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH', 'VENTAS'], 'HR_PAYROLL') &&
 isValidId(candidateId) && incoming().userId == request.auth.uid &&
 isValidRecruitmentCandidate(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH'], 'HR_PAYROLL') &&
 isValidId(candidateId) && isValidRecruitmentCandidate(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) && isValidId(candidateId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH'], 'HR_PAYROLL') && isValidId(candidateId);
 }
 match /operation_supervisions/{reportId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(reportId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'MANTENIMIENTO', 'RRHH']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'MANTENIMIENTO', 'RRHH'], 'OPERATIONS') &&
 isValidId(reportId) && incoming().userId == request.auth.uid &&
 isValidOperationSupervision(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES'], 'OPERATIONS') &&
 isValidId(reportId) && isValidOperationSupervision(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) && isValidId(reportId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES'], 'OPERATIONS') && isValidId(reportId);
 }
 match /sales_opportunities/{oppId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(oppId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS'], 'SALES') &&
 isValidId(oppId) && incoming().userId == request.auth.uid &&
 isValidSalesOpportunity(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS'], 'SALES') &&
 isValidId(oppId) && isValidSalesOpportunity(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS']) && isValidId(oppId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS'], 'SALES') && isValidId(oppId);
 }
 match /accounting_entries/{entryId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(entryId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS']) &&
+allow create: if (hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS', 'RRHH'], 'FINANCE') ||
+hasWorkspaceAction(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'canPayInvoices')) &&
 isValidId(entryId) && incoming().userId == request.auth.uid &&
 isValidAccountingEntry(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+allow update: if (hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'FINANCE') ||
+hasWorkspaceAction(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'canPayInvoices')) &&
 isValidId(entryId) && isValidAccountingEntry(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(entryId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'FINANCE') && isValidId(entryId);
 }
 match /company_fixed_assets/{assetId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(assetId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'FINANCE') &&
 isValidId(assetId) && incoming().userId == request.auth.uid &&
 isValidCompanyFixedAsset(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'FINANCE') &&
 isValidId(assetId) && isValidCompanyFixedAsset(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(assetId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'FINANCE') && isValidId(assetId);
 }
 match /worker_attendance/{entryId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(entryId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'RRHH']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'RRHH'], 'OPERATIONS') &&
 isValidId(entryId) && incoming().userId == request.auth.uid &&
 isValidWorkerAttendance(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'RRHH']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'RRHH'], 'OPERATIONS') &&
 isValidId(entryId) && isValidWorkerAttendance(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) && isValidId(entryId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES'], 'OPERATIONS') && isValidId(entryId);
 }
 match /cleaning_schedules/{itemId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(itemId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES'], 'OPERATIONS') &&
 isValidId(itemId) && incoming().userId == request.auth.uid &&
 isValidCleaningSchedule(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES'], 'OPERATIONS') &&
 isValidId(itemId) && isValidCleaningSchedule(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']) && isValidId(itemId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES'], 'OPERATIONS') && isValidId(itemId);
 }
 match /reception_logs/{logId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(logId);
@@ -1928,8 +2011,9 @@ isValidId(logId) && incoming().userId == request.auth.uid &&
 isValidReceptionLog(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(logId) && isValidReceptionLog(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) && isValidId(logId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if (hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH', 'OPERACIONES'], 'RECEPTION') ||
+hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH'], 'HR_PAYROLL')) && isValidId(logId);
 }
 match /transport_trips/{tripId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(tripId);
@@ -1939,42 +2023,41 @@ isValidId(tripId) && incoming().userId == request.auth.uid &&
 isValidTransportTrip(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(tripId) && isValidTransportTrip(incoming(), '') &&
-incoming().userId == existing().userId &&
-(!('createdAt' in existing()) || incoming().createdAt == existing().createdAt);
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'TRANSPORTE']) && isValidId(tripId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'TRANSPORTE'], 'TRANSPORT') && isValidId(tripId);
 }
 match /note_templates/{tplId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(tplId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'NOTE_EDITOR') &&
 isValidId(tplId) && incoming().userId == request.auth.uid &&
 isValidNoteTemplate(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'NOTE_EDITOR') &&
 isValidId(tplId) && isValidNoteTemplate(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(tplId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'NOTE_EDITOR') && isValidId(tplId);
 }
 match /machinery_technicians/{techId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(techId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO', 'OPERACIONES']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO', 'OPERACIONES'], 'MACHINERY') &&
 isValidId(techId) && incoming().userId == request.auth.uid &&
 isValidMachineryTechnician(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO', 'OPERACIONES']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO', 'OPERACIONES'], 'MACHINERY') &&
 isValidId(techId) && isValidMachineryTechnician(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO']) && isValidId(techId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'MANTENIMIENTO'], 'MACHINERY') && isValidId(techId);
 }
 match /worker_loans/{loanId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(loanId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH', 'OPERACIONES', 'TRANSPORTE']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH', 'OPERACIONES', 'TRANSPORTE'], 'GROUP_LOANS') &&
 isValidId(loanId) && incoming().userId == request.auth.uid &&
 isValidWorkerLoan(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH', 'OPERACIONES', 'TRANSPORTE']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH', 'OPERACIONES', 'TRANSPORTE'], 'GROUP_LOANS') &&
 isValidId(loanId) && isValidWorkerLoan(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH']) && isValidId(loanId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'RRHH'], 'GROUP_LOANS') && isValidId(loanId);
 }
 match /inter_company_requests/{reqId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(reqId);
@@ -1982,21 +2065,21 @@ allow list: if isWorkspaceMember(workspaceId);
 allow create: if isWorkspaceMember(workspaceId) &&
 isValidId(reqId) && incoming().userId == request.auth.uid &&
 isValidInterCompanyStockRequest(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'ALMACEN']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'ALMACEN'], 'GROUP_LOANS') &&
 isValidId(reqId) && isValidInterCompanyStockRequest(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(reqId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'GROUP_LOANS') && isValidId(reqId);
 }
 match /client_invoices/{invoiceId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(invoiceId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS']) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS'], 'FINANCE') &&
 isValidId(invoiceId) && incoming().userId == request.auth.uid &&
 isValidClientInvoice(incoming(), '');
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS']) &&
+allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS'], 'FINANCE') &&
 isValidId(invoiceId) && isValidClientInvoice(incoming(), '') &&
-incoming().userId == existing().userId && incoming().createdAt == existing().createdAt;
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(invoiceId);
+isLegacySafeUpdate(existing(), incoming());
+allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'FINANCE') && isValidId(invoiceId);
 }
 match /private_security/{docId} {
 allow get: if isWorkspaceOwner(workspaceId) && docId == 'pin';

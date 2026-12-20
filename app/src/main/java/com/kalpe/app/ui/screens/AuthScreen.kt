@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -187,7 +188,7 @@ fun AuthScreen(
                 Text(
                     text = "Gestión Empresarial Integral Multiempresa",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color(0xFF7DD3FC),
+                    color = Color(0xFFB6C8DF),
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center
                 )
@@ -269,7 +270,7 @@ fun AuthScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(22.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = NavyPrimary
+                                    color = kalpeColors.navy
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Text(
@@ -281,7 +282,7 @@ fun AuthScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Login,
                                     contentDescription = "Continuar con Google",
-                                    tint = CyanSecondary
+                                    tint = kalpeColors.slate
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
@@ -301,7 +302,7 @@ fun AuthScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(14.dp),
                                     strokeWidth = 2.dp,
-                                    color = Color(0xFF7DD3FC)
+                                    color = Color(0xFF9DB4D0)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
@@ -331,7 +332,7 @@ fun AuthScreen(
                         )
                         CommercialCapabilityCard(
                             icon = Icons.Rounded.Inventory2,
-                            accent = Color(0xFF34D399),
+                            accent = Color(0xFF6BA8A1),
                             title = "Kardex y MRP",
                             subtitle = "Almacenes aislados, notas PDF, retornos y proyección.",
                             modifier = Modifier.weight(1f)
@@ -343,14 +344,14 @@ fun AuthScreen(
                     ) {
                         CommercialCapabilityCard(
                             icon = Icons.Rounded.AutoAwesome,
-                            accent = Color(0xFFFBBF24),
+                            accent = Color(0xFFD4A359),
                             title = "Compras e IA",
                             subtitle = "Cotizador por lotes, análisis logístico y aprobaciones.",
                             modifier = Modifier.weight(1f)
                         )
                         CommercialCapabilityCard(
                             icon = Icons.Rounded.PrecisionManufacturing,
-                            accent = Color(0xFFA78BFA),
+                            accent = Color(0xFF8CA0B8),
                             title = "EPP y Maquinaria",
                             subtitle = "Dotaciones LOPCYMAT, flota con QR y cronogramas.",
                             modifier = Modifier.weight(1f)
@@ -367,7 +368,7 @@ fun AuthScreen(
                     Icon(
                         imageVector = Icons.Rounded.Shield,
                         contentDescription = "Seguridad empresarial",
-                        tint = Color(0xFF7DD3FC),
+                        tint = Color(0xFF9DB4D0),
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))

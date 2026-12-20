@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens.market
 
+import com.kalpe.app.ui.theme.kalpeColors
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -160,8 +161,8 @@ fun LazyListScope.vendorRfqsTabContent(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         StatusPill(
                             label = if (isInvited) "Invitación Directa" else "Mercado Abierto",
-                            containerColor = if (isInvited) NavyContainer else EmeraldContainer,
-                            contentColor = if (isInvited) NavyPrimary else EmeraldSuccess
+                            containerColor = if (isInvited) kalpeColors.navyContainer else kalpeColors.successContainer,
+                            contentColor = if (isInvited) kalpeColors.navy else kalpeColors.success
                         )
                         StatusPill(rfq.category, CyanContainer, CyanSecondary)
                         if (rfq.deliveryZone.isNotBlank()) {
@@ -295,7 +296,7 @@ fun VendorBlindQuoteDialog(
                 Text(
                     text = "Comprador: ${rfq.buyerName} • Confidencial",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CyanSecondary
+                    color = kalpeColors.slate
                 )
             }
         },
@@ -401,9 +402,9 @@ fun VendorBlindQuoteDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Surface(shape = RoundedCornerShape(10.dp), color = NavyContainer.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(10.dp), color = kalpeColors.navyContainer.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Resumen Oferta", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                        Text("Resumen Oferta", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
                         Text(
                             text = "Subtotal: ${formatUsd(previewTotals.first)}  •  IVA: ${formatUsd(previewTotals.second)}",
                             style = MaterialTheme.typography.labelSmall,
@@ -414,7 +415,7 @@ fun VendorBlindQuoteDialog(
                             style = MaterialTheme.typography.titleSmall,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.ExtraBold,
-                            color = EmeraldSuccess
+                            color = kalpeColors.success
                         )
                     }
                 }
@@ -543,7 +544,7 @@ private fun VendorOrderCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.ExtraBold,
-                        color = NavyPrimary
+                        color = kalpeColors.navy
                     )
                     StatusPill(st.label, bg, fg)
                 }
@@ -593,8 +594,8 @@ private fun VendorOrderCard(
                 StatusPill(
                     label = "Factura ${order.vendorInvoiceNumber}" +
                         if (order.vendorControlNumber.isNotBlank()) " • Control ${order.vendorControlNumber}" else "",
-                    containerColor = EmeraldContainer,
-                    contentColor = EmeraldSuccess
+                    containerColor = kalpeColors.successContainer,
+                    contentColor = kalpeColors.success
                 )
             }
 
@@ -748,10 +749,10 @@ fun LazyListScope.vendorVipClientsTabContent(
         items(connections, key = { "v_conn_${it.id}" }) { conn ->
             val st = conn.statusEnum()
             val (bg, fg) = when (st) {
-                MarketConnectionStatus.VIP_APROBADO -> EmeraldContainer to EmeraldSuccess
-                MarketConnectionStatus.SOLICITUD_VIP -> AmberContainer to AmberTertiary
-                MarketConnectionStatus.CONECTADO -> CyanContainer to CyanSecondary
-                MarketConnectionStatus.BLOQUEADO -> CrimsonContainer to CrimsonDanger
+                MarketConnectionStatus.VIP_APROBADO -> kalpeColors.successContainer to kalpeColors.success
+                MarketConnectionStatus.SOLICITUD_VIP -> kalpeColors.warningContainer to kalpeColors.warning
+                MarketConnectionStatus.CONECTADO -> kalpeColors.slateContainer to kalpeColors.slate
+                MarketConnectionStatus.BLOQUEADO -> kalpeColors.dangerContainer to kalpeColors.danger
             }
             ErpElevatedCard(
                 accentBorderColor = fg.copy(alpha = 0.5f),
@@ -849,7 +850,7 @@ fun VendorConfigureVipDialog(
         title = {
             Column {
                 Text("Condiciones VIP • ${connection.buyerName}")
-                Text("Proveedor: $vendorName", style = MaterialTheme.typography.labelSmall, color = CyanSecondary)
+                Text("Proveedor: $vendorName", style = MaterialTheme.typography.labelSmall, color = kalpeColors.slate)
             }
         },
         text = {

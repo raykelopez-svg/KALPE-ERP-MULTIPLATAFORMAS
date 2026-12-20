@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.components
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -237,12 +238,14 @@ private fun InventoryCategoryBarChart(snapshot: ErpWorkspaceSnapshot) {
 
 @Composable
 private fun PayablesDonutChart(snapshot: ErpWorkspaceSnapshot) {
-    val paid = snapshot.vendorInvoices.sumOf { it.paidUsd }
-    val pending = snapshot.vendorInvoices
+    val activeInvoices = snapshot.vendorInvoices.filter { it.status != InvoiceStatus.ANULADA.code }
+    val paid = activeInvoices.sumOf { it.paidUsd }
+    val pending = activeInvoices
         .filter { it.status != InvoiceStatus.PAGADA.code }
         .sumOf { it.remainingUsd() }
-    val seniat = snapshot.vendorInvoices.sumOf { it.withholdingUsd }
+    val seniat = activeInvoices.sumOf { it.withholdingUsd }
     val total = (paid + pending + seniat).coerceAtLeast(0.01)
+    val trackColor = MaterialTheme.colorScheme.outlineVariant
 
     val segments = listOf(
         Triple("Pagado", paid, EmeraldSuccess),
@@ -268,7 +271,7 @@ private fun PayablesDonutChart(snapshot: ErpWorkspaceSnapshot) {
 
                 if (paid + pending + seniat <= 0.001) {
                     drawArc(
-                        color = Color(0xFFE0E5EC),
+                        color = trackColor,
                         startAngle = 0f,
                         sweepAngle = 360f,
                         useCenter = false,
@@ -387,7 +390,7 @@ private fun FleetMaintenanceGauges(snapshot: ErpWorkspaceSnapshot) {
             title = "Mantto. Ejecutado",
             valueLabel = "$doneTasks / $totalTasks",
             fraction = maintPct,
-            color = if (maintPct >= 0.7f) CyanSecondary else AmberTertiary
+            color = if (maintPct >= 0.7f) kalpeColors.slate else kalpeColors.warning
         )
     }
 }
@@ -404,6 +407,7 @@ private fun RadialGaugeItem(
         animationSpec = tween(durationMillis = 600),
         label = "gauge_$title"
     )
+    val trackColor = MaterialTheme.colorScheme.outlineVariant
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -417,7 +421,7 @@ private fun RadialGaugeItem(
                 val arcSize = Size(size.width - stroke, size.height - stroke)
                 val topLeft = Offset(stroke / 2f, stroke / 2f)
                 drawArc(
-                    color = Color(0xFFE2E8F0),
+                    color = trackColor,
                     startAngle = 140f,
                     sweepAngle = 260f,
                     useCenter = false,

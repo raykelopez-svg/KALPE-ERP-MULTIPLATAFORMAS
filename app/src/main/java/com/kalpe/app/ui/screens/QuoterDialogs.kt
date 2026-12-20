@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -81,10 +82,10 @@ import java.util.Locale
 
 @Composable
 internal fun quoteStatusColors(status: QuoteDraftStatus) = when (status) {
-    QuoteDraftStatus.EN_PROCESO -> CyanContainer to CyanSecondary
-    QuoteDraftStatus.POR_APROBACION -> AmberContainer to AmberTertiary
-    QuoteDraftStatus.APROBADA -> EmeraldContainer to EmeraldSuccess
-    QuoteDraftStatus.RECHAZADA -> CrimsonContainer to CrimsonDanger
+    QuoteDraftStatus.EN_PROCESO -> kalpeColors.slateContainer to kalpeColors.slate
+    QuoteDraftStatus.POR_APROBACION -> kalpeColors.warningContainer to kalpeColors.warning
+    QuoteDraftStatus.APROBADA -> kalpeColors.successContainer to kalpeColors.success
+    QuoteDraftStatus.RECHAZADA -> kalpeColors.dangerContainer to kalpeColors.danger
     QuoteDraftStatus.CANCELADA -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
 }
 
@@ -307,14 +308,14 @@ private fun SavedQuoteRowCard(
                 Text(
                     text = "Nota de gerencia: ${draft.approverNotes}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = EmeraldSuccess
+                    color = kalpeColors.success
                 )
             }
             if (draft.rejectionReason.isNotBlank()) {
                 Text(
                     text = "Motivo de rechazo: ${draft.rejectionReason}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CrimsonDanger
+                    color = kalpeColors.danger
                 )
             }
             if (draft.cancelReason.isNotBlank()) {
@@ -329,7 +330,7 @@ private fun SavedQuoteRowCard(
                     text = "Órdenes de Compra vinculadas: ${draft.linkedPurchaseCodes.joinToString(", ")}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
-                    color = EmeraldSuccess
+                    color = kalpeColors.success
                 )
             }
 
@@ -360,7 +361,7 @@ private fun SavedQuoteRowCard(
                     OutlinedButton(
                         onClick = onReject,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = kalpeColors.danger),
                         modifier = Modifier.testTag("reject_quote_draft_${draft.id}")
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -373,7 +374,7 @@ private fun SavedQuoteRowCard(
                     OutlinedButton(
                         onClick = onCancel,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = kalpeColors.danger),
                         modifier = Modifier.testTag("cancel_quote_draft_${draft.id}")
                     ) {
                         Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -407,7 +408,7 @@ private fun SavedQuoteRowCard(
                     onClick = onDelete,
                     modifier = Modifier.testTag("delete_quote_draft_${draft.id}")
                 ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar cotización", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar cotización", tint = kalpeColors.danger)
                 }
             }
         }
@@ -487,7 +488,7 @@ internal fun ActiveQuoteStatusBanner(
                     OutlinedButton(
                         onClick = onCancelCurrent,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = kalpeColors.danger),
                         modifier = Modifier.testTag("cancel_active_quote_button")
                     ) {
                         Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -570,7 +571,7 @@ internal fun ManualSupplierPriceDialog(
                     Text(
                         text = "No se encontraron proveedores registrados.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = CrimsonDanger
+                        color = kalpeColors.danger
                     )
                 } else {
                     LazyColumn(
@@ -616,8 +617,8 @@ internal fun ManualSupplierPriceDialog(
                                     if (existingOffer != null) {
                                         StatusPill(
                                             label = formatUsd(existingOffer.netBasePriceUsd(line.product.ivaPercent)),
-                                            containerColor = EmeraldContainer,
-                                            contentColor = EmeraldSuccess
+                                            containerColor = kalpeColors.successContainer,
+                                            contentColor = kalpeColors.success
                                         )
                                     }
                                 }

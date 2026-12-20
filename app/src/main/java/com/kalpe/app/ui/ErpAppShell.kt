@@ -1,5 +1,6 @@
 package com.kalpe.app.ui
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -134,6 +135,7 @@ import com.kalpe.app.ui.screens.NoteTemplateStudioScreen
 import com.kalpe.app.ui.screens.OperationsScreen
 import com.kalpe.app.ui.screens.ProjectSelectorScreen
 import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.VerifiedUser
 import com.kalpe.app.data.firebase.KalpeCloudFunctionsClient
 import com.kalpe.app.ui.screens.LegalPrivacyScreen
 import com.kalpe.app.ui.screens.PurchaseApprovalsScreen
@@ -167,6 +169,7 @@ private fun ErpDestination.icon(): ImageVector = when (this) {
     ErpDestination.MACHINERY -> Icons.Rounded.PrecisionManufacturing
     ErpDestination.KARDEX -> Icons.Rounded.History
     ErpDestination.HR_PAYROLL -> Icons.Rounded.Badge
+    ErpDestination.RECEPTION -> Icons.Rounded.VerifiedUser
     ErpDestination.OPERATIONS -> Icons.Rounded.Engineering
     ErpDestination.SALES -> Icons.Rounded.TrendingUp
     ErpDestination.TRANSPORT -> Icons.Rounded.DirectionsCar
@@ -202,7 +205,7 @@ private val DEPARTMENT_GROUPS = listOf(
     DepartmentGroup(
         title = "Compras, Administración y Contabilidad",
         items = listOf(
-            Triple(ErpDestination.PURCHASES, "Compras, Cotizador y RFQ", "Lotes, solicitudes desde Ventas, IA, pagos y aprobaciones"),
+            Triple(ErpDestination.PURCHASES, "Compras y Cotizador", "Lotes, solicitudes desde Ventas, pagos y aprobaciones"),
             Triple(ErpDestination.MARKET, "Kálpe Market B2B", "Explora proveedores verificados, sincroniza precios y gestiona tu Portal"),
             Triple(ErpDestination.FINANCE, "Administración y Contabilidad", "Cuentas por Pagar, Facturación Clientes, SENIAT, Contabilidad y Mobiliario")
         )
@@ -218,8 +221,9 @@ private val DEPARTMENT_GROUPS = listOf(
     DepartmentGroup(
         title = "Talento Humano, Recepción y Comercial",
         items = listOf(
-            Triple(ErpDestination.HR_PAYROLL, "Nómina, Selección y Recepción", "Nómina por cliente, archivo de entrevistas y recepción"),
-            Triple(ErpDestination.SALES, "Ventas y Licitaciones", "Cotización con inventario, RFQ a Compras y propuestas PDF")
+            Triple(ErpDestination.HR_PAYROLL, "Nómina y Selección", "Nómina por cliente y archivo de entrevistas"),
+            Triple(ErpDestination.RECEPTION, "Recepción y Vigilancia", "Visitas, paquetes y validación de salidas internas"),
+            Triple(ErpDestination.SALES, "Ventas y Licitaciones", "Cotización con inventario, solicitudes a Compras y propuestas PDF")
         )
     ),
     DepartmentGroup(
@@ -392,6 +396,7 @@ fun ErpAppShell(
     var qrLabelRequest by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var importerInitialEntity by remember { mutableStateOf<ImportEntityType?>(null) }
     var pendingCatalogTab by remember { mutableStateOf<com.kalpe.app.ui.screens.CatalogSubTab?>(null) }
+    var directPreviewNote by remember { mutableStateOf<com.kalpe.app.data.model.DeliveryNote?>(null) }
 
     // If role permissions change and current destination is no longer permitted, fall back safely
     LaunchedEffect(allowedDestinations, destination) {
@@ -888,7 +893,33 @@ fun ErpAppShell(
                                         initialTab = pendingCatalogTab,
                                         onConsumeInitialTab = { pendingCatalogTab = null },
                                         onSaveProduct = viewModel::saveProduct,
-                                        onSaveSupplier = viewModel::saveSupplier,
+                                        onSaveSupplier = { id, input ->
+                                            viewModel.saveSupplier(
+                                                existingId = id,
+                                                name = input.name,
+                                                rif = input.rif,
+                                                paymentTerms = input.paymentTerms,
+                                                pricesIncludeIva = input.pricesIncludeIva,
+                                                minOrderUsd = input.minOrderUsd,
+                                                logisticsMode = input.logisticsMode,
+                                                fixedFreightUsd = input.fixedFreightUsd,
+                                                corridor = input.corridor,
+                                                distanceKm = input.distanceKm,
+                                                travelMinutes = input.travelMinutes,
+                                                phone = input.phone,
+                                                emails = input.emails,
+                                                address = input.address,
+                                                mapsUrl = input.mapsUrl,
+                                                latitude = input.latitude,
+                                                longitude = input.longitude,
+                                                contactName = input.contactName,
+                                                whatsapp = input.whatsapp,
+                                                category = input.category,
+                                                bankDetails = input.bankDetails,
+                                                notes = input.notes,
+                                                contacts = input.contacts
+                                            )
+                                        },
                                         onSaveClient = { id, cid, input ->
                                             viewModel.saveClientSite(
                                                 existingId = id,
@@ -914,7 +945,14 @@ fun ErpAppShell(
                                                 workEndTime = input.workEndTime,
                                                 workDaysPattern = input.workDaysPattern,
                                                 isInterdiario = input.isInterdiario,
-                                                visitDurationMinutes = input.visitDurationMinutes
+                                                visitDurationMinutes = input.visitDurationMinutes,
+                                                rif = input.rif,
+                                                legalName = input.legalName,
+                                                fiscalAddress = input.fiscalAddress,
+                                                corporateEmails = input.corporateEmails,
+                                                contacts = input.contacts,
+                                                paymentTerms = input.paymentTerms,
+                                                commercialNotes = input.commercialNotes
                                             )
                                         },
                                         onSaveSupplierPrice = viewModel::saveSupplierPrice,
@@ -1123,6 +1161,7 @@ fun ErpAppShell(
                                         onRegisterPayment = viewModel::registerInvoicePayment,
                                         onMarkRetencionSent = viewModel::markInvoiceRetencionSent,
                                         onRegisterRefund = viewModel::registerInvoiceRefund,
+                                        onVoidInvoice = viewModel::voidVendorInvoice,
                                         onDeleteInvoice = viewModel::deleteVendorInvoice,
                                         onCreateClientInvoice = viewModel::createClientInvoice,
                                         onRegisterClientInvoiceCollection = viewModel::registerClientInvoiceCollection,
@@ -1175,8 +1214,10 @@ fun ErpAppShell(
                                         onNotify = viewModel::notifyMessage
                                     )
 
-                                    ErpDestination.HR_PAYROLL -> HrPayrollScreen(
+                                    ErpDestination.HR_PAYROLL,
+                                    ErpDestination.RECEPTION -> HrPayrollScreen(
                                         snapshot = data,
+                                        initialTab = if (destination == ErpDestination.RECEPTION) 2 else 0,
                                         onSavePayroll = { cid, input, bcv ->
                                             viewModel.savePayrollRecord(
                                                 existingId = input.existingId,
@@ -1206,6 +1247,7 @@ fun ErpAppShell(
                                                 periodMonth = input.periodMonth
                                             )
                                         },
+                                        onVoidPayroll = viewModel::voidPayrollRecord,
                                         onDeletePayroll = viewModel::deletePayrollRecord,
                                         onSaveCandidate = { cid, input ->
                                             viewModel.saveRecruitmentCandidate(
@@ -1311,7 +1353,7 @@ fun ErpAppShell(
 
                                     ErpDestination.SALES -> SalesScreen(
                                         snapshot = data,
-                                        onSaveOpportunity = { id, cid, code, client, contact, phone, type, stage, est, mrr, prob, close, scope, notes, items, rfqId, rfqCode, costBase, marginPct, pricingMode, linkedQuote, supName ->
+                                        onSaveOpportunity = { id, cid, code, client, contact, phone, type, stage, est, mrr, prob, close, scope, notes, items, rfqId, rfqCode, costBase, marginPct, pricingMode, linkedQuote, supName, clientDir ->
                                             viewModel.saveSalesOpportunity(
                                                 existingId = id,
                                                 companyId = cid,
@@ -1334,7 +1376,16 @@ fun ErpAppShell(
                                                 marginPercent = marginPct,
                                                 pricingMode = pricingMode,
                                                 linkedQuoteTitle = linkedQuote,
-                                                selectedSupplierName = supName
+                                                selectedSupplierName = supName,
+                                                clientId = clientDir.clientId,
+                                                clientRif = clientDir.clientRif,
+                                                clientLegalName = clientDir.clientLegalName,
+                                                clientAddress = clientDir.clientAddress,
+                                                clientMapsUrl = clientDir.clientMapsUrl,
+                                                corporateEmails = clientDir.corporateEmails,
+                                                contacts = clientDir.contacts,
+                                                paymentTerms = clientDir.paymentTerms,
+                                                syncToClientDirectory = clientDir.syncToClientDirectory
                                             )
                                         },
                                         onCreateSalesRfq = viewModel::createSalesRfqToPurchases,
@@ -1373,12 +1424,26 @@ fun ErpAppShell(
 
                                     ErpDestination.TRANSPORT -> TransportMapsScreen(
                                         snapshot = data,
+                                        activeWorkspace = activeSharedWorkspace,
+                                        currentUserId = viewModel.currentUserId,
+                                        currentUserName = viewModel.currentUserName,
                                         onSaveTrip = viewModel::saveTransportTrip,
                                         onDeleteTrip = viewModel::deleteTransportTrip,
                                         onNotify = viewModel::notifyMessage,
-                                        onOpenDeliveryNotePdf = { _ ->
-                                            viewModel.selectDestination(ErpDestination.DELIVERIES)
-                                            viewModel.notifyMessage("Abriendo Entregas para vista previa PDF (Sin precios por defecto).")
+                                        onOpenDeliveryNotePdf = { note ->
+                                            val matched = data.deliveryNotes.firstOrNull {
+                                                (note.id.isNotBlank() && it.id == note.id) ||
+                                                    (note.controlNumber.isNotBlank() && it.controlNumber.equals(note.controlNumber, ignoreCase = true))
+                                            }
+                                            if (matched != null) {
+                                                directPreviewNote = matched
+                                            } else {
+                                                viewModel.notifyMessage(
+                                                    "No se pudo abrir la vista previa PDF.\n" +
+                                                        "Causa: La nota ${note.controlNumber.ifBlank { note.id }} no está disponible en el historial activo.\n" +
+                                                        "Solución: Verifica en Entregas si fue archivada o actualiza la pantalla."
+                                                )
+                                            }
                                         }
                                     )
 
@@ -1523,7 +1588,7 @@ fun ErpAppShell(
                             text = "Departamentos Kálpe",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = NavyPrimary
+                            color = kalpeColors.navy
                         )
                         Text(
                             text = "Rol activo: $activeRoleLabel • ${allowedDestinations.size} módulos habilitados",
@@ -1541,7 +1606,7 @@ fun ErpAppShell(
                                 text = group.title,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = CyanSecondary
+                                color = kalpeColors.slate
                             )
                             visibleItems.forEach { (dest, title, subtitle) ->
                                 val isSelected = destination == dest
@@ -1881,6 +1946,46 @@ fun ErpAppShell(
                 )
             }
         )
+    }
+
+    directPreviewNote?.let { note ->
+        val comp = snapshot?.activeCompany
+        if (comp != null) {
+            val docTitle = when (note.noteTypeEnum()) {
+                com.kalpe.app.data.model.DeliveryNoteType.RETORNO -> "Nota de Retorno"
+                com.kalpe.app.data.model.DeliveryNoteType.ENTREGA -> "Nota de Entrega"
+            }
+            val savedOv = snapshot.noteTemplates
+                .firstOrNull {
+                    it.companyId == comp.id &&
+                        it.templateType == com.kalpe.app.data.model.NoteTemplateType.NOTA_ENTREGA.code
+                }
+                ?.toOverrides()
+            val initialOv = (savedOv ?: com.kalpe.app.data.model.PdfTextOverrides()).mergedWith(
+                fallbackTitle = docTitle.uppercase(Locale.ROOT),
+                fallbackHeaderNote = comp.pdfHeaderNote,
+                fallbackIntroText = comp.pdfDeliveryIntro,
+                fallbackFooterNote = comp.pdfFooterNote
+            ).let { base ->
+                if (note.notes.isNotBlank()) base.copy(observations = note.notes) else base
+            }
+            com.kalpe.app.ui.components.PdfPreviewDialog(
+                documentTitle = "$docTitle ${note.controlNumber}",
+                fileName = "${note.controlNumber.ifBlank { "nota" }}.pdf",
+                shareSubject = "$docTitle ${note.controlNumber}",
+                initialOverrides = initialOv,
+                initialShowPrices = false,
+                buildPdfWithPricing = { ov, show ->
+                    com.kalpe.app.data.pdf.ErpPdfGenerator.buildDeliveryNotePdf(
+                        comp, note, context, ov, showPrices = show
+                    )
+                },
+                onNotify = viewModel::notifyMessage,
+                onDismiss = { directPreviewNote = null }
+            )
+        } else {
+            directPreviewNote = null
+        }
     }
 
     if (showTutorialOverlay) {

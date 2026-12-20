@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -141,7 +142,7 @@ fun NoteTemplateStudioScreen(
                     value = NoteTemplateType.entries.size.toString(),
                     subtitle = company?.shortName ?: "Empresa activa",
                     icon = Icons.Rounded.Description,
-                    accentColor = NavyPrimary,
+                    accentColor = kalpeColors.navy,
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
@@ -149,7 +150,7 @@ fun NoteTemplateStudioScreen(
                     value = savedByType.size.toString(),
                     subtitle = "Con vista previa real",
                     icon = Icons.Rounded.EditNote,
-                    accentColor = EmeraldSuccess,
+                    accentColor = kalpeColors.success,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -158,7 +159,7 @@ fun NoteTemplateStudioScreen(
         item {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = CyanContainer.copy(alpha = 0.45f),
+                color = kalpeColors.slateContainer.copy(alpha = 0.45f),
                 border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -167,7 +168,7 @@ fun NoteTemplateStudioScreen(
                         text = "Centro de Edición de Notas y Formatos Exportables",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = NavyPrimary
+                        color = kalpeColors.navy
                     )
                     Text(
                         text = "Personaliza títulos, encabezados, redacción, pie de página y firmas de cada documento de ${company?.shortName ?: "tu empresa"}. Antes de guardar, imprimir o compartir cualquier PDF siempre verás su vista previa visual.",
@@ -210,8 +211,8 @@ fun NoteTemplateStudioScreen(
                         Spacer(Modifier.width(8.dp))
                         StatusPill(
                             label = if (isCustomized) "Personalizada" else "Estándar",
-                            containerColor = if (isCustomized) EmeraldContainer else NavyContainer,
-                            contentColor = if (isCustomized) EmeraldSuccess else NavyPrimary
+                            containerColor = if (isCustomized) kalpeColors.successContainer else kalpeColors.navyContainer,
+                            contentColor = if (isCustomized) kalpeColors.success else kalpeColors.navy
                         )
                     }
 
@@ -232,7 +233,7 @@ fun NoteTemplateStudioScreen(
                         Text(
                             text = visTags,
                             style = MaterialTheme.typography.labelSmall,
-                            color = CyanSecondary,
+                            color = kalpeColors.slate,
                             fontWeight = FontWeight.Medium
                         )
                         if (saved.primaryColorHex.isNotBlank() || saved.accentColorHex.isNotBlank()) {

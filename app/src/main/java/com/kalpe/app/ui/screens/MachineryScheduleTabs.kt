@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -107,10 +108,10 @@ fun FleetCategoryControlBoard(assets: List<MachineryAsset>) {
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text("CATEGORÍA", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(2.2f))
-                Text("OP.", style = MaterialTheme.typography.labelSmall, color = EmeraldSuccess, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
-                Text("REP.", style = MaterialTheme.typography.labelSmall, color = AmberTertiary, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
-                Text("BAJA", style = MaterialTheme.typography.labelSmall, color = CrimsonDanger, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
-                Text("TOT.", style = MaterialTheme.typography.labelSmall, color = NavyPrimary, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                Text("OP.", style = MaterialTheme.typography.labelSmall, color = kalpeColors.success, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                Text("REP.", style = MaterialTheme.typography.labelSmall, color = kalpeColors.warning, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                Text("BAJA", style = MaterialTheme.typography.labelSmall, color = kalpeColors.danger, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                Text("TOT.", style = MaterialTheme.typography.labelSmall, color = kalpeColors.navy, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
             }
             HorizontalDivider()
             grouped.forEach { (cat, list) ->
@@ -129,7 +130,7 @@ fun FleetCategoryControlBoard(assets: List<MachineryAsset>) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(2.2f)
                     )
-                    Text("$op", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = EmeraldSuccess, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
+                    Text("$op", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = kalpeColors.success, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
                     Text("$rep", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = if (rep > 0) AmberTertiary else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
                     Text("$baja", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = if (baja > 0) CrimsonDanger else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
                     Text("$tot", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(0.75f))
@@ -249,7 +250,7 @@ fun MaintenanceMonthlyCalendarCard(
                         text = d,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = NavyPrimary,
+                        color = kalpeColors.navy,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f)
                     )
@@ -320,7 +321,7 @@ fun MaintenanceMonthlyCalendarCard(
                                             text = if (syms.isNotBlank()) "${dayTasks.size} $syms" else "${dayTasks.size}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = NavyPrimary,
+                                            color = kalpeColors.navy,
                                             maxLines = 1
                                         )
                                     }
@@ -418,7 +419,7 @@ fun MaintenanceComplianceHeaderCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(8.dp),
-                color = EmeraldSuccess,
+                color = kalpeColors.success,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant
             )
 
@@ -426,7 +427,7 @@ fun MaintenanceComplianceHeaderCard(
                 Text(
                     text = "Desempeño y Carga por Técnico (toca para filtrar)",
                     style = MaterialTheme.typography.labelMedium,
-                    color = NavyPrimary,
+                    color = kalpeColors.navy,
                     fontWeight = FontWeight.SemiBold
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -459,7 +460,7 @@ fun MaintenanceComplianceHeaderCard(
                                             text = sym,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = NavyPrimary
+                                            color = kalpeColors.navy
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
@@ -481,7 +482,7 @@ fun MaintenanceComplianceHeaderCard(
                                 LinearProgressIndicator(
                                     progress = { techPct.coerceIn(0f, 1f) },
                                     modifier = Modifier.fillMaxWidth().height(5.dp),
-                                    color = if (techPct >= 0.5f) EmeraldSuccess else CyanSecondary,
+                                    color = if (techPct >= 0.5f) kalpeColors.success else kalpeColors.slate,
                                     trackColor = MaterialTheme.colorScheme.surface
                                 )
                             }
@@ -525,9 +526,9 @@ fun MaintenanceComplianceHeaderCard(
                         onClick = onClearMonth,
                         modifier = Modifier.testTag("clear_schedule_month_button")
                     ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = CrimsonDanger)
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = kalpeColors.danger)
                         Spacer(Modifier.width(6.dp))
-                        Text("Borrar Mes", color = CrimsonDanger)
+                        Text("Borrar Mes", color = kalpeColors.danger)
                     }
                 }
             }
@@ -548,10 +549,10 @@ fun MaintenanceTaskCardEnhanced(
     val st = task.statusEnum()
     var techMenuOpen by remember { mutableStateOf(false) }
     val (bg, fg) = when (st) {
-        MaintenanceStatus.EJECUTADA -> EmeraldContainer to EmeraldSuccess
-        MaintenanceStatus.PENDIENTE -> AmberContainer to AmberTertiary
-        MaintenanceStatus.REPROGRAMADA -> CyanContainer to CyanSecondary
-        MaintenanceStatus.NO_EJECUTADA -> CrimsonContainer to CrimsonDanger
+        MaintenanceStatus.EJECUTADA -> kalpeColors.successContainer to kalpeColors.success
+        MaintenanceStatus.PENDIENTE -> kalpeColors.warningContainer to kalpeColors.warning
+        MaintenanceStatus.REPROGRAMADA -> kalpeColors.slateContainer to kalpeColors.slate
+        MaintenanceStatus.NO_EJECUTADA -> kalpeColors.dangerContainer to kalpeColors.danger
     }
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -569,8 +570,8 @@ fun MaintenanceTaskCardEnhanced(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        StatusPill(label = task.assetCode, containerColor = NavyContainer, contentColor = NavyPrimary)
-                        StatusPill(label = "${task.frequencyEnum().label} • ${task.shiftEnum().label}", containerColor = CyanContainer, contentColor = CyanSecondary)
+                        StatusPill(label = task.assetCode, containerColor = kalpeColors.navyContainer, contentColor = kalpeColors.navy)
+                        StatusPill(label = "${task.frequencyEnum().label} • ${task.shiftEnum().label}", containerColor = kalpeColors.slateContainer, contentColor = kalpeColors.slate)
                     }
                     Text(
                         text = task.assetDescription,
@@ -728,10 +729,10 @@ fun ServiceScheduleConfigCard(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (config.included) {
                         val v1Desc = "V1: Día ${config.dayV1} (${config.shiftV1}) • ${config.techV1.ifBlank { "Sin asignar" }}"
-                        Text(v1Desc, style = MaterialTheme.typography.labelMedium, color = NavyPrimary, softWrap = true)
+                        Text(v1Desc, style = MaterialTheme.typography.labelMedium, color = kalpeColors.navy, softWrap = true)
                         if (freqEnum == MaintenanceFrequency.QUINCENAL) {
                             val v2Desc = "V2: Día ${config.dayV2} (${config.shiftV2.ifBlank { config.shiftV1 }}) • ${config.techV2.ifBlank { config.techV1 }}"
-                            Text(v2Desc, style = MaterialTheme.typography.labelSmall, color = CyanSecondary, softWrap = true)
+                            Text(v2Desc, style = MaterialTheme.typography.labelSmall, color = kalpeColors.slate, softWrap = true)
                         }
                     } else {
                         Text(
@@ -749,7 +750,7 @@ fun ServiceScheduleConfigCard(
                         contentColor = if (config.included) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     IconButton(onClick = onEdit) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "Configurar sede ${config.location}", tint = NavyPrimary)
+                        Icon(Icons.Rounded.Edit, contentDescription = "Configurar sede ${config.location}", tint = kalpeColors.navy)
                     }
                 }
             }

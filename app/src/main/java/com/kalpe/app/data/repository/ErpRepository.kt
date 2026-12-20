@@ -12,6 +12,7 @@ import com.kalpe.app.data.model.AssignedWorkerRef
 import com.kalpe.app.data.model.ClientDotationItem
 import com.kalpe.app.data.model.ClientSite
 import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.DirectoryContact
 import com.kalpe.app.data.model.DeliveryNote
 import com.kalpe.app.data.model.DeliveryNoteScope
 import com.kalpe.app.data.model.DeliveryNoteType
@@ -692,7 +693,13 @@ class ErpRepository private constructor(
         address: String = "",
         mapsUrl: String = "",
         latitude: Double = 0.0,
-        longitude: Double = 0.0
+        longitude: Double = 0.0,
+        contactName: String = "",
+        whatsapp: String = "",
+        category: String = "",
+        bankDetails: String = "",
+        notes: String = "",
+        contacts: List<DirectoryContact> = emptyList()
     ): Result<Unit> {
         var path = "users/unknown/suppliers"
         return try {
@@ -701,10 +708,20 @@ class ErpRepository private constructor(
             val cleanRif = rif.trim().uppercase(Locale.ROOT).take(30)
             require(cleanName.length >= 2) { "Nombre del proveedor requerido." }
             require(cleanRif.length >= 4) { "RIF del proveedor requerido." }
-            val cleanEmails = emails.map { it.trim().lowercase(Locale.ROOT) }
+            val cleanContacts = contacts.take(30).filter {
+                it.name.isNotBlank() || it.phone.isNotBlank() || it.email.isNotBlank()
+            }
+            val cleanEmails = (emails + cleanContacts.map { it.email })
+                .map { it.trim().lowercase(Locale.ROOT) }
                 .filter { it.contains("@") }
                 .distinct()
                 .take(10)
+            val resolvedPrimaryContact = contactName.trim().ifBlank {
+                cleanContacts.firstOrNull { it.isPrimary }?.name ?: cleanContacts.firstOrNull()?.name.orEmpty()
+            }.take(120)
+            val resolvedPhone = phone.trim().ifBlank {
+                cleanContacts.firstOrNull { it.phone.isNotBlank() }?.phone.orEmpty()
+            }.take(40)
             val resolvedGeo = com.kalpe.app.data.util.GeoDistanceHelper.resolveCoordinates(
                 explicitLat = latitude,
                 explicitLng = longitude,
@@ -726,12 +743,18 @@ class ErpRepository private constructor(
                 "corridor" to corridor.trim().take(80),
                 "distanceKm" to distanceKm.coerceAtLeast(0.0),
                 "travelMinutes" to travelMinutes.coerceAtLeast(0),
-                "phone" to phone.trim().take(40),
+                "phone" to resolvedPhone,
                 "emails" to cleanEmails,
                 "address" to address.trim().take(250),
                 "mapsUrl" to mapsUrl.trim().take(350),
                 "latitude" to resolvedGeo.latitude,
                 "longitude" to resolvedGeo.longitude,
+                "contactName" to resolvedPrimaryContact,
+                "whatsapp" to whatsapp.trim().take(40),
+                "category" to category.trim().take(80),
+                "bankDetails" to bankDetails.trim().take(300),
+                "notes" to notes.trim().take(500),
+                "contacts" to cleanContacts.map { it.toMap() },
                 "updatedAt" to ts
             )
             if (existingId.isNullOrBlank()) {
@@ -778,7 +801,14 @@ class ErpRepository private constructor(
         workEndTime: String = "16:00",
         workDaysPattern: String = "Lun-Vie",
         isInterdiario: Boolean = false,
-        visitDurationMinutes: Int = 60
+        visitDurationMinutes: Int = 60,
+        rif: String = "",
+        legalName: String = "",
+        fiscalAddress: String = "",
+        corporateEmails: List<String> = emptyList(),
+        contacts: List<DirectoryContact> = emptyList(),
+        paymentTerms: String = "",
+        commercialNotes: String = ""
     ): Result<Unit> {
         var path = "users/unknown/clients"
         return try {
@@ -786,6 +816,20 @@ class ErpRepository private constructor(
             val cleanName = name.trim().take(120)
             require(companyId.isNotBlank()) { "Empresa activa requerida." }
             require(cleanName.length >= 2) { "Nombre de estructura o cliente requerido." }
+            val cleanContacts = contacts.take(30).filter {
+                it.name.isNotBlank() || it.phone.isNotBlank() || it.email.isNotBlank()
+            }
+            val cleanEmails = (corporateEmails + cleanContacts.map { it.email })
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.contains("@") }
+                .distinct()
+                .take(15)
+            val resolvedContactName = contactName.trim().ifBlank {
+                cleanContacts.firstOrNull { it.isPrimary }?.name ?: cleanContacts.firstOrNull()?.name.orEmpty()
+            }.take(100)
+            val resolvedContactPhone = contactPhone.trim().ifBlank {
+                cleanContacts.firstOrNull { it.phone.isNotBlank() }?.phone.orEmpty()
+            }.take(40)
 
             val resolvedGeo = com.kalpe.app.data.util.GeoDistanceHelper.resolveCoordinates(
                 explicitLat = latitude,
@@ -803,8 +847,8 @@ class ErpRepository private constructor(
                 "latitude" to resolvedGeo.latitude,
                 "longitude" to resolvedGeo.longitude,
                 "active" to active,
-                "contactName" to contactName.trim().take(100),
-                "contactPhone" to contactPhone.trim().take(40),
+                "contactName" to resolvedContactName,
+                "contactPhone" to resolvedContactPhone,
                 "dotationSummary" to dotationSummary.trim().take(300),
                 "assignedLeaderWorkerId" to assignedLeaderWorkerId.trim().take(128),
                 "assignedLeaderName" to assignedLeaderName.trim().take(120),
@@ -819,6 +863,13 @@ class ErpRepository private constructor(
                 "workDaysPattern" to workDaysPattern.trim().ifBlank { "Lun-Vie" }.take(60),
                 "isInterdiario" to isInterdiario,
                 "visitDurationMinutes" to visitDurationMinutes.coerceIn(15, 480),
+                "rif" to rif.trim().uppercase(Locale.ROOT).take(30),
+                "legalName" to legalName.trim().take(160),
+                "fiscalAddress" to fiscalAddress.trim().take(300),
+                "corporateEmails" to cleanEmails,
+                "contacts" to cleanContacts.map { it.toMap() },
+                "paymentTerms" to paymentTerms.trim().take(80),
+                "commercialNotes" to commercialNotes.trim().take(500),
                 "updatedAt" to ts
             )
             if (existingId.isNullOrBlank()) {

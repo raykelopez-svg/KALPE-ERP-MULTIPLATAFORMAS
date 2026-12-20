@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -133,7 +134,7 @@ fun SuperAdminScreen(
                         Icon(
                             imageVector = Icons.Rounded.AdminPanelSettings,
                             contentDescription = null,
-                            tint = NavyPrimary,
+                            tint = kalpeColors.navy,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(8.dp))
@@ -191,7 +192,7 @@ fun SuperAdminScreen(
             ) {
                 if (isLoading && overview == null) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = CyanSecondary)
+                        CircularProgressIndicator(color = kalpeColors.slate)
                     }
                 } else if (errorMessage != null && overview == null) {
                     Box(
@@ -209,7 +210,7 @@ fun SuperAdminScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Shield,
                                     contentDescription = null,
-                                    tint = CrimsonDanger,
+                                    tint = kalpeColors.danger,
                                     modifier = Modifier.size(36.dp)
                                 )
                                 Text(
@@ -242,29 +243,29 @@ fun SuperAdminScreen(
                     ) {
                         StatusPill(
                             label = "${data.totalWorkspaces} Espacios",
-                            containerColor = NavyContainer,
-                            contentColor = NavyPrimary
+                            containerColor = kalpeColors.navyContainer,
+                            contentColor = kalpeColors.navy
                         )
                         StatusPill(
                             label = "${data.verifiedVendors}/${data.totalVendors} Prov. Verificados",
-                            containerColor = EmeraldContainer,
-                            contentColor = EmeraldSuccess
+                            containerColor = kalpeColors.successContainer,
+                            contentColor = kalpeColors.success
                         )
                         StatusPill(
                             label = "${data.pendingVendors} Pendientes",
-                            containerColor = AmberContainer,
-                            contentColor = AmberTertiary
+                            containerColor = kalpeColors.warningContainer,
+                            contentColor = kalpeColors.warning
                         )
                         StatusPill(
                             label = "${data.totalMarketOrders} Órdenes B2B",
-                            containerColor = CyanContainer,
-                            contentColor = CyanSecondary
+                            containerColor = kalpeColors.slateContainer,
+                            contentColor = kalpeColors.slate
                         )
                         if (data.bcvRate > 0.0) {
                             StatusPill(
                                 label = "BCV Bs. ${String.format(Locale.US, "%.2f", data.bcvRate)}",
-                                containerColor = NavyContainer,
-                                contentColor = NavyPrimary
+                                containerColor = kalpeColors.navyContainer,
+                                contentColor = kalpeColors.navy
                             )
                         }
                     }
@@ -534,7 +535,7 @@ private fun SuperAdminVendorCard(
                     OutlinedButton(
                         onClick = { onChangeStatus("SUSPENDIDO") },
                         enabled = enabled,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = kalpeColors.danger),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(16.dp))

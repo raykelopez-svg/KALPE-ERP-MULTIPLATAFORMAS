@@ -20,6 +20,8 @@ import com.kalpe.app.data.model.ClientDotationItem
 import com.kalpe.app.data.model.ClientInvoice
 import com.kalpe.app.data.model.ClientInvoiceStatus
 import com.kalpe.app.data.model.ClientSite
+import com.kalpe.app.data.model.DirectoryContact
+import com.kalpe.app.data.util.ErpErrorFormatter
 import com.kalpe.app.data.model.Company
 import com.kalpe.app.data.model.DeliveryNote
 import com.kalpe.app.data.model.DeliveryNoteScope
@@ -176,6 +178,7 @@ enum class ErpDestination(val label: String, val moduleKey: ErpModuleKey) {
     MACHINERY("Equipos", ErpModuleKey.MACHINERY),
     KARDEX("Kardex", ErpModuleKey.INVENTORY),
     HR_PAYROLL("Nómina y Talento Humano", ErpModuleKey.HR_PAYROLL),
+    RECEPTION("Recepción y Vigilancia", ErpModuleKey.RECEPTION),
     OPERATIONS("Operaciones", ErpModuleKey.OPERATIONS),
     SALES("Ventas", ErpModuleKey.SALES),
     TRANSPORT("Transporte", ErpModuleKey.TRANSPORT),
@@ -940,8 +943,7 @@ class ErpViewModel(
                             if (currentList.isEmpty()) {
                                 _projectsLoaded.value = true
                                 _projectsLoadState.value = ProjectsLoadState.Error(
-                                    err.localizedMessage?.takeIf { it.isNotBlank() }
-                                        ?: "No se pudo conectar con la nube para cargar tus proyectos. Verifica tu internet e intenta de nuevo."
+                                    ErpErrorFormatter.format(err, "conectar con la nube para cargar tus proyectos")
                                 )
                             }
                         }
@@ -981,9 +983,7 @@ class ErpViewModel(
                         _projectsLoaded.value = true
                         if (_myWorkspaces.value.isEmpty()) {
                             _projectsLoadState.value = ProjectsLoadState.Error(
-                                retryErr.localizedMessage?.takeIf { it.isNotBlank() }
-                                    ?: root.localizedMessage
-                                    ?: "No se pudieron cargar tus espacios corporativos. Pulsa Reintentar."
+                                ErpErrorFormatter.format(retryErr, "cargar tus espacios corporativos")
                             )
                         }
                     }
@@ -1280,10 +1280,10 @@ class ErpViewModel(
                         _snackbarMessage.value = "Tasa oficial BCV sincronizada: Bs. ${String.format(Locale.US, "%.2f", fetched.rate)}/$ (${fetched.sourceLabel})"
                     }
                     .onFailure { err ->
-                        _snackbarMessage.value = err.localizedMessage ?: "No se pudo guardar la tasa BCV."
+                        _snackbarMessage.value = ErpErrorFormatter.format(err, "guardar la tasa BCV")
                     }
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "No se pudo consultar la tasa oficial BCV. Puedes editarla manualmente."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "consultar la tasa oficial BCV. Puedes editarla manualmente")
             }
             _isRefreshingBcv.value = false
         }
@@ -1335,7 +1335,7 @@ class ErpViewModel(
                 erpRepository.setActiveCompany(newId)
                 _snackbarMessage.value = "Empresa $shortName creada y activada."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error al crear empresa."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "crear empresa")
             }
             _isBusy.value = false
         }
@@ -1406,7 +1406,7 @@ class ErpViewModel(
             _isBusy.value = true
             erpRepository.importProductsCsv(companyId, csvText)
                 .onSuccess { count -> _snackbarMessage.value = "$count productos importados al catálogo." }
-                .onFailure { err -> _snackbarMessage.value = err.localizedMessage ?: "Error importando archivo." }
+                .onFailure { err -> _snackbarMessage.value = ErpErrorFormatter.format(err, "importando archivo") }
             _isBusy.value = false
         }
     }
@@ -1428,12 +1428,38 @@ class ErpViewModel(
         address: String = "",
         mapsUrl: String = "",
         latitude: Double = 0.0,
-        longitude: Double = 0.0
+        longitude: Double = 0.0,
+        contactName: String = "",
+        whatsapp: String = "",
+        category: String = "",
+        bankDetails: String = "",
+        notes: String = "",
+        contacts: List<DirectoryContact> = emptyList()
     ) = runAction(if (existingId == null) "Proveedor registrado" else "Proveedor actualizado") {
         erpRepository.saveSupplier(
-            existingId, name, rif, paymentTerms, pricesIncludeIva,
-            minOrderUsd, logisticsMode, fixedFreightUsd, corridor, distanceKm, travelMinutes, phone,
-            emails, address, mapsUrl, latitude, longitude
+            existingId = existingId,
+            name = name,
+            rif = rif,
+            paymentTerms = paymentTerms,
+            pricesIncludeIva = pricesIncludeIva,
+            minOrderUsd = minOrderUsd,
+            logisticsMode = logisticsMode,
+            fixedFreightUsd = fixedFreightUsd,
+            corridor = corridor,
+            distanceKm = distanceKm,
+            travelMinutes = travelMinutes,
+            phone = phone,
+            emails = emails,
+            address = address,
+            mapsUrl = mapsUrl,
+            latitude = latitude,
+            longitude = longitude,
+            contactName = contactName,
+            whatsapp = whatsapp,
+            category = category,
+            bankDetails = bankDetails,
+            notes = notes,
+            contacts = contacts
         )
     }
 
@@ -1461,7 +1487,14 @@ class ErpViewModel(
         workEndTime: String = "16:00",
         workDaysPattern: String = "Lun-Vie",
         isInterdiario: Boolean = false,
-        visitDurationMinutes: Int = 60
+        visitDurationMinutes: Int = 60,
+        rif: String = "",
+        legalName: String = "",
+        fiscalAddress: String = "",
+        corporateEmails: List<String> = emptyList(),
+        contacts: List<DirectoryContact> = emptyList(),
+        paymentTerms: String = "",
+        commercialNotes: String = ""
     ) = runAction(if (existingId == null) "Estructura de cliente registrada" else "Estructura actualizada") {
         erpRepository.saveClientSite(
             existingId = existingId,
@@ -1487,7 +1520,14 @@ class ErpViewModel(
             workEndTime = workEndTime,
             workDaysPattern = workDaysPattern,
             isInterdiario = isInterdiario,
-            visitDurationMinutes = visitDurationMinutes
+            visitDurationMinutes = visitDurationMinutes,
+            rif = rif,
+            legalName = legalName,
+            fiscalAddress = fiscalAddress,
+            corporateEmails = corporateEmails,
+            contacts = contacts,
+            paymentTerms = paymentTerms,
+            commercialNotes = commercialNotes
         )
     }
 
@@ -1507,7 +1547,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteSupplierPrice(priceId: String) = runAction("Precio eliminado de la matriz") {
+    fun deleteSupplierPrice(priceId: String) = runAuditedDelete(
+        collection = "supplier_prices",
+        docId = priceId,
+        module = "CATALOGOS",
+        label = "Precio de proveedor",
+        successMessage = "Precio eliminado de la matriz (respaldado en Auditoría)."
+    ) {
         erpRepository.deleteSupplierPrice(priceId)
     }
 
@@ -1526,7 +1572,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteClientDotation(dotationId: String) = runAction("Dotación eliminada") {
+    fun deleteClientDotation(dotationId: String) = runAuditedDelete(
+        collection = "client_dotations",
+        docId = dotationId,
+        module = "MRP_DOTACION",
+        label = "Dotación de cliente",
+        successMessage = "Dotación eliminada (respaldada en Auditoría)."
+    ) {
         erpRepository.deleteClientDotation(dotationId)
     }
 
@@ -1545,7 +1597,7 @@ class ErpViewModel(
                     _snackbarMessage.value = "Catálogo de productos sincronizado: $created nuevos, $updated actualizados."
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Error importando productos."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "importando productos")
                 }
             _isBusy.value = false
         }
@@ -1559,7 +1611,7 @@ class ErpViewModel(
                     _snackbarMessage.value = "Proveedores sincronizados: $created nuevos, $updated actualizados."
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Error importando proveedores."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "importando proveedores")
                 }
             _isBusy.value = false
         }
@@ -1577,7 +1629,7 @@ class ErpViewModel(
                     _snackbarMessage.value = "Matriz de precios actualizada: $created nuevos, $updated actualizados."
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Error importando precios de proveedores."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "importando precios de proveedores")
                 }
             _isBusy.value = false
         }
@@ -1596,7 +1648,7 @@ class ErpViewModel(
                     _snackbarMessage.value = "Dotaciones MRP cargadas: $created nuevas, $updated actualizadas."
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Error importando dotaciones de clientes."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "importando dotaciones de clientes")
                 }
             _isBusy.value = false
         }
@@ -1956,7 +2008,7 @@ class ErpViewModel(
                 ).onSuccess {
                     _snackbarMessage.value = "Proveedor ${supplier.name} asignado y precio guardado en Matriz Maestra."
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Proveedor asignado, pero no se pudo guardar el precio en la matriz."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "proveedor asignado, pero no se pudo guardar el precio en la matriz")
                 }
             }
         } else {
@@ -2107,7 +2159,7 @@ class ErpViewModel(
                 }
                 _snackbarMessage.value = label
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "No se pudo guardar la cotización."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "guardar la cotización")
             }
             _isBusy.value = false
         }
@@ -2141,7 +2193,7 @@ class ErpViewModel(
                         "Cotización ${draft.quoteCode} rechazada."
                     }
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Error actualizando el estado de la cotización."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "actualizando el estado de la cotización")
                 }
             _isBusy.value = false
         }
@@ -2157,7 +2209,7 @@ class ErpViewModel(
                     }
                     _snackbarMessage.value = "Cotización ${draft.quoteCode} devuelta a En Proceso."
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo reabrir la cotización."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "reabrir la cotización")
                 }
             _isBusy.value = false
         }
@@ -2178,7 +2230,7 @@ class ErpViewModel(
                     }
                     _snackbarMessage.value = "Cotización $quoteCode cancelada."
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo cancelar la cotización."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "cancelar la cotización")
                 }
             _isBusy.value = false
         }
@@ -2209,7 +2261,7 @@ class ErpViewModel(
             ).onSuccess { copyDoc ->
                 _snackbarMessage.value = "Copia creada como ${copyDoc.quoteCode} (En Proceso)."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "No se pudo duplicar la cotización."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "duplicar la cotización")
             }
             _isBusy.value = false
         }
@@ -2218,14 +2270,32 @@ class ErpViewModel(
     fun deleteQuoteDraft(draft: QuoteDraftDocument) {
         viewModelScope.launch {
             _isBusy.value = true
+            val snapshot = financeAuditRepository.captureDocumentSnapshot("quote_drafts", draft.id)
             erpRepository.deleteQuoteDraft(draft.id)
                 .onSuccess {
+                    if (snapshot != null) {
+                        val (compId, capturedId, json) = snapshot
+                        val fallbackComp = (workspaceState.value as? DataLoadState.Success<ErpWorkspaceSnapshot>)?.data?.activeCompany?.id.orEmpty()
+                        financeAuditRepository.recordAuditEvent(
+                            companyId = compId.ifBlank { fallbackComp },
+                            module = "COMPRAS",
+                            action = "ELIMINACION",
+                            documentRef = draft.quoteCode.ifBlank { capturedId.take(16) }.take(60),
+                            summary = "Cotización eliminada (${draft.quoteCode}). Respaldo disponible para consulta y restauración.",
+                            actorName = currentUserName,
+                            actorRole = _activeRoleCode.value,
+                            snapshotCollection = "quote_drafts",
+                            snapshotDocId = capturedId,
+                            snapshotJson = json,
+                            restorable = true
+                        )
+                    }
                     if (_activeQuoteDraftId.value == draft.id) {
                         resetActiveQuoteEditorState()
                     }
-                    _snackbarMessage.value = "Cotización ${draft.quoteCode} eliminada."
+                    _snackbarMessage.value = "Cotización ${draft.quoteCode} eliminada (respaldada en Auditoría)."
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo eliminar la cotización."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "eliminar la cotización ${draft.quoteCode}")
                 }
             _isBusy.value = false
         }
@@ -2288,7 +2358,7 @@ class ErpViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _snackbarMessage.value = e.localizedMessage ?: "Error leyendo el archivo de lote."
+                _snackbarMessage.value = com.kalpe.app.data.util.ErpErrorFormatter.format(e, "leer el archivo de lote")
             } finally {
                 _isBusy.value = false
             }
@@ -2367,7 +2437,7 @@ class ErpViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(VM_TAG, "AI quote optimization failed", e)
-                _quoteAiState.value = QuoteAiState.Error(e.localizedMessage ?: "Error optimizando cotización con IA.")
+                _quoteAiState.value = QuoteAiState.Error(com.kalpe.app.data.util.ErpErrorFormatter.format(e, "optimizar la cotización con análisis"))
             }
         }
     }
@@ -2431,7 +2501,7 @@ class ErpViewModel(
                 _purchasesSubTab.value = 0
                 _snackbarMessage.value = "Generadas ${codes.size} Órdenes de Compra (pendientes de aprobación): ${codes.joinToString(", ")}"
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "No se pudieron generar las Órdenes de Compra."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "generar las Órdenes de Compra")
             }
             _isBusy.value = false
         }
@@ -2571,7 +2641,7 @@ class ErpViewModel(
                     "Nota de Entrega $ctrl emitida y descontada del inventario."
                 }
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "No se pudo emitir la nota."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "emitir la nota")
             }
             _isBusy.value = false
         }
@@ -2603,7 +2673,7 @@ class ErpViewModel(
                     )
                     _snackbarMessage.value = "Nota ${note.controlNumber} anulada y stock reversado"
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Error anulando nota de entrega."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "anulando nota de entrega")
                 }
             _isBusy.value = false
         }
@@ -2624,7 +2694,7 @@ class ErpViewModel(
             ).onSuccess { code ->
                 _snackbarMessage.value = "Solicitud $code creada. Puedes evaluarla con IA."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error creando solicitud."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "creando solicitud")
             }
             _isBusy.value = false
         }
@@ -2692,16 +2762,16 @@ class ErpViewModel(
                 ).onSuccess {
                     _snackbarMessage.value = "Análisis IA completado (Puntaje: ${decision.decisionScore}/100)."
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo guardar el análisis IA."
+                    _snackbarMessage.value = com.kalpe.app.data.util.ErpErrorFormatter.format(err, "guardar el análisis de compra")
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(VM_TAG, "AI purchase analysis timed out", e)
-                _snackbarMessage.value = "La evaluación IA tardó demasiado. Intenta nuevamente."
+                _snackbarMessage.value = "La evaluación tardó demasiado.\nCausa: Tiempo de espera agotado.\nSolución: Verifica tu conexión e intenta nuevamente."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(VM_TAG, "AI purchase analysis failed", e)
-                _snackbarMessage.value = e.localizedMessage ?: "Error ejecutando análisis IA."
+                _snackbarMessage.value = com.kalpe.app.data.util.ErpErrorFormatter.format(e, "ejecutar el análisis de compra")
             } finally {
                 _analyzingRequestId.value = null
             }
@@ -2728,7 +2798,7 @@ class ErpViewModel(
                     )
                     _snackbarMessage.value = if (approve) "Solicitud ${request.requestCode} aprobada" else "Solicitud ${request.requestCode} rechazada"
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Error procesando decisión de compra."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "procesando decisión de compra")
                 }
             _isBusy.value = false
         }
@@ -2750,7 +2820,7 @@ class ErpViewModel(
                     )
                     _snackbarMessage.value = "Compra ${request.requestCode} recibida e ingresada al Kardex"
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Error recibiendo orden de compra."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "recibiendo orden de compra")
                 }
             _isBusy.value = false
         }
@@ -2802,7 +2872,7 @@ class ErpViewModel(
                 )
                 _snackbarMessage.value = "Referencia de pago y reintegro guardada en ${request.requestCode}."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error guardando referencia de pago."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "guardando referencia de pago")
             }
             _isBusy.value = false
         }
@@ -2919,7 +2989,7 @@ class ErpViewModel(
                     "Servicio Especial $code actualizado."
                 }
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error guardando servicio especial."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "guardando servicio especial")
             }
             _isBusy.value = false
         }
@@ -3054,7 +3124,7 @@ class ErpViewModel(
                     _snackbarMessage.value = "Documento adjunto listo para auditoría IA: ${doc.fileName}"
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo leer el archivo adjunto."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "leer el archivo adjunto")
                 }
             _isBusy.value = false
         }
@@ -3113,7 +3183,7 @@ class ErpViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(VM_TAG, "Executive AI briefing failed", e)
-                _executiveAiState.value = AiPanelState.Error(e.localizedMessage ?: "Error al consultar el Asesor IA.")
+                _executiveAiState.value = AiPanelState.Error(com.kalpe.app.data.util.ErpErrorFormatter.format(e, "consultar el Asesor Ejecutivo"))
             }
         }
     }
@@ -3211,7 +3281,7 @@ class ErpViewModel(
                 val stockInfo = if (linkedProduct != null) " y sincronizado con Kardex" else ""
                 _snackbarMessage.value = "${recordType.label} $ctrl registrada$stockInfo."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error registrando movimiento EPP."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "registrando movimiento EPP")
             }
             _isBusy.value = false
         }
@@ -3252,7 +3322,7 @@ class ErpViewModel(
                 _snackbarMessage.value =
                     "${if (recordType == EppRecordType.ENTREGA) "Nota de Entrega" else "Retorno"} N° $ctrl registrada (${created.size} ítems)$kardexTag."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error registrando nota EPP."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "registrando nota EPP")
             }
             _isBusy.value = false
         }
@@ -3271,7 +3341,7 @@ class ErpViewModel(
                     _snackbarMessage.value = "Personal EPP importado: $created nuevos, $updated actualizados."
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Error importando trabajadores."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "importando trabajadores")
                 }
             _isBusy.value = false
         }
@@ -3335,7 +3405,7 @@ class ErpViewModel(
             ).onSuccess { ctrl ->
                 _snackbarMessage.value = "Nota $ctrl registrada. Ubicación actualizada a $destinationLocation."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error registrando movimiento de equipo."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "registrando movimiento de equipo")
             }
             _isBusy.value = false
         }
@@ -3424,7 +3494,7 @@ class ErpViewModel(
                 if (existingMonthTasks.isNotEmpty() && overwriteExisting) {
                     val delRes = eppMachineryRepository.deleteMaintenanceTasksForMonth(companyId, cleanYm)
                     if (delRes.isFailure) {
-                        _snackbarMessage.value = delRes.exceptionOrNull()?.localizedMessage ?: "No se pudo sobrescribir el mes $cleanYm."
+                        _snackbarMessage.value = ErpErrorFormatter.format(delRes.exceptionOrNull(), "sobrescribir el mes $cleanYm")
                         return@launch
                     }
                 }
@@ -3551,16 +3621,46 @@ class ErpViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
+                val targetIds = (workspaceState.value as? DataLoadState.Success<ErpWorkspaceSnapshot>)?.data
+                    ?.maintenanceTasks
+                    ?.filter { it.companyId == companyId && it.scheduledDate.trim().startsWith("${yearMonth.trim()}-") }
+                    ?.map { it.id }
+                    ?.filter { it.isNotBlank() }
+                    ?.take(100)
+                    .orEmpty()
+                val backups = targetIds.mapNotNull { id ->
+                    financeAuditRepository.captureDocumentSnapshot("maintenance_tasks", id)
+                }
                 eppMachineryRepository.deleteMaintenanceTasksForMonth(companyId, yearMonth)
                     .onSuccess { deleted ->
+                        var backedUp = 0
+                        backups.forEach { (compId, capturedId, json) ->
+                            val docRef = runCatching {
+                                org.json.JSONObject(json).optString("scheduledDate").takeIf { it.isNotBlank() }
+                            }.getOrNull() ?: yearMonth
+                            financeAuditRepository.recordAuditEvent(
+                                companyId = compId.ifBlank { companyId },
+                                module = "MANTENIMIENTO",
+                                action = "ELIMINACION",
+                                documentRef = docRef.take(60),
+                                summary = "Visita de mantenimiento $yearMonth eliminada ($docRef). Respaldo disponible para restauración.",
+                                actorName = currentUserName,
+                                actorRole = _activeRoleCode.value,
+                                snapshotCollection = "maintenance_tasks",
+                                snapshotDocId = capturedId,
+                                snapshotJson = json,
+                                restorable = true
+                            )
+                            backedUp++
+                        }
                         _snackbarMessage.value = if (deleted > 0) {
-                            "Cronograma $yearMonth borrado ($deleted visitas eliminadas)."
+                            "Cronograma $yearMonth borrado ($deleted visitas eliminadas, $backedUp respaldadas en Auditoría)."
                         } else {
                             "No había visitas planificadas para $yearMonth."
                         }
                     }
-                    .onFailure {
-                        _snackbarMessage.value = it.localizedMessage ?: "No se pudo borrar el mes $yearMonth."
+                    .onFailure { err ->
+                        _snackbarMessage.value = ErpErrorFormatter.format(err, "borrar el cronograma de mantenimiento $yearMonth")
                     }
             } finally {
                 _isBusy.value = false
@@ -3581,7 +3681,7 @@ class ErpViewModel(
                     _snackbarMessage.value = "Inventario de maquinarias sincronizado: $created nuevos, $updated actualizados."
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Error importando maquinarias."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "importando maquinarias")
                 }
             _isBusy.value = false
         }
@@ -3650,7 +3750,7 @@ class ErpViewModel(
                 }
                 _snackbarMessage.value = "Factura registrada y enviada a Administración. Ref: $refCode$costMsg"
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error registrando factura en Cuentas por Pagar."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "registrando factura en Cuentas por Pagar")
             }
             _isBusy.value = false
         }
@@ -3697,12 +3797,12 @@ class ErpViewModel(
                 paymentBsAmount = paymentBsAmount
             ).onSuccess { newStatus ->
                 _snackbarMessage.value = if (newStatus == InvoiceStatus.PAGADA) {
-                    "Factura ${invoice.invoiceNumber} pagada con comprobante cargado. Administración ya puede emitir retención y correo."
+                    "Factura ${invoice.invoiceNumber} pagada con comprobante y asentada en Contabilidad."
                 } else {
-                    "Abono registrado en ${invoice.invoiceNumber} (ABONADA)."
+                    "Abono registrado en ${invoice.invoiceNumber} y asentado en Contabilidad."
                 }
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error registrando pago de factura."
+                _snackbarMessage.value = com.kalpe.app.data.util.ErpErrorFormatter.format(err, "registrar el pago de la factura")
             }
             _isBusy.value = false
         }
@@ -3742,16 +3842,39 @@ class ErpViewModel(
                 actorName = currentUserName,
                 actorRole = _activeRoleCode.value
             ).onSuccess { totalRefund ->
-                _snackbarMessage.value = "Reintegro registrado en ${invoice.invoiceNumber} (Total reintegrado: $${String.format(Locale.US, "%.2f", totalRefund)})."
+                _snackbarMessage.value = "Reintegro registrado en ${invoice.invoiceNumber} y asentado en Contabilidad (Total: $${String.format(Locale.US, "%.2f", totalRefund)})."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error registrando reintegro."
+                _snackbarMessage.value = com.kalpe.app.data.util.ErpErrorFormatter.format(err, "registrar el reintegro")
             }
             _isBusy.value = false
         }
     }
 
-    fun deleteVendorInvoice(invoice: VendorInvoice) = runAction("Factura eliminada de Cuentas por Pagar") {
-        financeAuditRepository.deleteVendorInvoice(invoice)
+    fun voidVendorInvoice(invoice: VendorInvoice, reason: String) {
+        if (!hasActionPermission(ErpActionPermission.PAY_INVOICES)) {
+            _snackbarMessage.value = "No se puede anular la factura ${invoice.invoiceNumber}.\nCausa: Tu rol no tiene permiso de tesorería.\nSolución: Solicita a Gerencia o Administración realizar la anulación."
+            return
+        }
+        runAction("Factura ${invoice.invoiceNumber} anulada y trazabilidad conservada") {
+            financeAuditRepository.voidVendorInvoice(invoice, reason, currentUserName, _activeRoleCode.value)
+        }
+    }
+
+    fun deleteVendorInvoice(invoice: VendorInvoice) {
+        val check = com.kalpe.app.data.util.SafeDeletionPolicy.checkVendorInvoiceDeletion(invoice)
+        if (!check.allowed) {
+            _snackbarMessage.value = check.message
+            return
+        }
+        runAuditedDelete(
+            collection = "vendor_invoices",
+            docId = invoice.id,
+            module = "CXP_FISCAL",
+            label = "Factura de proveedor",
+            successMessage = "Factura eliminada de Cuentas por Pagar (respaldada en Auditoría)."
+        ) {
+            financeAuditRepository.deleteVendorInvoice(invoice)
+        }
     }
 
     // --- CLIENT INVOICING (FACTURACION A CLIENTES - ADMINISTRACION) ---
@@ -3792,7 +3915,7 @@ class ErpViewModel(
             ).onSuccess { invNo ->
                 _snackbarMessage.value = "Factura $invNo emitida al cliente $clientName."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error emitiendo factura a cliente."
+                _snackbarMessage.value = com.kalpe.app.data.util.ErpErrorFormatter.format(err, "emitir la factura al cliente")
             }
             _isBusy.value = false
         }
@@ -3824,7 +3947,7 @@ class ErpViewModel(
                     "Abono de cobro registrado en ${invoice.invoiceNumber} y asentado en Contabilidad."
                 }
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error registrando cobro de factura."
+                _snackbarMessage.value = com.kalpe.app.data.util.ErpErrorFormatter.format(err, "registrar el cobro de la factura")
             }
             _isBusy.value = false
         }
@@ -3834,8 +3957,21 @@ class ErpViewModel(
         financeAuditRepository.voidClientInvoice(invoice, reason, currentUserName, _activeRoleCode.value)
     }
 
-    fun deleteClientInvoice(invoice: ClientInvoice) = runAction("Factura eliminada") {
-        financeAuditRepository.deleteClientInvoice(invoice)
+    fun deleteClientInvoice(invoice: ClientInvoice) {
+        val check = com.kalpe.app.data.util.SafeDeletionPolicy.checkClientInvoiceDeletion(invoice)
+        if (!check.allowed) {
+            _snackbarMessage.value = check.message
+            return
+        }
+        runAuditedDelete(
+            collection = "client_invoices",
+            docId = invoice.id,
+            module = "FACTURACION_CLIENTES",
+            label = "Factura de cliente",
+            successMessage = "Factura eliminada (respaldada en Auditoría)."
+        ) {
+            financeAuditRepository.deleteClientInvoice(invoice)
+        }
     }
 
     // --- PROJECTS, MULTI-USER WORKSPACES & REAL DATA LOADER ---
@@ -3914,11 +4050,11 @@ class ErpViewModel(
                         refreshProjects()
                         _snackbarMessage.value = "Espacio '$cleanProjectName' creado y guardado en la nube."
                     }.onFailure { err ->
-                        _snackbarMessage.value = err.localizedMessage ?: "Error inicializando el espacio en la nube."
+                        _snackbarMessage.value = ErpErrorFormatter.format(err, "inicializando el espacio en la nube")
                     }
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo guardar el espacio. Verifica tu conexión."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "guardar el espacio. Verifica tu conexión")
                 }
             _projectSyncStatus.value = null
             _isBusy.value = false
@@ -3933,7 +4069,7 @@ class ErpViewModel(
             val targetWsId = created.getOrElse { err ->
                 _projectSyncStatus.value = null
                 _isBusy.value = false
-                _snackbarMessage.value = err.localizedMessage ?: "No se pudo crear el espacio de demostración."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "crear el espacio de demostración")
                 return@launch
             }
 
@@ -3953,7 +4089,7 @@ class ErpViewModel(
                 _projectSelectedInSession.value = true
                 refreshProjects()
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error cargando datos de demostración."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "cargando datos de demostración")
             }
             _projectSyncStatus.value = null
             _isBusy.value = false
@@ -3976,7 +4112,7 @@ class ErpViewModel(
                     _snackbarMessage.value = "Proyecto '$name' activado. Ya puedes crear códigos y QR."
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo crear el proyecto."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "crear el proyecto")
                 }
             _isBusy.value = false
         }
@@ -4011,7 +4147,7 @@ class ErpViewModel(
                 val roleName = workspace.roleLabelForCode(roleCode)
                 _snackbarMessage.value = "Código único '$generated' generado para ${company.shortName} ($roleName)."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "No se pudo generar el código único de la empresa."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "generar el código único de la empresa")
             }
             _isBusy.value = false
         }
@@ -4042,7 +4178,7 @@ class ErpViewModel(
                 val roleLabel = workspace.roleLabelForCode(roleCode)
                 _snackbarMessage.value = "Código '$normalized' ($roleLabel) creado y listo para compartir o mostrar código QR."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "No se pudo crear el código de acceso."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "crear el código de acceso")
             }
             _isBusy.value = false
         }
@@ -4099,7 +4235,7 @@ class ErpViewModel(
                 }
                 .onFailure { err ->
                     _isBusy.value = false
-                    onError(err.localizedMessage ?: "Usuario o clave incorrectos para este proyecto.")
+                    onError(ErpErrorFormatter.format(err, "verificar el usuario o clave para este proyecto"))
                 }
         }
     }
@@ -4113,7 +4249,7 @@ class ErpViewModel(
                         "Solicitud enviada a Gerencia de '${req.workspaceName}'. Espera su aprobación y el usuario/clave asignado."
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo enviar la solicitud de acceso."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "enviar la solicitud de acceso")
                 }
             _isBusy.value = false
         }
@@ -4209,7 +4345,7 @@ class ErpViewModel(
                 .onSuccess { saved ->
                     _snackbarMessage.value = "Rol personalizado '${saved.label}' guardado."
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo guardar el rol personalizado."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "guardar el rol personalizado")
                 }
             _isBusy.value = false
         }
@@ -4222,7 +4358,7 @@ class ErpViewModel(
                 .onSuccess {
                     _snackbarMessage.value = "Rol personalizado eliminado."
                 }.onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo eliminar el rol."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "eliminar el rol")
                 }
             _isBusy.value = false
         }
@@ -4244,7 +4380,7 @@ class ErpViewModel(
                     onResult(ok, if (ok) null else "PIN incorrecto. Intenta nuevamente.")
                 }
                 .onFailure { err ->
-                    onResult(false, err.localizedMessage ?: "No se pudo verificar el PIN.")
+                    onResult(false, ErpErrorFormatter.format(err, "verificar el PIN"))
                 }
         }
     }
@@ -4266,7 +4402,7 @@ class ErpViewModel(
                     _snackbarMessage.value = "Proyecto '${workspace.name}' eliminado."
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "No se pudo borrar el proyecto."
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "borrar el proyecto")
                 }
             _isBusy.value = false
         }
@@ -4300,7 +4436,13 @@ class ErpViewModel(
         weekendDaysWorked: Int = 0,
         holidaysWorked: Int = 0,
         periodMonth: String = ""
-    ) = runAction(if (existingId == null) "Recibo de nómina registrado" else "Recibo de nómina actualizado") {
+    ) = runAction(
+        when {
+            status == PayrollStatus.PAGADA -> "Recibo de nómina pagado y asentado en Contabilidad"
+            existingId == null -> "Recibo de nómina registrado"
+            else -> "Recibo de nómina actualizado"
+        }
+    ) {
         departmentRepository.savePayrollRecord(
             existingId = existingId,
             companyId = companyId,
@@ -4330,8 +4472,31 @@ class ErpViewModel(
         )
     }
 
-    fun deletePayrollRecord(id: String) = runAction("Registro de nómina eliminado") {
-        departmentRepository.deletePayrollRecord(id)
+    fun voidPayrollRecord(record: PayrollRecord, reason: String) = runAction(
+        "Recibo de nómina anulado${if (record.statusEnum() == PayrollStatus.PAGADA) " y revertido en Contabilidad" else ""}"
+    ) {
+        departmentRepository.voidPayrollRecord(record, reason, currentUserName, _activeRoleCode.value)
+    }
+
+    fun deletePayrollRecord(id: String) {
+        val snap = (workspaceState.value as? DataLoadState.Success<ErpWorkspaceSnapshot>)?.data
+        val record = snap?.payrollRecords?.firstOrNull { it.id == id }
+        if (record != null) {
+            val check = com.kalpe.app.data.util.SafeDeletionPolicy.checkPayrollDeletion(record)
+            if (!check.allowed) {
+                _snackbarMessage.value = check.message
+                return
+            }
+        }
+        runAuditedDelete(
+            collection = "payroll_records",
+            docId = id,
+            module = "NOMINA_RRHH",
+            label = "Recibo de nómina",
+            successMessage = "Registro de nómina eliminado (respaldado en Auditoría)."
+        ) {
+            departmentRepository.deletePayrollRecord(id)
+        }
     }
 
     fun saveRecruitmentCandidate(
@@ -4456,7 +4621,7 @@ class ErpViewModel(
                         validated = false
                     )
                 }.onFailure { err ->
-                    statusDetail = err.localizedMessage ?: "No se pudo emitir nota automática."
+                    statusDetail = ErpErrorFormatter.format(err, "emitir nota automática")
                 }
             } else {
                 val itemsToQuote = listOf(
@@ -4578,13 +4743,19 @@ class ErpViewModel(
                 )
                 _snackbarMessage.value = "${candidate.fullName} contratado con tallas reales (${candidate.effectiveShirtSize()}/${candidate.effectivePantsSize()}/${candidate.effectiveBootSize()}) y agregado al Personal activo."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error al contratar postulante."
+                _snackbarMessage.value = com.kalpe.app.data.util.ErpErrorFormatter.format(err, "contratar al postulante")
             }
             _isBusy.value = false
         }
     }
 
-    fun deleteRecruitmentCandidate(id: String) = runAction("Postulante eliminado") {
+    fun deleteRecruitmentCandidate(id: String) = runAuditedDelete(
+        collection = "recruitment_candidates",
+        docId = id,
+        module = "SELECCION_RRHH",
+        label = "Postulante",
+        successMessage = "Postulante eliminado (respaldado en Auditoría)."
+    ) {
         departmentRepository.deleteRecruitmentCandidate(id)
     }
 
@@ -4622,7 +4793,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteOperationSupervision(id: String) = runAction("Reporte de supervisión eliminado") {
+    fun deleteOperationSupervision(id: String) = runAuditedDelete(
+        collection = "operation_supervisions",
+        docId = id,
+        module = "OPERACIONES",
+        label = "Reporte de supervisión",
+        successMessage = "Reporte de supervisión eliminado (respaldado en Auditoría)."
+    ) {
         departmentRepository.deleteOperationSupervision(id)
     }
 
@@ -4652,36 +4829,166 @@ class ErpViewModel(
         marginPercent: Double = 30.0,
         pricingMode: String = "AUTO_MARGIN",
         linkedQuoteTitle: String = "",
-        selectedSupplierName: String = ""
-    ) = runAction(if (existingId == null) "Oportunidad comercial creada" else "Oportunidad comercial actualizada") {
-        departmentRepository.saveSalesOpportunity(
-            existingId = existingId,
-            companyId = companyId,
-            proposalCode = proposalCode,
-            clientName = clientName,
-            contactName = contactName,
-            contactPhone = contactPhone,
-            opportunityType = opportunityType,
-            stage = stage,
-            estimatedAmountUsd = estimatedAmountUsd,
-            monthlyRecurringUsd = monthlyRecurringUsd,
-            probabilityPercent = probabilityPercent,
-            expectedCloseDate = expectedCloseDate,
-            scopeDescription = scopeDescription,
-            notes = notes,
-            items = items,
-            linkedRfqId = linkedRfqId,
-            linkedRfqCode = linkedRfqCode,
-            billingNotified = billingNotified,
-            warehouseNotified = warehouseNotified,
-            transportNotified = transportNotified,
-            recruitmentNotified = recruitmentNotified,
-            costBaseUsd = costBaseUsd,
-            marginPercent = marginPercent,
-            pricingMode = pricingMode,
-            linkedQuoteTitle = linkedQuoteTitle,
-            selectedSupplierName = selectedSupplierName
+        selectedSupplierName: String = "",
+        clientId: String = "",
+        clientRif: String = "",
+        clientLegalName: String = "",
+        clientAddress: String = "",
+        clientMapsUrl: String = "",
+        corporateEmails: List<String> = emptyList(),
+        contacts: List<DirectoryContact> = emptyList(),
+        paymentTerms: String = "",
+        syncToClientDirectory: Boolean = false
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val resolvedClientId = if (syncToClientDirectory && clientName.trim().length >= 2) {
+                syncClientDirectoryFromOpportunity(
+                    companyId = companyId,
+                    explicitClientId = clientId,
+                    clientName = clientName.trim(),
+                    rif = clientRif.trim(),
+                    legalName = clientLegalName.trim(),
+                    address = clientAddress.trim(),
+                    mapsUrl = clientMapsUrl.trim(),
+                    contactName = contactName.trim(),
+                    contactPhone = contactPhone.trim(),
+                    corporateEmails = corporateEmails,
+                    contacts = contacts,
+                    paymentTerms = paymentTerms.trim()
+                )
+            } else {
+                clientId
+            }
+
+            val result = departmentRepository.saveSalesOpportunity(
+                existingId = existingId,
+                companyId = companyId,
+                proposalCode = proposalCode,
+                clientName = clientName,
+                contactName = contactName,
+                contactPhone = contactPhone,
+                opportunityType = opportunityType,
+                stage = stage,
+                estimatedAmountUsd = estimatedAmountUsd,
+                monthlyRecurringUsd = monthlyRecurringUsd,
+                probabilityPercent = probabilityPercent,
+                expectedCloseDate = expectedCloseDate,
+                scopeDescription = scopeDescription,
+                notes = notes,
+                items = items,
+                linkedRfqId = linkedRfqId,
+                linkedRfqCode = linkedRfqCode,
+                billingNotified = billingNotified,
+                warehouseNotified = warehouseNotified,
+                transportNotified = transportNotified,
+                recruitmentNotified = recruitmentNotified,
+                costBaseUsd = costBaseUsd,
+                marginPercent = marginPercent,
+                pricingMode = pricingMode,
+                linkedQuoteTitle = linkedQuoteTitle,
+                selectedSupplierName = selectedSupplierName,
+                clientId = resolvedClientId,
+                clientRif = clientRif,
+                clientLegalName = clientLegalName,
+                clientAddress = clientAddress,
+                clientMapsUrl = clientMapsUrl,
+                corporateEmails = corporateEmails,
+                contacts = contacts,
+                paymentTerms = paymentTerms
+            )
+            result.onSuccess {
+                val baseMsg = if (existingId == null) "Oportunidad comercial creada" else "Oportunidad comercial actualizada"
+                val syncSuffix = if (syncToClientDirectory && resolvedClientId.isNotBlank()) " y cliente sincronizado en Cartera." else "."
+                _snackbarMessage.value = "$baseMsg$syncSuffix"
+            }.onFailure { err ->
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "guardar la oportunidad comercial")
+            }
+            _isBusy.value = false
+        }
+    }
+
+    private suspend fun syncClientDirectoryFromOpportunity(
+        companyId: String,
+        explicitClientId: String,
+        clientName: String,
+        rif: String,
+        legalName: String,
+        address: String,
+        mapsUrl: String,
+        contactName: String,
+        contactPhone: String,
+        corporateEmails: List<String>,
+        contacts: List<DirectoryContact>,
+        paymentTerms: String
+    ): String {
+        val currentClients = (workspaceState.value as? DataLoadState.Success<ErpWorkspaceSnapshot>)?.data?.clients.orEmpty()
+        val normRif = rif.uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9]"), "")
+        val existingClient = currentClients.firstOrNull {
+            explicitClientId.isNotBlank() && it.id == explicitClientId
+        } ?: currentClients.firstOrNull {
+            normRif.length >= 6 && it.rif.uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9]"), "") == normRif
+        } ?: currentClients.firstOrNull {
+            it.companyId == companyId && it.name.trim().equals(clientName, ignoreCase = true)
+        }
+
+        val mergedEmails = ((existingClient?.allCorporateEmails().orEmpty()) + corporateEmails + contacts.map { it.email })
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.contains("@") }
+            .distinct()
+
+        val mergedContacts = if (existingClient == null) {
+            contacts
+        } else {
+            val base = existingClient.parsedContacts().toMutableList()
+            contacts.forEach { incoming ->
+                val exists = base.any {
+                    it.name.equals(incoming.name, ignoreCase = true) &&
+                        (it.email.equals(incoming.email, ignoreCase = true) || incoming.email.isBlank())
+                }
+                if (!exists) base.add(incoming)
+            }
+            base
+        }
+
+        val saveRes = erpRepository.saveClientSite(
+            existingId = existingClient?.id,
+            companyId = existingClient?.companyId?.ifBlank { companyId } ?: companyId,
+            name = existingClient?.name?.ifBlank { clientName } ?: clientName,
+            address = existingClient?.address?.ifBlank { address } ?: address,
+            contactName = existingClient?.contactName?.ifBlank { contactName } ?: contactName,
+            contactPhone = existingClient?.contactPhone?.ifBlank { contactPhone } ?: contactPhone,
+            dotationSummary = existingClient?.dotationSummary.orEmpty(),
+            mapsUrl = existingClient?.mapsUrl?.ifBlank { mapsUrl } ?: mapsUrl,
+            active = existingClient?.active ?: true,
+            latitude = existingClient?.latitude ?: 0.0,
+            longitude = existingClient?.longitude ?: 0.0,
+            assignedLeaderWorkerId = existingClient?.assignedLeaderWorkerId.orEmpty(),
+            assignedLeaderName = existingClient?.assignedLeaderName.orEmpty(),
+            operatorCount = existingClient?.operatorCount ?: 0,
+            utilityCount = existingClient?.utilityCount ?: 0,
+            vacationerCount = existingClient?.vacationerCount ?: 0,
+            uniformType = existingClient?.uniformType.orEmpty(),
+            eppFrequency = existingClient?.eppFrequency?.ifBlank { "SEMESTRAL" } ?: "SEMESTRAL",
+            eppProfileNotes = existingClient?.eppProfileNotes.orEmpty(),
+            workStartTime = existingClient?.workStartTime?.ifBlank { "07:00" } ?: "07:00",
+            workEndTime = existingClient?.workEndTime?.ifBlank { "16:00" } ?: "16:00",
+            workDaysPattern = existingClient?.workDaysPattern?.ifBlank { "Lun-Vie" } ?: "Lun-Vie",
+            isInterdiario = existingClient?.isInterdiario ?: false,
+            visitDurationMinutes = existingClient?.visitDurationMinutes ?: 60,
+            rif = existingClient?.rif?.ifBlank { rif } ?: rif,
+            legalName = existingClient?.legalName?.ifBlank { legalName } ?: legalName,
+            fiscalAddress = existingClient?.fiscalAddress?.ifBlank { address } ?: address,
+            corporateEmails = mergedEmails,
+            contacts = mergedContacts,
+            paymentTerms = existingClient?.paymentTerms?.ifBlank { paymentTerms } ?: paymentTerms,
+            commercialNotes = existingClient?.commercialNotes.orEmpty()
         )
+        return if (saveRes.isSuccess) {
+            existingClient?.id.orEmpty()
+        } else {
+            existingClient?.id.orEmpty()
+        }
     }
 
     fun sendQuoteBatchToSales(
@@ -4760,7 +5067,7 @@ class ErpViewModel(
                 notifyMessage("Cotización enviada a Ventas ($nextCode) con margen ${String.format(Locale.US, "%.1f", clampedMargin)}%.")
                 selectDestination(ErpDestination.SALES)
             }.onFailure { err ->
-                notifyMessage(err.localizedMessage ?: "No se pudo enviar la cotización a Ventas.")
+                notifyMessage(ErpErrorFormatter.format(err, "enviar la cotización a Ventas"))
             }
         }
     }
@@ -5056,7 +5363,7 @@ class ErpViewModel(
                 )
                 _snackbarMessage.value = "RFQ $rfqCode enviada a Compras para buscar proveedor y catalogar ítems."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "No se pudo generar la solicitud a Compras."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "generar la solicitud a Compras")
             }
             _isBusy.value = false
         }
@@ -5237,7 +5544,13 @@ class ErpViewModel(
         )
     }
 
-    fun deleteCleaningSchedule(id: String) = runAction("Actividad de cronograma eliminada") {
+    fun deleteCleaningSchedule(id: String) = runAuditedDelete(
+        collection = "cleaning_schedules",
+        docId = id,
+        module = "OPERACIONES_LIMPIEZA",
+        label = "Actividad de cronograma",
+        successMessage = "Actividad de cronograma eliminada (respaldada en Auditoría)."
+    ) {
         v3OperationsRepository.deleteCleaningSchedule(id)
     }
 
@@ -5282,7 +5595,7 @@ class ErpViewModel(
                 if (existing.isNotEmpty() && overwriteExisting) {
                     val delRes = v3OperationsRepository.deleteCleaningSchedulesForMonth(companyId, cleanYm, cleanLeader)
                     if (delRes.isFailure) {
-                        _snackbarMessage.value = delRes.exceptionOrNull()?.localizedMessage ?: "No se pudo sobrescribir el mes."
+                        _snackbarMessage.value = ErpErrorFormatter.format(delRes.exceptionOrNull(), "sobrescribir el mes")
                         return@launch
                     }
                 }
@@ -5363,17 +5676,52 @@ class ErpViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
+                val cleanLeader = leaderName?.trim().orEmpty()
+                val targetIds = (workspaceState.value as? DataLoadState.Success<ErpWorkspaceSnapshot>)?.data
+                    ?.cleaningSchedules
+                    ?.filter { item ->
+                        item.companyId == companyId &&
+                            item.scheduledVisitDate.trim().startsWith("${yearMonth.trim()}-") &&
+                            (cleanLeader.isBlank() || item.leaderName.trim().equals(cleanLeader, ignoreCase = true))
+                    }
+                    ?.map { it.id }
+                    ?.filter { it.isNotBlank() }
+                    ?.take(100)
+                    .orEmpty()
+                val backups = targetIds.mapNotNull { id ->
+                    financeAuditRepository.captureDocumentSnapshot("cleaning_schedules", id)
+                }
                 v3OperationsRepository.deleteCleaningSchedulesForMonth(companyId, yearMonth, leaderName)
                     .onSuccess { deleted ->
+                        var backedUp = 0
+                        backups.forEach { (compId, capturedId, json) ->
+                            val docRef = runCatching {
+                                org.json.JSONObject(json).optString("scheduledVisitDate").takeIf { it.isNotBlank() }
+                            }.getOrNull() ?: yearMonth
+                            financeAuditRepository.recordAuditEvent(
+                                companyId = compId.ifBlank { companyId },
+                                module = "CRONOGRAMAS",
+                                action = "ELIMINACION",
+                                documentRef = docRef.take(60),
+                                summary = "Visita de liderazgo $yearMonth eliminada ($docRef). Respaldo disponible para restauración.",
+                                actorName = currentUserName,
+                                actorRole = _activeRoleCode.value,
+                                snapshotCollection = "cleaning_schedules",
+                                snapshotDocId = capturedId,
+                                snapshotJson = json,
+                                restorable = true
+                            )
+                            backedUp++
+                        }
                         val scopeLabel = leaderName?.takeIf { it.isNotBlank() }?.let { " de $it" } ?: ""
                         _snackbarMessage.value = if (deleted > 0) {
-                            "Visitas del mes $yearMonth$scopeLabel borradas ($deleted registros)."
+                            "Visitas del mes $yearMonth$scopeLabel borradas ($deleted registros, $backedUp respaldados en Auditoría)."
                         } else {
                             "No había visitas programadas en $yearMonth$scopeLabel."
                         }
                     }
-                    .onFailure {
-                        _snackbarMessage.value = it.localizedMessage ?: "No se pudo borrar el cronograma del mes $yearMonth."
+                    .onFailure { err ->
+                        _snackbarMessage.value = ErpErrorFormatter.format(err, "borrar el cronograma de limpieza $yearMonth")
                     }
             } finally {
                 _isBusy.value = false
@@ -5455,7 +5803,13 @@ class ErpViewModel(
         tollCostUsd: Double = 0.0,
         cancelReason: String = "",
         earlyReturnReason: String = "",
-        requestNonce: String = ""
+        requestNonce: String = "",
+        driverUserId: String = "",
+        driverWorkerId: String = "",
+        driverLat: Double = 0.0,
+        driverLng: Double = 0.0,
+        driverLocationAddress: String = "",
+        driverLocationUpdatedAt: String = ""
     ) = runAction(if (existingId == null) "Viaje de transporte registrado" else "Estado de viaje actualizado") {
         val currentSnap = (workspaceState.value as? DataLoadState.Success<ErpWorkspaceSnapshot>)?.data
         val allTrips = currentSnap?.allTransportTrips.orEmpty()
@@ -5533,7 +5887,13 @@ class ErpViewModel(
             tollCostUsd = tollCostUsd,
             cancelReason = cancelReason,
             earlyReturnReason = earlyReturnReason,
-            requestNonce = requestNonce
+            requestNonce = requestNonce,
+            driverUserId = driverUserId,
+            driverWorkerId = driverWorkerId,
+            driverLat = driverLat,
+            driverLng = driverLng,
+            driverLocationAddress = driverLocationAddress,
+            driverLocationUpdatedAt = driverLocationUpdatedAt
         )
 
         // Reception / Garita cross-sync on real transitions (SALIDA on EN_RUTA, ENTRADA on COMPLETADO)
@@ -5661,8 +6021,29 @@ class ErpViewModel(
         )
     }
 
-    fun deleteMachineryTechnician(id: String) = runAction("Técnico eliminado") {
-        v3OperationsRepository.deleteMachineryTechnician(id)
+    fun deleteMachineryTechnician(id: String) {
+        val snap = (workspaceState.value as? DataLoadState.Success<ErpWorkspaceSnapshot>)?.data
+        val tech = snap?.machineryTechnicians?.firstOrNull { it.id == id }
+        if (tech != null) {
+            val check = com.kalpe.app.data.util.SafeDeletionPolicy.checkMachineryTechnicianDeletion(
+                technicianId = tech.id,
+                technicianName = tech.fullName,
+                maintenanceTasks = snap.maintenanceTasks
+            )
+            if (!check.allowed) {
+                _snackbarMessage.value = check.message
+                return
+            }
+        }
+        runAuditedDelete(
+            collection = "machinery_technicians",
+            docId = id,
+            module = "MAQUINARIAS",
+            label = "Técnico",
+            successMessage = "Técnico eliminado (respaldado en Auditoría)."
+        ) {
+            v3OperationsRepository.deleteMachineryTechnician(id)
+        }
     }
 
     // --- GROUP LOANS & INTER-COMPANY STOCK REQUESTS ---
@@ -5703,8 +6084,25 @@ class ErpViewModel(
         groupLoansRepository.finishWorkerLoan(loanId)
     }
 
-    fun deleteWorkerLoan(loanId: String) = runAction("Préstamo eliminado") {
-        groupLoansRepository.deleteWorkerLoan(loanId)
+    fun deleteWorkerLoan(loanId: String) {
+        val snap = (workspaceState.value as? DataLoadState.Success<ErpWorkspaceSnapshot>)?.data
+        val loan = snap?.workerLoans?.firstOrNull { it.id == loanId }
+        if (loan != null) {
+            val check = com.kalpe.app.data.util.SafeDeletionPolicy.checkWorkerLoanDeletion(loan)
+            if (!check.allowed) {
+                _snackbarMessage.value = check.message
+                return
+            }
+        }
+        runAuditedDelete(
+            collection = "worker_loans",
+            docId = loanId,
+            module = "PRESTAMOS_GRUPO",
+            label = "Préstamo de trabajador",
+            successMessage = "Préstamo eliminado (respaldado en Auditoría)."
+        ) {
+            groupLoansRepository.deleteWorkerLoan(loanId)
+        }
     }
 
     fun createInterCompanyStockRequest(
@@ -5724,7 +6122,7 @@ class ErpViewModel(
             ).onSuccess { code ->
                 _snackbarMessage.value = "Solicitud interna $code enviada a ${sourceCompany.shortName}."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "No se pudo enviar la solicitud entre empresas."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "enviar la solicitud entre empresas")
             }
             _isBusy.value = false
         }
@@ -5753,7 +6151,7 @@ class ErpViewModel(
             ).onSuccess { ctrl ->
                 _snackbarMessage.value = "Solicitud ${request.requestCode} aprobada. Nota de Entrega Interna $ctrl generada y enviada a Recepción."
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Error despachando solicitud interna."
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "despachando solicitud interna")
             }
             _isBusy.value = false
         }

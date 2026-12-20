@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -133,7 +134,8 @@ private enum class InvoiceFilter(val label: String) {
     ALL("Todas"),
     PENDIENTE("Pendientes"),
     ABONADA("Abonadas"),
-    PAGADA("Pagadas")
+    PAGADA("Pagadas"),
+    ANULADA("Anuladas")
 }
 
 /**
@@ -176,6 +178,7 @@ fun FinancePayablesScreen(
     onRegisterPayment: (VendorInvoice, Double, String, String, String, String, Double) -> Unit,
     onMarkRetencionSent: (VendorInvoice, String, List<String>) -> Unit = { _, _, _ -> },
     onRegisterRefund: (VendorInvoice, Double, String, String) -> Unit = { _, _, _, _ -> },
+    onVoidInvoice: (VendorInvoice, String) -> Unit = { _, _ -> },
     onDeleteInvoice: (VendorInvoice) -> Unit,
     onCreateClientInvoice: (
         company: Company,
@@ -249,6 +252,7 @@ fun FinancePayablesScreen(
     var payingInvoice by remember { mutableStateOf<VendorInvoice?>(null) }
     var emailRetencionInvoice by remember { mutableStateOf<VendorInvoice?>(null) }
     var refundingInvoice by remember { mutableStateOf<VendorInvoice?>(null) }
+    var voidVendorInvoiceTarget by remember { mutableStateOf<VendorInvoice?>(null) }
 
     var showClientInvoiceDialog by remember { mutableStateOf(false) }
     var presetSalesOppForInvoice by remember { mutableStateOf<SalesOpportunity?>(null) }
@@ -268,9 +272,13 @@ fun FinancePayablesScreen(
     var seniatPdfPreviewInvoice by remember { mutableStateOf<VendorInvoice?>(null) }
     var exportPreviewPayload by remember { mutableStateOf<ExportPreviewPayload?>(null) }
 
-    val openInvoices = snapshot.vendorInvoices.filter { it.status != InvoiceStatus.PAGADA.code }
+    val openInvoices = snapshot.vendorInvoices.filter {
+        it.status != InvoiceStatus.PAGADA.code && it.status != InvoiceStatus.ANULADA.code
+    }
     val pendingBalanceUsd = openInvoices.sumOf { it.remainingUsd() }
-    val totalRetainedUsd = snapshot.vendorInvoices.sumOf { it.withholdingUsd }
+    val totalRetainedUsd = snapshot.vendorInvoices
+        .filter { it.status != InvoiceStatus.ANULADA.code }
+        .sumOf { it.withholdingUsd }
     val paidCount = snapshot.vendorInvoices.count { it.status == InvoiceStatus.PAGADA.code }
 
     Scaffold(
@@ -371,6 +379,7 @@ fun FinancePayablesScreen(
                             InvoiceFilter.PENDIENTE -> snapshot.vendorInvoices.filter { it.statusEnum() == InvoiceStatus.PENDIENTE }
                             InvoiceFilter.ABONADA -> snapshot.vendorInvoices.filter { it.statusEnum() == InvoiceStatus.ABONADA }
                             InvoiceFilter.PAGADA -> snapshot.vendorInvoices.filter { it.statusEnum() == InvoiceStatus.PAGADA }
+                            InvoiceFilter.ANULADA -> snapshot.vendorInvoices.filter { it.statusEnum() == InvoiceStatus.ANULADA }
                         }
                         byStatus.filter { inv ->
                             SearchUtils.matchesNormalized(
@@ -401,7 +410,7 @@ fun FinancePayablesScreen(
                                     value = formatUsd(pendingBalanceUsd),
                                     subtitle = formatBs(pendingBalanceUsd, bcv),
                                     icon = Icons.Rounded.AccountBalance,
-                                    accentColor = if (pendingBalanceUsd > 0.0) CrimsonDanger else EmeraldSuccess,
+                                    accentColor = if (pendingBalanceUsd > 0.0) kalpeColors.danger else kalpeColors.success,
                                     modifier = Modifier.weight(1f)
                                 )
                                 KpiCard(
@@ -409,7 +418,7 @@ fun FinancePayablesScreen(
                                     value = formatUsd(totalRetainedUsd),
                                     subtitle = "$paidCount pagadas • ${openInvoices.size} abiertas",
                                     icon = Icons.Rounded.ReceiptLong,
-                                    accentColor = CyanSecondary,
+                                    accentColor = kalpeColors.slate,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -472,6 +481,7 @@ fun FinancePayablesScreen(
                                     onShareSeniatPdf = {
                                         if (company != null) seniatPdfPreviewInvoice = inv
                                     },
+                                    onVoidClick = { voidVendorInvoiceTarget = inv },
                                     onDeleteClick = { onDeleteInvoice(inv) }
                                 )
                             }
@@ -504,7 +514,7 @@ fun FinancePayablesScreen(
                         item {
                             Surface(
                                 shape = MaterialTheme.shapes.large,
-                                color = CyanContainer.copy(alpha = 0.45f),
+                                color = kalpeColors.slateContainer.copy(alpha = 0.45f),
                                 border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.35f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -513,13 +523,13 @@ fun FinancePayablesScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.FactCheck, contentDescription = null, tint = CyanSecondary)
+                                        Icon(Icons.Rounded.FactCheck, contentDescription = null, tint = kalpeColors.slate)
                                         Spacer(Modifier.width(8.dp))
                                         Text(
                                             "Portal SENIAT TXT & Libro de Compras",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = NavyPrimary
+                                            color = kalpeColors.navy
                                         )
                                     }
                                     Text(
@@ -850,7 +860,7 @@ fun FinancePayablesScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     } else {
-                        Text("Esta factura no aplica retención IVA; se notificará el comprobante de pago.", style = MaterialTheme.typography.labelSmall, color = AmberTertiary)
+                        Text("Esta factura no aplica retención IVA; se notificará el comprobante de pago.", style = MaterialTheme.typography.labelSmall, color = kalpeColors.warning)
                     }
                     OutlinedTextField(
                         value = emailsInput,
@@ -1037,6 +1047,52 @@ fun FinancePayablesScreen(
                 ) { Text("Anular Factura") }
             },
             dismissButton = { TextButton(onClick = { voidClientInvoiceTarget = null }) { Text("Cancelar") } }
+        )
+    }
+
+    val targetVoidVendor = voidVendorInvoiceTarget
+    if (targetVoidVendor != null) {
+        var voidReason by remember(targetVoidVendor.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { voidVendorInvoiceTarget = null },
+            title = { Text("Anular Factura ${targetVoidVendor.invoiceNumber}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Proveedor: ${targetVoidVendor.supplierName} • Neto: ${formatUsd(targetVoidVendor.netPayableUsd)}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (targetVoidVendor.paidUsd > 0.0) {
+                        Text(
+                            text = "Esta factura registra pagos por ${formatUsd(targetVoidVendor.paidUsd)}. Al anularla se generará automáticamente un asiento de reversión en Contabilidad.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = kalpeColors.warning
+                        )
+                    }
+                    OutlinedTextField(
+                        value = voidReason,
+                        onValueChange = { voidReason = it },
+                        label = { Text("Motivo de anulación *") },
+                        supportingText = { Text("Mínimo 3 caracteres") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vendor_invoice_void_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onVoidInvoice(targetVoidVendor, voidReason.trim())
+                        voidVendorInvoiceTarget = null
+                    },
+                    enabled = voidReason.trim().length >= 3,
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonDanger),
+                    modifier = Modifier.testTag("confirm_void_vendor_invoice_button")
+                ) { Text("Anular Factura") }
+            },
+            dismissButton = { TextButton(onClick = { voidVendorInvoiceTarget = null }) { Text("Cancelar") } }
         )
     }
 
@@ -1289,7 +1345,7 @@ private fun AccountingLedgerTabContent(
                     value = formatUsd(totalIncomeUsd),
                     subtitle = formatBs(totalIncomeUsd, bcvRate),
                     icon = Icons.Rounded.ArrowUpward,
-                    accentColor = EmeraldSuccess,
+                    accentColor = kalpeColors.success,
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
@@ -1297,7 +1353,7 @@ private fun AccountingLedgerTabContent(
                     value = formatUsd(totalExpenseUsd),
                     subtitle = formatBs(totalExpenseUsd, bcvRate),
                     icon = Icons.Rounded.ArrowDownward,
-                    accentColor = CrimsonDanger,
+                    accentColor = kalpeColors.danger,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1309,7 +1365,7 @@ private fun AccountingLedgerTabContent(
                 value = formatUsd(netBalanceUsd),
                 subtitle = "Equiv. ${formatBs(netBalanceUsd, bcvRate)} • ${entries.size} asientos registrados",
                 icon = Icons.Rounded.AccountBalanceWallet,
-                accentColor = if (netBalanceUsd >= 0.0) NavyPrimary else CrimsonDanger,
+                accentColor = if (netBalanceUsd >= 0.0) kalpeColors.navy else kalpeColors.danger,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1386,7 +1442,7 @@ private fun AccountingLedgerTabContent(
                                     Icon(Icons.Rounded.Edit, contentDescription = "Editar asiento", modifier = Modifier.size(18.dp))
                                 }
                                 IconButton(onClick = { onDelete(entry.id) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar asiento", tint = CrimsonDanger, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar asiento", tint = kalpeColors.danger, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1512,7 +1568,7 @@ private fun AccountingEntryEditorDialog(
                     Text(
                         text = "Equivalente BCV: ${formatBs(parsedAmount, bcvRate)}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = CyanSecondary,
+                        color = kalpeColors.slate,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -1578,14 +1634,16 @@ private fun VendorInvoiceCard(
     onRefundClick: () -> Unit,
     onSaveSeniatPdf: () -> Unit,
     onShareSeniatPdf: () -> Unit,
+    onVoidClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     val status = invoice.statusEnum()
     val stage = invoice.workflowStageEnum()
     val (pillBg, pillFg) = when (status) {
-        InvoiceStatus.PAGADA -> EmeraldContainer to EmeraldSuccess
-        InvoiceStatus.ABONADA -> AmberContainer to AmberTertiary
-        InvoiceStatus.PENDIENTE -> CrimsonContainer to CrimsonDanger
+        InvoiceStatus.PAGADA -> kalpeColors.successContainer to kalpeColors.success
+        InvoiceStatus.ABONADA -> kalpeColors.warningContainer to kalpeColors.warning
+        InvoiceStatus.PENDIENTE -> kalpeColors.dangerContainer to kalpeColors.danger
+        InvoiceStatus.ANULADA -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
     val progress = if (invoice.netPayableUsd > 0.0) {
         (invoice.paidUsd / invoice.netPayableUsd).toFloat().coerceIn(0f, 1f)
@@ -1631,26 +1689,28 @@ private fun VendorInvoiceCard(
                         InvoiceWorkflowStage.PAGADA_GERENCIA -> CyanContainer
                         InvoiceWorkflowStage.SOLICITUD_PAGO_ADMIN -> AmberContainer
                         InvoiceWorkflowStage.CARGADA_COMPRAS -> MaterialTheme.colorScheme.surfaceVariant
+                        InvoiceWorkflowStage.ANULADA -> CrimsonContainer
                     },
                     contentColor = when (stage) {
                         InvoiceWorkflowStage.RETENCION_ENVIADA -> EmeraldSuccess
                         InvoiceWorkflowStage.PAGADA_GERENCIA -> CyanSecondary
                         InvoiceWorkflowStage.SOLICITUD_PAGO_ADMIN -> AmberTertiary
                         InvoiceWorkflowStage.CARGADA_COMPRAS -> MaterialTheme.colorScheme.onSurfaceVariant
+                        InvoiceWorkflowStage.ANULADA -> CrimsonDanger
                     }
                 )
                 if (invoice.paymentProofRef.isNotBlank()) {
                     StatusPill(
                         label = "Comprobante: ${invoice.paymentProofRef}",
-                        containerColor = EmeraldContainer,
-                        contentColor = EmeraldSuccess
+                        containerColor = kalpeColors.successContainer,
+                        contentColor = kalpeColors.success
                     )
                 }
                 if (invoice.paymentBsAmount > 0.0) {
                     StatusPill(
                         label = "Bs. ${String.format(Locale.US, "%,.2f", invoice.paymentBsAmount)}",
-                        containerColor = CyanContainer,
-                        contentColor = CyanSecondary
+                        containerColor = kalpeColors.slateContainer,
+                        contentColor = kalpeColors.slate
                     )
                 }
             }
@@ -1662,11 +1722,11 @@ private fun VendorInvoiceCard(
             ) {
                 Column {
                     Text("Neto a Pagar", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(formatUsd(invoice.netPayableUsd), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                    Text(formatUsd(invoice.netPayableUsd), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Retención SENIAT (${invoice.withholdingPercent}%)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(formatUsd(invoice.withholdingUsd), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = CyanSecondary)
+                    Text(formatUsd(invoice.withholdingUsd), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = kalpeColors.slate)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Saldo Pendiente", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1685,7 +1745,7 @@ private fun VendorInvoiceCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp),
-                color = if (status == InvoiceStatus.PAGADA) EmeraldSuccess else CyanSecondary
+                color = if (status == InvoiceStatus.PAGADA) kalpeColors.success else kalpeColors.slate
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -1702,14 +1762,14 @@ private fun VendorInvoiceCard(
                 Text(
                     text = "Notificada (${invoice.retencionSentAt}): ${invoice.sentToEmails.joinToString(", ")}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = EmeraldSuccess
+                    color = kalpeColors.success
                 )
             }
 
             if (invoice.hasRefund()) {
                 Spacer(Modifier.height(6.dp))
                 Surface(
-                    color = AmberContainer.copy(alpha = 0.55f),
+                    color = kalpeColors.warningContainer.copy(alpha = 0.55f),
                     border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.4f)),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1717,7 +1777,25 @@ private fun VendorInvoiceCard(
                     Text(
                         text = "Reintegro registrado: ${formatUsd(invoice.refundUsd)} (Ref: ${invoice.refundRef.ifBlank { "-" }}) • ${invoice.refundReason}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = AmberTertiary,
+                        color = kalpeColors.warning,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            if (status == InvoiceStatus.ANULADA && invoice.voidReason.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    color = kalpeColors.dangerContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Anulada — Motivo: ${invoice.voidReason}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = kalpeColors.danger,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     )
@@ -1747,22 +1825,40 @@ private fun VendorInvoiceCard(
                         Icon(Icons.Rounded.Share, contentDescription = "Compartir Comprobante SENIAT")
                     }
                 }
-                OutlinedButton(
-                    onClick = onRefundClick,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("refund_invoice_button_${invoice.id}")
-                ) {
-                    Icon(Icons.Rounded.CurrencyExchange, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Reintegro")
+                if (status != InvoiceStatus.ANULADA) {
+                    OutlinedButton(
+                        onClick = onRefundClick,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("refund_invoice_button_${invoice.id}")
+                    ) {
+                        Icon(Icons.Rounded.CurrencyExchange, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Reintegro")
+                    }
+                    if (canPayInvoices || activeRole == ErpUserRole.ADMINISTRACION || activeRole == ErpUserRole.GERENCIA) {
+                        OutlinedButton(
+                            onClick = onVoidClick,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("void_invoice_button_${invoice.id}")
+                        ) {
+                            Text("Anular", color = kalpeColors.danger)
+                        }
+                    }
                 }
                 if (status == InvoiceStatus.PENDIENTE && invoice.paidUsd == 0.0) {
                     IconButton(onClick = onDeleteClick) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar factura", tint = CrimsonDanger)
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar factura", tint = kalpeColors.danger)
                     }
                 }
 
-                if (status != InvoiceStatus.PAGADA) {
+                if (status == InvoiceStatus.ANULADA) {
+                    Text(
+                        text = "Factura Anulada",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = kalpeColors.danger,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else if (status != InvoiceStatus.PAGADA) {
                     if (stage == InvoiceWorkflowStage.CARGADA_COMPRAS &&
                         (canPayInvoices || activeRole == ErpUserRole.ADMINISTRACION || activeRole == ErpUserRole.GERENCIA)
                     ) {
@@ -1799,9 +1895,9 @@ private fun VendorInvoiceCard(
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = kalpeColors.success, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Ciclo Cerrado", style = MaterialTheme.typography.labelMedium, color = EmeraldSuccess, fontWeight = FontWeight.Bold)
+                        Text("Ciclo Cerrado", style = MaterialTheme.typography.labelMedium, color = kalpeColors.success, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1832,7 +1928,7 @@ private fun SeniatVoucherCard(
                         "Comprobante N° ${invoice.withholdingVoucherNo}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = NavyPrimary
+                        color = kalpeColors.navy
                     )
                     Text(
                         "${invoice.supplierName} • RIF ${invoice.supplierRif.ifBlank { "-" }}",
@@ -1843,8 +1939,8 @@ private fun SeniatVoucherCard(
                 }
                 StatusPill(
                     label = "Retención ${invoice.withholdingPercent}%",
-                    containerColor = CyanContainer,
-                    contentColor = CyanSecondary
+                    containerColor = kalpeColors.slateContainer,
+                    contentColor = kalpeColors.slate
                 )
             }
             Spacer(Modifier.height(8.dp))
@@ -1858,7 +1954,7 @@ private fun SeniatVoucherCard(
                 "IVA Retenido: ${formatUsd(invoice.withholdingUsd)}  (${formatBs(invoice.withholdingUsd, invoice.bcvRate)})",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = CyanSecondary
+                color = kalpeColors.slate
             )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1973,7 +2069,7 @@ private fun FixedAssetsTabContent(
                     value = assets.size.toString(),
                     subtitle = "$maintenanceCount en mantenimiento",
                     icon = Icons.Rounded.AccountBalance,
-                    accentColor = NavyPrimary,
+                    accentColor = kalpeColors.navy,
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
@@ -1981,7 +2077,7 @@ private fun FixedAssetsTabContent(
                     value = formatUsd(totalValueUsd),
                     subtitle = formatBs(totalValueUsd, bcvRate),
                     icon = Icons.Rounded.AccountBalanceWallet,
-                    accentColor = EmeraldSuccess,
+                    accentColor = kalpeColors.success,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -2066,10 +2162,10 @@ private fun FixedAssetsTabContent(
             items(filtered, key = { it.id }) { asset ->
                 val st = asset.statusEnum()
                 val (pillBg, pillFg) = when (st) {
-                    FixedAssetStatus.OPERATIVO -> EmeraldContainer to EmeraldSuccess
-                    FixedAssetStatus.EN_MANTENIMIENTO -> AmberContainer to AmberTertiary
-                    FixedAssetStatus.EN_RESGUARDO -> CyanContainer to CyanSecondary
-                    FixedAssetStatus.DESINCORPORADO -> CrimsonContainer to CrimsonDanger
+                    FixedAssetStatus.OPERATIVO -> kalpeColors.successContainer to kalpeColors.success
+                    FixedAssetStatus.EN_MANTENIMIENTO -> kalpeColors.warningContainer to kalpeColors.warning
+                    FixedAssetStatus.EN_RESGUARDO -> kalpeColors.slateContainer to kalpeColors.slate
+                    FixedAssetStatus.DESINCORPORADO -> kalpeColors.dangerContainer to kalpeColors.danger
                 }
                 Surface(
                     shape = MaterialTheme.shapes.large,
@@ -2106,7 +2202,7 @@ private fun FixedAssetsTabContent(
                                     onClick = { onDelete(asset) },
                                     modifier = Modifier.testTag("delete_fixed_asset_${asset.id}")
                                 ) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar activo fijo", tint = CrimsonDanger, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar activo fijo", tint = kalpeColors.danger, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -2142,7 +2238,7 @@ private fun FixedAssetsTabContent(
                                     text = formatUsd(asset.acquisitionCostUsd),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = NavyPrimary
+                                    color = kalpeColors.navy
                                 )
                                 Text(
                                     text = formatBs(asset.acquisitionCostUsd, bcvRate),
@@ -2319,7 +2415,7 @@ private fun FixedAssetEditorDialog(
                     Text(
                         text = "Equivalente según tasa BCV: ${formatBs(parsedCost, bcvRate)}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = CyanSecondary,
+                        color = kalpeColors.slate,
                         fontWeight = FontWeight.SemiBold
                     )
                 }

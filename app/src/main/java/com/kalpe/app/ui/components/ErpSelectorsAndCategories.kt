@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.components
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -204,7 +205,7 @@ fun <T> ErpSearchableSelectorDialog(
                                         Icon(
                                             Icons.Rounded.CheckCircle,
                                             contentDescription = "Seleccionado",
-                                            tint = EmeraldSuccess,
+                                            tint = kalpeColors.success,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -250,7 +251,7 @@ fun CustomCategoriesManagerDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Category, contentDescription = null, tint = NavyPrimary)
+                Icon(Icons.Rounded.Category, contentDescription = null, tint = kalpeColors.navy)
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
         },
@@ -332,7 +333,7 @@ fun CustomCategoriesManagerDialog(
                     text = "Categorías personalizadas (${entries.size})",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = NavyPrimary
+                    color = kalpeColors.navy
                 )
                 if (entries.isEmpty()) {
                     Text(
@@ -400,7 +401,7 @@ fun CustomCategoriesManagerDialog(
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            color = NavyPrimary
+                            color = kalpeColors.navy
                         )
                         Text(
                             text = base.name,
@@ -491,7 +492,7 @@ fun ReturnableInventoryItemDialog(
                 if (isAddingManualMode) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = CyanContainer.copy(alpha = 0.4f),
+                        color = kalpeColors.slateContainer.copy(alpha = 0.4f),
                         border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -500,7 +501,7 @@ fun ReturnableInventoryItemDialog(
                                 text = "1. Seleccionar artículo previamente registrado *",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = NavyPrimary
+                                color = kalpeColors.navy
                             )
                             Text(
                                 text = "Para ingresar unidades manualmente, elige un artículo del Inventario General o un Retornable existente.",
@@ -600,20 +601,20 @@ fun ReturnableInventoryItemDialog(
                         val addVal = addQtyText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = EmeraldContainer.copy(alpha = 0.45f),
+                            color = kalpeColors.successContainer.copy(alpha = 0.45f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     text = "Stock actual: ${formatQty(base.availableQuantity)} disponibles de ${formatQty(base.totalQuantity)} ${base.uom}",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = EmeraldSuccess,
+                                    color = kalpeColors.success,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
                                     text = "Nuevo total tras ingreso: ${formatQty(base.availableQuantity + addVal)} / ${formatQty(base.totalQuantity + addVal)} ${base.uom}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = NavyPrimary
+                                    color = kalpeColors.navy
                                 )
                             }
                         }
@@ -716,6 +717,7 @@ fun ReturnableInventoryItemDialog(
     )
 
     if (showCatalogPicker) {
+        val scCatalog = kalpeColors
         ErpSearchableSelectorDialog(
             title = "Seleccionar Artículo de Inventario",
             searchPlaceholder = "Buscar por código, descripción o categoría...",
@@ -725,7 +727,7 @@ fun ReturnableInventoryItemDialog(
             titleOf = { it.description },
             subtitleOf = { "Código ${it.sku} • ${it.category}" },
             badgeOf = { prod ->
-                "Stock: ${formatQty(prod.currentStock)} ${prod.uom}" to (EmeraldContainer to EmeraldSuccess)
+                "Stock: ${formatQty(prod.currentStock)} ${prod.uom}" to (scCatalog.successContainer to scCatalog.success)
             },
             searchTokensOf = { listOf(it.description, it.sku, it.category, it.uom) },
             onSelect = { prod ->
@@ -762,6 +764,7 @@ fun ReturnableInventoryItemDialog(
     }
 
     if (showExistingReturnablePicker) {
+        val scRet = kalpeColors
         ErpSearchableSelectorDialog(
             title = "Seleccionar Retornable Registrado",
             searchPlaceholder = "Buscar por código, nombre o categoría...",
@@ -771,7 +774,7 @@ fun ReturnableInventoryItemDialog(
             titleOf = { it.name },
             subtitleOf = { "Código ${it.code} • ${it.category}" },
             badgeOf = { s ->
-                "Disp: ${formatQty(s.availableQuantity)}/${formatQty(s.totalQuantity)} ${s.uom}" to (CyanContainer to CyanSecondary)
+                "Disp: ${formatQty(s.availableQuantity)}/${formatQty(s.totalQuantity)} ${s.uom}" to (scRet.slateContainer to scRet.slate)
             },
             searchTokensOf = { listOf(it.name, it.code, it.category, it.uom) },
             onSelect = { item ->

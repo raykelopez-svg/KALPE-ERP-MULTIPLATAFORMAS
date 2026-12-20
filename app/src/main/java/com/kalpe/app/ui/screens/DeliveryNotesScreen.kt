@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -718,7 +719,7 @@ private fun DeliveryNoteCard(
                 Text(
                     text = "Motivo retorno: ${note.returnReason}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CyanSecondary
+                    color = kalpeColors.slate
                 )
             }
             if (note.voided() && note.voidReason.isNotBlank()) {
@@ -726,7 +727,7 @@ private fun DeliveryNoteCard(
                 Text(
                     text = "Motivo anulación: ${note.voidReason}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = CrimsonDanger
+                    color = kalpeColors.danger
                 )
             }
 
@@ -770,7 +771,7 @@ private fun DeliveryNoteCard(
                             Icon(
                                 imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.Block,
                                 contentDescription = if (locked) "Bloqueada por viaje de transporte activo" else "Anular nota",
-                                tint = if (locked) AmberTertiary else CrimsonDanger
+                                tint = if (locked) kalpeColors.warning else kalpeColors.danger
                             )
                         }
                     }
@@ -1081,7 +1082,7 @@ private fun EmitDeliveryNoteDialog(
                                 Text(
                                     text = "No hay Notas de Entrega previas emitidas. Solo puedes retornar ítems previamente entregados.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = CrimsonDanger
+                                    color = kalpeColors.danger
                                 )
                             } else {
                                 OutlinedButton(
@@ -1113,7 +1114,7 @@ private fun EmitDeliveryNoteDialog(
                                             clientInactive -> "Cliente Inactivo"
                                             else -> "Servicio Fijo"
                                         }
-                                        tag to (CyanContainer to CyanSecondary)
+                                        tag to (com.kalpe.app.ui.theme.CyanContainer to com.kalpe.app.ui.theme.CyanSecondary)
                                     },
                                     searchTokensOf = { listOf(it.controlNumber, it.clientName, it.receiverName, it.specialServiceName) },
                                     onSelect = { out ->
@@ -1189,7 +1190,7 @@ private fun EmitDeliveryNoteDialog(
                 Text(
                     text = "Servicio No Fijo: clientes de estructura o ventas eventuales de una sola vez.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = AmberTertiary
+                    color = kalpeColors.warning
                 )
             } else if (preset.serviceType != ServiceModality.SERVICIO_ESPECIAL) {
                 Text(
@@ -1263,8 +1264,8 @@ private fun EmitDeliveryNoteDialog(
                             titleOf = { if (it.active) it.name else "${it.name} (Inactivo)" },
                             subtitleOf = { listOfNotNull(it.contactName.takeIf { s -> s.isNotBlank() }, it.address.takeIf { s -> s.isNotBlank() }).joinToString(" • ").ifBlank { "Sin dirección" } },
                             badgeOf = {
-                                if (it.active) "Activo" to (EmeraldContainer to EmeraldSuccess)
-                                else "Inactivo" to (AmberContainer to AmberTertiary)
+                                if (it.active) "Activo" to (com.kalpe.app.ui.theme.EmeraldContainer to com.kalpe.app.ui.theme.EmeraldSuccess)
+                                else "Inactivo" to (com.kalpe.app.ui.theme.AmberContainer to com.kalpe.app.ui.theme.AmberTertiary)
                             },
                             searchTokensOf = { listOf(it.name, it.contactName, it.contactPhone, it.address) },
                             onSelect = { cli ->
@@ -1325,7 +1326,7 @@ private fun EmitDeliveryNoteDialog(
                         subtitleOf = { "${it.cedula} • ${it.role} • ${it.workCenter}" },
                         badgeOf = { w ->
                             val ok = w.status.equals("ACTIVO", ignoreCase = true)
-                            w.status to (if (ok) EmeraldContainer to EmeraldSuccess else AmberContainer to AmberTertiary)
+                            w.status to (if (ok) com.kalpe.app.ui.theme.EmeraldContainer to com.kalpe.app.ui.theme.EmeraldSuccess else com.kalpe.app.ui.theme.AmberContainer to com.kalpe.app.ui.theme.AmberTertiary)
                         },
                         searchTokensOf = { listOf(it.fullName, it.cedula, it.role, it.workCenter) },
                         onSelect = { w ->
@@ -1477,7 +1478,7 @@ private fun EmitDeliveryNoteDialog(
                         Text(
                             text = "Selecciona primero la Nota de Entrega de origen para listar exclusivamente los artículos entregados.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = CrimsonDanger
+                            color = kalpeColors.danger
                         )
                     } else {
                         val deliveredItems = src.parsedItems()
@@ -1560,8 +1561,8 @@ private fun EmitDeliveryNoteDialog(
                                                     isSelected -> "Incluido"
                                                     else -> "Agregar"
                                                 },
-                                                containerColor = if (isSelected) EmeraldContainer else CyanContainer,
-                                                contentColor = if (isSelected) EmeraldSuccess else CyanSecondary
+                                                containerColor = if (isSelected) kalpeColors.successContainer else kalpeColors.slateContainer,
+                                                contentColor = if (isSelected) kalpeColors.success else kalpeColors.slate
                                             )
                                         }
                                     }
@@ -1615,7 +1616,7 @@ private fun EmitDeliveryNoteDialog(
                 }
 
                 if (stockError != null) {
-                    Text(stockError!!, style = MaterialTheme.typography.bodySmall, color = CrimsonDanger)
+                    Text(stockError!!, style = MaterialTheme.typography.bodySmall, color = kalpeColors.danger)
                 }
 
                 lines.forEachIndexed { idx, (prod, qty) ->
@@ -1738,7 +1739,7 @@ private fun EmitDeliveryNoteDialog(
                                     text = "${sItem.name} [Retornable]",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = CyanSecondary,
+                                    color = kalpeColors.slate,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1975,7 +1976,7 @@ private fun DeliveryReceiptDialog(
                     Text("Trabajadores: $workersSummary", style = MaterialTheme.typography.bodySmall)
                 }
                 if (note.returnReason.isNotBlank()) {
-                    Text("Motivo retorno: ${note.returnReason}", style = MaterialTheme.typography.bodySmall, color = CyanSecondary)
+                    Text("Motivo retorno: ${note.returnReason}", style = MaterialTheme.typography.bodySmall, color = kalpeColors.slate)
                 }
                 Text("Fecha: ${formatTimestamp(note.createdAt)}", style = MaterialTheme.typography.bodySmall)
                 if (note.voided()) {

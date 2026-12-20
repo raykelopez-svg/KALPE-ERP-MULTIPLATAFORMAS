@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -181,7 +182,7 @@ fun KardexScreen(
 private fun KardexMovementCard(mov: KardexMovement) {
     val type = mov.movementEnum()
     val inbound = type.inbound
-    val tint = if (inbound) EmeraldSuccess else CrimsonDanger
+    val tint = if (inbound) kalpeColors.success else kalpeColors.danger
     val container = if (inbound) EmeraldContainer else CrimsonContainer
 
     Surface(

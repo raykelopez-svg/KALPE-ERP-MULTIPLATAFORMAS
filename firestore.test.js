@@ -3743,6 +3743,88 @@ test("Mobiliario y Equipos (company_fixed_assets), plantillas PDF con colores y 
   );
 });
 
+test("workspace transport VIAJE-003 repairs legacy null createdAt/empty userId and accepts driver GPS fields", async () => {
+  const wsId = "ws_transport_viaje3";
+  const created = pastDate(5000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.collection("workspaces").doc(wsId).set({
+      ownerUid: ALICE_UID,
+      name: "Grupo Manserca",
+      ownerName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      memberRoles: { [ALICE_UID]: "GERENCIA", [BOB_UID]: "TRANSPORTE" },
+      memberNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Luis" },
+      memberEmails: { [ALICE_UID]: "alice@test.com", [BOB_UID]: "luis@test.com" },
+      lastJoinCode: "MANS1234",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("workspaces").doc(wsId).collection("transport_trips").doc("viaje_003").set({
+      userId: "",
+      companyId: "comp_manserca",
+      tripCode: "VIAJE-003",
+      driverName: "LUIS MANUEL GONZALEZ",
+      vehicleName: "vans",
+      vehiclePlate: "JHJJJ",
+      originName: "Sede Principal",
+      originAddress: "Caracas",
+      originLat: 10.4806,
+      originLng: -66.9036,
+      destinationName: "EPA",
+      destinationAddress: "",
+      destinationMapsUrl: "",
+      destinationLat: 0,
+      destinationLng: 0,
+      purpose: "retiro de materiales",
+      tripDate: "19/12/2026",
+      departureTime: "",
+      arrivalTime: "",
+      returnTime: "",
+      distanceKm: 0,
+      estimatedMinutes: 0,
+      status: "PROGRAMADO",
+      linkedDocumentRef: "",
+      linkedDeliveryNoteIds: [],
+      stops: [
+        { stopId: "s1", order: 1, destinationType: "PROVEEDOR", destinationName: "EPA", address: "", mapsUrl: "", latitude: 0, longitude: 0, status: "PENDIENTE" },
+        { stopId: "s2", order: 2, destinationType: "PROVEEDOR", destinationName: "EL GAMA", address: "", mapsUrl: "", latitude: 0, longitude: 0, status: "PENDIENTE" },
+        { stopId: "s3", order: 3, destinationType: "PROVEEDOR", destinationName: "FARMATODO", address: "", mapsUrl: "", latitude: 0, longitude: 0, status: "PENDIENTE" },
+      ],
+      activeStopId: "s1",
+      notes: "",
+      createdAt: null,
+      updatedAt: created,
+    });
+  });
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const tripRef = bobDb.collection("workspaces").doc(wsId).collection("transport_trips").doc("viaje_003");
+  await assertSucceeds(
+    tripRef.update({
+      userId: BOB_UID,
+      status: "EN_RUTA",
+      departureTime: "09:43",
+      driverUserId: BOB_UID,
+      driverWorkerId: "worker_luis",
+      driverLat: 10.488,
+      driverLng: -66.879,
+      driverLocationAddress: "Av. Principal, Caracas, Venezuela",
+      driverLocationUpdatedAt: "2026-12-19 09:43",
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  await assertFails(
+    tripRef.update({
+      driverLat: 95.0,
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
 
 
 

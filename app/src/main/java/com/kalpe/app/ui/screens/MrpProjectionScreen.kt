@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -469,14 +470,14 @@ private fun MrpDemandCard(
                     if (best != null) {
                         StatusPill(
                             label = "Mejor: ${best.supplierName.take(18)} ${formatUsd(best.netBasePriceUsd(row.product.ivaPercent))}",
-                            containerColor = EmeraldContainer,
-                            contentColor = EmeraldSuccess
+                            containerColor = kalpeColors.successContainer,
+                            contentColor = kalpeColors.success
                         )
                     } else {
                         StatusPill(
                             label = "Costo maestro: ${formatUsd(row.product.averageCostUsd)}",
-                            containerColor = AmberContainer,
-                            contentColor = AmberTertiary
+                            containerColor = kalpeColors.warningContainer,
+                            contentColor = kalpeColors.warning
                         )
                     }
                 }
@@ -526,14 +527,14 @@ private fun DotationItemCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusPill(
                         label = "${formatQty(dotation.monthlyQuantity)} / ${dotation.frequencyEnum().label}",
-                        containerColor = CyanContainer,
-                        contentColor = CyanSecondary
+                        containerColor = kalpeColors.slateContainer,
+                        contentColor = kalpeColors.slate
                     )
                     if (dotation.nextDeliveryDate.isNotBlank()) {
                         StatusPill(
                             label = "Entrega: ${dotation.nextDeliveryDate}",
-                            containerColor = EmeraldContainer,
-                            contentColor = EmeraldSuccess
+                            containerColor = kalpeColors.successContainer,
+                            contentColor = kalpeColors.success
                         )
                     } else if (dotation.frequencyEnum() != DotationFrequency.MENSUAL) {
                         StatusPill(
@@ -548,7 +549,7 @@ private fun DotationItemCard(
                 Icon(Icons.Rounded.Edit, contentDescription = "Editar dotación", tint = MaterialTheme.colorScheme.primary)
             }
             IconButton(onClick = onDelete) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar dotación", tint = CrimsonDanger)
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar dotación", tint = kalpeColors.danger)
             }
         }
     }

@@ -467,4 +467,172 @@ class KalpeDomainUnitTest {
         assertFalse(entry.isRestored())
         assertFalse(entry.copy(restoredAt = "19/12/2026 17:00").canRestore())
     }
+
+    @Test
+    fun `google maps multi-stop url contextualizes bare names and encodes cleanly`() {
+        val url = com.kalpe.app.data.util.GeoDistanceHelper.buildGoogleMapsMultiStopDirectionsUrl(
+            origin = com.kalpe.app.data.util.GeoPoint(0.0, 0.0),
+            originAddress = "",
+            orderedStops = listOf(
+                com.kalpe.app.data.util.GeoPoint(0.0, 0.0, "EPA"),
+                com.kalpe.app.data.util.GeoPoint(0.0, 0.0, "EL GAMA"),
+                com.kalpe.app.data.util.GeoPoint(0.0, 0.0, "FARMATODO")
+            ),
+            stopAddresses = listOf("EPA", "EL GAMA", "FARMATODO"),
+            fallbackRegion = "Venezuela",
+            useMyLocationFallback = true,
+            navigateAction = false
+        )
+        assertTrue(url.contains("&origin=My%20Location"))
+        assertTrue(url.contains("&waypoints=EPA%2C%20Venezuela%7CEL%20GAMA%2C%20Venezuela"))
+        assertTrue(url.contains("&destination=FARMATODO%2C%20Venezuela"))
+        assertFalse(url.contains("+"))
+
+        val navUrl = com.kalpe.app.data.util.GeoDistanceHelper.buildGoogleMapsDirectionsUrl(
+            originAddress = "GPS",
+            originLat = 10.4880,
+            originLng = -66.8792,
+            destAddress = "FARMATODO",
+            destMapsUrl = "",
+            destLat = 10.4910,
+            destLng = -66.8510,
+            navigateAction = true
+        )
+        assertTrue(navUrl.contains("origin=10.488,-66.8792"))
+        assertTrue(navUrl.contains("destination=10.491,-66.851"))
+        assertTrue(navUrl.contains("&dir_action=navigate"))
+    }
+
+    @Test
+    fun `safe deletion policy enforces fiscal and dependency guards and produces deterministic accounting ids`() {
+        val pendingVendor = com.kalpe.app.data.model.VendorInvoice(
+            id = "inv_1",
+            invoiceNumber = "FAC-001",
+            status = com.kalpe.app.data.model.InvoiceStatus.PENDIENTE.code,
+            paidUsd = 0.0
+        )
+        assertTrue(com.kalpe.app.data.util.SafeDeletionPolicy.checkVendorInvoiceDeletion(pendingVendor).allowed)
+        val paidVendor = pendingVendor.copy(status = com.kalpe.app.data.model.InvoiceStatus.ABONADA.code, paidUsd = 50.0)
+        assertFalse(com.kalpe.app.data.util.SafeDeletionPolicy.checkVendorInvoiceDeletion(paidVendor).allowed)
+        val voidVendor = pendingVendor.copy(status = com.kalpe.app.data.model.InvoiceStatus.ANULADA.code)
+        assertFalse(com.kalpe.app.data.util.SafeDeletionPolicy.checkVendorInvoiceDeletion(voidVendor).allowed)
+
+        val draftPayroll = com.kalpe.app.data.model.PayrollRecord(
+            id = "pay_1",
+            workerName = "Ana Pérez",
+            status = com.kalpe.app.data.model.PayrollStatus.BORRADOR.code
+        )
+        assertTrue(com.kalpe.app.data.util.SafeDeletionPolicy.checkPayrollDeletion(draftPayroll).allowed)
+        assertFalse(
+            com.kalpe.app.data.util.SafeDeletionPolicy.checkPayrollDeletion(
+                draftPayroll.copy(status = com.kalpe.app.data.model.PayrollStatus.PAGADA.code)
+            ).allowed
+        )
+        assertFalse(
+            com.kalpe.app.data.util.SafeDeletionPolicy.checkPayrollDeletion(
+                draftPayroll.copy(status = com.kalpe.app.data.model.PayrollStatus.ANULADA.code)
+            ).allowed
+        )
+
+        val activeTask = com.kalpe.app.data.model.MaintenanceTask(
+            id = "mt_1",
+            technicianName = "Carlos Ruiz",
+            status = com.kalpe.app.data.model.MaintenanceStatus.PENDIENTE.code
+        )
+        assertFalse(
+            com.kalpe.app.data.util.SafeDeletionPolicy.checkMachineryTechnicianDeletion(
+                technicianId = "t1",
+                technicianName = "Carlos Ruiz",
+                maintenanceTasks = listOf(activeTask)
+            ).allowed
+        )
+        assertTrue(
+            com.kalpe.app.data.util.SafeDeletionPolicy.checkMachineryTechnicianDeletion(
+                technicianId = "t1",
+                technicianName = "Carlos Ruiz",
+                maintenanceTasks = listOf(activeTask.copy(status = com.kalpe.app.data.model.MaintenanceStatus.EJECUTADA.code))
+            ).allowed
+        )
+
+        val idA = com.kalpe.app.data.util.SafeDeletionPolicy.vendorPaymentAccountingId("inv/001", 125.50, "REF 99-A")
+        val idB = com.kalpe.app.data.util.SafeDeletionPolicy.vendorPaymentAccountingId("inv/001", 125.50, "REF 99-A")
+        assertEquals(idA, idB)
+        assertTrue(idA.startsWith("auto_cxp_"))
+        assertEquals("auto_nom_pay_1", com.kalpe.app.data.util.SafeDeletionPolicy.payrollPaymentAccountingId("pay_1"))
+        assertEquals("auto_nom_rev_pay_1", com.kalpe.app.data.util.SafeDeletionPolicy.payrollVoidReversalAccountingId("pay_1"))
+        assertEquals("auto_cxp_rev_inv_1", com.kalpe.app.data.util.SafeDeletionPolicy.vendorVoidReversalAccountingId("inv_1"))
+    }
+
+    @Test
+    fun `reception module is included in operational roles and anulada enums round trip`() {
+        assertTrue(ErpModuleKey.RECEPTION.code in ErpUserRole.GERENCIA.defaultModuleCodes())
+        assertTrue(ErpModuleKey.RECEPTION.code in ErpUserRole.ADMINISTRACION.defaultModuleCodes())
+        assertTrue(ErpModuleKey.RECEPTION.code in ErpUserRole.RRHH.defaultModuleCodes())
+        assertTrue(ErpModuleKey.RECEPTION.code in ErpUserRole.OPERACIONES.defaultModuleCodes())
+        assertEquals(
+            com.kalpe.app.data.model.InvoiceStatus.ANULADA,
+            com.kalpe.app.data.model.InvoiceStatus.fromCode("ANULADA")
+        )
+        assertEquals(
+            com.kalpe.app.data.model.InvoiceWorkflowStage.ANULADA,
+            com.kalpe.app.data.model.InvoiceWorkflowStage.fromCode("ANULADA")
+        )
+        assertEquals(
+            com.kalpe.app.data.model.PayrollStatus.ANULADA,
+            com.kalpe.app.data.model.PayrollStatus.fromCode("ANULADA")
+        )
+    }
+
+    @Test
+    fun `directory contact round trip and supplier client sales helpers work accurately`() {
+        val primary = com.kalpe.app.data.model.DirectoryContact(
+            name = "Ana Pérez",
+            role = "Cobranzas",
+            phone = "0414-1234567",
+            email = "ANA@EMPRESA.COM",
+            isPrimary = true
+        )
+        val secondary = com.kalpe.app.data.model.DirectoryContact(
+            name = "Carlos Ruiz",
+            role = "Compras",
+            phone = "0412-9876543",
+            email = "compras@empresa.com",
+            isPrimary = false
+        )
+        val mapped = primary.toMap()
+        val parsed = com.kalpe.app.data.model.DirectoryContact.fromRawMap(mapped)
+        assertEquals("Ana Pérez", parsed.name)
+        assertEquals("Cobranzas", parsed.role)
+        assertEquals("0414-1234567", parsed.phone)
+        assertEquals("ana@empresa.com", parsed.email)
+        assertTrue(parsed.isPrimary)
+
+        val sup = Supplier(
+            name = "Químicos Demo",
+            rif = "J-12345678-9",
+            emails = listOf("pagos@demo.com"),
+            contacts = listOf(secondary.toMap(), primary.toMap())
+        )
+        assertEquals("Ana Pérez", sup.primaryContactName())
+        assertEquals("0414-1234567", sup.primaryPhone())
+        assertEquals(listOf("pagos@demo.com", "compras@empresa.com", "ana@empresa.com"), sup.allEmails())
+
+        val client = com.kalpe.app.data.model.ClientSite(
+            name = "Torre Centro",
+            rif = "J-99999999-1",
+            corporateEmails = listOf("admin@torre.com"),
+            contacts = listOf(primary.toMap())
+        )
+        assertEquals("Ana Pérez", client.primaryContactName())
+        assertEquals("0414-1234567", client.primaryPhone())
+        assertEquals(listOf("admin@torre.com", "ana@empresa.com"), client.allCorporateEmails())
+
+        val opp = com.kalpe.app.data.model.SalesOpportunity(
+            clientName = "Torre Centro",
+            corporateEmails = listOf("gerencia@torre.com"),
+            contacts = listOf(primary.toMap())
+        )
+        assertEquals(1, opp.parsedContacts().size)
+        assertEquals(listOf("gerencia@torre.com", "ana@empresa.com"), opp.allCorporateEmails())
+    }
 }

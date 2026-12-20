@@ -306,7 +306,7 @@ fun PdfPreviewDialog(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(Color(0xFF334155))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                         .padding(10.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -316,11 +316,11 @@ fun PdfPreviewDialog(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                CircularProgressIndicator(color = Color.White)
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                                 Text(
                                     "Renderizando documento...",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -328,7 +328,7 @@ fun PdfPreviewDialog(
                             Text(
                                 text = renderError ?: "Error cargando vista previa.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
                         renderedPages.isNotEmpty() -> {
@@ -347,7 +347,7 @@ fun PdfPreviewDialog(
                                     shape = RoundedCornerShape(4.dp),
                                     color = Color.White,
                                     shadowElevation = 6.dp,
-                                    border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     modifier = if (zoomedIn) {
                                         Modifier
                                             .width(720.dp)

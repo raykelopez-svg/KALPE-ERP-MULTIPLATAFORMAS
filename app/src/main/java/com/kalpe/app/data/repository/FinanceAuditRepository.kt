@@ -285,6 +285,7 @@ class FinanceAuditRepository private constructor(
         paymentBsAmount: Double = amountUsd * invoice.bcvRate
     ): Result<InvoiceStatus> = runCatching {
         val uid = requireUserId()
+        require(invoice.statusEnum() != InvoiceStatus.ANULADA) { "No se pueden registrar pagos sobre una factura anulada." }
         require(invoice.statusEnum() != InvoiceStatus.PAGADA) { "Esta factura ya está pagada en su totalidad." }
         val remaining = invoice.remainingUsd()
         require(amountUsd > 0.0 && amountUsd <= remaining + 0.01) {
@@ -338,6 +339,32 @@ class FinanceAuditRepository private constructor(
                 "actorName" to actorName.take(100).ifBlank { "Gerencia" },
                 "actorRole" to sanitizeActorRoleCode(actorRole),
                 "createdAt" to now
+            )
+        )
+        val accId = com.kalpe.app.data.util.SafeDeletionPolicy.vendorPaymentAccountingId(
+            invoiceId = invoice.id,
+            amountUsd = amountUsd,
+            paymentRef = reference.ifBlank { paymentProofRef }
+        )
+        val entryDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val normalizedMethod = normalizeAccountingPaymentMethod(paymentMethod)
+        batch.set(
+            root.collection("accounting_entries").document(accId),
+            mapOf(
+                "userId" to uid,
+                "companyId" to invoice.companyId,
+                "entryDate" to entryDate,
+                "entryType" to "EGRESO",
+                "category" to "Compras y Proveedores",
+                "concept" to "Pago factura ${invoice.invoiceNumber} — ${invoice.supplierName}".take(200),
+                "documentRef" to invoice.invoiceNumber.take(60),
+                "paymentMethod" to normalizedMethod,
+                "amountUsd" to round2(amountUsd),
+                "bcvRate" to invoice.bcvRate.coerceAtLeast(1.0),
+                "linkedServiceId" to invoice.id.take(128),
+                "notes" to "Asiento automático desde Cuentas por Pagar • $refSummary".take(300),
+                "createdAt" to now,
+                "updatedAt" to now
             )
         )
         batch.commit().await()
@@ -437,8 +464,114 @@ class FinanceAuditRepository private constructor(
                 "createdAt" to now
             )
         )
+        val refundAccId = com.kalpe.app.data.util.SafeDeletionPolicy.vendorRefundAccountingId(
+            invoiceId = invoice.id,
+            refundUsd = refundUsd,
+            refundRef = cleanRef
+        )
+        val refundEntryDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        batch.set(
+            root.collection("accounting_entries").document(refundAccId),
+            mapOf(
+                "userId" to uid,
+                "companyId" to invoice.companyId,
+                "entryDate" to refundEntryDate,
+                "entryType" to "INGRESO",
+                "category" to "Reintegro Proveedor",
+                "concept" to "Reintegro factura ${invoice.invoiceNumber} — ${invoice.supplierName}".take(200),
+                "documentRef" to cleanRef.take(60),
+                "paymentMethod" to "TRANSFERENCIA_BS",
+                "amountUsd" to round2(refundUsd),
+                "bcvRate" to invoice.bcvRate.coerceAtLeast(1.0),
+                "linkedServiceId" to invoice.id.take(128),
+                "notes" to "Asiento automático de reintegro • $cleanReason".take(300),
+                "createdAt" to now,
+                "updatedAt" to now
+            )
+        )
         batch.commit().await()
         accumulatedRefund
+    }
+
+    suspend fun voidVendorInvoice(
+        invoice: VendorInvoice,
+        reason: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> = runCatching {
+        val uid = requireUserId()
+        require(invoice.statusEnum() != InvoiceStatus.ANULADA) { "La factura ${invoice.invoiceNumber} ya está anulada." }
+        val cleanReason = reason.trim().take(240)
+        require(cleanReason.length >= 3) { "Indica el motivo de la anulación (mínimo 3 caracteres)." }
+
+        val root = userRoot(uid)
+        val now = FieldValue.serverTimestamp()
+        val updatedNotes = buildString {
+            if (invoice.notes.isNotBlank()) append(invoice.notes.trim()).append(" • ")
+            append("ANULADA: $cleanReason")
+        }.take(300)
+
+        val batch = db.batch()
+        batch.update(
+            root.collection("vendor_invoices").document(invoice.id),
+            mapOf(
+                "status" to InvoiceStatus.ANULADA.code,
+                "workflowStage" to com.kalpe.app.data.model.InvoiceWorkflowStage.ANULADA.code,
+                "voidReason" to cleanReason,
+                "notes" to updatedNotes,
+                "updatedAt" to now
+            )
+        )
+        batch.set(
+            root.collection("audit_logs").document(),
+            mapOf(
+                "userId" to uid,
+                "companyId" to invoice.companyId,
+                "module" to "CXP_FISCAL",
+                "action" to "ANULACION",
+                "documentRef" to invoice.invoiceNumber.take(60),
+                "summary" to "Anulada factura ${invoice.invoiceNumber} (${invoice.supplierName}): $cleanReason".take(240),
+                "actorName" to actorName.take(100).ifBlank { "Administración" },
+                "actorRole" to sanitizeActorRoleCode(actorRole),
+                "createdAt" to now
+            )
+        )
+        if (invoice.paidUsd > 0.0) {
+            val revId = com.kalpe.app.data.util.SafeDeletionPolicy.vendorVoidReversalAccountingId(invoice.id)
+            val revDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            batch.set(
+                root.collection("accounting_entries").document(revId),
+                mapOf(
+                    "userId" to uid,
+                    "companyId" to invoice.companyId,
+                    "entryDate" to revDate,
+                    "entryType" to "INGRESO",
+                    "category" to "Reverso Anulación",
+                    "concept" to "Reverso por anulación factura ${invoice.invoiceNumber} — ${invoice.supplierName}".take(200),
+                    "documentRef" to invoice.invoiceNumber.take(60),
+                    "paymentMethod" to "TRANSFERENCIA_BS",
+                    "amountUsd" to round2(invoice.paidUsd),
+                    "bcvRate" to invoice.bcvRate.coerceAtLeast(1.0),
+                    "linkedServiceId" to invoice.id.take(128),
+                    "notes" to "Reverso contable automático: $cleanReason".take(300),
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
+        }
+        batch.commit().await()
+    }
+
+    private fun normalizeAccountingPaymentMethod(raw: String): String {
+        val up = raw.trim().uppercase(Locale.ROOT)
+        return when {
+            up.contains("ZELLE") -> "ZELLE"
+            up.contains("EFECTIVO") && up.contains("BS") -> "EFECTIVO_BS"
+            up.contains("EFECTIVO") || up.contains("CASH") -> "EFECTIVO_USD"
+            up.contains("PAGO") && up.contains("MOVIL") -> "PAGO_MOVIL"
+            up.contains("BINANCE") || up.contains("USDT") -> "BINANCE_USDT"
+            else -> "TRANSFERENCIA_BS"
+        }
     }
 
     suspend fun deleteVendorInvoice(invoice: VendorInvoice): Result<Unit> = runCatching {

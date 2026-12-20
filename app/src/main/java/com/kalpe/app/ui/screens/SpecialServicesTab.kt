@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -260,7 +261,7 @@ fun SpecialServicesTabContent(
                             value = activeCount.toString(),
                             subtitle = "${services.size} registrados (pestaña aparte)",
                             icon = Icons.Rounded.Handyman,
-                            accentColor = CyanSecondary,
+                            accentColor = kalpeColors.slate,
                             modifier = Modifier.weight(1f)
                         )
                         KpiCard(
@@ -268,7 +269,7 @@ fun SpecialServicesTabContent(
                             value = completedCount.toString(),
                             subtitle = "Retornos conciliados",
                             icon = Icons.Rounded.TrendingUp,
-                            accentColor = EmeraldSuccess,
+                            accentColor = kalpeColors.success,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -282,17 +283,17 @@ fun SpecialServicesTabContent(
                     Surface(
                         onClick = onOpenReturnableInCatalogs,
                         shape = RoundedCornerShape(14.dp),
-                        color = CyanContainer.copy(alpha = 0.4f),
+                        color = kalpeColors.slateContainer.copy(alpha = 0.4f),
                         border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth().testTag("special_pool_summary_banner")
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Rounded.Recycling, contentDescription = null, tint = CyanSecondary, modifier = Modifier.size(18.dp))
-                                    Text("Inventario Retornable (${specialInventory.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                                    Icon(Icons.Rounded.Recycling, contentDescription = null, tint = kalpeColors.slate, modifier = Modifier.size(18.dp))
+                                    Text("Inventario Retornable (${specialInventory.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
                                 }
-                                Text("Abrir en Catálogos →", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = CyanSecondary)
+                                Text("Abrir en Catálogos →", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = kalpeColors.slate)
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 StatusPill("Disponible: $availCount", EmeraldContainer, EmeraldSuccess)
@@ -390,9 +391,9 @@ private fun SpecialInventoryItemCard(
 ) {
     val st = item.statusEnum()
     val (bg, fg) = when (st) {
-        SpecialInventoryStatus.DISPONIBLE -> EmeraldContainer to EmeraldSuccess
-        SpecialInventoryStatus.EN_SERVICIO -> CyanContainer to CyanSecondary
-        SpecialInventoryStatus.EN_REVISION -> AmberContainer to AmberTertiary
+        SpecialInventoryStatus.DISPONIBLE -> kalpeColors.successContainer to kalpeColors.success
+        SpecialInventoryStatus.EN_SERVICIO -> kalpeColors.slateContainer to kalpeColors.slate
+        SpecialInventoryStatus.EN_REVISION -> kalpeColors.warningContainer to kalpeColors.warning
     }
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -411,7 +412,7 @@ private fun SpecialInventoryItemCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(item.code, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                    Text(item.code, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
                     StatusPill(st.label, bg, fg)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -419,7 +420,7 @@ private fun SpecialInventoryItemCard(
                         Icon(Icons.Rounded.Edit, contentDescription = "Editar material retornable", modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar material retornable", tint = CrimsonDanger, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar material retornable", tint = kalpeColors.danger, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -437,7 +438,7 @@ private fun SpecialInventoryItemCard(
                     text = "Disponible: ${formatQty(item.availableQuantity)} / ${formatQty(item.totalQuantity)} ${item.uom}" +
                         if (item.inServiceQuantity() > 0.0) " (En serv.: ${formatQty(item.inServiceQuantity())})" else "",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (item.availableQuantity > 0.0) EmeraldSuccess else AmberTertiary,
+                    color = if (item.availableQuantity > 0.0) kalpeColors.success else kalpeColors.warning,
                     fontWeight = FontWeight.SemiBold
                 )
                 if (item.unitValueUsd > 0.0) {
@@ -473,20 +474,20 @@ private fun SpecialServiceCard(
     val context = LocalContext.current
     val status = service.statusEnum()
     val (pillBg, pillFg) = when (status) {
-        SpecialServiceStatus.COTIZADO -> AmberContainer to AmberTertiary
-        SpecialServiceStatus.PROGRAMADO -> CyanContainer to CyanSecondary
+        SpecialServiceStatus.COTIZADO -> kalpeColors.warningContainer to kalpeColors.warning
+        SpecialServiceStatus.PROGRAMADO -> kalpeColors.slateContainer to kalpeColors.slate
         SpecialServiceStatus.EN_EJECUCION -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.primary
-        SpecialServiceStatus.COMPLETADO, SpecialServiceStatus.FACTURADO -> EmeraldContainer to EmeraldSuccess
-        SpecialServiceStatus.CANCELADO -> CrimsonContainer to CrimsonDanger
+        SpecialServiceStatus.COMPLETADO, SpecialServiceStatus.FACTURADO -> kalpeColors.successContainer to kalpeColors.success
+        SpecialServiceStatus.CANCELADO -> kalpeColors.dangerContainer to kalpeColors.danger
     }
     val remainingDays = service.remainingDaysFrom(todayIso)
     val countdownText = service.countdownLabel(todayIso)
     val (cntBg, cntFg) = when {
-        status == SpecialServiceStatus.COMPLETADO || status == SpecialServiceStatus.FACTURADO -> EmeraldContainer to EmeraldSuccess
-        status == SpecialServiceStatus.CANCELADO -> CrimsonContainer to CrimsonDanger
-        remainingDays != null && remainingDays <= 0 -> CrimsonContainer to CrimsonDanger
-        remainingDays != null && remainingDays <= 2 -> AmberContainer to AmberTertiary
-        else -> CyanContainer to CyanSecondary
+        status == SpecialServiceStatus.COMPLETADO || status == SpecialServiceStatus.FACTURADO -> kalpeColors.successContainer to kalpeColors.success
+        status == SpecialServiceStatus.CANCELADO -> kalpeColors.dangerContainer to kalpeColors.danger
+        remainingDays != null && remainingDays <= 0 -> kalpeColors.dangerContainer to kalpeColors.danger
+        remainingDays != null && remainingDays <= 2 -> kalpeColors.warningContainer to kalpeColors.warning
+        else -> kalpeColors.slateContainer to kalpeColors.slate
     }
     var statusMenuExpanded by remember { mutableStateOf(false) }
 
@@ -523,7 +524,7 @@ private fun SpecialServiceCard(
                     Text(
                         service.serviceCode,
                         style = MaterialTheme.typography.labelMedium,
-                        color = NavyPrimary,
+                        color = kalpeColors.navy,
                         fontWeight = FontWeight.Bold
                     )
                     StatusPill(countdownText, cntBg, cntFg)
@@ -534,7 +535,7 @@ private fun SpecialServiceCard(
                         Icon(Icons.Rounded.Edit, contentDescription = "Editar servicio especial", modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar servicio", tint = CrimsonDanger, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar servicio", tint = kalpeColors.danger, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -608,13 +609,13 @@ private fun SpecialServiceCard(
             if (workersList.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(15.dp), tint = CyanSecondary)
+                    Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(15.dp), tint = kalpeColors.slate)
                     Text(
                         text = "Trabajadores (${workersList.size}): " + workersList.joinToString(", ") {
                             if (it.workerCedula.isNotBlank()) "${it.workerName} (${it.workerCedula})" else it.workerName
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = NavyPrimary,
+                        color = kalpeColors.navy,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -623,7 +624,7 @@ private fun SpecialServiceCard(
             if (service.assignedMachinerySummary.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Surface(
-                    color = EmeraldContainer.copy(alpha = 0.55f),
+                    color = kalpeColors.successContainer.copy(alpha = 0.55f),
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
@@ -633,11 +634,11 @@ private fun SpecialServiceCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.PrecisionManufacturing, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.PrecisionManufacturing, contentDescription = null, tint = kalpeColors.success, modifier = Modifier.size(16.dp))
                         Text(
                             text = "Maquinaria asignada: ${service.assignedMachinerySummary}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldSuccess,
+                            color = kalpeColors.success,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -656,7 +657,7 @@ private fun SpecialServiceCard(
                             text = "Control Salida vs Retorno (${dispatched.size} desp. • ${returned.size} ret.)",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = NavyPrimary
+                            color = kalpeColors.navy
                         )
                         dispatched.take(5).forEach { dItem ->
                             val retMatch = returned.firstOrNull {
@@ -669,16 +670,16 @@ private fun SpecialServiceCard(
                                 text = "• ${dItem.description.ifBlank { dItem.sku }}: Enviado ${formatQty(dItem.quantity)} | Retornó ${formatQty(retQty)}" +
                                     if (pendingQty > 0.01) " (Falta/Consumo: ${formatQty(pendingQty)})" else " ✓",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (pendingQty > 0.01) AmberTertiary else EmeraldSuccess
+                                color = if (pendingQty > 0.01) kalpeColors.warning else kalpeColors.success
                             )
                         }
                         if (service.missingObservation.isNotBlank()) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Rounded.Warning, contentDescription = null, modifier = Modifier.size(14.dp), tint = CrimsonDanger)
+                                Icon(Icons.Rounded.Warning, contentDescription = null, modifier = Modifier.size(14.dp), tint = kalpeColors.danger)
                                 Text(
                                     text = "Observación de faltantes: ${service.missingObservation}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CrimsonDanger,
+                                    color = kalpeColors.danger,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -701,7 +702,7 @@ private fun SpecialServiceCard(
                 val returns = correlatedNotes.count { it.noteTypeEnum() == DeliveryNoteType.RETORNO }
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    color = CyanContainer.copy(alpha = 0.45f),
+                    color = kalpeColors.slateContainer.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.3f)),
                     modifier = Modifier.fillMaxWidth()
@@ -711,7 +712,7 @@ private fun SpecialServiceCard(
                             text = "Notas correlacionadas: $dispatches entregas • $returns retornos",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = NavyPrimary
+                            color = kalpeColors.navy
                         )
                         correlatedNotes.take(4).forEach { note ->
                             val parsed = note.parsedItems()
@@ -742,7 +743,7 @@ private fun SpecialServiceCard(
                 if (isDispatched) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = EmeraldContainer,
+                        color = kalpeColors.successContainer,
                         border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .weight(1f)
@@ -753,9 +754,9 @@ private fun SpecialServiceCard(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = "Despachado", tint = EmeraldSuccess, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = "Despachado", tint = kalpeColors.success, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Despachado", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = EmeraldSuccess)
+                            Text("Despachado", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = kalpeColors.success)
                         }
                     }
                 } else {
@@ -786,9 +787,9 @@ private fun SpecialServiceCard(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.FactCheck, contentDescription = "Retorno Cerrado", tint = NavyPrimary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.FactCheck, contentDescription = "Retorno Cerrado", tint = kalpeColors.navy, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Retorno Cerrado", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                            Text("Retorno Cerrado", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
                         }
                     }
                 } else {
@@ -963,7 +964,7 @@ private fun SpecialServiceReturnReconcileDialog(
                     Text(
                         text = "Maquinaria asignada: ${service.assignedMachinerySummary}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = EmeraldSuccess,
+                        color = kalpeColors.success,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -1016,7 +1017,7 @@ private fun SpecialServiceReturnReconcileDialog(
                                             text = "Despachado: ${formatQty(item.quantity)} ${item.uom}" +
                                                 if (isShort) " • Faltante/Consumo: ${formatQty(missingQty)}" else " • Completo ✓",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (isShort) CrimsonDanger else EmeraldSuccess,
+                                            color = if (isShort) kalpeColors.danger else kalpeColors.success,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -1066,7 +1067,7 @@ private fun SpecialServiceReturnReconcileDialog(
                     Text(
                         text = "Completa la observación específica al lado de cada ítem que no retornó completo.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = CrimsonDanger,
+                        color = kalpeColors.danger,
                         fontWeight = FontWeight.SemiBold
                     )
                 }

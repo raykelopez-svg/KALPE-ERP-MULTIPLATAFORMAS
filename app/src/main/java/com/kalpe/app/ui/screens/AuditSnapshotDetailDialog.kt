@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -103,8 +104,8 @@ fun AuditSnapshotDetailDialog(
                     if (entry.isRestored()) {
                         StatusPill(
                             label = "Restaurado",
-                            containerColor = EmeraldContainer,
-                            contentColor = EmeraldSuccess
+                            containerColor = kalpeColors.successContainer,
+                            contentColor = kalpeColors.success
                         )
                     } else if (entry.canRestore()) {
                         StatusPill(
@@ -153,14 +154,14 @@ fun AuditSnapshotDetailDialog(
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
                                     contentDescription = null,
-                                    tint = EmeraldSuccess,
+                                    tint = kalpeColors.success,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = "Restaurado el ${entry.restoredAt} por ${entry.restoredBy.ifBlank { "Administración" }}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = EmeraldSuccess,
+                                    color = kalpeColors.success,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }

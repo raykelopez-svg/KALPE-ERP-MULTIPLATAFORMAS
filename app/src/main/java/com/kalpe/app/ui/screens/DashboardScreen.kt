@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -143,9 +144,17 @@ fun DashboardScreen(
     val activeWorkers = remember(snapshot.workers) { snapshot.workers.count { it.isActive() } }
     val operationalMachines = remember(snapshot.machineryAssets) { snapshot.machineryAssets.count { it.statusEnum() == MachineryStatus.OPERATIVA } }
     val pendingMaint = remember(snapshot.maintenanceTasks) { snapshot.maintenanceTasks.count { it.statusEnum() == MaintenanceStatus.PENDIENTE } }
-    val openInvoices = remember(snapshot.vendorInvoices) { snapshot.vendorInvoices.filter { it.status != InvoiceStatus.PAGADA.code } }
+    val openInvoices = remember(snapshot.vendorInvoices) {
+        snapshot.vendorInvoices.filter {
+            it.status != InvoiceStatus.PAGADA.code && it.status != InvoiceStatus.ANULADA.code
+        }
+    }
     val cxpPendingUsd = remember(openInvoices) { openInvoices.sumOf { it.remainingUsd() } }
-    val seniatRetainedUsd = remember(snapshot.vendorInvoices) { snapshot.vendorInvoices.sumOf { it.withholdingUsd } }
+    val seniatRetainedUsd = remember(snapshot.vendorInvoices) {
+        snapshot.vendorInvoices
+            .filter { it.status != InvoiceStatus.ANULADA.code }
+            .sumOf { it.withholdingUsd }
+    }
     val currentAiText = when (aiState) {
         is AiPanelState.Success -> aiState.text
         is AiPanelState.Streaming -> aiState.text
@@ -195,7 +204,7 @@ fun DashboardScreen(
                             Text(
                                 text = "RIF ${company?.rif ?: "-"} • ${company?.warehouseName ?: "Almacén"}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFBAE6FD)
+                                color = Color(0xFFB6C8DF)
                             )
                         }
                         if (company != null) {
@@ -332,7 +341,7 @@ fun DashboardScreen(
                         value = formatUsd(totalInventoryUsd),
                         subtitle = formatBs(totalInventoryUsd, bcv),
                         icon = Icons.Rounded.AccountBalanceWallet,
-                        accentColor = NavyPrimary,
+                        accentColor = kalpeColors.navy,
                         modifier = Modifier.weight(1f)
                     )
                     KpiCard(
@@ -353,7 +362,7 @@ fun DashboardScreen(
                         value = "$activeNotes",
                         subtitle = "${snapshot.clientDotations.size} dotaciones MRP",
                         icon = Icons.Rounded.LocalShipping,
-                        accentColor = CyanSecondary,
+                        accentColor = kalpeColors.slate,
                         modifier = Modifier.weight(1f)
                     )
                     KpiCard(
@@ -361,7 +370,7 @@ fun DashboardScreen(
                         value = "$pendingApprovals órdenes",
                         subtitle = "${snapshot.supplierPrices.size} precios de proveedores",
                         icon = Icons.Rounded.PendingActions,
-                        accentColor = AmberTertiary,
+                        accentColor = kalpeColors.warning,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -374,7 +383,7 @@ fun DashboardScreen(
                         value = "$activeWorkers activos",
                         subtitle = "${snapshot.eppRecords.size} actas LOPCYMAT",
                         icon = Icons.Rounded.HealthAndSafety,
-                        accentColor = EmeraldSuccess,
+                        accentColor = kalpeColors.success,
                         modifier = Modifier.weight(1f)
                     )
                     KpiCard(
@@ -382,7 +391,7 @@ fun DashboardScreen(
                         value = "$operationalMachines / ${snapshot.machineryAssets.size}",
                         subtitle = "$pendingMaint visitas pendientes",
                         icon = Icons.Rounded.PrecisionManufacturing,
-                        accentColor = NavyPrimary,
+                        accentColor = kalpeColors.navy,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -395,7 +404,7 @@ fun DashboardScreen(
                         value = formatUsd(cxpPendingUsd),
                         subtitle = "${openInvoices.size} facturas abiertas",
                         icon = Icons.Rounded.AccountBalance,
-                        accentColor = if (cxpPendingUsd > 0.0) CrimsonDanger else EmeraldSuccess,
+                        accentColor = if (cxpPendingUsd > 0.0) kalpeColors.danger else kalpeColors.success,
                         modifier = Modifier.weight(1f)
                     )
                     KpiCard(
@@ -403,7 +412,7 @@ fun DashboardScreen(
                         value = formatUsd(seniatRetainedUsd),
                         subtitle = formatBs(seniatRetainedUsd, bcv),
                         icon = Icons.Rounded.ReceiptLong,
-                        accentColor = CyanSecondary,
+                        accentColor = kalpeColors.slate,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -437,7 +446,7 @@ fun DashboardScreen(
                             Icon(
                                 imageVector = Icons.Rounded.AutoAwesome,
                                 contentDescription = "Asesor Gerencial IA 3-en-1",
-                                tint = CyanSecondary,
+                                tint = kalpeColors.slate,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(Modifier.width(8.dp))
@@ -459,7 +468,7 @@ fun DashboardScreen(
                         if (isAiRunning) {
                             OutlinedButton(
                                 onClick = onCancelAi,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = kalpeColors.danger),
                                 modifier = Modifier.testTag("cancel_executive_ai_button")
                             ) {
                                 Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -547,7 +556,7 @@ fun DashboardScreen(
 
                     if (attachedAiDocument != null) {
                         Surface(
-                            color = CyanContainer.copy(alpha = 0.55f),
+                            color = kalpeColors.slateContainer.copy(alpha = 0.55f),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -560,7 +569,7 @@ fun DashboardScreen(
                                     text = "Adjunto: ${attachedAiDocument.fileName}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = NavyPrimary,
+                                    color = kalpeColors.navy,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -603,7 +612,7 @@ fun DashboardScreen(
                         }
                         is AiPanelState.Error -> {
                             Surface(
-                                color = CrimsonContainer,
+                                color = kalpeColors.dangerContainer,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -611,7 +620,7 @@ fun DashboardScreen(
                                     Text(
                                         text = aiState.message,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = CrimsonDanger
+                                        color = kalpeColors.danger
                                     )
                                     FilledTonalButton(
                                         onClick = { onRequestAiBriefing(aiCustomQuestion.trim()) },
@@ -675,14 +684,14 @@ fun DashboardScreen(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = EmeraldContainer.copy(alpha = 0.55f),
+                    color = kalpeColors.successContainer.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldSuccess)
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = kalpeColors.success)
                         Spacer(Modifier.width(10.dp))
                         Text(
                             text = "Todos los productos de esta empresa están sobre su stock mínimo.",
@@ -721,8 +730,8 @@ fun DashboardScreen(
                         Spacer(Modifier.width(8.dp))
                         StatusPill(
                             label = "${formatQty(prod.currentStock)} / Mín ${formatQty(prod.minStock)} ${prod.uom}",
-                            containerColor = CrimsonContainer,
-                            contentColor = CrimsonDanger
+                            containerColor = kalpeColors.dangerContainer,
+                            contentColor = kalpeColors.danger
                         )
                     }
                 }

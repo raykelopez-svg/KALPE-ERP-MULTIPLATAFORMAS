@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.components
 
+import com.kalpe.app.ui.theme.kalpeColors
 import android.annotation.SuppressLint
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -305,11 +306,12 @@ ${leafletLoaderSnippet("""
       if (Math.abs(p.lat) < 0.0001 && Math.abs(p.lng) < 0.0001) return;
       var bg = '#0A2540';
       var txt = p.order > 0 ? String(p.order) : 'S';
-      if (p.role === 'ORIGIN') { bg = '#0A2540'; txt = 'S'; }
-      else if (p.role === 'ACTIVE') { bg = '#0284C7'; }
+      if (p.role === 'ORIGIN') { bg = '#1E3A5F'; txt = 'S'; }
+      else if (p.role === 'DRIVER_GPS') { bg = '#0F766E'; txt = 'G'; }
+      else if (p.role === 'ACTIVE') { bg = '#2563EB'; }
       else if (p.role === 'DONE') { bg = '#059669'; }
       else if (p.role === 'SKIPPED') { bg = '#B91C1C'; }
-      else { bg = '#D97706'; }
+      else { bg = '#B45309'; }
       var icon = L.divIcon({
         className: '',
         html: '<div class="pin-badge" style="background:' + bg + ';">' + txt + '</div>',
@@ -317,11 +319,30 @@ ${leafletLoaderSnippet("""
         iconAnchor: [13, 13]
       });
       L.marker([p.lat, p.lng], { icon: icon }).bindPopup(p.label || '').addTo(layerGroup);
-      latLngs.push([p.lat, p.lng]);
+      if (p.role !== 'SKIPPED') {
+        latLngs.push([p.lat, p.lng]);
+      }
     });
     if (latLngs.length >= 2) {
-      L.polyline(latLngs, { color: '#0A2540', weight: 4, opacity: 0.85, dashArray: '8, 6' }).addTo(layerGroup);
+      var fallbackLine = L.polyline(latLngs, { color: '#3B5978', weight: 3, opacity: 0.65, dashArray: '7, 6' }).addTo(layerGroup);
       map.fitBounds(L.latLngBounds(latLngs).pad(0.24));
+      try {
+        var coordsParam = latLngs.map(function(pt) { return pt[1] + ',' + pt[0]; }).join(';');
+        var osrmUrl = 'https://router.project-osrm.org/route/v1/driving/' + coordsParam + '?overview=full&geometries=geojson';
+        fetch(osrmUrl)
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(data) {
+            if (data && data.routes && data.routes[0] && data.routes[0].geometry && data.routes[0].geometry.coordinates) {
+              var roadPts = data.routes[0].geometry.coordinates.map(function(c) { return [c[1], c[0]]; });
+              if (roadPts.length >= 2) {
+                layerGroup.removeLayer(fallbackLine);
+                var roadLine = L.polyline(roadPts, { color: '#1E3A5F', weight: 4.5, opacity: 0.92 }).addTo(layerGroup);
+                map.fitBounds(roadLine.getBounds().pad(0.22));
+              }
+            }
+          })
+          .catch(function() {});
+      } catch (e) {}
     } else if (latLngs.length === 1) {
       map.setView(latLngs[0], 15);
     }
@@ -627,7 +648,7 @@ fun InteractiveLocationPickerDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.Map, contentDescription = null, tint = NavyPrimary)
+                            Icon(Icons.Rounded.Map, contentDescription = null, tint = kalpeColors.navy)
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = title,
@@ -739,7 +760,7 @@ fun InteractiveLocationPickerDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Public, contentDescription = null, tint = CyanSecondary, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Public, contentDescription = null, tint = kalpeColors.slate, modifier = Modifier.size(16.dp))
                     Text("Sesgo búsqueda:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FilterChip(
                         selected = countryBias == "ve",
@@ -786,7 +807,7 @@ fun InteractiveLocationPickerDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = CyanSecondary, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = kalpeColors.slate, modifier = Modifier.size(18.dp))
                                     Text(
                                         text = place.displayName,
                                         style = MaterialTheme.typography.bodySmall,
@@ -873,7 +894,7 @@ fun InteractiveLocationPickerDialog(
 
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = NavyPrimary.copy(alpha = 0.9f),
+                        color = kalpeColors.navy.copy(alpha = 0.9f),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(10.dp)
@@ -945,7 +966,7 @@ fun InteractiveLocationPickerDialog(
                             Icon(
                                 Icons.Rounded.MyLocation,
                                 contentDescription = null,
-                                tint = if (hasUserPin) EmeraldSuccess else CyanSecondary,
+                                tint = if (hasUserPin) kalpeColors.success else kalpeColors.slate,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
@@ -953,7 +974,7 @@ fun InteractiveLocationPickerDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                color = NavyPrimary
+                                color = kalpeColors.navy
                             )
                         }
                         if (hasUserPin) {
@@ -973,7 +994,7 @@ fun InteractiveLocationPickerDialog(
                         Text(
                             text = statusMessage,
                             style = MaterialTheme.typography.labelSmall,
-                            color = CyanSecondary
+                            color = kalpeColors.slate
                         )
                     }
                 }
@@ -1050,12 +1071,12 @@ fun ErpLocationSelectorCard(
                 text = "Ubicación GPS y Mapa",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = NavyPrimary
+                color = kalpeColors.navy
             )
             ErpStatusPill(
                 label = if (hasCoords) "Pin Exacto" else "Sin Coordenadas",
-                containerColor = if (hasCoords) EmeraldContainer else CyanContainer,
-                contentColor = if (hasCoords) EmeraldSuccess else CyanSecondary
+                containerColor = if (hasCoords) kalpeColors.successContainer else kalpeColors.slateContainer,
+                contentColor = if (hasCoords) kalpeColors.success else kalpeColors.slate
             )
         }
         if (hasCoords) {
@@ -1063,7 +1084,7 @@ fun ErpLocationSelectorCard(
                 text = String.format(Locale.US, "Coords: %.5f, %.5f", latitude, longitude),
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = FontFamily.Monospace,
-                color = EmeraldSuccess
+                color = kalpeColors.success
             )
         }
         OutlinedTextField(

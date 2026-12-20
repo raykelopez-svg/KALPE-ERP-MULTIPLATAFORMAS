@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.components
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -155,7 +156,7 @@ fun ExportPreviewDialog(
                     Icon(
                         imageVector = Icons.Rounded.Visibility,
                         contentDescription = null,
-                        tint = NavyPrimary
+                        tint = kalpeColors.navy
                     )
                     Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -231,7 +232,7 @@ fun ExportPreviewDialog(
                                     Icon(
                                         Icons.Rounded.TableChart,
                                         contentDescription = null,
-                                        tint = CyanSecondary,
+                                        tint = kalpeColors.slate,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
@@ -239,7 +240,7 @@ fun ExportPreviewDialog(
                                         text = "Vista Previa — ${activeSheet.sheetName}",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = NavyPrimary
+                                        color = kalpeColors.navy
                                     )
                                 }
                                 StatusPill(
@@ -248,8 +249,8 @@ fun ExportPreviewDialog(
                                     } else {
                                         "${activeSheet.rows.size} filas"
                                     },
-                                    containerColor = CyanContainer,
-                                    contentColor = CyanSecondary
+                                    containerColor = kalpeColors.slateContainer,
+                                    contentColor = kalpeColors.slate
                                 )
                             }
                             Spacer(Modifier.height(8.dp))
@@ -298,7 +299,7 @@ fun ExportPreviewDialog(
                                                         text = activeSheet.headers.getOrNull(c).orEmpty().ifBlank { "Col ${c + 1}" },
                                                         style = MaterialTheme.typography.labelMedium,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = NavyPrimary,
+                                                        color = kalpeColors.navy,
                                                         maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier

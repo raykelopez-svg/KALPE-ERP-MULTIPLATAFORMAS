@@ -177,17 +177,40 @@ class DepartmentRepository private constructor(
                 "notes" to notes.trim().take(300),
                 "updatedAt" to ts
             )
+            val targetRef = if (existingId.isNullOrBlank()) col.document() else col.document(existingId)
+            path = targetRef.path
+            val batch = db.batch()
             if (existingId.isNullOrBlank()) {
-                val ref = col.document()
-                path = ref.path
                 payload["userId"] = uid
                 payload["createdAt"] = ts
-                ref.set(payload).await()
+                batch.set(targetRef, payload)
             } else {
-                val ref = col.document(existingId)
-                path = ref.path
-                ref.update(payload).await()
+                batch.update(targetRef, payload)
             }
+            if (status == PayrollStatus.PAGADA && netPay > 0.0) {
+                val accId = com.kalpe.app.data.util.SafeDeletionPolicy.payrollPaymentAccountingId(targetRef.id)
+                val entryDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                batch.set(
+                    root(uid).collection("accounting_entries").document(accId),
+                    mapOf(
+                        "userId" to uid,
+                        "companyId" to companyId,
+                        "entryDate" to entryDate,
+                        "entryType" to "EGRESO",
+                        "category" to "Nómina y Personal",
+                        "concept" to "Pago nómina ${workerName.trim()} ($periodLabel)".take(200),
+                        "documentRef" to paymentRef.trim().ifBlank { targetRef.id.take(16) }.take(60),
+                        "paymentMethod" to "TRANSFERENCIA_BS",
+                        "amountUsd" to netPay,
+                        "bcvRate" to bcvRate.coerceAtLeast(1.0),
+                        "linkedServiceId" to targetRef.id.take(128),
+                        "notes" to "Asiento automático desde Nómina • ${settlementReason.label}".take(300),
+                        "createdAt" to ts,
+                        "updatedAt" to ts
+                    )
+                )
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -195,6 +218,79 @@ class DepartmentRepository private constructor(
             handleFirestoreError(e, if (existingId == null) OperationType.CREATE else OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun voidPayrollRecord(
+        record: PayrollRecord,
+        reason: String,
+        actorName: String,
+        actorRole: String
+    ): Result<Unit> = try {
+        val uid = requireUserId()
+        require(record.statusEnum() != PayrollStatus.ANULADA) { "Este recibo de nómina ya está anulado." }
+        val cleanReason = reason.trim().take(240)
+        require(cleanReason.length >= 3) { "Indica el motivo de la anulación (mínimo 3 caracteres)." }
+
+        val r = root(uid)
+        val ts = FieldValue.serverTimestamp()
+        val updatedNotes = buildString {
+            if (record.notes.isNotBlank()) append(record.notes.trim()).append(" • ")
+            append("ANULADA: $cleanReason")
+        }.take(300)
+        val batch = db.batch()
+        batch.update(
+            r.collection("payroll_records").document(record.id),
+            mapOf(
+                "status" to PayrollStatus.ANULADA.code,
+                "voidReason" to cleanReason,
+                "notes" to updatedNotes,
+                "updatedAt" to ts
+            )
+        )
+        batch.set(
+            r.collection("audit_logs").document(),
+            mapOf(
+                "userId" to uid,
+                "companyId" to record.companyId,
+                "module" to "NOMINA_RRHH",
+                "action" to "ANULACION",
+                "documentRef" to record.periodLabel.take(60),
+                "summary" to "Anulado recibo de nómina de ${record.workerName} (${record.periodLabel}): $cleanReason".take(240),
+                "actorName" to actorName.take(100).ifBlank { "Recursos Humanos" },
+                "actorRole" to actorRole.trim().uppercase(java.util.Locale.ROOT).ifBlank { "RRHH" },
+                "createdAt" to ts
+            )
+        )
+        if (record.statusEnum() == PayrollStatus.PAGADA && record.netPayUsd > 0.0) {
+            val revId = com.kalpe.app.data.util.SafeDeletionPolicy.payrollVoidReversalAccountingId(record.id)
+            val revDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            batch.set(
+                r.collection("accounting_entries").document(revId),
+                mapOf(
+                    "userId" to uid,
+                    "companyId" to record.companyId,
+                    "entryDate" to revDate,
+                    "entryType" to "INGRESO",
+                    "category" to "Reverso Nómina",
+                    "concept" to "Reverso por anulación nómina ${record.workerName} (${record.periodLabel})".take(200),
+                    "documentRef" to record.paymentRef.ifBlank { record.id.take(16) }.take(60),
+                    "paymentMethod" to "TRANSFERENCIA_BS",
+                    "amountUsd" to record.netPayUsd,
+                    "bcvRate" to record.bcvRate.coerceAtLeast(1.0),
+                    "linkedServiceId" to record.id.take(128),
+                    "notes" to "Reverso contable automático: $cleanReason".take(300),
+                    "createdAt" to ts,
+                    "updatedAt" to ts
+                )
+            )
+        }
+        batch.commit().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "payroll_records/${record.id}")
+        Result.failure(e)
     }
 
     suspend fun deletePayrollRecord(recordId: String): Result<Unit> = deleteDoc("payroll_records", recordId)
@@ -393,7 +489,15 @@ class DepartmentRepository private constructor(
         marginPercent: Double = 30.0,
         pricingMode: String = "AUTO_MARGIN",
         linkedQuoteTitle: String = "",
-        selectedSupplierName: String = ""
+        selectedSupplierName: String = "",
+        clientId: String = "",
+        clientRif: String = "",
+        clientLegalName: String = "",
+        clientAddress: String = "",
+        clientMapsUrl: String = "",
+        corporateEmails: List<String> = emptyList(),
+        contacts: List<com.kalpe.app.data.model.DirectoryContact> = emptyList(),
+        paymentTerms: String = ""
     ): Result<Unit> {
         var path = "sales_opportunities"
         return try {
@@ -402,14 +506,28 @@ class DepartmentRepository private constructor(
             require(clientName.trim().length >= 2) { "Indica el nombre del cliente o prospecto." }
             val cleanCode = proposalCode.trim().ifBlank { "PROP-${System.currentTimeMillis() % 10000}" }.take(40)
             val cleanPricingMode = if (pricingMode.equals("MANUAL_PRICE", ignoreCase = true)) "MANUAL_PRICE" else "AUTO_MARGIN"
+            val cleanContacts = contacts.take(30).filter {
+                it.name.isNotBlank() || it.phone.isNotBlank() || it.email.isNotBlank()
+            }
+            val cleanEmails = (corporateEmails + cleanContacts.map { it.email })
+                .map { it.trim().lowercase() }
+                .filter { it.contains("@") }
+                .distinct()
+                .take(15)
+            val resolvedContactName = contactName.trim().ifBlank {
+                cleanContacts.firstOrNull { it.isPrimary }?.name ?: cleanContacts.firstOrNull()?.name.orEmpty()
+            }.take(100)
+            val resolvedContactPhone = contactPhone.trim().ifBlank {
+                cleanContacts.firstOrNull { it.phone.isNotBlank() }?.phone.orEmpty()
+            }.take(40)
             val col = root(uid).collection("sales_opportunities")
             val ts = FieldValue.serverTimestamp()
             val payload = mutableMapOf<String, Any>(
                 "companyId" to companyId,
                 "proposalCode" to cleanCode,
                 "clientName" to clientName.trim().take(120),
-                "contactName" to contactName.trim().take(100),
-                "contactPhone" to contactPhone.trim().take(40),
+                "contactName" to resolvedContactName,
+                "contactPhone" to resolvedContactPhone,
                 "opportunityType" to opportunityType.code,
                 "stage" to stage.code,
                 "estimatedAmountUsd" to estimatedAmountUsd.coerceAtLeast(0.0),
@@ -425,6 +543,14 @@ class DepartmentRepository private constructor(
                 "pricingMode" to cleanPricingMode,
                 "linkedQuoteTitle" to linkedQuoteTitle.trim().take(120),
                 "selectedSupplierName" to selectedSupplierName.trim().take(100),
+                "clientId" to clientId.trim().take(128),
+                "clientRif" to clientRif.trim().uppercase().take(30),
+                "clientLegalName" to clientLegalName.trim().take(160),
+                "clientAddress" to clientAddress.trim().take(300),
+                "clientMapsUrl" to clientMapsUrl.trim().take(350),
+                "corporateEmails" to cleanEmails,
+                "contacts" to cleanContacts.map { it.toMap() },
+                "paymentTerms" to paymentTerms.trim().take(80),
                 "billingNotified" to billingNotified,
                 "warehouseNotified" to warehouseNotified,
                 "transportNotified" to transportNotified,

@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +73,7 @@ import com.kalpe.app.data.exporter.ExportFormat
 import com.kalpe.app.data.exporter.UniversalExporter
 import com.kalpe.app.data.model.ClientSite
 import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.DirectoryContact
 import com.kalpe.app.data.model.ErpLineItem
 import com.kalpe.app.data.model.NoteTemplateType
 import com.kalpe.app.data.model.PdfTextOverrides
@@ -83,6 +85,8 @@ import com.kalpe.app.data.model.SalesStage
 import com.kalpe.app.data.pdf.DepartmentPdfGenerator
 import com.kalpe.app.data.pdf.ErpPdfGenerator
 import com.kalpe.app.data.util.SearchUtils
+import com.kalpe.app.ui.components.CorporateEmailsEditor
+import com.kalpe.app.ui.components.DirectoryContactsEditor
 import com.kalpe.app.ui.components.ErpEmptyState
 import com.kalpe.app.ui.components.ErpSearchableSelectorDialog
 import com.kalpe.app.ui.components.ExportFormatDialog
@@ -106,6 +110,18 @@ import com.kalpe.app.ui.theme.EmeraldSuccess
 import com.kalpe.app.ui.theme.NavyContainer
 import com.kalpe.app.ui.theme.NavyPrimary
 import com.kalpe.app.viewmodel.ErpWorkspaceSnapshot
+
+data class SalesClientDirectoryInput(
+    val clientId: String = "",
+    val clientRif: String = "",
+    val clientLegalName: String = "",
+    val clientAddress: String = "",
+    val clientMapsUrl: String = "",
+    val corporateEmails: List<String> = emptyList(),
+    val contacts: List<DirectoryContact> = emptyList(),
+    val paymentTerms: String = "",
+    val syncToClientDirectory: Boolean = true
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -133,7 +149,8 @@ fun SalesScreen(
         marginPercent: Double,
         pricingMode: String,
         linkedQuoteTitle: String,
-        selectedSupplierName: String
+        selectedSupplierName: String,
+        clientDirectory: SalesClientDirectoryInput
     ) -> Unit,
     onCreateSalesRfq: (Company, SalesOpportunity, List<ErpLineItem>, String) -> Unit = { _, _, _, _ -> },
     onExecuteWonAutomation: (Company, SalesOpportunity, ErpWorkspaceSnapshot) -> Unit = { _, _, _ -> },
@@ -232,7 +249,7 @@ fun SalesScreen(
                         value = formatUsd(weightedPipeline),
                         subtitle = formatBs(weightedPipeline, bcv),
                         icon = Icons.Rounded.TrendingUp,
-                        accentColor = CyanSecondary,
+                        accentColor = kalpeColors.slate,
                         modifier = Modifier.weight(1f)
                     )
                     KpiCard(
@@ -240,7 +257,7 @@ fun SalesScreen(
                         value = formatUsd(wonTotal),
                         subtitle = "${opps.count { it.stageEnum() == SalesStage.GANADO }} cierres exitosos",
                         icon = Icons.Rounded.Handshake,
-                        accentColor = EmeraldSuccess,
+                        accentColor = kalpeColors.success,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -355,10 +372,10 @@ fun SalesScreen(
             supplierPrices = snapshot.supplierPrices,
             bcvRate = bcv,
             onDismiss = { showDialog = false },
-            onSave = { id, code, client, contact, phone, type, stage, est, mrr, prob, close, scope, notes, items, rfqId, rfqCode, costBase, marginPct, pricingMode, linkedQuote, supName ->
+            onSave = { id, code, client, contact, phone, type, stage, est, mrr, prob, close, scope, notes, items, rfqId, rfqCode, costBase, marginPct, pricingMode, linkedQuote, supName, clientDir ->
                 onSaveOpportunity(
                     id, company.id, code, client, contact, phone, type, stage, est, mrr, prob, close, scope, notes, items,
-                    rfqId, rfqCode, costBase, marginPct, pricingMode, linkedQuote, supName
+                    rfqId, rfqCode, costBase, marginPct, pricingMode, linkedQuote, supName, clientDir
                 )
                 if (stage == SalesStage.GANADO && editingOpp != null && !editingOpp!!.billingNotified) {
                     val updatedOpp = editingOpp!!.copy(
@@ -381,7 +398,15 @@ fun SalesScreen(
                         marginPercent = marginPct,
                         pricingMode = pricingMode,
                         linkedQuoteTitle = linkedQuote,
-                        selectedSupplierName = supName
+                        selectedSupplierName = supName,
+                        clientId = clientDir.clientId,
+                        clientRif = clientDir.clientRif,
+                        clientLegalName = clientDir.clientLegalName,
+                        clientAddress = clientDir.clientAddress,
+                        clientMapsUrl = clientDir.clientMapsUrl,
+                        corporateEmails = clientDir.corporateEmails,
+                        contacts = clientDir.contacts.map { it.toMap() },
+                        paymentTerms = clientDir.paymentTerms
                     )
                     onExecuteWonAutomation(company, updatedOpp, snapshot)
                 }
@@ -631,23 +656,23 @@ private fun SalesOpportunityCard(
 ) {
     val st = opportunity.stageEnum()
     val (bg, fg) = when (st) {
-        SalesStage.GANADO -> EmeraldContainer to EmeraldSuccess
-        SalesStage.NEGOCIACION -> CyanContainer to CyanSecondary
-        SalesStage.PERDIDO -> CrimsonContainer to CrimsonDanger
-        else -> AmberContainer to AmberTertiary
+        SalesStage.GANADO -> kalpeColors.successContainer to kalpeColors.success
+        SalesStage.NEGOCIACION -> kalpeColors.slateContainer to kalpeColors.slate
+        SalesStage.PERDIDO -> kalpeColors.dangerContainer to kalpeColors.danger
+        else -> kalpeColors.warningContainer to kalpeColors.warning
     }
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        StatusPill(label = opportunity.proposalCode, containerColor = NavyContainer, contentColor = NavyPrimary)
-                        StatusPill(label = opportunity.typeEnum().label, containerColor = CyanContainer, contentColor = CyanSecondary)
+                        StatusPill(label = opportunity.proposalCode, containerColor = kalpeColors.navyContainer, contentColor = kalpeColors.navy)
+                        StatusPill(label = opportunity.typeEnum().label, containerColor = kalpeColors.slateContainer, contentColor = kalpeColors.slate)
                         if (opportunity.linkedRfqCode.isNotBlank()) {
-                            StatusPill(label = "Solicitud ${opportunity.linkedRfqCode}", containerColor = EmeraldContainer, contentColor = EmeraldSuccess)
+                            StatusPill(label = "Solicitud ${opportunity.linkedRfqCode}", containerColor = kalpeColors.successContainer, contentColor = kalpeColors.success)
                         }
                         if (opportunity.linkedQuoteTitle.isNotBlank()) {
-                            StatusPill(label = "Desde Compras", containerColor = CyanContainer, contentColor = CyanSecondary)
+                            StatusPill(label = "Desde Compras", containerColor = kalpeColors.slateContainer, contentColor = kalpeColors.slate)
                         }
                     }
                     Text(opportunity.clientName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -663,13 +688,13 @@ private fun SalesOpportunityCard(
             if (opportunity.linkedQuoteTitle.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = CyanContainer.copy(alpha = 0.45f),
+                    color = kalpeColors.slateContainer.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Orden enviada por Compras (${opportunity.linkedQuoteTitle}). Puedes editar ítems y montos, aprobar la venta o enviarla a solicitud de cotización.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = NavyPrimary,
+                        color = kalpeColors.navy,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
@@ -730,7 +755,7 @@ private fun SalesOpportunityCard(
             if (st == SalesStage.GANADO) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = EmeraldContainer.copy(alpha = 0.45f),
+                    color = kalpeColors.successContainer.copy(alpha = 0.45f),
                     border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -739,29 +764,29 @@ private fun SalesOpportunityCard(
                             text = "Automatización Post-Cierre (Servicio Ganado)",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = EmeraldSuccess
+                            color = kalpeColors.success
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             StatusPill(
                                 label = if (opportunity.billingNotified) "Administración y Facturación Listo" else "Administración Pendiente",
-                                containerColor = if (opportunity.billingNotified) EmeraldContainer else AmberContainer,
-                                contentColor = if (opportunity.billingNotified) EmeraldSuccess else AmberTertiary
+                                containerColor = if (opportunity.billingNotified) kalpeColors.successContainer else kalpeColors.warningContainer,
+                                contentColor = if (opportunity.billingNotified) kalpeColors.success else kalpeColors.warning
                             )
                             StatusPill(
                                 label = if (opportunity.warehouseNotified) "Almacén y Compras Listo" else "Almacén Pendiente",
-                                containerColor = if (opportunity.warehouseNotified) EmeraldContainer else AmberContainer,
-                                contentColor = if (opportunity.warehouseNotified) EmeraldSuccess else AmberTertiary
+                                containerColor = if (opportunity.warehouseNotified) kalpeColors.successContainer else kalpeColors.warningContainer,
+                                contentColor = if (opportunity.warehouseNotified) kalpeColors.success else kalpeColors.warning
                             )
                             StatusPill(
                                 label = if (opportunity.transportNotified) "Chofer y Recepción Listo" else "Ruta Pendiente",
-                                containerColor = if (opportunity.transportNotified) EmeraldContainer else AmberContainer,
-                                contentColor = if (opportunity.transportNotified) EmeraldSuccess else AmberTertiary
+                                containerColor = if (opportunity.transportNotified) kalpeColors.successContainer else kalpeColors.warningContainer,
+                                contentColor = if (opportunity.transportNotified) kalpeColors.success else kalpeColors.warning
                             )
                             if (opportunity.typeEnum() == SalesOpportunityType.SERVICIO_FIJO) {
                                 StatusPill(
                                     label = if (opportunity.recruitmentNotified) "Talento Humano en Búsqueda" else "Talento Humano por Verificar",
-                                    containerColor = CyanContainer,
-                                    contentColor = CyanSecondary
+                                    containerColor = kalpeColors.slateContainer,
+                                    contentColor = kalpeColors.slate
                                 )
                             }
                         }
@@ -784,7 +809,7 @@ private fun SalesOpportunityCard(
             if (missingItems.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = AmberContainer.copy(alpha = 0.65f),
+                    color = kalpeColors.warningContainer.copy(alpha = 0.65f),
                     border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -794,7 +819,7 @@ private fun SalesOpportunityCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberTertiary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = kalpeColors.warning, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "${missingItems.size} ítem(s) sin existencia o fuera de catálogo.",
@@ -863,7 +888,7 @@ private fun SalesOpportunityCard(
                         StatusPill(
                             label = if (opportunity.pricingMode == "MANUAL_PRICE") "Manual" else "Automático %",
                             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                            contentColor = NavyPrimary
+                            contentColor = kalpeColors.navy
                         )
                     }
                 }
@@ -874,7 +899,7 @@ private fun SalesOpportunityCard(
                     if (opportunity.monthlyRecurringUsd > 0) " • Mensual: ${formatUsd(opportunity.monthlyRecurringUsd)}" else "",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = NavyPrimary
+                color = kalpeColors.navy
             )
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -912,7 +937,7 @@ private fun SalesOpportunityCard(
                     Text("Vista Previa PDF")
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar oportunidad", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar oportunidad", tint = kalpeColors.danger)
                 }
             }
         }
@@ -933,11 +958,24 @@ private fun SalesOpportunityDialog(
         String?, String, String, String, String,
         SalesOpportunityType, SalesStage, Double, Double, Int,
         String, String, String, List<ErpLineItem>, String, String,
-        Double, Double, String, String, String
+        Double, Double, String, String, String, SalesClientDirectoryInput
     ) -> Unit
 ) {
     var proposalCode by remember { mutableStateOf(existing?.proposalCode ?: "PROP-2026-%03d".format(existingCount + 1)) }
+    var linkedClientId by remember { mutableStateOf(existing?.clientId ?: "") }
     var clientName by remember { mutableStateOf(existing?.clientName ?: "") }
+    var clientRif by remember { mutableStateOf(existing?.clientRif ?: "") }
+    var clientLegalName by remember { mutableStateOf(existing?.clientLegalName ?: "") }
+    var clientAddress by remember { mutableStateOf(existing?.clientAddress ?: "") }
+    var clientMapsUrl by remember { mutableStateOf(existing?.clientMapsUrl ?: "") }
+    var clientPaymentTerms by remember { mutableStateOf(existing?.paymentTerms ?: "") }
+    var corporateEmails by remember(existing?.id) {
+        mutableStateOf(existing?.allCorporateEmails() ?: emptyList())
+    }
+    var directoryContacts by remember(existing?.id) {
+        mutableStateOf(existing?.parsedContacts() ?: emptyList())
+    }
+    var syncToClientDirectory by remember { mutableStateOf(true) }
     var contactName by remember { mutableStateOf(existing?.contactName ?: "") }
     var contactPhone by remember { mutableStateOf(existing?.contactPhone ?: "") }
     var type by remember { mutableStateOf(existing?.typeEnum() ?: SalesOpportunityType.SERVICIO_FIJO) }
@@ -1010,13 +1048,13 @@ private fun SalesOpportunityDialog(
                 if (existing?.linkedQuoteTitle?.isNotBlank() == true) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = CyanContainer.copy(alpha = 0.55f),
+                        color = kalpeColors.slateContainer.copy(alpha = 0.55f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = "Orden recibida desde Compras: ${existing.linkedQuoteTitle}. Puedes modificar descripciones, cantidades, costos unitarios y margen comercial antes de aprobar o enviar a solicitud.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = NavyPrimary,
+                            color = kalpeColors.navy,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -1039,8 +1077,82 @@ private fun SalesOpportunityDialog(
                 }
                 OutlinedTextField(value = clientName, onValueChange = { clientName = it }, label = { Text("Cliente / Prospecto *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = contactName, onValueChange = { contactName = it }, label = { Text("Contacto") }, singleLine = true, modifier = Modifier.weight(1.2f))
-                    OutlinedTextField(value = contactPhone, onValueChange = { contactPhone = it }, label = { Text("Teléfono") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = contactName, onValueChange = { contactName = it }, label = { Text("Contacto principal") }, singleLine = true, modifier = Modifier.weight(1.2f))
+                    OutlinedTextField(value = contactPhone, onValueChange = { contactPhone = it }, label = { Text("Teléfono / WhatsApp") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = clientRif,
+                        onValueChange = { clientRif = it },
+                        label = { Text("RIF (opcional)") },
+                        placeholder = { Text("J-00000000-0") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("sales_client_rif_input")
+                    )
+                    OutlinedTextField(
+                        value = clientPaymentTerms,
+                        onValueChange = { clientPaymentTerms = it },
+                        label = { Text("Condición pago") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("sales_client_payment_terms_input")
+                    )
+                }
+                OutlinedTextField(
+                    value = clientLegalName,
+                    onValueChange = { clientLegalName = it },
+                    label = { Text("Razón social (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("sales_client_legal_name_input")
+                )
+                OutlinedTextField(
+                    value = clientAddress,
+                    onValueChange = { clientAddress = it },
+                    label = { Text("Dirección del cliente / sede") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("sales_client_address_input")
+                )
+                OutlinedTextField(
+                    value = clientMapsUrl,
+                    onValueChange = { clientMapsUrl = it },
+                    label = { Text("Enlace Google Maps (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                CorporateEmailsEditor(
+                    title = "Correos Corporativos del Cliente",
+                    emails = corporateEmails,
+                    onEmailsChange = { corporateEmails = it },
+                    testTagPrefix = "sales_corp_email"
+                )
+                DirectoryContactsEditor(
+                    title = "Encargados del Cliente",
+                    contacts = directoryContacts,
+                    onContactsChange = { directoryContacts = it },
+                    testTagPrefix = "sales_contact"
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = kalpeColors.slateContainer.copy(alpha = 0.4f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sincronizar con Cartera de Clientes", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Crea o actualiza los datos comerciales sin sobrescribir personal, líder ni EPP existentes.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = syncToClientDirectory,
+                            onCheckedChange = { syncToClientDirectory = it },
+                            modifier = Modifier.testTag("sales_sync_client_directory_switch")
+                        )
+                    }
                 }
                 Text("Modalidad:", style = MaterialTheme.typography.labelMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1062,7 +1174,7 @@ private fun SalesOpportunityDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = kalpeColors.navy, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Ítems de Venta (${lineItems.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     }
@@ -1085,7 +1197,7 @@ private fun SalesOpportunityDialog(
                 if (showCustomItemForm) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = AmberContainer.copy(alpha = 0.4f),
+                        color = kalpeColors.warningContainer.copy(alpha = 0.4f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1093,7 +1205,7 @@ private fun SalesOpportunityDialog(
                                 "Ítem fuera de catálogo (podrás enviar RFQ a Compras)",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = AmberTertiary
+                                color = kalpeColors.warning
                             )
                             OutlinedTextField(value = customDesc, onValueChange = { customDesc = it }, label = { Text("Descripción del producto / servicio *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1157,7 +1269,7 @@ private fun SalesOpportunityDialog(
                                         "Depreciación: ${formatUsd(cLiveDep)}",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = EmeraldSuccess,
+                                        color = kalpeColors.success,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -1229,7 +1341,7 @@ private fun SalesOpportunityDialog(
                                             " = ${formatUsd(line.lineTotalWithDepreciationUsd())}" +
                                             if (line.productId.isBlank()) " • Requiere Solicitud" else "",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (line.productId.isBlank()) AmberTertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (line.productId.isBlank()) kalpeColors.warning else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 IconButton(
@@ -1305,16 +1417,26 @@ private fun SalesOpportunityDialog(
                         },
                         badgeOf = { c ->
                             val label = if (c.active) "Activo • ${c.totalStaffCount()} personas" else "Inactivo"
-                            val colors = if (c.active) EmeraldContainer to EmeraldSuccess else CrimsonContainer to CrimsonDanger
+                            val colors = if (c.active) com.kalpe.app.ui.theme.EmeraldContainer to com.kalpe.app.ui.theme.EmeraldSuccess else com.kalpe.app.ui.theme.CrimsonContainer to com.kalpe.app.ui.theme.CrimsonDanger
                             label to colors
                         },
-                        searchTokensOf = { c -> listOf(c.name, c.contactName, c.contactPhone, c.address) },
+                        searchTokensOf = { c ->
+                            listOf(c.name, c.legalName, c.rif, c.contactName, c.contactPhone, c.address) + c.allCorporateEmails()
+                        },
                         emptyMessage = "No hay clientes de servicio fijo registrados aún.",
-                        searchPlaceholder = "Buscar cliente fijo o contacto...",
+                        searchPlaceholder = "Buscar cliente fijo, RIF o contacto...",
                         onSelect = { c ->
+                            linkedClientId = c.id
                             clientName = c.name
-                            if (c.contactName.isNotBlank()) contactName = c.contactName
-                            if (c.contactPhone.isNotBlank()) contactPhone = c.contactPhone
+                            clientRif = c.rif
+                            clientLegalName = c.legalName
+                            clientAddress = c.address.ifBlank { c.fiscalAddress }
+                            clientMapsUrl = c.mapsUrl
+                            clientPaymentTerms = c.paymentTerms
+                            corporateEmails = c.allCorporateEmails()
+                            directoryContacts = c.parsedContacts()
+                            if (c.primaryContactName().isNotBlank()) contactName = c.primaryContactName()
+                            if (c.primaryPhone().isNotBlank()) contactPhone = c.primaryPhone()
                             type = SalesOpportunityType.SERVICIO_FIJO
                             if (scope.isBlank()) {
                                 scope = "Cotización adicional de servicio o suministros para cliente fijo: ${c.name}"
@@ -1427,7 +1549,7 @@ private fun SalesOpportunityDialog(
                             "Motor de Precio de Venta vs. Costo de Compra",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            color = NavyPrimary
+                            color = kalpeColors.navy
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(
@@ -1515,7 +1637,7 @@ private fun SalesOpportunityDialog(
                         val isBelowCost = liveCost > 0.0 && liveProfit < -0.01
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isBelowCost) CrimsonContainer else EmeraldContainer.copy(alpha = 0.65f),
+                            color = if (isBelowCost) kalpeColors.dangerContainer else kalpeColors.successContainer.copy(alpha = 0.65f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1523,7 +1645,7 @@ private fun SalesOpportunityDialog(
                                     text = "Precio Cliente: ${formatUsd(liveSale)} (${formatBs(liveSale, bcvRate)})",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isBelowCost) CrimsonDanger else NavyPrimary
+                                    color = if (isBelowCost) kalpeColors.danger else kalpeColors.navy
                                 )
                                 Text(
                                     text = if (isBelowCost) {
@@ -1533,7 +1655,7 @@ private fun SalesOpportunityDialog(
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isBelowCost) CrimsonDanger else EmeraldSuccess
+                                    color = if (isBelowCost) kalpeColors.danger else kalpeColors.success
                                 )
                             }
                         }
@@ -1560,12 +1682,17 @@ private fun SalesOpportunityDialog(
                         amountText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: computedCost
                     }
                     val realComputedMargin = if (computedCost > 0.0) ((finalSale - computedCost) / computedCost) * 100.0 else finalMargin
+                    val primaryContact = directoryContacts.firstOrNull { it.isPrimary } ?: directoryContacts.firstOrNull()
+                    val finalEmails = (corporateEmails + directoryContacts.map { it.email })
+                        .map { it.trim().lowercase(java.util.Locale.ROOT) }
+                        .filter { it.contains("@") }
+                        .distinct()
                     onSave(
                         existing?.id,
                         proposalCode,
-                        clientName,
-                        contactName,
-                        contactPhone,
+                        clientName.trim(),
+                        contactName.trim().ifBlank { primaryContact?.name.orEmpty() },
+                        contactPhone.trim().ifBlank { primaryContact?.phone.orEmpty() },
                         type,
                         stage,
                         finalSale,
@@ -1581,7 +1708,18 @@ private fun SalesOpportunityDialog(
                         realComputedMargin,
                         pricingMode,
                         existing?.linkedQuoteTitle.orEmpty(),
-                        selectedSupplierName
+                        selectedSupplierName,
+                        SalesClientDirectoryInput(
+                            clientId = linkedClientId,
+                            clientRif = clientRif.trim(),
+                            clientLegalName = clientLegalName.trim(),
+                            clientAddress = clientAddress.trim(),
+                            clientMapsUrl = clientMapsUrl.trim(),
+                            corporateEmails = finalEmails,
+                            contacts = directoryContacts,
+                            paymentTerms = clientPaymentTerms.trim(),
+                            syncToClientDirectory = syncToClientDirectory
+                        )
                     )
                 },
                 enabled = clientName.trim().length >= 2

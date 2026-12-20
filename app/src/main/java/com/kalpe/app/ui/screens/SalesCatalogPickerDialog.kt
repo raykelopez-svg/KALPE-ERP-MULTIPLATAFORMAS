@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -178,19 +179,19 @@ internal fun SalesFullCatalogPickerDialog(
                                 ) {
                                     StatusPill(
                                         label = rubro.label,
-                                        containerColor = CyanContainer,
-                                        contentColor = CyanSecondary
+                                        containerColor = kalpeColors.slateContainer,
+                                        contentColor = kalpeColors.slate
                                     )
                                     StatusPill(
                                         label = if (zeroStock) "Stock: 0 • Solicitar Compras" else "Stock: ${formatQty(prod.currentStock)} ${prod.uom}",
-                                        containerColor = if (zeroStock) AmberContainer else EmeraldContainer,
-                                        contentColor = if (zeroStock) AmberTertiary else EmeraldSuccess
+                                        containerColor = if (zeroStock) kalpeColors.warningContainer else kalpeColors.successContainer,
+                                        contentColor = if (zeroStock) kalpeColors.warning else kalpeColors.success
                                     )
                                     if (!rubro.allowsRental) {
                                         StatusPill(
                                             label = "Solo Venta Fija",
-                                            containerColor = CrimsonContainer,
-                                            contentColor = CrimsonDanger
+                                            containerColor = kalpeColors.dangerContainer,
+                                            contentColor = kalpeColors.danger
                                         )
                                     }
                                 }
@@ -324,7 +325,7 @@ internal fun SalesFullCatalogPickerDialog(
                                             "Depreciación: ${formatUsd(liveDepUsd)}",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = EmeraldSuccess
+                                            color = kalpeColors.success
                                         )
                                         Text(
                                             "Total ítem: ${formatUsd((qtyParsed * unitParsed) + liveDepUsd)}",

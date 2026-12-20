@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -318,8 +319,8 @@ fun QuoterPanel(
                         }
                         StatusPill(
                             label = "${draftLines.size} artículo(s)",
-                            containerColor = CyanContainer,
-                            contentColor = CyanSecondary
+                            containerColor = kalpeColors.slateContainer,
+                            contentColor = kalpeColors.slate
                         )
                     }
 
@@ -632,7 +633,7 @@ fun QuoterPanel(
                         style = MaterialTheme.typography.titleMedium
                     )
                     TextButton(onClick = onClearDraft) {
-                        Text("Limpiar", color = CrimsonDanger)
+                        Text("Limpiar", color = kalpeColors.danger)
                     }
                 }
             }
@@ -666,7 +667,7 @@ fun QuoterPanel(
                         Icon(Icons.Rounded.Route, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Plan de Transporte (${corridorPlans.size} OC)",
+                            text = "Plan de Transporte (${corridorPlans.size} ${if (corridorPlans.size == 1) "Orden" else "Órdenes"})",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
@@ -707,9 +708,9 @@ fun QuoterPanel(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = CyanSecondary)
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = kalpeColors.slate)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Optimizador IA de Compras", style = MaterialTheme.typography.titleSmall, color = CyanSecondary)
+                                Text("Optimizador IA de Compras", style = MaterialTheme.typography.titleSmall, color = kalpeColors.slate)
                             }
                             FilledTonalButton(
                                 onClick = onOptimizeWithAi,
@@ -736,15 +737,15 @@ fun QuoterPanel(
                                 Text("Evaluando precios, mínimos de entrega y corredores...", style = MaterialTheme.typography.bodySmall)
                             }
                             is QuoteAiState.Error -> {
-                                Text(quoteAiState.message, style = MaterialTheme.typography.bodySmall, color = CrimsonDanger)
+                                Text(quoteAiState.message, style = MaterialTheme.typography.bodySmall, color = kalpeColors.danger)
                             }
                             is QuoteAiState.Success -> {
                                 val opt = quoteAiState.optimization
                                 if (opt.estimatedSavingsUsd > 0.0) {
                                     StatusPill(
                                         label = "Ahorro potencial: ${formatUsd(opt.estimatedSavingsUsd)}",
-                                        containerColor = EmeraldContainer,
-                                        contentColor = EmeraldSuccess
+                                        containerColor = kalpeColors.successContainer,
+                                        contentColor = kalpeColors.success
                                     )
                                 }
                                 Text(opt.executiveSummary, style = MaterialTheme.typography.bodyMedium)
@@ -752,7 +753,7 @@ fun QuoterPanel(
                                     Text("• $tip", style = MaterialTheme.typography.bodySmall)
                                 }
                                 opt.logisticsWarnings.forEach { warn ->
-                                    Text("⚠ $warn", style = MaterialTheme.typography.labelSmall, color = AmberTertiary)
+                                    Text("⚠ $warn", style = MaterialTheme.typography.labelSmall, color = kalpeColors.warning)
                                 }
                             }
                         }
@@ -855,7 +856,7 @@ fun QuoterPanel(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        "Se emitirá 1 OC pendiente de aprobación exclusiva de Gerencia General por cada proveedor adjudicado (${company?.shortName ?: "empresa"}).",
+                        "Se emitirá 1 orden de compra pendiente de aprobación de Gerencia General por cada proveedor adjudicado (${company?.shortName ?: "empresa"}).",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
@@ -951,7 +952,7 @@ fun QuoterPanel(
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = EmeraldContainer.copy(alpha = 0.55f),
+                        color = kalpeColors.successContainer.copy(alpha = 0.55f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -960,12 +961,12 @@ fun QuoterPanel(
                                 "Precio Venta Sugerido: ${formatUsd(projectedSaleUsd)} (${formatBs(projectedSaleUsd, bcv)})",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = EmeraldSuccess
+                                color = kalpeColors.success
                             )
                             Text(
                                 "Ganancia Proyectada: +${formatUsd(projectedProfitUsd)} (${String.format(Locale.US, "%.1f", parsedMargin)}%)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldSuccess
+                                color = kalpeColors.success
                             )
                         }
                     }
@@ -1178,8 +1179,8 @@ private fun ExecutiveComparisonMatrixCard(
                 }
                 StatusPill(
                     label = "${participatingSuppliers.size} proveedor(es)",
-                    containerColor = EmeraldContainer,
-                    contentColor = EmeraldSuccess
+                    containerColor = kalpeColors.successContainer,
+                    contentColor = kalpeColors.success
                 )
             }
 
@@ -1393,8 +1394,8 @@ private fun QuoteLineCard(
                         Text(line.product.sku, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         StatusPill(
                             label = if (line.isManualSelection) "MANUAL" else "AUTOMÁTICO",
-                            containerColor = if (line.isManualSelection) AmberContainer else EmeraldContainer,
-                            contentColor = if (line.isManualSelection) AmberTertiary else EmeraldSuccess
+                            containerColor = if (line.isManualSelection) kalpeColors.warningContainer else kalpeColors.successContainer,
+                            contentColor = if (line.isManualSelection) kalpeColors.warning else kalpeColors.success
                         )
                     }
                     Text(line.product.description, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1427,20 +1428,20 @@ private fun QuoteLineCard(
                     modifier = Modifier.width(88.dp)
                 )
                 IconButton(onClick = onRemove) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar línea", tint = CrimsonDanger)
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar línea", tint = kalpeColors.danger)
                 }
             }
 
             if (line.packsToBuy > 0) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = AmberContainer.copy(alpha = 0.55f),
+                    color = kalpeColors.warningContainer.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "Empaque ${line.presentation}: comprar ${line.packsToBuy} empaque(s) = ${formatQty(line.realQuantity)} ${line.product.uom} real (excedente: ${formatQty(line.excessUnits)})",
                         style = MaterialTheme.typography.labelSmall,
-                        color = AmberTertiary,
+                        color = kalpeColors.warning,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
@@ -1492,8 +1493,8 @@ private fun QuoteLineCard(
                 if (line.marketSavingsUsd > 0.01) {
                     StatusPill(
                         label = "Ahorro ${formatUsd(line.marketSavingsUsd)} contra mercado",
-                        containerColor = EmeraldContainer,
-                        contentColor = EmeraldSuccess
+                        containerColor = kalpeColors.successContainer,
+                        contentColor = kalpeColors.success
                     )
                 } else {
                     Text("Subtotal + IVA", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1548,7 +1549,7 @@ private fun CorridorPlanCard(
                     )
                 }
                 IconButton(onClick = onOpenMaps) {
-                    Icon(Icons.Rounded.Map, contentDescription = "Ver proveedor en Google Maps", tint = CyanSecondary)
+                    Icon(Icons.Rounded.Map, contentDescription = "Ver proveedor en Google Maps", tint = kalpeColors.slate)
                 }
                 StatusPill(
                     label = when {
@@ -1575,7 +1576,7 @@ private fun CorridorPlanCard(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LinearProgressIndicator(
                         progress = { progress },
-                        color = if (plan.meetsMinOrder) EmeraldSuccess else AmberTertiary,
+                        color = if (plan.meetsMinOrder) kalpeColors.success else kalpeColors.warning,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
@@ -1603,7 +1604,7 @@ private fun CorridorPlanCard(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.LocalShipping, contentDescription = null, modifier = Modifier.size(14.dp), tint = if (plan.meetsFreeDelivery) EmeraldSuccess else AmberTertiary)
+                            Icon(Icons.Rounded.LocalShipping, contentDescription = null, modifier = Modifier.size(14.dp), tint = if (plan.meetsFreeDelivery) kalpeColors.success else kalpeColors.warning)
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = if (plan.meetsFreeDelivery) "Delivery sin costo"
@@ -1615,11 +1616,11 @@ private fun CorridorPlanCard(
                         Text(
                             text = if (plan.freightUsd > 0.0) "+${formatUsd(plan.freightUsd)}" else "$0.00",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (plan.meetsFreeDelivery) EmeraldSuccess else AmberTertiary
+                            color = if (plan.meetsFreeDelivery) kalpeColors.success else kalpeColors.warning
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Neto OC", style = MaterialTheme.typography.titleSmall)
+                        Text("Neto de la Orden", style = MaterialTheme.typography.titleSmall)
                         Text(
                             text = "${formatUsd(plan.netPayableUsd)} (${formatBs(plan.netPayableUsd, bcvRate)})",
                             style = MaterialTheme.typography.titleSmall,

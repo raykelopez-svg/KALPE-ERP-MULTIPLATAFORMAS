@@ -1,5 +1,6 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -323,7 +324,7 @@ fun EppControlScreen(
                         value = "$activeWorkersCount",
                         subtitle = "${snapshot.workers.size} registrados",
                         icon = Icons.Rounded.Groups,
-                        accentColor = NavyPrimary,
+                        accentColor = kalpeColors.navy,
                         modifier = Modifier.weight(1f)
                     )
                     KpiCard(
@@ -331,7 +332,7 @@ fun EppControlScreen(
                         value = "$deliveriesCount / $returnsCount",
                         subtitle = "Registros empresa",
                         icon = Icons.Rounded.Checkroom,
-                        accentColor = CyanSecondary,
+                        accentColor = kalpeColors.slate,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -456,7 +457,7 @@ fun EppControlScreen(
                                         text = "Dotación EPP / Uniformes por Estructura",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = NavyPrimary
+                                        color = kalpeColors.navy
                                     )
                                     Text(
                                         text = "${configuredEstructuras.size} estructuras • $totalProjectedStaff puestos proyectados (Op/Ut/Vac)",
@@ -466,8 +467,8 @@ fun EppControlScreen(
                                 }
                                 StatusPill(
                                     label = if (showEstructuraProfiles) "Ocultar" else "Ver perfiles",
-                                    containerColor = CyanContainer,
-                                    contentColor = CyanSecondary
+                                    containerColor = kalpeColors.slateContainer,
+                                    contentColor = kalpeColors.slate
                                 )
                             }
                             if (showEstructuraProfiles) {
@@ -492,8 +493,8 @@ fun EppControlScreen(
                                             )
                                             StatusPill(
                                                 label = est.eppFrequency.ifBlank { "Semestral" },
-                                                containerColor = AmberContainer,
-                                                contentColor = AmberTertiary
+                                                containerColor = kalpeColors.warningContainer,
+                                                contentColor = kalpeColors.warning
                                             )
                                         }
                                         Text(
@@ -505,7 +506,7 @@ fun EppControlScreen(
                                             Text(
                                                 text = "Uniforme: ${est.uniformType}" + if (est.eppProfileNotes.isNotBlank()) " • ${est.eppProfileNotes}" else "",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = CyanSecondary
+                                                color = kalpeColors.slate
                                             )
                                         }
                                     }
@@ -635,8 +636,8 @@ fun EppControlScreen(
                             )
                             StatusPill(
                                 label = company?.shortName ?: "Empresa",
-                                containerColor = NavyContainer,
-                                contentColor = NavyPrimary
+                                containerColor = kalpeColors.navyContainer,
+                                contentColor = kalpeColors.navy
                             )
                         }
 
@@ -670,35 +671,35 @@ fun EppControlScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = NavyContainer,
+                                color = kalpeColors.navyContainer,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
                                     Text(
                                         "Total ${if (invMode == EppRecordType.ENTREGA) "Entregado" else "Retornado"}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = NavyPrimary
+                                        color = kalpeColors.navy
                                     )
                                     Text(
                                         formatQty(totalUnits),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = NavyPrimary
+                                        color = kalpeColors.navy
                                     )
                                 }
                             }
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = CyanContainer,
+                                color = kalpeColors.slateContainer,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
-                                    Text("Nuevos / Usados", style = MaterialTheme.typography.labelSmall, color = CyanSecondary)
+                                    Text("Nuevos / Usados", style = MaterialTheme.typography.labelSmall, color = kalpeColors.slate)
                                     Text(
                                         "${formatQty(nuevosUnits)} / ${formatQty(usadosUnits)}",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = CyanSecondary
+                                        color = kalpeColors.slate
                                     )
                                 }
                             }
@@ -745,8 +746,8 @@ fun EppControlScreen(
                             Spacer(Modifier.width(8.dp))
                             StatusPill(
                                 label = "${formatQty(row.totalQty)} und",
-                                containerColor = if (invMode == EppRecordType.ENTREGA) EmeraldContainer else AmberContainer,
-                                contentColor = if (invMode == EppRecordType.ENTREGA) EmeraldSuccess else AmberTertiary
+                                containerColor = if (invMode == EppRecordType.ENTREGA) kalpeColors.successContainer else kalpeColors.warningContainer,
+                                contentColor = if (invMode == EppRecordType.ENTREGA) kalpeColors.success else kalpeColors.warning
                             )
                         }
                     }
@@ -1101,32 +1102,32 @@ private fun EppPeriodItemFilterCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = EmeraldContainer,
+                    color = kalpeColors.successContainer,
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(modifier = Modifier.padding(8.dp)) {
-                        Text("Entregado", style = MaterialTheme.typography.labelSmall, color = EmeraldSuccess)
-                        Text(formatQty(deliveredUnits), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = EmeraldSuccess)
+                        Text("Entregado", style = MaterialTheme.typography.labelSmall, color = kalpeColors.success)
+                        Text(formatQty(deliveredUnits), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = kalpeColors.success)
                     }
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = AmberContainer,
+                    color = kalpeColors.warningContainer,
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(modifier = Modifier.padding(8.dp)) {
-                        Text("Retornado", style = MaterialTheme.typography.labelSmall, color = AmberTertiary)
-                        Text(formatQty(returnedUnits), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AmberTertiary)
+                        Text("Retornado", style = MaterialTheme.typography.labelSmall, color = kalpeColors.warning)
+                        Text(formatQty(returnedUnits), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = kalpeColors.warning)
                     }
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = NavyContainer,
+                    color = kalpeColors.navyContainer,
                     modifier = Modifier.weight(1f)
                 ) {
                     Column(modifier = Modifier.padding(8.dp)) {
-                        Text("En Uso Neto", style = MaterialTheme.typography.labelSmall, color = NavyPrimary)
-                        Text(formatQty(netUnits), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                        Text("En Uso Neto", style = MaterialTheme.typography.labelSmall, color = kalpeColors.navy)
+                        Text(formatQty(netUnits), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
                     }
                 }
             }
@@ -1274,7 +1275,7 @@ private fun WorkerCard(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Badge, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Badge, contentDescription = null, tint = kalpeColors.navy, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Column {
                         Text(
@@ -1305,8 +1306,8 @@ private fun WorkerCard(
                     if (isBackup) {
                         StatusPill(
                             label = "Backup • ${worker.companyName.ifBlank { "Empresa Origen" }}",
-                            containerColor = NavyContainer,
-                            contentColor = NavyPrimary
+                            containerColor = kalpeColors.navyContainer,
+                            contentColor = kalpeColors.navy
                         )
                     }
                 }
@@ -1328,14 +1329,14 @@ private fun WorkerCard(
                 if (overdueCount > 0) {
                     StatusPill(
                         label = "$overdueCount vencido${if (overdueCount == 1) "" else "s"}",
-                        containerColor = CrimsonContainer,
-                        contentColor = CrimsonDanger
+                        containerColor = kalpeColors.dangerContainer,
+                        contentColor = kalpeColors.danger
                     )
                 } else if (activeGearCount > 0) {
                     StatusPill(
                         label = "$activeGearCount activo${if (activeGearCount == 1) "" else "s"}",
-                        containerColor = CyanContainer,
-                        contentColor = CyanSecondary
+                        containerColor = kalpeColors.slateContainer,
+                        contentColor = kalpeColors.slate
                     )
                 }
             }
@@ -1402,8 +1403,8 @@ private fun EppGroupedNoteCard(
                 Spacer(Modifier.width(6.dp))
                 StatusPill(
                     label = if (note.isDelivery) "Entrega (${note.lines.size})" else "Retorno (${note.lines.size})",
-                    containerColor = if (note.isDelivery) EmeraldContainer else AmberContainer,
-                    contentColor = if (note.isDelivery) EmeraldSuccess else AmberTertiary
+                    containerColor = if (note.isDelivery) kalpeColors.successContainer else kalpeColors.warningContainer,
+                    contentColor = if (note.isDelivery) kalpeColors.success else kalpeColors.warning
                 )
             }
 
@@ -1427,7 +1428,7 @@ private fun EppGroupedNoteCard(
                         text = "${line.itemCode} • T.${line.size} • x${formatQty(line.quantity)}",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = NavyPrimary
+                        color = kalpeColors.navy
                     )
                 }
             }

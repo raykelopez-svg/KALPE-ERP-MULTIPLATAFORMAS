@@ -43,11 +43,11 @@ object ErpErrorFormatter {
                     contextLabel.contains("auditor", ignoreCase = true) || contextLabel.contains("restaur", ignoreCase = true) ->
                         "Solo el Propietario, Gerencia o Administración pueden restaurar registros respaldados en Auditoría."
                     else ->
-                        "Tu perfil actual no cuenta con autorización para esta acción o la sesión del proyecto cambió."
+                        "Tu rol actual (o los módulos/acciones permitidos de tu rol personalizado) no autoriza esta operación en este proyecto."
                 }
                 return "No se pudo $contextLabel (permiso denegado).\n" +
                     "Causa: $hint\n" +
-                    "Solución: Confirma que estés dentro del proyecto correcto, revisa tu rol asignado en Equipo y Auditoría, o cierra y vuelve a iniciar sesión con Google."
+                    "Solución: Confirma que estés dentro del proyecto correcto, revisa los módulos y acciones de tu rol en Equipo y Auditoría, o cierra y vuelve a iniciar sesión con Google."
             }
 
             FirebaseFirestoreException.Code.UNAUTHENTICATED -> {
