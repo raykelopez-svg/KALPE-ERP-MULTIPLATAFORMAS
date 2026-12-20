@@ -1,6 +1,7 @@
 {
   "name": "kalpe-multiplatform",
   "version": "1.0.0",
+  "author": "Kalpe ERP",
   "description": "Kálpe ERP — Aplicación compañera para Windows PC, macOS e iOS (PWA) conectada en tiempo real al mismo Firebase de Android",
   "private": true,
   "main": "electron/main.cjs",
@@ -9,9 +10,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "electron:start": "npm run build && electron .",
-    "build:win": "npm run build && electron-builder --win nsis portable",
-    "build:mac": "npm run build && electron-builder --mac dmg",
-    "build:desktop": "npm run build && electron-builder",
+    "build:win": "npm run build && electron-builder --win nsis portable --publish never",
+    "build:mac": "npm run build && electron-builder --mac dmg --publish never",
+    "build:desktop": "npm run build && electron-builder --publish never",
     "ios:sync": "npm run build && npx cap sync ios",
     "ios:open": "npx cap open ios",
     "deploy:pwa": "npm run build && npx firebase-tools deploy --only hosting --config firebase.hosting.json"
@@ -64,18 +65,22 @@
           "target": "portable",
           "arch": ["x64"]
         }
-      ],
-      "artifactName": "Kalpe-ERP-Windows-${version}-${target}.${ext}"
+      ]
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Kálpe ERP"
+      "shortcutName": "Kálpe ERP",
+      "artifactName": "Kalpe-ERP-Windows-${version}-Setup-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Kalpe-ERP-Windows-${version}-Portable-${arch}.${ext}"
     },
     "mac": {
       "category": "public.app-category.business",
+      "identity": null,
       "target": [
         {
           "target": "dmg",
