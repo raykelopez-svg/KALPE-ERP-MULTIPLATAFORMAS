@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -134,7 +136,9 @@ fun ReceptionScreen(
                     },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("reception_add_fab")
+                    modifier = Modifier
+                        .testTag("reception_add_fab")
+                        .spotlightTarget("reception_add_fab")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Nuevo registro de recepción")
                 }
@@ -164,6 +168,7 @@ fun ReceptionScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("reception_search_input")
+                    .spotlightTarget("reception_search_input")
             )
 
             LazyColumn(
@@ -193,7 +198,9 @@ fun ReceptionScreen(
                         FilledTonalButton(
                             onClick = { showExportDialog = true },
                             enabled = filteredLogs.isNotEmpty(),
-                            modifier = Modifier.testTag("reception_export_button")
+                            modifier = Modifier
+                                .testTag("reception_export_button")
+                                .spotlightTarget("reception_export_button")
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))

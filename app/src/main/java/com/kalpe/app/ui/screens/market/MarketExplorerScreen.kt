@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens.market
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -268,7 +270,9 @@ fun MarketExplorerScreen(
                         FilledTonalButton(
                             onClick = onOpenVendorPortal,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("explorer_open_vendor_portal_button")
+                            modifier = Modifier
+                                .testTag("explorer_open_vendor_portal_button")
+                                .spotlightTarget("explorer_open_vendor_portal_button")
                         ) {
                             Icon(Icons.Rounded.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -280,7 +284,10 @@ fun MarketExplorerScreen(
         }
 
         item(key = "market_hub_tabs") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.spotlightTarget("market_tabs_bar")
+            ) {
                 items(MarketBuyerHubTab.entries) { tab ->
                     val badgeCount = when (tab) {
                         MarketBuyerHubTab.EXPLORE -> null
@@ -320,6 +327,7 @@ fun MarketExplorerScreen(
                         modifier = Modifier
                             .weight(1f)
                             .testTag("market_explorer_search_input")
+                            .spotlightTarget("market_explorer_search_input")
                     )
                     Button(
                         onClick = { marketViewModel.searchExplorer(reset = true) },

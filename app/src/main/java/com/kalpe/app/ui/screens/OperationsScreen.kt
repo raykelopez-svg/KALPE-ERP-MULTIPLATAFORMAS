@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -230,7 +232,9 @@ fun OperationsScreen(
                     },
                     containerColor = NavyPrimary,
                     contentColor = Color.White,
-                    modifier = Modifier.testTag("ops_add_supervision_fab")
+                    modifier = Modifier
+                        .testTag("ops_add_supervision_fab")
+                        .spotlightTarget("ops_add_supervision_fab")
                 ) {
                     Icon(
                         Icons.Rounded.Add,
@@ -250,7 +254,10 @@ fun OperationsScreen(
                 .padding(innerPadding)
                 .testTag("operations_screen")
         ) {
-            PrimaryTabRow(selectedTabIndex = selectedTab) {
+            PrimaryTabRow(
+                selectedTabIndex = selectedTab,
+                modifier = Modifier.spotlightTarget("ops_tabs_bar")
+            ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },

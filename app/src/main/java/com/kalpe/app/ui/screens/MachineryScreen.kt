@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -321,7 +323,8 @@ fun MachineryScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         ScrollableTabRow(
             selectedTabIndex = selectedTab,
-            edgePadding = 12.dp
+            edgePadding = 12.dp,
+            modifier = Modifier.spotlightTarget("machinery_tabs_bar")
         ) {
             Tab(
                 selected = selectedTab == 0,
@@ -401,7 +404,9 @@ fun MachineryScreen(
                                 }
                             },
                             enabled = company != null && (selectedTab != 3 || assets.isNotEmpty()),
-                            modifier = Modifier.testTag("machinery_primary_action_button")
+                            modifier = Modifier
+                                .testTag("machinery_primary_action_button")
+                                .spotlightTarget("machinery_primary_action_button")
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))

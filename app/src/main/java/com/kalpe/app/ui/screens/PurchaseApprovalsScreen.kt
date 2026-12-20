@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import android.content.Context
 import android.net.Uri
@@ -235,7 +237,9 @@ fun PurchaseApprovalsScreen(
                     onClick = { showCreateDialog = true },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("create_purchase_fab")
+                    modifier = Modifier
+                        .testTag("create_purchase_fab")
+                        .spotlightTarget("purchases_add_fab")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Nueva solicitud de compra")
                 }
@@ -247,7 +251,10 @@ fun PurchaseApprovalsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            TabRow(selectedTabIndex = selectedSubTab) {
+            TabRow(
+                selectedTabIndex = selectedSubTab,
+                modifier = Modifier.spotlightTarget("purchases_tabs_bar")
+            ) {
                 Tab(
                     selected = selectedSubTab == 0,
                     onClick = { onSelectSubTab(0) },

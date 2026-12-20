@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -350,7 +352,10 @@ fun EppControlScreen(
                             showBatchNoteDialog = true
                         },
                         enabled = snapshot.workers.isNotEmpty(),
-                        modifier = Modifier.weight(1f).testTag("epp_new_delivery_button")
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("epp_new_delivery_button")
+                            .spotlightTarget("epp_new_delivery_button")
                     ) {
                         Icon(Icons.Rounded.Checkroom, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -376,7 +381,10 @@ fun EppControlScreen(
 
         // 3 Official Tabs: Personal, Notas EPP, Inventario EPP
         item {
-            PrimaryTabRow(selectedTabIndex = activeTab) {
+            PrimaryTabRow(
+                selectedTabIndex = activeTab,
+                modifier = Modifier.spotlightTarget("epp_tabs_bar")
+            ) {
                 Tab(
                     selected = activeTab == 0,
                     onClick = { activeTab = 0 },

@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -161,7 +163,9 @@ fun NoteTemplateStudioScreen(
                 shape = RoundedCornerShape(12.dp),
                 color = kalpeColors.slateContainer.copy(alpha = 0.45f),
                 border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .spotlightTarget("note_template_studio_screen")
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(

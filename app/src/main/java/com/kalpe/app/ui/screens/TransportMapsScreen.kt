@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -532,7 +534,9 @@ fun TransportMapsScreen(
                     },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("transport_add_trip_fab")
+                    modifier = Modifier
+                        .testTag("transport_add_trip_fab")
+                        .spotlightTarget("transport_add_trip_fab")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Programar salida de transporte")
                 }
@@ -610,7 +614,10 @@ fun TransportMapsScreen(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("transport_search_input")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("transport_search_input")
+                        .spotlightTarget("transport_search_input")
                 )
             }
 

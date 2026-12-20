@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -276,7 +278,9 @@ fun DeliveryNotesScreen(
                     onClick = { notePreset = NoteDraftPreset() },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("emit_delivery_note_fab")
+                    modifier = Modifier
+                        .testTag("emit_delivery_note_fab")
+                        .spotlightTarget("emit_delivery_note_fab")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Emitir nota de entrega o retorno")
                 }
@@ -288,7 +292,9 @@ fun DeliveryNotesScreen(
                     },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("add_special_service_fab")
+                    modifier = Modifier
+                        .testTag("add_special_service_fab")
+                        .spotlightTarget("add_special_service_fab")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Nuevo servicio especial")
                 }
@@ -300,7 +306,10 @@ fun DeliveryNotesScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            TabRow(selectedTabIndex = selectedTab) {
+            TabRow(
+                selectedTabIndex = selectedTab,
+                modifier = Modifier.spotlightTarget("deliveries_tabs_bar")
+            ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },

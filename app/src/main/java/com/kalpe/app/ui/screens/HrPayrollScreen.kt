@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -198,7 +200,9 @@ fun HrPayrollScreen(
                     },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("hr_add_fab")
+                    modifier = Modifier
+                        .testTag("hr_add_fab")
+                        .spotlightTarget("hr_add_fab")
                 ) {
                     Icon(
                         Icons.Rounded.Add,
@@ -214,7 +218,10 @@ fun HrPayrollScreen(
                 .padding(innerPadding)
                 .testTag("hr_payroll_screen")
         ) {
-            PrimaryTabRow(selectedTabIndex = selectedTab) {
+            PrimaryTabRow(
+                selectedTabIndex = selectedTab,
+                modifier = Modifier.spotlightTarget("hr_tabs_bar")
+            ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },

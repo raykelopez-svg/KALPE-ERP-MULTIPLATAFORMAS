@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -169,7 +171,10 @@ fun TeamAuditScreen(
     val canRestoreAudit = isOwner || activeRoleCode.equals(ErpUserRole.GERENCIA.code, true) || activeRoleCode.equals(ErpUserRole.ADMINISTRACION.code, true)
 
     Column(modifier = Modifier.fillMaxSize().testTag("team_audit_screen")) {
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
+        PrimaryTabRow(
+            selectedTabIndex = selectedTab,
+            modifier = Modifier.spotlightTarget("team_tabs_bar")
+        ) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
@@ -233,7 +238,10 @@ fun TeamAuditScreen(
                                 }
                                 FilledTonalButton(
                                     onClick = onOpenQrScanner,
-                                    modifier = Modifier.fillMaxWidth().testTag("team_scan_qr_button")
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("team_scan_qr_button")
+                                        .spotlightTarget("team_scan_qr_button")
                                 ) {
                                     Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))

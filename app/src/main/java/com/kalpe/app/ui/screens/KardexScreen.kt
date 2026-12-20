@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -94,7 +96,9 @@ fun KardexScreen(
                     onClick = { showAdjustDialog = true },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("kardex_adjust_fab")
+                    modifier = Modifier
+                        .testTag("kardex_adjust_fab")
+                        .spotlightTarget("kardex_adjust_fab")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Registrar ajuste de inventario")
                 }
@@ -108,7 +112,8 @@ fun KardexScreen(
         ) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.spotlightTarget("kardex_filters_bar")
             ) {
                 items(KardexFilter.entries) { f ->
                     FilterChip(

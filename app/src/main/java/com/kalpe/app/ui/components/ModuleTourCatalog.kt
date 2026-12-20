@@ -3,14 +3,30 @@ package com.kalpe.app.ui.components
 import com.kalpe.app.data.model.ErpUserRole
 import com.kalpe.app.viewmodel.ErpDestination
 
+enum class TourPlacementHint(val directionLabel: String) {
+    TOP_BAR("Mira en la barra superior"),
+    BOTTOM_NAV("Mira en la barra de navegación"),
+    TABS("Mira en las pestañas superiores"),
+    SEARCH_BAR("Mira en el buscador y filtros"),
+    ACTION_FAB("Mira en el botón + inferior derecho"),
+    CONTENT_AREA("Mira en el área principal de la pantalla")
+}
+
 data class ModuleTourAreaStep(
     val areaBadge: String,
     val title: String,
     val whatItIsFor: String,
-    val howToUseIt: List<String>,
-    val targetKey: String = "", // e.g. "topbar_alerts_button", "company_selector_chip", etc.
-    val actionHint: String = "Toca el elemento iluminado para interactuar."
-)
+    val howToUseIt: List<String> = emptyList(),
+    val targetKey: String = "",
+    val fallbackTargetKeys: List<String> = emptyList(),
+    val placementHint: TourPlacementHint = TourPlacementHint.CONTENT_AREA,
+    val actionHint: String = "Toca el espacio iluminado o pulsa Probar aquí."
+) {
+    fun allTargetKeys(): List<String> = buildList {
+        if (targetKey.isNotBlank()) add(targetKey)
+        addAll(fallbackTargetKeys.filter { it.isNotBlank() })
+    }
+}
 
 data class ModuleTourMission(
     val title: String,
@@ -34,354 +50,244 @@ object ModuleTourCatalog {
         ModuleTourGuide(
             destination = ErpDestination.DASHBOARD,
             moduleTitle = "Panel Gerencial",
-            purposeSummary = "Vista ejecutiva con pendientes del día, indicadores y Asesor IA.",
+            purposeSummary = "Tu centro de mando: empresas, alertas, QR, tasa BCV, accesos rápidos y navegación.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Barra Superior • Selector y Campana",
-                    title = "Empresa activa, Alertas y Tasa BCV",
-                    whatItIsFor = "Cambia de empresa al instante, consulta pendientes urgentes y revisa la tasa BCV oficial.",
-                    howToUseIt = listOf(
-                        "Toca la insignia de la empresa arriba para cambiar de empresa o gestionar el proyecto.",
-                        "La campana muestra alertas reales del día (stock 0, Órdenes por aprobar, retenciones)."
-                    ),
+                    areaBadge = "Barra Superior • Empresa y Proyecto",
+                    title = "Cambia de empresa o proyecto aquí",
+                    whatItIsFor = "Toca esta insignia para alternar entre empresas del grupo, cambiar de proyecto o ver tu cuenta.",
                     targetKey = "company_selector_chip",
-                    actionHint = "Toca la insignia de empresa para abrir el selector rápido."
+                    placementHint = TourPlacementHint.TOP_BAR,
+                    actionHint = "Verás el logo de la empresa activa y tu rol asignado."
                 ),
                 ModuleTourAreaStep(
-                    areaBadge = "Bloque Superior • Pendientes y KPIs",
-                    title = "Resumen Operativo e Indicadores",
-                    whatItIsFor = "Resume lo más urgente del día y da acceso rápido a MRP, Entregas y Finanzas.",
-                    howToUseIt = listOf(
-                        "Toca cualquier pendiente en la tarjeta superior para saltar directo al módulo correspondiente."
-                    ),
-                    targetKey = "quick_mrp_button",
-                    actionHint = "Usa los accesos rápidos para saltar aMRP o Finanzas."
+                    areaBadge = "Barra Superior • Alertas en Vivo",
+                    title = "Revisa tus pendientes del día",
+                    whatItIsFor = "La campana agrupa alertas reales: stock en cero, compras por aprobar, facturas por pagar y garita.",
+                    targetKey = "topbar_alerts_button",
+                    placementHint = TourPlacementHint.TOP_BAR,
+                    actionHint = "Cada alerta te lleva directo al módulo donde se resuelve."
                 ),
                 ModuleTourAreaStep(
-                    areaBadge = "Bloque Inferior • Asesor IA 3-en-1",
-                    title = "Diagnóstico Estratégico con IA",
-                    whatItIsFor = "Genera análisis ejecutivos o audita archivos PDF, Excel o fotos al instante.",
-                    howToUseIt = listOf(
-                        "Elige un enfoque (Integral, CEO, Energía o 5 Ideas) y escribe tu consulta."
-                    ),
-                    targetKey = "executive_ai_advisor_card",
-                    actionHint = "Escribe una consulta estratégica al Asesor IA."
+                    areaBadge = "Barra Superior • Escáner QR y BCV",
+                    title = "Escáner QR y Tasa BCV oficial",
+                    whatItIsFor = "Escanea etiquetas de inventario o maquinaria al instante y mantén la tasa BCV siempre actualizada.",
+                    targetKey = "topbar_qr_scanner_button",
+                    fallbackTargetKeys = listOf("bcv_rate_button"),
+                    placementHint = TourPlacementHint.TOP_BAR,
+                    actionHint = "Pulsa el chip BCV al lado para refrescar o ajustar la tasa."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Panel • Accesos Rápidos",
+                    title = "Importa, exporta y salta en 1 toque",
+                    whatItIsFor = "Desde esta franja puedes importar Excel, exportar reportes o entrar directo a MRP, Entregas y Finanzas.",
+                    targetKey = "dashboard_quick_actions",
+                    fallbackTargetKeys = listOf("quick_import_file_button", "quick_mrp_button"),
+                    placementHint = TourPlacementHint.CONTENT_AREA,
+                    actionHint = "Debajo de esta franja verás tus indicadores y el Asesor IA."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Navegación • Todos los Espacios",
+                    title = "Abre los 18 módulos desde aquí",
+                    whatItIsFor = "Usa esta barra para moverte entre los espacios principales y abrir el menú completo de departamentos.",
+                    targetKey = "nav_departments_hub",
+                    fallbackTargetKeys = listOf("rail_navigation", "nav_dashboard"),
+                    placementHint = TourPlacementHint.BOTTOM_NAV,
+                    actionHint = "Pulsa Siguiente Módulo para recorrer cada área paso a paso."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Revisar Alertas del Día",
-                goal = "Abre el centro de alertas desde la campana superior y revisa un pendiente urgente.",
-                actionLabel = "Abrir Alertas",
+                title = "Misión: Abre la campana de alertas",
+                goal = "Pulsa 'Probar aquí', toca la campana superior y revisa si tienes pendientes urgentes hoy.",
+                actionLabel = "Probar ahora",
                 targetKey = "topbar_alerts_button"
             )
         ),
         ModuleTourGuide(
             destination = ErpDestination.CATALOGS,
-            moduleTitle = "Catálogos, Empresas y Estructuras",
-            purposeSummary = "Base maestra de productos, proveedores multi-correo, empresas con logo y clientes.",
+            moduleTitle = "Catálogos, Proveedores y Clientes",
+            purposeSummary = "Inventario por rubro, retornables, cartera de proveedores multi-correo, estructuras y empresas.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Pestaña • Productos y Empresas",
-                    title = "Inventario por Rubro y Logo Cuadrado",
-                    whatItIsFor = "Administra tu inventario clasificado y el branding oficial de cada empresa.",
-                    howToUseIt = listOf(
-                        "Sube un logo cuadrado (512×512 px) en Empresas para actualizar la app y todos los PDFs."
-                    ),
-                    targetKey = "catalog_products_tab",
-                    actionHint = "Explora las pestañas de inventario y empresas."
+                    areaBadge = "Pestañas • 6 Catálogos Maestros",
+                    title = "Desliza entre Inventario, Proveedores y Clientes",
+                    whatItIsFor = "Aquí gestionas Inventario General, Retornable, Precios, Cartera de Proveedores, Estructuras de Clientes y Empresas.",
+                    targetKey = "catalog_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "En Empresas puedes subir tu logo cuadrado para todos los PDFs."
                 ),
                 ModuleTourAreaStep(
-                    areaBadge = "Pestaña • Proveedores y Estructuras",
-                    title = "Proveedores y Múltiples Correos",
-                    whatItIsFor = "Registra datos fiscales y hasta 10 correos por proveedor para pagos y retenciones.",
-                    howToUseIt = listOf(
-                        "Agrega los correos de administración para enviar comprobantes automáticamente."
-                    ),
-                    targetKey = "catalog_suppliers_tab",
-                    actionHint = "Revisa la lista de proveedores."
+                    areaBadge = "Barra • Búsqueda e Importación",
+                    title = "Busca, importa Excel o exporta",
+                    whatItIsFor = "Filtra al instante por SKU, nombre o RIF, e importa o descarga tus catálogos en segundos.",
+                    targetKey = "catalog_search_input",
+                    fallbackTargetKeys = listOf("catalog_actions_bar"),
+                    placementHint = TourPlacementHint.SEARCH_BAR,
+                    actionHint = "Incluye exportación separada de inventarios y cartera."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Crear Registro",
+                    title = "Agrega productos, proveedores o clientes",
+                    whatItIsFor = "El botón + crea un nuevo elemento según la pestaña activa (con múltiples contactos y correos corporativos).",
+                    targetKey = "catalog_add_fab",
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "Lo que registres aquí alimenta Ventas, Compras, Nómina y Rutas."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Registrar o Verificar un Proveedor",
-                goal = "Abre la pestaña de proveedores y comprueba que tenga sus correos corporativos registrados.",
-                actionLabel = "Ir a Proveedores",
-                targetKey = "catalog_suppliers_tab"
+                title = "Misión: Revisa tu cartera de proveedores o clientes",
+                goal = "Desliza a la pestaña Proveedores o Estructuras y verifica sus contactos y correos corporativos.",
+                actionLabel = "Ir a explorar",
+                targetKey = "catalog_tabs_bar"
             )
         ),
         ModuleTourGuide(
             destination = ErpDestination.SALES,
             moduleTitle = "Ventas y Licitaciones",
-            purposeSummary = "Arma propuestas con todo tu catálogo y dispara facturación, compras y reclutamiento al ganar.",
+            purposeSummary = "Cotiza con todo tu catálogo y dispara facturación, compras y selección al ganar.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Botón • Nueva Oportunidad",
-                    title = "Catálogo Completo y Modalidad",
-                    whatItIsFor = "Cotiza Servicios Fijos, Especiales, Licitaciones o Venta Directa viendo todo el inventario.",
-                    howToUseIt = listOf(
-                        "Filtra por rubro y selecciona si es Venta Fija o Alquiler con vista previa PDF inmediata."
-                    ),
-                    targetKey = "sales_add_opportunity_fab",
-                    actionHint = "Toca el botón flotante para crear una propuesta comercial."
+                    areaBadge = "Barra • Búsqueda y Exportación",
+                    title = "Filtra tu embudo y exporta el historial",
+                    whatItIsFor = "Busca oportunidades por cliente o código y descarga el pipeline completo en Excel o PDF.",
+                    targetKey = "sales_search_input",
+                    fallbackTargetKeys = listOf("sales_export_history_button"),
+                    placementHint = TourPlacementHint.SEARCH_BAR,
+                    actionHint = "Al ganar una oferta podrás enviar directo a Facturación, Compras o Selección."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Nueva Oferta",
+                    title = "Arma propuestas con todo tu inventario",
+                    whatItIsFor = "Toca + para crear una propuesta de Servicio Fijo, Especial, Licitación o Venta Directa con ficha de cliente.",
+                    targetKey = "sales_add_fab",
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "Puedes incluir artículos incluso con stock 0 para cotizar compra."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Crear Cotización Comercial",
-                goal = "Inicia una nueva oportunidad de venta y selecciona un cliente de la estructura.",
-                actionLabel = "Crear Oportunidad",
-                targetKey = "sales_add_opportunity_fab"
+                title = "Misión: Abre el creador de propuestas",
+                goal = "Pulsa el botón + para ver cómo se selecciona un cliente y productos por rubro.",
+                actionLabel = "Probar ahora",
+                targetKey = "sales_add_fab"
             )
         ),
         ModuleTourGuide(
             destination = ErpDestination.PURCHASES,
             moduleTitle = "Compras y Cotizador",
-            purposeSummary = "Compara proveedores, genera Órdenes de Compra (aprobadas por Gerencia) y registra variación.",
+            purposeSummary = "Órdenes de compra aprobadas por Gerencia y comparativo multi-proveedor.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Pestaña 1 • Órdenes y Aprobaciones",
-                    title = "Aprobación Exclusiva de Gerencia",
-                    whatItIsFor = "Centraliza órdenes pendientes, comparativa y carga de facturas de proveedores.",
-                    howToUseIt = listOf(
-                        "Solo Gerencia puede aprobar órdenes; al cargar factura puedes actualizar precios."
-                    ),
-                    targetKey = "purchases_tab_orders",
-                    actionHint = "Revisa las órdenes de compra pendientes de aprobación."
+                    areaBadge = "Pestañas • Órdenes y Cotizador",
+                    title = "Alterna entre Órdenes y Cotizador",
+                    whatItIsFor = "En Órdenes revisas aprobaciones de Gerencia y cargas facturas; en Cotizador comparas varios proveedores y fletes.",
+                    targetKey = "purchases_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Las cotizaciones eliminadas quedan respaldadas en Auditoría."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Nueva Solicitud",
+                    title = "Crea una requisición u orden",
+                    whatItIsFor = "Registra compras manuales o recibe faltantes automáticos enviados desde Proyección MRP y Ventas.",
+                    targetKey = "purchases_add_fab",
+                    fallbackTargetKeys = listOf("purchases_search_input"),
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "Solo Gerencia General puede aprobar o rechazar órdenes."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Revisar Órdenes de Compra",
-                goal = "Entra al módulo de compras para verificar el estado de las requisiciones.",
-                actionLabel = "Ver Compras",
-                targetKey = "purchases_tab_orders"
+                title = "Misión: Abre el Cotizador comparativo",
+                goal = "Cambia a la pestaña Cotizador para ver cómo se comparan precios y transporte entre proveedores.",
+                actionLabel = "Ir al Cotizador",
+                targetKey = "purchases_tabs_bar"
             )
         ),
         ModuleTourGuide(
             destination = ErpDestination.FINANCE,
             moduleTitle = "Administración y Contabilidad",
-            purposeSummary = "Ciclo de Cuentas por Pagar en 4 pasos, retenciones SENIAT y Libro Contable.",
+            purposeSummary = "Cuentas por Pagar en 4 etapas, Retenciones SENIAT, Facturación, Libro Diario y Mobiliario.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Pestaña • Cuentas por Pagar",
-                    title = "Flujo de Facturas y Retenciones",
-                    whatItIsFor = "Controla facturas desde la carga en Compras hasta el pago y retención SENIAT por correo.",
-                    howToUseIt = listOf(
-                        "Sigue las 4 etapas para liberar pagos en bolívares y enviar comprobantes fiscales."
-                    ),
-                    targetKey = "finance_tab_cxp",
-                    actionHint = "Abre Cuentas por Pagar para gestionar facturas."
+                    areaBadge = "Pestañas • 5 Áreas Financieras",
+                    title = "Controla CxP, SENIAT, Cobros y Libro",
+                    whatItIsFor = "Desliza esta barra entre Cuentas por Pagar, Retenciones SENIAT, Facturación a Clientes, Libro Contable y Mobiliario.",
+                    targetKey = "finance_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Los comprobantes y retenciones se envían a todos los correos del proveedor."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Nuevo Movimiento",
+                    title = "Registra facturas, asientos o equipos",
+                    whatItIsFor = "El botón + se adapta a la pestaña abierta para cargar facturas, cobros, asientos diarios o mobiliario.",
+                    targetKey = "finance_add_fab",
+                    fallbackTargetKeys = listOf("finance_cxp_search_input"),
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "Todo se calcula en paralelo en USD y Bs a tasa BCV."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Gestionar Cuentas por Pagar",
-                goal = "Consulta las facturas pendientes de pago y sus retenciones asociadas.",
-                actionLabel = "Abrir CxP",
-                targetKey = "finance_tab_cxp"
+                title = "Misión: Recorre las 5 pestañas financieras",
+                goal = "Desliza la barra superior de Finanzas para ubicar CxP, SENIAT y el Libro Contable.",
+                actionLabel = "Explorar Finanzas",
+                targetKey = "finance_tabs_bar"
             )
         ),
         ModuleTourGuide(
             destination = ErpDestination.DELIVERIES,
             moduleTitle = "Notas de Entrega y Retorno",
-            purposeSummary = "Despachos de materiales, uniformes/EPP, retornos trazables y servicios especiales.",
+            purposeSummary = "Despachos oficiales que descuentan Kardex, retornos vinculados y servicios especiales.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Botón • Nueva Nota",
-                    title = "Despachos y Retornos con Kardex",
-                    whatItIsFor = "Emite notas numeradas que descuentan inventario, generan ruta de transporte y aviso a Recepción.",
-                    howToUseIt = listOf(
-                        "Usa Nota de Retorno vinculada a la entrega original para reingresar stock exacto."
-                    ),
-                    targetKey = "delivery_add_fab",
-                    actionHint = "Pulsa el botón para emitir una nota de entrega o retorno."
+                    areaBadge = "Pestañas • Entregas y Especiales",
+                    title = "Separa Despachos y Servicios Especiales",
+                    whatItIsFor = "Consulta Notas de Entrega/Retorno con vista previa PDF o gestiona el inventario de Servicios Especiales.",
+                    targetKey = "deliveries_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Cada despacho descuenta Kardex, avisa a Transporte y notifica a Recepción."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Emitir Nota",
+                    title = "Emite entregas o devoluciones exactas",
+                    whatItIsFor = "Toca + para emitir una Nota de Entrega o vincular una Nota de Retorno a una entrega previa.",
+                    targetKey = "emit_delivery_note_fab",
+                    fallbackTargetKeys = listOf("add_special_service_fab"),
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "Genera PDF oficial listo para imprimir o compartir."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Emitir Nota de Despacho",
-                goal = "Genera una nota de entrega para un cliente o estructura activa.",
-                actionLabel = "Nueva Nota",
-                targetKey = "delivery_add_fab"
-            )
-        ),
-        ModuleTourGuide(
-            destination = ErpDestination.GROUP_LOANS,
-            moduleTitle = "Préstamos y Solicitudes Grupo",
-            purposeSummary = "Presta choferes, líderes o backups entre tus empresas e intercambia stock.",
-            steps = listOf(
-                ModuleTourAreaStep(
-                    areaBadge = "Pestañas • Personal y Stock Grupo",
-                    title = "Colaboración Inter-Empresas",
-                    whatItIsFor = "Permite que personal contratado en una empresa preste servicios en otra sin duplicar nómina.",
-                    howToUseIt = listOf(
-                        "Solicita insumos o personal temporal con aprobación instantánea."
-                    ),
-                    targetKey = "grouploans_tab_personnel",
-                    actionHint = "Explora el préstamo de personal y pedidos de stock."
-                )
-            ),
-            mission = ModuleTourMission(
-                title = "Misión: Solicitar Préstamo de Personal",
-                goal = "Revisa el personal disponible para préstamo inter-empresas.",
-                actionLabel = "Ver Préstamos",
-                targetKey = "grouploans_tab_personnel"
-            )
-        ),
-        ModuleTourGuide(
-            destination = ErpDestination.OPERATIONS,
-            moduleTitle = "Operaciones y Limpieza",
-            purposeSummary = "Cronogramas por líder y estructura, control de faltas/vacantes con Backups y asistencia.",
-            steps = listOf(
-                ModuleTourAreaStep(
-                    areaBadge = "Pestaña • Cronograma y Asistencia",
-                    title = "Cobertura de Turnos y Vacantes",
-                    whatItIsFor = "Organiza turnos de limpieza, cubre faltas con backups y exporta el recorrido en PDF.",
-                    howToUseIt = listOf(
-                        "Cambia entre supervisión, asistencia y cronograma de limpieza."
-                    ),
-                    targetKey = "ops_tab_cleaning",
-                    actionHint = "Revisa el cronograma de limpieza y asistencia."
-                )
-            ),
-            mission = ModuleTourMission(
-                title = "Misión: Revisar Asistencia Operativa",
-                goal = "Entra al módulo de operaciones para verificar la asistencia y cobertura del día.",
-                actionLabel = "Abrir Operaciones",
-                targetKey = "ops_tab_cleaning"
-            )
-        ),
-        ModuleTourGuide(
-            destination = ErpDestination.HR_PAYROLL,
-            moduleTitle = "Nómina y Selección",
-            purposeSummary = "Nómina integral venezolana y reclutamiento con pruebas médicas y tallas reales.",
-            steps = listOf(
-                ModuleTourAreaStep(
-                    areaBadge = "Pestañas • Nómina y Selección",
-                    title = "Salarios, Bonos y Reclutamiento",
-                    whatItIsFor = "Calcula salarios, prestaciones y evalúa aspirantes con tallas reales de uniformes.",
-                    howToUseIt = listOf(
-                        "Usa la pestaña de Selección para enviar solicitudes directo a Almacén."
-                    ),
-                    targetKey = "hr_tab_payroll",
-                    actionHint = "Navega entre Nómina y Reclutamiento."
-                )
-            ),
-            mission = ModuleTourMission(
-                title = "Misión: Calcular o Revisar Nómina",
-                goal = "Consulta el recibo o la lista de candidatos en proceso de selección.",
-                actionLabel = "Ver Nómina",
-                targetKey = "hr_tab_payroll"
-            )
-        ),
-        ModuleTourGuide(
-            destination = ErpDestination.RECEPTION,
-            moduleTitle = "Recepción y Vigilancia",
-            purposeSummary = "Control mensual de entradas, salidas, visitas, paquetes y validaciones de garita.",
-            steps = listOf(
-                ModuleTourAreaStep(
-                    areaBadge = "Control de Garita",
-                    title = "Validación Física en Portería",
-                    whatItIsFor = "Centraliza visitantes, paquetes y salidas notificadas desde Transporte o Almacén.",
-                    howToUseIt = listOf(
-                        "Filtra por flujo y valida cada movimiento tras verificar en garita."
-                    ),
-                    targetKey = "reception_add_fab",
-                    actionHint = "Registra un visitante o valida un movimiento en garita."
-                )
-            ),
-            mission = ModuleTourMission(
-                title = "Misión: Registrar Movimiento en Garita",
-                goal = "Agrega una visita o paquete entrante en el módulo de recepción.",
-                actionLabel = "Nuevo Registro",
-                targetKey = "reception_add_fab"
-            )
-        ),
-        ModuleTourGuide(
-            destination = ErpDestination.MACHINERY,
-            moduleTitle = "Maquinarias y Cronograma",
-            purposeSummary = "Flota de maquinarias, técnicos editables con días hábiles y símbolos B/N y Color.",
-            steps = listOf(
-                ModuleTourAreaStep(
-                    areaBadge = "Gestión de Técnicos y Cronograma",
-                    title = "Calendario sin Fines de Semana Inadecuados",
-                    whatItIsFor = "Configura días laborables por técnico y genera cronogramas mensuales con IA.",
-                    howToUseIt = listOf(
-                        "Usa los símbolos geométricos para distinguir el PDF a color y blanco y negro."
-                    ),
-                    targetKey = "machinery_screen",
-                    actionHint = "Revisa el cronograma de maquinaria y técnicos."
-                )
-            ),
-            mission = ModuleTourMission(
-                title = "Misión: Revisar Cronograma de Maquinaria",
-                goal = "Verifica los mantenimientos y la disponibilidad de los técnicos en el calendario.",
-                actionLabel = "Ver Maquinaria",
-                targetKey = "machinery_screen"
-            )
-        ),
-        ModuleTourGuide(
-            destination = ErpDestination.TRANSPORT,
-            moduleTitle = "Transporte y Mapas",
-            purposeSummary = "Asigna choferes (propios o del grupo) con navegación GPS y control de rutas.",
-            steps = listOf(
-                ModuleTourAreaStep(
-                    areaBadge = "Selector de Choferes y GPS",
-                    title = "Rutas y Navegación en Vivo",
-                    whatItIsFor = "Filtra choferes acreditados y abre la ruta optimizada con Google Maps.",
-                    howToUseIt = listOf(
-                        "Registra el despacho y lanza la navegación GPS para el conductor."
-                    ),
-                    targetKey = "transport_screen",
-                    actionHint = "Abre el panel de rutas y choferes asignados."
-                )
-            ),
-            mission = ModuleTourMission(
-                title = "Misión: Asignar Ruta de Transporte",
-                goal = "Selecciona un chofer y revisa las direcciones de entrega en el mapa.",
-                actionLabel = "Ver Transporte",
-                targetKey = "transport_screen"
-            )
-        ),
-        ModuleTourGuide(
-            destination = ErpDestination.EPP,
-            moduleTitle = "EPP y Uniformes LOPCYMAT",
-            purposeSummary = "Actas legales Art. 53 y 54, filtros anuales y trazabilidad de dotaciones.",
-            steps = listOf(
-                ModuleTourAreaStep(
-                    areaBadge = "Filtros y Actas Legales",
-                    title = "Dotaciones por Trabajador y Estructura",
-                    whatItIsFor = "Lleva control de uniformes nuevos o usados y genera Actas LOPCYMAT listas para firma.",
-                    howToUseIt = listOf(
-                        "Filtra por año o trabajador y exporta actas firmables."
-                    ),
-                    targetKey = "epp_screen",
-                    actionHint = "Consulta el inventario y actas de entrega de EPP."
-                )
-            ),
-            mission = ModuleTourMission(
-                title = "Misión: Consultar Dotación EPP",
-                goal = "Revisa el historial de entrega de equipos de protección para un trabajador.",
-                actionLabel = "Ver EPP",
-                targetKey = "epp_screen"
+                title = "Misión: Revisa el flujo de Nota de Entrega",
+                goal = "Toca el botón + para ver cómo se emite un despacho o retorno vinculado a Kardex.",
+                actionLabel = "Probar ahora",
+                targetKey = "emit_delivery_note_fab"
             )
         ),
         ModuleTourGuide(
             destination = ErpDestination.MRP,
             moduleTitle = "Proyección MRP",
-            purposeSummary = "Calcula la demanda mensual de insumos según tus contratos y envíala a Compras.",
+            purposeSummary = "Calcula demanda mensual de insumos según dotaciones de clientes y envía faltantes a Compras.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Tabla de Demanda y Cobertura",
-                    title = "Cálculo Automático de Insumos",
-                    whatItIsFor = "Compara el stock actual contra la demanda de clientes para generar requisiciones.",
-                    howToUseIt = listOf(
-                        "Selecciona los faltantes y envíalos directo al cotizador de Compras."
-                    ),
-                    targetKey = "mrp_screen",
-                    actionHint = "Calcula la proyección de demanda mensual."
+                    areaBadge = "Pestañas • Proyección y Dotaciones",
+                    title = "Compara demanda vs stock real",
+                    whatItIsFor = "En Proyección ves qué insumos faltan este mes; en Dotaciones configuras la cuota mensual de cada cliente.",
+                    targetKey = "mrp_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Puedes enviar todos los faltantes directo al Cotizador en 1 toque."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Nueva Dotación",
+                    title = "Configura entregas periódicas",
+                    whatItIsFor = "Agrega o importa desde Excel las dotaciones mensuales por sede para automatizar el cálculo MRP.",
+                    targetKey = "add_dotation_fab",
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "También puedes cambiar el horizonte de 1 a 3 meses arriba."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Ejecutar Proyección MRP",
-                goal = "Analiza los requerimientos de insumos y traslada los faltantes a Compras.",
-                actionLabel = "Ver MRP",
-                targetKey = "mrp_screen"
+                title = "Misión: Revisa los faltantes del mes",
+                goal = "Consulta la pestaña Proyección y verifica si hay artículos por enviar al Cotizador.",
+                actionLabel = "Ver Proyección",
+                targetKey = "mrp_tabs_bar"
             )
         ),
         ModuleTourGuide(
@@ -390,90 +296,317 @@ object ModuleTourCatalog {
             purposeSummary = "Bitácora inmutable de entradas, salidas, retornos y traslados interempresa.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Historial Inmutable",
-                    title = "Trazabilidad por Producto y Usuario",
-                    whatItIsFor = "Registra cada movimiento de almacén con su responsable y stock resultante.",
-                    howToUseIt = listOf(
-                        "Filtra por SKU o tipo de movimiento para auditar existencias."
-                    ),
-                    targetKey = "kardex_screen",
-                    actionHint = "Consulta la bitácora inmutable de movimientos."
+                    areaBadge = "Bitácora • Trazabilidad Total",
+                    title = "Audita cada entrada y salida",
+                    whatItIsFor = "Aquí queda grabado cada movimiento automático de compras, notas y traslados con usuario y saldo final.",
+                    targetKey = "kardex_filters_bar",
+                    placementHint = TourPlacementHint.SEARCH_BAR,
+                    actionHint = "Filtra por tipo de movimiento o busca un SKU específico."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Ajuste Manual",
+                    title = "Registra ajustes de inventario",
+                    whatItIsFor = "Usa este botón para ingresos iniciales, conteos físicos o ajustes justificados en almacén.",
+                    targetKey = "kardex_adjust_fab",
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "Cada ajuste queda auditado con motivo y fecha."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Auditar Movimientos en Kardex",
-                goal = "Revisa las últimas entradas y salidas registradas en el inventario.",
-                actionLabel = "Ver Kardex",
-                targetKey = "kardex_screen"
+                title = "Misión: Filtra un movimiento en Kardex",
+                goal = "Usa el buscador o los filtros superiores para revisar los últimos movimientos de stock.",
+                actionLabel = "Explorar Kardex",
+                targetKey = "kardex_filters_bar"
+            )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.EPP,
+            moduleTitle = "EPP y Uniformes (LOPCYMAT)",
+            purposeSummary = "Control de personal, actas legales Art. 53/54 y stock de uniformes nuevos o usados.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Pestañas • Personal, Notas e Inventario",
+                    title = "Organiza trabajadores, actas y tallas",
+                    whatItIsFor = "Cambia entre el expediente de Personal, historial de Notas LOPCYMAT e Inventario de uniformes/EPP.",
+                    targetKey = "epp_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Filtra por año o trabajador y genera actas PDF listas para firma."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Acciones • Entregar o Retornar EPP",
+                    title = "Registra dotaciones en segundos",
+                    whatItIsFor = "Usa estos botones rápidos para emitir una entrega de EPP, registrar devoluciones o añadir trabajadores.",
+                    targetKey = "epp_actions_bar",
+                    fallbackTargetKeys = listOf("epp_new_delivery_button", "epp_search_input"),
+                    placementHint = TourPlacementHint.CONTENT_AREA,
+                    actionHint = "También puedes importar trabajadores desde Excel."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Consulta un expediente EPP",
+                goal = "Revisa la pestaña Personal o Notas para ver cómo se generan las Actas LOPCYMAT.",
+                actionLabel = "Explorar EPP",
+                targetKey = "epp_tabs_bar"
+            )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.MACHINERY,
+            moduleTitle = "Maquinarias y Cronograma",
+            purposeSummary = "Flota de equipos, calendario técnico respetando días hábiles y notas de traslado.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Pestañas • Flota, Cronograma y Notas",
+                    title = "Gestiona flota, calendario y sedes",
+                    whatItIsFor = "Alterna entre Flota de equipos, Cronograma mensual con IA, Sedes atendidas y Notas de traslado/retiro.",
+                    targetKey = "machinery_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "El calendario PDF usa símbolos distinguibles a color y blanco/negro."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Acciones • Técnicos y Equipos",
+                    title = "Registra maquinaria o configura técnicos",
+                    whatItIsFor = "Desde aquí agregas equipos, defines días laborables por técnico o generas el cronograma mensual.",
+                    targetKey = "machinery_primary_action_button",
+                    fallbackTargetKeys = listOf("machinery_search_input"),
+                    placementHint = TourPlacementHint.CONTENT_AREA,
+                    actionHint = "La IA respeta los días hábiles configurados de cada técnico."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Revisa el Cronograma técnico",
+                goal = "Toca la pestaña Cronograma para ver el calendario mensual de mantenimientos.",
+                actionLabel = "Ver Cronograma",
+                targetKey = "machinery_tabs_bar"
+            )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.HR_PAYROLL,
+            moduleTitle = "Nómina y Selección",
+            purposeSummary = "Nómina venezolana completa y reclutamiento con pruebas médicas y tallas reales.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Pestañas • Nómina y Selección",
+                    title = "Dos espacios limpios: Nómina y Selección",
+                    whatItIsFor = "En Nómina calculas salarios, bonos y liquidaciones; en Selección evalúas aspirantes y pides uniformes a Almacén.",
+                    targetKey = "hr_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Recepción y Vigilancia ahora tiene su propio módulo aparte."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Nuevo Recibo o Candidato",
+                    title = "Registra nóminas o postulantes",
+                    whatItIsFor = "Pulsa + para emitir un recibo PDF individual o cargar un nuevo candidato con su talla real probada.",
+                    targetKey = "hr_add_fab",
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "Al contratar a un candidato pasa automáticamente a tu plantilla."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Alterna entre Nómina y Selección",
+                goal = "Cambia a la pestaña Selección para ver el flujo de reclutamiento y solicitud de uniformes.",
+                actionLabel = "Explorar Talento",
+                targetKey = "hr_tabs_bar"
+            )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.RECEPTION,
+            moduleTitle = "Recepción y Vigilancia",
+            purposeSummary = "Módulo independiente para garita: visitas, paquetes, entradas y validación de salidas.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Búsqueda y Exportación • Garita",
+                    title = "Filtra entradas, salidas y exporta el mes",
+                    whatItIsFor = "Busca por visitante, empresa o nota y filtra por flujo (Entrada, Salida o Sede) o mes.",
+                    targetKey = "reception_search_input",
+                    fallbackTargetKeys = listOf("reception_export_button"),
+                    placementHint = TourPlacementHint.SEARCH_BAR,
+                    actionHint = "Los despachos de Almacén y Transporte llegan aquí listos para validar."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Nuevo Registro",
+                    title = "Registra visitas y paquetes al momento",
+                    whatItIsFor = "Pulsa + para anotar un visitante, paquete o salida, y usa el botón Validar al verificar en garita.",
+                    targetKey = "reception_add_fab",
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "Los pendientes sin validar aparecen en la campana de alertas."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Conoce el formulario de garita",
+                goal = "Toca el botón + para ver qué rápido se registra una visita o paquete entrante.",
+                actionLabel = "Probar ahora",
+                targetKey = "reception_add_fab"
+            )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.OPERATIONS,
+            moduleTitle = "Operaciones y Limpieza",
+            purposeSummary = "Supervisión de líderes, Asistencia diaria y Cronogramas de limpieza con Backups.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Pestañas • Supervisión, Asistencia y Limpieza",
+                    title = "Controla campo, asistencia y turnos",
+                    whatItIsFor = "Cambia entre reportes de Supervisión, control de Asistencia diaria y el Cronograma de Limpieza.",
+                    targetKey = "ops_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Incluye líderes propios y los recibidos en préstamo del grupo."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Nuevo Reporte",
+                    title = "Registra novedades o asistencia en vivo",
+                    whatItIsFor = "Pulsa + para crear un reporte de supervisión, marcar asistencia o programar tareas con backups.",
+                    targetKey = "ops_add_supervision_fab",
+                    fallbackTargetKeys = listOf("ops_search_input"),
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "En Limpieza puedes exportar el recorrido mensual en PDF."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Revisa Asistencia y Limpieza",
+                goal = "Toca la pestaña Asistencia o Limpieza para ver la cobertura diaria por sede.",
+                actionLabel = "Explorar Operaciones",
+                targetKey = "ops_tabs_bar"
+            )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.TRANSPORT,
+            moduleTitle = "Transporte y Google Maps",
+            purposeSummary = "Rutas con choferes reales vinculados, múltiples paradas y navegación GPS directa.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Filtros • Mis Viajes y Búsqueda",
+                    title = "Filtra tus rutas y controla estados",
+                    whatItIsFor = "Busca viajes por destino o placa y activa 'Mis viajes' si eres chofer vinculado para ver solo tus rutas.",
+                    targetKey = "transport_search_input",
+                    fallbackTargetKeys = listOf("transport_my_trips_chip"),
+                    placementHint = TourPlacementHint.SEARCH_BAR,
+                    actionHint = "Cada viaje tiene botones de Salida, Llegada, Retorno y Google Maps."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Nuevo Viaje",
+                    title = "Programa rutas con chofer y GPS",
+                    whatItIsFor = "Pulsa + para asignar un chofer propio o prestado, vincular su cuenta de usuario y añadir paradas GPS.",
+                    targetKey = "transport_add_trip_fab",
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "Al iniciar salida notifica automáticamente a Recepción."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Abre el programador de viajes",
+                goal = "Toca el botón + para ver cómo se asigna un chofer y se agregan paradas con GPS.",
+                actionLabel = "Probar ahora",
+                targetKey = "transport_add_trip_fab"
+            )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.GROUP_LOANS,
+            moduleTitle = "Préstamos del Grupo",
+            purposeSummary = "Comparte personal entre tus empresas sin duplicar nómina y traslada insumos internos.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Pestañas • Personal y Stock Grupo",
+                    title = "Presta talento o traslada insumos",
+                    whatItIsFor = "En Préstamo de Personal compartes choferes o líderes; en Pedidos de Stock solicitas insumos a otra empresa del grupo.",
+                    targetKey = "grouploans_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Al aprobar un pedido de stock se emite Nota Interna y mueve Kardex."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Botón + • Nueva Solicitud",
+                    title = "Crea un préstamo o pedido inter-empresa",
+                    whatItIsFor = "Pulsa + para pedir o prestar un trabajador, o solicitar stock a una empresa hermana con inventario disponible.",
+                    targetKey = "group_loans_add_fab",
+                    placementHint = TourPlacementHint.ACTION_FAB,
+                    actionHint = "El trabajador conserva su nómina en su empresa original."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Explora préstamos entre empresas",
+                goal = "Revisa las dos pestañas para ver cómo se solicita personal o stock dentro de tu grupo.",
+                actionLabel = "Ver Préstamos",
+                targetKey = "grouploans_tabs_bar"
             )
         ),
         ModuleTourGuide(
             destination = ErpDestination.NOTE_EDITOR,
-            moduleTitle = "Centro de Notas y Plantillas PDF",
-            purposeSummary = "Personaliza títulos, cláusulas legales y encabezados por empresa.",
+            moduleTitle = "Centro de Notas y PDFs",
+            purposeSummary = "Personaliza encabezados, cláusulas legales, logos y firmas para tus 10 formatos PDF.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Editor de Plantillas",
-                    title = "Redacción Corporativa para tus 10 Formatos",
-                    whatItIsFor = "Define textos fijos para notas, órdenes, propuestas y nóminas en cada empresa.",
-                    howToUseIt = listOf(
-                        "Modifica los textos base y previsualiza los cambios en los PDFs oficiales."
-                    ),
-                    targetKey = "note_editor_screen",
-                    actionHint = "Personaliza las plantillas de documentos."
+                    areaBadge = "Tarjetas • 10 Formatos Corporativos",
+                    title = "Elige el documento que deseas personalizar",
+                    whatItIsFor = "Edita los textos base, ubicación del logo y bloque de firmas para Notas, Órdenes, Propuestas y Nómina.",
+                    targetKey = "note_template_studio_screen",
+                    placementHint = TourPlacementHint.CONTENT_AREA,
+                    actionHint = "Toca Editar o Vista Previa en cualquier tarjeta para verlo en vivo."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Configurar Plantilla PDF",
-                goal = "Edita el encabezado o cláusula de una nota de entrega corporativa.",
+                title = "Misión: Previsualiza una plantilla PDF",
+                goal = "Toca 'Vista Previa' en cualquier formato para comprobar tu membrete y cláusulas.",
                 actionLabel = "Ver Plantillas",
-                targetKey = "note_editor_screen"
+                targetKey = "note_template_studio_screen"
             )
         ),
         ModuleTourGuide(
             destination = ErpDestination.MARKET,
             moduleTitle = "Kálpe Market B2B",
-            purposeSummary = "Explora proveedores verificados, envía solicitudes RFQ y sincroniza pedidos B2B.",
+            purposeSummary = "Directorio B2B de proveedores verificados, licitaciones y pedidos directos a tu Kardex.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Directorio y Pedidos B2B",
-                    title = "Conexión Directa con Proveedores",
-                    whatItIsFor = "Explora proveedores, cotiza lotes y registra ingresos B2B en tu inventario.",
-                    howToUseIt = listOf(
-                        "Usa las pestañas para explorar el directorio y gestionar pedidos."
-                    ),
-                    targetKey = "market_screen",
-                    actionHint = "Explora el mercado B2B de proveedores."
+                    areaBadge = "Pestañas • Explorar, Licitaciones y Órdenes",
+                    title = "Navega el ecosistema de proveedores B2B",
+                    whatItIsFor = "Explora catálogos publicados, envía licitaciones RFQ, sigue tus Órdenes B2B y gestiona Conexiones VIP.",
+                    targetKey = "market_tabs_bar",
+                    fallbackTargetKeys = listOf("market_explorer_search_input"),
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Al confirmar recepción de una orden B2B, el stock entra solo a tu Kardex."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Buscador • Productos y Proveedores",
+                    title = "Busca insumos o abre tu Portal Proveedor",
+                    whatItIsFor = "Busca artículos por nombre o categoría y sincroniza proveedores directo a tu cartera local.",
+                    targetKey = "market_explorer_search_input",
+                    fallbackTargetKeys = listOf("explorer_open_vendor_portal_button"),
+                    placementHint = TourPlacementHint.SEARCH_BAR,
+                    actionHint = "También puedes publicar tu propio catálogo desde el Portal Proveedor."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Explorar Proveedores B2B",
-                goal = "Busca un producto o proveedor verificado dentro de Kálpe Market.",
-                actionLabel = "Ver Market",
-                targetKey = "market_screen"
+                title = "Misión: Busca un insumo en Kálpe Market",
+                goal = "Usa el buscador del mercado B2B para explorar proveedores verificados.",
+                actionLabel = "Explorar Market",
+                targetKey = "market_explorer_search_input"
             )
         ),
         ModuleTourGuide(
             destination = ErpDestination.TEAM_AUDIT,
-            moduleTitle = "Equipo, Roles, PIN y Auditoría",
-            purposeSummary = "Controla códigos QR, permisos por módulo, PIN de proyecto y bitácora de auditoría.",
+            moduleTitle = "Equipo, Roles y Auditoría",
+            purposeSummary = "Códigos de acceso por empresa, roles personalizados, PIN del proyecto y bitácora restaurable.",
             steps = listOf(
                 ModuleTourAreaStep(
-                    areaBadge = "Códigos, Permisos y PIN",
-                    title = "Seguridad RBAC y Respaldo",
-                    whatItIsFor = "Genera códigos de invitación por rol, protege el proyecto con PIN y revisa eliminaciones con opción de restaurar.",
-                    howToUseIt = listOf(
-                        "El dueño puede cambiar permisos, restablecer PIN y auditar la bitácora."
-                    ),
-                    targetKey = "teamaudit_screen",
-                    actionHint = "Gestiona el equipo y la seguridad del proyecto."
+                    areaBadge = "Pestañas • Equipo, Roles y Auditoría",
+                    title = "Administra accesos, permisos y respaldo",
+                    whatItIsFor = "En Equipo generas códigos dentro de cada empresa; en Roles defines permisos por módulo; en Auditoría restauras eliminaciones.",
+                    targetKey = "team_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Los roles personalizados pueden guardar datos en sus módulos permitidos."
+                ),
+                ModuleTourAreaStep(
+                    areaBadge = "Seguridad • Códigos QR y PIN",
+                    title = "Invita a tu equipo y protege el proyecto",
+                    whatItIsFor = "Escanea o comparte códigos por empresa, aprueba solicitudes y configura o restablece el PIN de administrador.",
+                    targetKey = "team_scan_qr_button",
+                    fallbackTargetKeys = listOf("create_custom_role_button", "audit_search_input"),
+                    placementHint = TourPlacementHint.CONTENT_AREA,
+                    actionHint = "Todas las eliminaciones críticas guardan respaldo en Auditoría."
                 )
             ),
             mission = ModuleTourMission(
-                title = "Misión: Revisar Bitácora de Auditoría",
-                goal = "Abre el historial de auditoría para comprobar las acciones recientes del equipo.",
-                actionLabel = "Ver Auditoría",
-                targetKey = "teamaudit_screen"
+                title = "Misión: Revisa Roles y Auditoría",
+                goal = "Toca la pestaña Auditoría para verificar la bitácora y la opción de restaurar respaldos.",
+                actionLabel = "Abrir Auditoría",
+                targetKey = "team_tabs_bar"
             )
         )
     )
@@ -483,21 +616,46 @@ object ModuleTourCatalog {
 
     fun guidesForRole(role: ErpUserRole, allowedDestinations: Set<ErpDestination>): List<ModuleTourGuide> {
         val allAllowed = allGuides.filter { it.destination in allowedDestinations }
-        // Prioritize core modules based on role
         val coreDestinations = when (role) {
-            ErpUserRole.GERENCIA -> listOf(ErpDestination.DASHBOARD, ErpDestination.TEAM_AUDIT, ErpDestination.PURCHASES, ErpDestination.FINANCE, ErpDestination.SALES)
-            ErpUserRole.ADMINISTRACION -> listOf(ErpDestination.FINANCE, ErpDestination.PURCHASES, ErpDestination.SALES, ErpDestination.DASHBOARD)
-            ErpUserRole.COMPRAS -> listOf(ErpDestination.PURCHASES, ErpDestination.CATALOGS, ErpDestination.MRP, ErpDestination.KARDEX)
-            ErpUserRole.ALMACEN -> listOf(ErpDestination.DELIVERIES, ErpDestination.KARDEX, ErpDestination.EPP, ErpDestination.RECEPTION)
-            ErpUserRole.MANTENIMIENTO -> listOf(ErpDestination.MACHINERY, ErpDestination.OPERATIONS, ErpDestination.NOTE_EDITOR)
-            ErpUserRole.OPERACIONES -> listOf(ErpDestination.OPERATIONS, ErpDestination.TRANSPORT, ErpDestination.RECEPTION)
-            ErpUserRole.VENTAS -> listOf(ErpDestination.SALES, ErpDestination.CATALOGS, ErpDestination.MARKET)
-            ErpUserRole.RRHH -> listOf(ErpDestination.HR_PAYROLL, ErpDestination.RECEPTION, ErpDestination.EPP)
-            ErpUserRole.TRANSPORTE -> listOf(ErpDestination.TRANSPORT, ErpDestination.RECEPTION, ErpDestination.DELIVERIES)
-            else -> listOf(ErpDestination.DASHBOARD)
+            ErpUserRole.GERENCIA -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.CATALOGS, ErpDestination.SALES,
+                ErpDestination.PURCHASES, ErpDestination.FINANCE, ErpDestination.TEAM_AUDIT
+            )
+            ErpUserRole.ADMINISTRACION -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.FINANCE, ErpDestination.PURCHASES,
+                ErpDestination.SALES, ErpDestination.CATALOGS
+            )
+            ErpUserRole.COMPRAS -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.PURCHASES, ErpDestination.CATALOGS,
+                ErpDestination.MRP, ErpDestination.MARKET, ErpDestination.KARDEX
+            )
+            ErpUserRole.ALMACEN -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.DELIVERIES, ErpDestination.KARDEX,
+                ErpDestination.EPP, ErpDestination.RECEPTION, ErpDestination.CATALOGS
+            )
+            ErpUserRole.MANTENIMIENTO -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.MACHINERY, ErpDestination.OPERATIONS,
+                ErpDestination.NOTE_EDITOR
+            )
+            ErpUserRole.OPERACIONES -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.OPERATIONS, ErpDestination.TRANSPORT,
+                ErpDestination.RECEPTION, ErpDestination.GROUP_LOANS
+            )
+            ErpUserRole.VENTAS -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.SALES, ErpDestination.CATALOGS,
+                ErpDestination.NOTE_EDITOR
+            )
+            ErpUserRole.RRHH -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.HR_PAYROLL, ErpDestination.RECEPTION,
+                ErpDestination.EPP, ErpDestination.GROUP_LOANS
+            )
+            ErpUserRole.TRANSPORTE -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.TRANSPORT, ErpDestination.RECEPTION,
+                ErpDestination.DELIVERIES, ErpDestination.GROUP_LOANS
+            )
         }
-        val core = allAllowed.filter { it.destination in coreDestinations }
+        val coreOrdered = coreDestinations.mapNotNull { dest -> allAllowed.firstOrNull { it.destination == dest } }
         val rest = allAllowed.filter { it.destination !in coreDestinations }
-        return core + rest
+        return coreOrdered + rest
     }
 }

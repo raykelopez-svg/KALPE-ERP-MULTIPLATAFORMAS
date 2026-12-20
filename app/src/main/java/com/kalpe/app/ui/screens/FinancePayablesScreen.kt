@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -289,7 +291,9 @@ fun FinancePayablesScreen(
                         onClick = { showCreateInvoiceDialog = true },
                         containerColor = NavyPrimary,
                         contentColor = Color.White,
-                        modifier = Modifier.testTag("add_vendor_invoice_fab")
+                        modifier = Modifier
+                            .testTag("add_vendor_invoice_fab")
+                            .spotlightTarget("finance_add_fab")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "Registrar Factura Proveedor")
                     }
@@ -301,7 +305,9 @@ fun FinancePayablesScreen(
                         },
                         containerColor = NavyPrimary,
                         contentColor = Color.White,
-                        modifier = Modifier.testTag("add_client_invoice_fab")
+                        modifier = Modifier
+                            .testTag("add_client_invoice_fab")
+                            .spotlightTarget("finance_add_fab")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "Emitir Factura a Cliente")
                     }
@@ -313,7 +319,9 @@ fun FinancePayablesScreen(
                         },
                         containerColor = NavyPrimary,
                         contentColor = Color.White,
-                        modifier = Modifier.testTag("add_accounting_entry_fab")
+                        modifier = Modifier
+                            .testTag("add_accounting_entry_fab")
+                            .spotlightTarget("finance_add_fab")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "Nuevo Asiento Contable")
                     }
@@ -325,7 +333,9 @@ fun FinancePayablesScreen(
                         },
                         containerColor = NavyPrimary,
                         contentColor = Color.White,
-                        modifier = Modifier.testTag("add_fixed_asset_fab")
+                        modifier = Modifier
+                            .testTag("add_fixed_asset_fab")
+                            .spotlightTarget("finance_add_fab")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "Registrar Mobiliario o Equipo")
                     }
@@ -338,7 +348,11 @@ fun FinancePayablesScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 8.dp) {
+            ScrollableTabRow(
+                selectedTabIndex = selectedTab,
+                edgePadding = 8.dp,
+                modifier = Modifier.spotlightTarget("finance_tabs_bar")
+            ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },

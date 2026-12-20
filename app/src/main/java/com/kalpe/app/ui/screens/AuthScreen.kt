@@ -21,9 +21,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.PrecisionManufacturing
@@ -35,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,6 +67,9 @@ import com.kalpe.app.data.firebase.OperatorAccessManager
 import com.kalpe.app.data.firebase.attemptAutoSignIn
 import com.kalpe.app.data.firebase.onGoogleSignInClicked
 import com.kalpe.app.ui.components.AsyncDrawableImage
+import com.kalpe.app.ui.components.OnboardingHelpGuides
+import com.kalpe.app.ui.components.StandaloneHelpTourOverlay
+import com.kalpe.app.ui.components.spotlightTarget
 import com.kalpe.app.ui.theme.CyanSecondary
 import com.kalpe.app.ui.theme.EmeraldSuccess
 import com.kalpe.app.ui.theme.NavyPrimary
@@ -84,6 +90,8 @@ fun AuthScreen(
     var isCheckingSession by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var autoSignInJob by remember { mutableStateOf<Job?>(null) }
+    var showHelpTour by remember { mutableStateOf(false) }
+    var openHelpInTipsMode by remember { mutableStateOf(false) }
 
     // Hard watchdog + non-blocking silent session check so UI is never frozen even if
     // the emulator window loses focus or Play Services is unresponsive.
@@ -141,19 +149,57 @@ fun AuthScreen(
                 modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.06f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "SUITE EMPRESARIAL EN LA NUBE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFD0D8E4),
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.2.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.06f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                    ) {
+                        Text(
+                            text = "SUITE EMPRESARIAL EN LA NUBE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFD0D8E4),
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.0.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Surface(
+                        onClick = {
+                            openHelpInTipsMode = false
+                            showHelpTour = true
+                        },
+                        shape = CircleShape,
+                        color = CyanSecondary.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("auth_help_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.HelpOutline,
+                                contentDescription = "Abrir guía de inicio de sesión y consejos",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Ayuda",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.height(16.dp))
@@ -264,6 +310,7 @@ fun AuthScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
+                                .spotlightTarget("auth_google_button")
                                 .testTag("google_sign_in_button")
                         ) {
                             if (isLoading) {
@@ -312,13 +359,40 @@ fun AuthScreen(
                                 )
                             }
                         }
+                        TextButton(
+                            onClick = {
+                                openHelpInTipsMode = true
+                                showHelpTour = true
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("auth_first_time_guide_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.HelpOutline,
+                                contentDescription = null,
+                                tint = Color(0xFF9DB4D0),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "¿Primera vez? Consejos para dueños, equipo y proveedores",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFB6C8DF),
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
 
                 Spacer(Modifier.height(18.dp))
 
                 // 2x2 Executive Capabilities Grid
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.spotlightTarget("auth_capabilities_grid")
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -363,7 +437,8 @@ fun AuthScreen(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.spotlightTarget("auth_security_footer")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Shield,
@@ -379,6 +454,17 @@ fun AuthScreen(
                     )
                 }
             }
+        }
+
+        if (showHelpTour) {
+            StandaloneHelpTourOverlay(
+                guideTitle = "Guía de Inicio • Kálpe",
+                guideSubtitle = "Cómo ingresar como dueño de empresa, colaborador o proveedor B2B.",
+                steps = OnboardingHelpGuides.authSteps,
+                tips = OnboardingHelpGuides.authTips,
+                startInTipsMode = openHelpInTipsMode,
+                onDismiss = { showHelpTour = false }
+            )
         }
     }
 }

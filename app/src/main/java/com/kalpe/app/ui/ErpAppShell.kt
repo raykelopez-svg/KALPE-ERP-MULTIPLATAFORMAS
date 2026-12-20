@@ -40,11 +40,8 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Engineering
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.HealthAndSafety
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import com.kalpe.app.ui.components.SpotlightTargetRegistry
+import com.kalpe.app.ui.components.spotlightTarget
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -474,11 +471,7 @@ fun ErpAppShell(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .testTag("company_selector_chip")
-                                    .onGloballyPositioned { coords ->
-                                        val pos = coords.positionInRoot()
-                                        val rect = Rect(pos.x, pos.y, pos.x + coords.size.width, pos.y + coords.size.height)
-                                        SpotlightTargetRegistry.updateTarget("company_selector_chip", rect)
-                                    }
+                                    .spotlightTarget("company_selector_chip")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -587,11 +580,7 @@ fun ErpAppShell(
                                 onClick = { showAlertsSheet = true },
                                 modifier = Modifier
                                     .testTag("topbar_alerts_button")
-                                    .onGloballyPositioned { coords ->
-                                        val pos = coords.positionInRoot()
-                                        val rect = Rect(pos.x, pos.y, pos.x + coords.size.width, pos.y + coords.size.height)
-                                        SpotlightTargetRegistry.updateTarget("topbar_alerts_button", rect)
-                                    }
+                                    .spotlightTarget("topbar_alerts_button")
                             ) {
                                 BadgedBox(
                                     badge = {
@@ -618,7 +607,9 @@ fun ErpAppShell(
                             }
                             IconButton(
                                 onClick = { viewModel.reopenTutorial(openDirectory = true) },
-                                modifier = Modifier.testTag("topbar_tutorial_help_button")
+                                modifier = Modifier
+                                    .testTag("topbar_tutorial_help_button")
+                                    .spotlightTarget("topbar_tutorial_help_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.HelpOutline,
@@ -628,7 +619,9 @@ fun ErpAppShell(
                             }
                             IconButton(
                                 onClick = { showQrScanner = true },
-                                modifier = Modifier.testTag("topbar_qr_scanner_button")
+                                modifier = Modifier
+                                    .testTag("topbar_qr_scanner_button")
+                                    .spotlightTarget("topbar_qr_scanner_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.QrCodeScanner,
@@ -644,6 +637,7 @@ fun ErpAppShell(
                                 modifier = Modifier
                                     .padding(end = 2.dp)
                                     .testTag("bcv_rate_button")
+                                    .spotlightTarget("bcv_rate_button")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -703,7 +697,9 @@ fun ErpAppShell(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
-                                modifier = Modifier.testTag("nav_${dest.name.lowercase()}")
+                                modifier = Modifier
+                                    .testTag("nav_${dest.name.lowercase()}")
+                                    .spotlightTarget("nav_${dest.name.lowercase()}")
                             )
                         }
                         NavigationBarItem(
@@ -719,7 +715,9 @@ fun ErpAppShell(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             },
-                            modifier = Modifier.testTag("nav_departments_hub")
+                            modifier = Modifier
+                                .testTag("nav_departments_hub")
+                                .spotlightTarget("nav_departments_hub")
                         )
                     }
                 }
@@ -732,7 +730,9 @@ fun ErpAppShell(
             ) {
                 if (useRail) {
                     NavigationRail(
-                        modifier = Modifier.fillMaxHeight(),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .spotlightTarget("rail_navigation"),
                         containerColor = MaterialTheme.colorScheme.surface
                     ) {
                         Column(

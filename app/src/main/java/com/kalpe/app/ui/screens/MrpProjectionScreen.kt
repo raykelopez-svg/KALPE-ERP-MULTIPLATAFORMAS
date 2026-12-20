@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -140,7 +142,9 @@ fun MrpProjectionScreen(
                     onClick = { editingDotation = null; showDotationDialog = true },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("add_dotation_fab")
+                    modifier = Modifier
+                        .testTag("add_dotation_fab")
+                        .spotlightTarget("add_dotation_fab")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Agregar dotación de cliente")
                 }
@@ -152,7 +156,10 @@ fun MrpProjectionScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            TabRow(selectedTabIndex = activeTab) {
+            TabRow(
+                selectedTabIndex = activeTab,
+                modifier = Modifier.spotlightTarget("mrp_tabs_bar")
+            ) {
                 Tab(
                     selected = activeTab == 0,
                     onClick = { activeTab = 0 },

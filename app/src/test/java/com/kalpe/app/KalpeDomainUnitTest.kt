@@ -733,5 +733,80 @@ class KalpeDomainUnitTest {
         assertTrue(recAlert != null)
         assertEquals(com.kalpe.app.viewmodel.ErpDestination.RECEPTION, recAlert?.targetDestination)
     }
+
+    @Test
+    fun `module tour catalog provides live target keys missions and role ordered full-app routes`() {
+        val allDestinations = com.kalpe.app.viewmodel.ErpDestination.entries.toSet()
+        for (guide in com.kalpe.app.ui.components.ModuleTourCatalog.allGuides) {
+            assertTrue("Guide ${guide.destination} must have steps", guide.steps.isNotEmpty())
+            assertTrue("Guide ${guide.destination} mission title blank", guide.mission.title.isNotBlank())
+            assertTrue("Guide ${guide.destination} mission goal blank", guide.mission.goal.isNotBlank())
+            assertTrue("Guide ${guide.destination} mission targetKey blank", guide.mission.targetKey.isNotBlank())
+            for (step in guide.steps) {
+                assertTrue("Step '${step.title}' in ${guide.destination} must declare at least one spotlight target key", step.allTargetKeys().isNotEmpty())
+                assertTrue(step.title.isNotBlank())
+                assertTrue(step.whatItIsFor.isNotBlank())
+            }
+        }
+
+        for (role in ErpUserRole.entries) {
+            val ordered = com.kalpe.app.ui.components.ModuleTourCatalog.guidesForRole(role, allDestinations)
+            assertEquals(allDestinations.size, ordered.size)
+            assertEquals(allDestinations, ordered.map { it.destination }.toSet())
+            assertEquals(com.kalpe.app.viewmodel.ErpDestination.DASHBOARD, ordered.first().destination)
+        }
+    }
+
+    @Test
+    fun `spotlight target registry resolves first visible non-empty rect and skips zero-sized bounds`() {
+        val zeroRect = androidx.compose.ui.geometry.Rect(10f, 10f, 10f, 10f)
+        val validRect = androidx.compose.ui.geometry.Rect(24f, 80f, 220f, 140f)
+        val secondaryRect = androidx.compose.ui.geometry.Rect(300f, 500f, 380f, 560f)
+        val boundsMap = mapOf(
+            "hidden_key" to zeroRect,
+            "fallback_key" to validRect,
+            "third_key" to secondaryRect
+        )
+
+        val resolved = com.kalpe.app.ui.components.SpotlightTargetRegistry.findFirstVisible(
+            keys = listOf("missing_key", "hidden_key", "fallback_key", "third_key"),
+            boundsMap = boundsMap
+        )
+        assertEquals(validRect, resolved)
+
+        val noneResolved = com.kalpe.app.ui.components.SpotlightTargetRegistry.findFirstVisible(
+            keys = listOf("missing_key", "hidden_key"),
+            boundsMap = boundsMap
+        )
+        assertEquals(null, noneResolved)
+    }
+
+    @Test
+    fun `onboarding help guides cover sign-in project hub playbooks and mastery ranks`() {
+        val guides = com.kalpe.app.ui.components.OnboardingHelpGuides
+        assertTrue(guides.authSteps.size >= 3)
+        assertTrue(guides.authSteps.all { it.allTargetKeys().isNotEmpty() && it.proTip.isNotBlank() })
+        assertTrue(guides.authTips.size >= 3)
+
+        assertTrue(guides.projectSelectorSteps.size >= 4)
+        assertTrue(guides.projectSelectorSteps.all { it.allTargetKeys().isNotEmpty() && it.proTip.isNotBlank() })
+        assertTrue(guides.projectSelectorTips.size >= 4)
+        assertTrue(guides.createProjectInlineTips.isNotEmpty())
+
+        val allDest = com.kalpe.app.viewmodel.ErpDestination.entries.toSet()
+        val transportMatches = guides.filterPlaybooks("chofer", allDest)
+        assertTrue(transportMatches.any { it.targetDestination == com.kalpe.app.viewmodel.ErpDestination.TRANSPORT })
+
+        val restricted = guides.filterPlaybooks("", setOf(com.kalpe.app.viewmodel.ErpDestination.CATALOGS))
+        assertTrue(restricted.all { it.targetDestination == com.kalpe.app.viewmodel.ErpDestination.CATALOGS })
+
+        assertEquals("Listo para Despegar", guides.computeMasteryRank(0, 18, 0).title)
+        assertEquals("Explorador Kálpe", guides.computeMasteryRank(2, 18, 0).title)
+        assertEquals("Operador en Marcha", guides.computeMasteryRank(8, 18, 2).title)
+        assertEquals("Especialista Operativo", guides.computeMasteryRank(15, 18, 4).title)
+        assertEquals("Maestro Kálpe", guides.computeMasteryRank(18, 18, 10).title)
+    }
 }
+
+
 

@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -219,7 +221,8 @@ fun DashboardScreen(
                     Spacer(Modifier.height(14.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.spotlightTarget("dashboard_quick_actions")
                     ) {
                         FilledTonalButton(
                             onClick = { onOpenImporter(ImportEntityType.PRODUCTS) },
@@ -227,7 +230,9 @@ fun DashboardScreen(
                                 containerColor = CyanSecondary,
                                 contentColor = Color.White
                             ),
-                            modifier = Modifier.testTag("quick_import_file_button")
+                            modifier = Modifier
+                                .testTag("quick_import_file_button")
+                                .spotlightTarget("quick_import_file_button")
                         ) {
                             Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -435,6 +440,7 @@ fun DashboardScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("executive_ai_advisor_card")
+                    .spotlightTarget("executive_ai_advisor_card")
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(

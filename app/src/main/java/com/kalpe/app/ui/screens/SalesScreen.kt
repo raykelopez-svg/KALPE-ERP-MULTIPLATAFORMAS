@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -197,7 +199,9 @@ fun SalesScreen(
                     },
                     containerColor = NavyPrimary,
                     contentColor = Color.White,
-                    modifier = Modifier.testTag("sales_add_fab")
+                    modifier = Modifier
+                        .testTag("sales_add_fab")
+                        .spotlightTarget("sales_add_fab")
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "Nueva oportunidad comercial")
                 }
@@ -234,7 +238,9 @@ fun SalesScreen(
                     FilledTonalButton(
                         onClick = { showExportDialog = true },
                         enabled = opps.isNotEmpty(),
-                        modifier = Modifier.testTag("sales_export_history_button")
+                        modifier = Modifier
+                            .testTag("sales_export_history_button")
+                            .spotlightTarget("sales_export_history_button")
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -279,6 +285,7 @@ fun SalesScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("sales_search_input")
+                        .spotlightTarget("sales_search_input")
                 )
             }
             item {

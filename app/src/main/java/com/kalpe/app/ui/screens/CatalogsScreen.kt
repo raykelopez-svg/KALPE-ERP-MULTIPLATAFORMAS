@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -228,7 +230,9 @@ fun CatalogsScreen(
                 },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.testTag("catalog_add_fab")
+                modifier = Modifier
+                    .testTag("catalog_add_fab")
+                    .spotlightTarget("catalog_add_fab")
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = "Agregar registro")
             }
@@ -241,7 +245,8 @@ fun CatalogsScreen(
         ) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.spotlightTarget("catalog_tabs_bar")
             ) {
                 items(CatalogSubTab.entries) { tab ->
                     FilterChip(
@@ -356,6 +361,7 @@ fun CatalogsScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .testTag("catalog_search_input")
+                    .spotlightTarget("catalog_search_input")
             )
 
             Spacer(Modifier.height(8.dp))

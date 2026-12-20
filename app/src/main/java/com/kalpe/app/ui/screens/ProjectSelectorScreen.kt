@@ -20,11 +20,15 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -38,13 +42,16 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.TipsAndUpdates
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -89,8 +96,11 @@ import com.kalpe.app.data.model.ProjectSecurityHelper
 import com.kalpe.app.data.model.SharedWorkspace
 import com.kalpe.app.data.model.WorkspaceAccessRequest
 import com.kalpe.app.ui.components.AsyncDrawableImage
+import com.kalpe.app.ui.components.OnboardingHelpGuides
 import com.kalpe.app.ui.components.QrScannerDialog
+import com.kalpe.app.ui.components.StandaloneHelpTourOverlay
 import com.kalpe.app.ui.components.StatusPill
+import com.kalpe.app.ui.components.spotlightTarget
 import com.kalpe.app.ui.theme.AmberContainer
 import com.kalpe.app.ui.theme.AmberTertiary
 import com.kalpe.app.ui.theme.CrimsonContainer
@@ -153,6 +163,8 @@ fun ProjectSelectorScreen(
     var showQrScanner by remember { mutableStateOf(false) }
     var adminTargetProject by remember { mutableStateOf<SharedWorkspace?>(null) }
     var memberLoginTarget by remember { mutableStateOf<SharedWorkspace?>(null) }
+    var showSelectorHelpTour by remember { mutableStateOf(false) }
+    var openSelectorHelpInTips by remember { mutableStateOf(false) }
 
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage
@@ -164,6 +176,7 @@ fun ProjectSelectorScreen(
 
     val isBusy = syncStatusMessage != null
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -241,9 +254,24 @@ fun ProjectSelectorScreen(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
+                                        onClick = {
+                                            openSelectorHelpInTips = false
+                                            showSelectorHelpTour = true
+                                        },
+                                        modifier = Modifier.testTag("selector_help_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.HelpOutline,
+                                            contentDescription = "Guía paso a paso para crear y administrar proyectos",
+                                            tint = Color.White
+                                        )
+                                    }
+                                    IconButton(
                                         onClick = onRefreshProjects,
                                         enabled = !isBusy,
-                                        modifier = Modifier.testTag("selector_refresh_projects_button")
+                                        modifier = Modifier
+                                            .spotlightTarget("selector_refresh_btn")
+                                            .testTag("selector_refresh_projects_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Refresh,
@@ -292,7 +320,10 @@ fun ProjectSelectorScreen(
                                         contentColor = NavyPrimaryDark
                                     ),
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("create_blank_project_button")
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .spotlightTarget("selector_create_project_btn")
+                                        .testTag("create_blank_project_button")
                                 ) {
                                     Icon(Icons.Rounded.AddBusiness, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -306,7 +337,10 @@ fun ProjectSelectorScreen(
                                         contentColor = Color.White
                                     ),
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("join_project_code_button")
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .spotlightTarget("selector_join_code_btn")
+                                        .testTag("join_project_code_button")
                                 ) {
                                     Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -320,11 +354,33 @@ fun ProjectSelectorScreen(
                                         contentColor = Color.White
                                     ),
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("join_project_qr_button")
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .spotlightTarget("selector_join_qr_btn")
+                                        .testTag("join_project_qr_button")
                                 ) {
                                     Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Escanear QR")
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        openSelectorHelpInTips = true
+                                        showSelectorHelpTour = true
+                                    },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = Color.White.copy(alpha = 0.12f),
+                                        contentColor = Color(0xFFE2E8F0)
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("selector_hero_help_button")
+                                ) {
+                                    Icon(Icons.Rounded.TipsAndUpdates, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Cómo empezar")
                                 }
                             }
                         }
@@ -366,6 +422,7 @@ fun ProjectSelectorScreen(
                         onClick = onOpenVendorPortal,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .spotlightTarget("selector_vendor_portal_card")
                             .testTag("selector_vendor_portal_card")
                     ) {
                         Column(
@@ -482,7 +539,9 @@ fun ProjectSelectorScreen(
 
                 item {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .spotlightTarget("selector_projects_header"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -610,7 +669,11 @@ fun ProjectSelectorScreen(
 
                     is ProjectsLoadState.Success -> if (projects.isEmpty()) {
                         item {
-                            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                            ElevatedCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .spotlightTarget("selector_empty_state_card")
+                            ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -675,7 +738,7 @@ fun ProjectSelectorScreen(
                             }
                         }
                     } else {
-                    items(projects, key = { it.id }) { project ->
+                    itemsIndexed(projects, key = { _, it -> it.id }) { idx, project ->
                         val isOwner = project.isOwner(currentUserId)
                         val role = project.roleForUser(currentUserId)
                         val handleOpenClick = {
@@ -688,6 +751,7 @@ fun ProjectSelectorScreen(
                             onClick = handleOpenClick,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(if (idx == 0) Modifier.spotlightTarget("selector_first_project_card") else Modifier)
                                 .testTag("project_card_${project.id}")
                         ) {
                             Column(
@@ -931,6 +995,7 @@ fun ProjectSelectorScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .spotlightTarget("selector_legal_privacy_btn")
                                 .testTag("selector_open_legal_privacy_button")
                         ) {
                             Icon(
@@ -956,6 +1021,27 @@ fun ProjectSelectorScreen(
                 }
             }
         }
+    }
+
+    if (showSelectorHelpTour) {
+        StandaloneHelpTourOverlay(
+            guideTitle = "Guía de Espacios • Kálpe",
+            guideSubtitle = "Aprende a crear proyectos, invitar equipo, usar Kálpe Market y proteger con PIN.",
+            steps = OnboardingHelpGuides.projectSelectorSteps,
+            tips = OnboardingHelpGuides.projectSelectorTips,
+            startInTipsMode = openSelectorHelpInTips,
+            onDismiss = { showSelectorHelpTour = false },
+            onActionTriggered = { actionId ->
+                when (actionId) {
+                    OnboardingHelpGuides.ACTION_CREATE_PROJECT -> showCreateBlankDialog = true
+                    OnboardingHelpGuides.ACTION_JOIN_CODE -> showJoinCodeDialog = true
+                    OnboardingHelpGuides.ACTION_SCAN_QR -> showQrScanner = true
+                    OnboardingHelpGuides.ACTION_OPEN_VENDOR_PORTAL -> onOpenVendorPortal()
+                    OnboardingHelpGuides.ACTION_CREATE_DEMO -> onCreateDemoProject()
+                }
+            }
+        )
+    }
     }
 
     if (showCreateBlankDialog) {
@@ -989,6 +1075,29 @@ fun ProjectSelectorScreen(
                             .fillMaxWidth()
                             .testTag("selector_join_code_input")
                     )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lightbulb,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Consejo: El administrador genera este código dentro de Equipo y Roles → pestaña Equipo de tu empresa.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1465,22 +1574,117 @@ private fun CreateBlankProjectDialog(
     var companyName by remember { mutableStateOf("") }
     var companyShort by remember { mutableStateOf("") }
     var companyRif by remember { mutableStateOf("") }
+    var showCreationTips by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nuevo Espacio Corporativo") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "Configura una organización independiente en la nube. Si dejas los datos fiscales en blanco, crearemos automáticamente tu empresa inicial editable para que puedas guardar productos, clientes y notas de inmediato.",
+                    text = "Nuevo Espacio Corporativo",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = { showCreationTips = !showCreationTips },
+                    modifier = Modifier.testTag("create_project_help_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (showCreationTips) Icons.Rounded.TipsAndUpdates else Icons.Rounded.HelpOutline,
+                        contentDescription = "Ver consejos para crear tu proyecto",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Configura una organización independiente en la nube. Si dejas los datos fiscales en blanco, crearemos automáticamente tu empresa inicial editable.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (showCreationTips) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_project_tips_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lightbulb,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Consejos para crear tu proyecto",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            OnboardingHelpGuides.createProjectInlineTips.forEach { tip ->
+                                Text(
+                                    text = "• $tip",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        onClick = { showCreationTips = true },
+                        shape = RoundedCornerShape(10.dp),
+                        color = kalpeColors.navyContainer.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lightbulb,
+                                contentDescription = null,
+                                tint = kalpeColors.navy,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "¿Dudas sobre Proyecto vs Empresa, Alias o RIF? Toca aquí para ver consejos.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = kalpeColors.onNavyContainer
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = projectName,
                     onValueChange = { projectName = it },
                     label = { Text("Nombre de la Organización / Proyecto *") },
                     placeholder = { Text("Ej. Corporación Horizonte") },
+                    supportingText = { Text("Nombre general de tu grupo o negocio en Kálpe.") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1491,6 +1695,7 @@ private fun CreateBlankProjectDialog(
                     onValueChange = { companyName = it },
                     label = { Text("Primera Razón Social (opcional)") },
                     placeholder = { Text("Ej. Inversiones Horizonte, C.A.") },
+                    supportingText = { Text("Aparecerá como membrete en PDFs y facturas.") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1502,7 +1707,8 @@ private fun CreateBlankProjectDialog(
                         value = companyShort,
                         onValueChange = { companyShort = it },
                         label = { Text("Alias") },
-                        placeholder = { Text("HORIZONTE") },
+                        placeholder = { Text("HRZ") },
+                        supportingText = { Text("En códigos NE") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -1511,6 +1717,7 @@ private fun CreateBlankProjectDialog(
                         onValueChange = { companyRif = it.uppercase() },
                         label = { Text("RIF") },
                         placeholder = { Text("J-12345678-9") },
+                        supportingText = { Text("Fiscal SENIAT") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -1528,13 +1735,20 @@ private fun CreateBlankProjectDialog(
                     )
                 },
                 enabled = projectName.trim().length >= 2,
-                modifier = Modifier.testTag("confirm_create_blank_project_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_create_blank_project_button")
             ) {
                 Text("Crear Espacio")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancelar")
+            }
         }
     )
 }

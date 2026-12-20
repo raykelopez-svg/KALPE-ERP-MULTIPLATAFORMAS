@@ -1,5 +1,7 @@
 package com.kalpe.app.ui.screens
 
+import com.kalpe.app.ui.components.spotlightTarget
+
 import com.kalpe.app.ui.theme.kalpeColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -169,7 +171,9 @@ fun GroupLoansScreen(
                     },
                     containerColor = NavyPrimary,
                     contentColor = Color.White,
-                    modifier = Modifier.testTag("group_loans_add_fab")
+                    modifier = Modifier
+                        .testTag("group_loans_add_fab")
+                        .spotlightTarget("group_loans_add_fab")
                 ) {
                     Icon(
                         imageVector = if (selectedTab == 0) Icons.Rounded.GroupAdd else Icons.Rounded.Add,
@@ -217,7 +221,10 @@ fun GroupLoansScreen(
                 }
             }
 
-            PrimaryTabRow(selectedTabIndex = selectedTab) {
+            PrimaryTabRow(
+                selectedTabIndex = selectedTab,
+                modifier = Modifier.spotlightTarget("grouploans_tabs_bar")
+            ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
