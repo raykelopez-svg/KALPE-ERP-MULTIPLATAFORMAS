@@ -22,11 +22,14 @@ object ErpErrorFormatter {
         val fsError = causes.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
         val rawMsg = (fsError?.message ?: error.localizedMessage ?: error.message ?: "").trim()
 
-        // Already a clear Spanish business explanation with Cause/Solution or specific sentence
+        // Already a clear Spanish business explanation with Cause/Solution (e.g., transport diagnostic)
+        val ownMsg = error.message?.trim().orEmpty()
+        if ((error is IllegalStateException || error is IllegalArgumentException) &&
+            (ownMsg.contains("Causa:", ignoreCase = true) || ownMsg.contains("Solución:", ignoreCase = true))
+        ) {
+            return ownMsg
+        }
         if (fsError == null && (error is IllegalStateException || error is IllegalArgumentException)) {
-            if (rawMsg.contains("Causa:", ignoreCase = true) || rawMsg.contains("Solución:", ignoreCase = true)) {
-                return rawMsg
-            }
             if (rawMsg.isNotBlank() && !looksTechnicalEnglish(rawMsg)) {
                 return "No se pudo $contextLabel.\nCausa: $rawMsg\nSolución: Revisa los datos indicados e intenta nuevamente."
             }

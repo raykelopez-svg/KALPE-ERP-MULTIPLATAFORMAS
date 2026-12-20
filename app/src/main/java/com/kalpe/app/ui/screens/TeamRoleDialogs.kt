@@ -1,6 +1,7 @@
 package com.kalpe.app.ui.screens
 
 import com.kalpe.app.ui.theme.kalpeColors
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,9 +18,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,6 +32,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -53,12 +59,6 @@ import com.kalpe.app.data.model.RoleOption
 import com.kalpe.app.data.model.SharedWorkspace
 import com.kalpe.app.data.model.WorkspaceInviteCode
 import com.kalpe.app.ui.components.StatusPill
-import com.kalpe.app.ui.theme.AmberContainer
-import com.kalpe.app.ui.theme.AmberTertiary
-import com.kalpe.app.ui.theme.CrimsonDanger
-import com.kalpe.app.ui.theme.EmeraldContainer
-import com.kalpe.app.ui.theme.EmeraldSuccess
-import com.kalpe.app.ui.theme.NavyPrimary
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -66,18 +66,29 @@ import java.util.Locale
 internal fun CompanyAccessCodeCard(
     company: Company,
     activeCode: WorkspaceInviteCode?,
+    companyCodes: List<WorkspaceInviteCode> = emptyList(),
     workspace: SharedWorkspace,
     isOwner: Boolean,
     onGenerateOrRotate: () -> Unit,
+    onCreateCustomCode: () -> Unit = {},
     onEditCode: (WorkspaceInviteCode) -> Unit,
-    onShowQr: (WorkspaceInviteCode) -> Unit
+    onShowQr: (WorkspaceInviteCode) -> Unit,
+    onToggleCodeActive: (WorkspaceInviteCode, Boolean) -> Unit = { _, _ -> },
+    onDeleteCode: (String) -> Unit = {}
 ) {
+    val secondaryCodes = remember(companyCodes, activeCode?.code) {
+        companyCodes
+            .filter { it.code != activeCode?.code }
+            .sortedWith(compareByDescending<WorkspaceInviteCode> { it.active }.thenBy { it.code })
+    }
+    var showHistory by remember(company.id) { mutableStateOf(false) }
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (activeCode != null) EmeraldSuccess.copy(alpha = 0.45f) else AmberTertiary.copy(alpha = 0.45f)
+            color = if (activeCode != null) kalpeColors.success.copy(alpha = 0.45f) else kalpeColors.warning.copy(alpha = 0.45f)
         ),
         tonalElevation = 1.dp,
         modifier = Modifier
@@ -171,6 +182,15 @@ internal fun CompanyAccessCodeCard(
                             Spacer(Modifier.width(4.dp))
                             Text("Regenerar Código")
                         }
+                        OutlinedButton(
+                            onClick = onCreateCustomCode,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("company_create_custom_code_${company.id}")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Personalizado")
+                        }
                     }
                 }
             } else {
@@ -180,13 +200,145 @@ internal fun CompanyAccessCodeCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (isOwner) {
-                    Button(
-                        onClick = onGenerateOrRotate,
-                        modifier = Modifier.fillMaxWidth().testTag("company_generate_code_${company.id}")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Generar Código Único")
+                        Button(
+                            onClick = onGenerateOrRotate,
+                            modifier = Modifier.testTag("company_generate_code_${company.id}")
+                        ) {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Generar Código Único")
+                        }
+                        OutlinedButton(
+                            onClick = onCreateCustomCode,
+                            modifier = Modifier.testTag("company_create_custom_code_${company.id}")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Personalizado")
+                        }
+                    }
+                }
+            }
+
+            if (isOwner && secondaryCodes.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                TextButton(
+                    onClick = { showHistory = !showHistory },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("company_codes_history_toggle_${company.id}")
+                ) {
+                    Icon(
+                        imageVector = if (showHistory) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    val activeExtra = secondaryCodes.count { it.active }
+                    val labelText = if (activeExtra > 0) {
+                        "Otros códigos e historial (${secondaryCodes.size} • $activeExtra activo(s))"
+                    } else {
+                        "Historial de códigos de esta empresa (${secondaryCodes.size})"
+                    }
+                    Text(labelText, modifier = Modifier.weight(1f))
+                }
+                AnimatedVisibility(visible = showHistory) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        secondaryCodes.forEach { codeDoc ->
+                            val roleLabel = workspace.roleLabelForCode(codeDoc.assignedRole)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (codeDoc.active) kalpeColors.success.copy(alpha = 0.4f)
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = codeDoc.code,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = kalpeColors.navy
+                                                )
+                                                StatusPill(
+                                                    label = if (codeDoc.active) "Activo" else "Inactivo",
+                                                    containerColor = if (codeDoc.active) kalpeColors.successContainer else kalpeColors.slateContainer,
+                                                    contentColor = if (codeDoc.active) kalpeColors.success else kalpeColors.slate
+                                                )
+                                            }
+                                            Text(
+                                                text = "Rol: $roleLabel • Cupos: ${codeDoc.usedCount}/${codeDoc.maxUses}",
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                            val extra = listOf(codeDoc.areaPosition, codeDoc.label)
+                                                .filter { it.isNotBlank() }
+                                                .joinToString(" • ")
+                                            if (extra.isNotBlank()) {
+                                                Text(
+                                                    text = extra,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Switch(
+                                            checked = codeDoc.active,
+                                            onCheckedChange = { onToggleCodeActive(codeDoc, it) }
+                                        )
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { onEditCode(codeDoc) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.testTag("edit_code_${codeDoc.code}")
+                                        ) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Editar")
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { onShowQr(codeDoc) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("QR")
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        IconButton(onClick = { onDeleteCode(codeDoc.code) }) {
+                                            Icon(
+                                                Icons.Rounded.Delete,
+                                                contentDescription = "Eliminar código ${codeDoc.code}",
+                                                tint = kalpeColors.danger
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -404,6 +404,9 @@ class ErpViewModel(
     private val _completedTourModules = MutableStateFlow<Set<ErpDestination>>(emptySet())
     val completedTourModules: StateFlow<Set<ErpDestination>> = _completedTourModules.asStateFlow()
 
+    private val _completedTourMissions = MutableStateFlow<Set<String>>(emptySet())
+    val completedTourMissions: StateFlow<Set<String>> = _completedTourMissions.asStateFlow()
+
     private val _analyzingRequestId = MutableStateFlow<String?>(null)
     val analyzingRequestId: StateFlow<String?> = _analyzingRequestId.asStateFlow()
 
@@ -1023,6 +1026,12 @@ class ErpViewModel(
                 .mapNotNull { code -> ErpDestination.entries.firstOrNull { it.name == code.trim() } }
                 .toSet()
             _completedTourModules.value = savedDone
+            val savedMissions = rolePrefs.getString("tutorial_missions_done_v4", "").orEmpty()
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toSet()
+            _completedTourMissions.value = savedMissions
             val shouldShowTour = !rolePrefs.getBoolean("tutorial_completed_v4", false)
             OperatorAccessManager.syncCloudOperatorsToLocal(applicationContext)
             _eppCatalogs.value = DemoSampleDataLoader.defaultEppCatalogs()
@@ -3213,6 +3222,29 @@ class ErpViewModel(
         }
     }
 
+    fun markTourMissionCompleted(targetKey: String) {
+        val updated = _completedTourMissions.value + targetKey
+        _completedTourMissions.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            rolePrefs.edit()
+                .putString("tutorial_missions_done_v4", updated.joinToString(","))
+                .apply()
+        }
+    }
+
+    fun resetTutorialProgress() {
+        _completedTourModules.value = emptySet()
+        _completedTourMissions.value = emptySet()
+        viewModelScope.launch(Dispatchers.IO) {
+            rolePrefs.edit()
+                .remove("tutorial_modules_done_v4")
+                .remove("tutorial_missions_done_v4")
+                .putBoolean("tutorial_completed_v4", false)
+                .apply()
+        }
+        reopenTutorial(openDirectory = true)
+    }
+
     // --- PHASE 3: EPP & UNIFORMS ACTIONS ---
 
     fun saveWorker(
@@ -4364,23 +4396,49 @@ class ErpViewModel(
         }
     }
 
-    fun setProjectSecurityPin(workspace: SharedWorkspace, newPin: String) =
-        runAction("PIN de seguridad guardado para '${workspace.name}'") {
+    fun setProjectSecurityPin(
+        workspace: SharedWorkspace,
+        newPin: String,
+        onResult: ((Boolean, String?) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
             teamWorkspaceRepository.setProjectSecurityPin(workspace, newPin)
+                .onSuccess {
+                    _snackbarMessage.value = "PIN de seguridad guardado para '${workspace.name}'."
+                    onResult?.invoke(true, null)
+                }
+                .onFailure { err ->
+                    val msg = ErpErrorFormatter.format(err, "guardar el PIN del proyecto")
+                    _snackbarMessage.value = msg
+                    onResult?.invoke(false, msg)
+                }
+            _isBusy.value = false
         }
+    }
 
     fun verifyProjectSecurityPin(
         workspace: SharedWorkspace,
         rawPin: String,
-        onResult: (Boolean, String?) -> Unit
+        onResult: (TeamWorkspaceRepository.PinVerifyStatus, String?) -> Unit
     ) {
         viewModelScope.launch {
             teamWorkspaceRepository.verifyProjectSecurityPin(workspace, rawPin)
-                .onSuccess { ok ->
-                    onResult(ok, if (ok) null else "PIN incorrecto. Intenta nuevamente.")
+                .onSuccess { status ->
+                    val msg = when (status) {
+                        TeamWorkspaceRepository.PinVerifyStatus.MATCH -> null
+                        TeamWorkspaceRepository.PinVerifyStatus.MISMATCH ->
+                            "El PIN ingresado no coincide con el guardado en el servidor. Intenta nuevamente o restablécelo como Propietario."
+                        TeamWorkspaceRepository.PinVerifyStatus.NOT_CONFIGURED ->
+                            "No hay un PIN guardado en el servidor para '${workspace.name}'. Crea uno nuevo ahora."
+                    }
+                    onResult(status, msg)
                 }
                 .onFailure { err ->
-                    onResult(false, ErpErrorFormatter.format(err, "verificar el PIN"))
+                    onResult(
+                        TeamWorkspaceRepository.PinVerifyStatus.MISMATCH,
+                        ErpErrorFormatter.format(err, "verificar el PIN")
+                    )
                 }
         }
     }
@@ -5810,7 +5868,14 @@ class ErpViewModel(
         driverLng: Double = 0.0,
         driverLocationAddress: String = "",
         driverLocationUpdatedAt: String = ""
-    ) = runAction(if (existingId == null) "Viaje de transporte registrado" else "Estado de viaje actualizado") {
+    ) = runAction(
+        successMessage = if (existingId == null) "Viaje de transporte registrado" else "Estado de viaje actualizado",
+        errorContext = if (existingId == null) {
+            "registrar el viaje ${tripCode.trim().ifBlank { "de transporte" }}"
+        } else {
+            "actualizar el viaje ${tripCode.trim().ifBlank { "de transporte" }}"
+        }
+    ) {
         val currentSnap = (workspaceState.value as? DataLoadState.Success<ErpWorkspaceSnapshot>)?.data
         val allTrips = currentSnap?.allTransportTrips.orEmpty()
 

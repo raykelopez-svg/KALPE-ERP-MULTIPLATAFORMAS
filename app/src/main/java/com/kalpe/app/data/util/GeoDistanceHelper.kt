@@ -136,7 +136,7 @@ object GeoDistanceHelper {
         return if (hasCountry || hasRegion) clean else "$clean, $region"
     }
 
-    private fun launchMapsUrl(context: Context, url: String) {
+    private fun launchMapsUrl(context: Context, url: String): Boolean {
         val uri = Uri.parse(url)
         val mapsAppIntent = Intent(Intent.ACTION_VIEW, uri).apply {
             setPackage("com.google.android.apps.maps")
@@ -146,12 +146,14 @@ object GeoDistanceHelper {
             context.startActivity(mapsAppIntent)
             true
         }.getOrDefault(false)
-        if (!openedInApp) {
-            val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            runCatching { context.startActivity(fallbackIntent) }
+        if (openedInApp) return true
+        val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        return runCatching {
+            context.startActivity(fallbackIntent)
+            true
+        }.getOrDefault(false)
     }
 
     fun buildGoogleMapsSearchUrl(address: String, lat: Double = 0.0, lng: Double = 0.0): String {
@@ -223,7 +225,7 @@ object GeoDistanceHelper {
         fallbackRegion: String = "Venezuela",
         useMyLocationFallback: Boolean = false,
         navigateAction: Boolean = false
-    ) {
+    ): Boolean {
         val url = buildGoogleMapsDirectionsUrl(
             originAddress = originAddress,
             originLat = originLat,
@@ -237,7 +239,7 @@ object GeoDistanceHelper {
             useMyLocationFallback = useMyLocationFallback,
             navigateAction = navigateAction
         )
-        launchMapsUrl(context, url)
+        return launchMapsUrl(context, url)
     }
 
     fun openGoogleMapsLocation(
@@ -246,7 +248,7 @@ object GeoDistanceHelper {
         address: String,
         lat: Double = 0.0,
         lng: Double = 0.0
-    ) {
+    ): Boolean {
         val trimmed = mapsUrl.trim()
         val parsed = resolveCoordinates(lat, lng, trimmed, address)
         val target = when {
@@ -256,7 +258,7 @@ object GeoDistanceHelper {
             parsed.hasValidCoords() -> buildGoogleMapsSearchUrl(address, parsed.latitude, parsed.longitude)
             else -> buildGoogleMapsSearchUrl(address, lat, lng)
         }
-        launchMapsUrl(context, target)
+        return launchMapsUrl(context, target)
     }
 
     fun buildGoogleMapsMultiStopDirectionsUrl(
@@ -309,7 +311,7 @@ object GeoDistanceHelper {
         fallbackRegion: String = "Venezuela",
         useMyLocationFallback: Boolean = false,
         navigateAction: Boolean = false
-    ) {
+    ): Boolean {
         val url = buildGoogleMapsMultiStopDirectionsUrl(
             origin = origin,
             originAddress = originAddress,
@@ -320,6 +322,6 @@ object GeoDistanceHelper {
             useMyLocationFallback = useMyLocationFallback,
             navigateAction = navigateAction
         )
-        launchMapsUrl(context, url)
+        return launchMapsUrl(context, url)
     }
 }

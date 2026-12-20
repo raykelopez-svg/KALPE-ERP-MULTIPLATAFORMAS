@@ -371,6 +371,16 @@ fun TransportMapsScreen(
         val allStops = trip.parsedStops()
         val orderedStops = allStops.filter { it.statusEnum() != TransportStopStatus.OMITIDA }
             .ifEmpty { allStops }
+        val hasAnyTarget = orderedStops.any {
+            GeoDistanceHelper.resolveCoordinates(it.latitude, it.longitude, it.mapsUrl, it.address, it.destinationName).hasValidCoords() ||
+                it.address.isNotBlank() ||
+                it.destinationName.isNotBlank()
+        } || trip.destinationAddress.isNotBlank() || trip.destinationName.isNotBlank() ||
+            GeoDistanceHelper.hasValidCoords(trip.destinationLat, trip.destinationLng)
+        if (!hasAnyTarget) {
+            onNotify("Agrega al menos una dirección o enlace de Maps antes de abrir la ruta.")
+            return
+        }
         val originLatEff = if (trip.hasDriverGps()) trip.driverLat else trip.originLat
         val originLngEff = if (trip.hasDriverGps()) trip.driverLng else trip.originLng
         val originAddrEff = if (trip.hasDriverGps()) trip.driverLocationAddress else trip.originAddress.ifBlank { trip.originName }
@@ -381,7 +391,7 @@ fun TransportMapsScreen(
             val targetStop = trip.activeStop()?.takeIf { !it.statusEnum().isTerminal() }
                 ?: orderedStops.firstOrNull { !it.statusEnum().isTerminal() }
                 ?: orderedStops.firstOrNull()
-            GeoDistanceHelper.openGoogleMapsDirections(
+            val opened = GeoDistanceHelper.openGoogleMapsDirections(
                 context = context,
                 originAddress = originAddrEff,
                 originLat = if (hasRealOrigin) originPt.latitude else 0.0,
@@ -394,10 +404,13 @@ fun TransportMapsScreen(
                 useMyLocationFallback = !hasRealOrigin,
                 navigateAction = true
             )
+            if (!opened) {
+                onNotify("No se encontró Google Maps ni un navegador compatible para abrir la navegación.")
+            }
             return
         }
 
-        if (orderedStops.size >= 2) {
+        val opened = if (orderedStops.size >= 2) {
             val destinationList = orderedStops.map {
                 GeoDistanceHelper.resolveCoordinates(it.latitude, it.longitude, it.mapsUrl, it.address, it.destinationName)
             }
@@ -429,6 +442,9 @@ fun TransportMapsScreen(
                 useMyLocationFallback = !hasRealOrigin,
                 navigateAction = false
             )
+        }
+        if (!opened) {
+            onNotify("No se encontró Google Maps ni un navegador compatible para abrir la ruta.")
         }
     }
 
@@ -830,7 +846,7 @@ fun TransportMapsScreen(
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, NavyPrimary.copy(alpha = 0.4f)),
+                            border = BorderStroke(1.dp, kalpeColors.navy.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

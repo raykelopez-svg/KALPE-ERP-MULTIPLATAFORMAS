@@ -104,6 +104,7 @@ import com.kalpe.app.ui.theme.NavyPrimary
 import com.kalpe.app.ui.theme.NavyPrimaryDark
 import com.kalpe.app.data.market.MarketVendor
 import com.kalpe.app.data.market.MarketVerifiedStatus
+import com.kalpe.app.data.repository.TeamWorkspaceRepository
 import com.kalpe.app.viewmodel.ProjectsLoadState
 
 /**
@@ -132,8 +133,8 @@ fun ProjectSelectorScreen(
         firstCompanyRif: String?
     ) -> Unit,
     onCreateDemoProject: () -> Unit,
-    onSetProjectPin: (workspace: SharedWorkspace, newPin: String) -> Unit,
-    onVerifyProjectPin: (workspace: SharedWorkspace, rawPin: String, onResult: (Boolean, String?) -> Unit) -> Unit,
+    onSetProjectPin: (workspace: SharedWorkspace, newPin: String, onResult: ((Boolean, String?) -> Unit)?) -> Unit,
+    onVerifyProjectPin: (workspace: SharedWorkspace, rawPin: String, onResult: (TeamWorkspaceRepository.PinVerifyStatus, String?) -> Unit) -> Unit,
     onUpdateProjectMetadata: (workspace: SharedWorkspace, newName: String, newDescription: String) -> Unit,
     onDeleteProject: (workspace: SharedWorkspace) -> Unit,
     onJoinProjectByCode: (code: String) -> Unit,
@@ -1106,8 +1107,9 @@ fun ProjectSelectorScreen(
         val latestTarget = projects.firstOrNull { it.id == target.id } ?: target
         ProjectPinAdminDialog(
             workspace = latestTarget,
+            isOwnerAccount = latestTarget.ownerUid == currentUserId,
             onDismiss = { adminTargetProject = null },
-            onSaveNewPin = { newPin -> onSetProjectPin(latestTarget, newPin) },
+            onSaveNewPin = { newPin, cb -> onSetProjectPin(latestTarget, newPin, cb) },
             onVerifyPin = { rawPin, cb -> onVerifyProjectPin(latestTarget, rawPin, cb) },
             onEditProject = { newName, newDesc ->
                 onUpdateProjectMetadata(latestTarget, newName, newDesc)
@@ -1121,14 +1123,15 @@ fun ProjectSelectorScreen(
     }
 }
 
-private enum class PinAdminStage { SETUP_PIN, VERIFY_PIN, UNLOCKED_MENU, EDIT_FORM, CHANGE_PIN, CONFIRM_DELETE }
+private enum class PinAdminStage { SETUP_PIN, VERIFY_PIN, RESET_PIN, UNLOCKED_MENU, EDIT_FORM, CHANGE_PIN, CONFIRM_DELETE }
 
 @Composable
 private fun ProjectPinAdminDialog(
     workspace: SharedWorkspace,
+    isOwnerAccount: Boolean,
     onDismiss: () -> Unit,
-    onSaveNewPin: (String) -> Unit,
-    onVerifyPin: (rawPin: String, onResult: (Boolean, String?) -> Unit) -> Unit,
+    onSaveNewPin: (newPin: String, onResult: (Boolean, String?) -> Unit) -> Unit,
+    onVerifyPin: (rawPin: String, onResult: (TeamWorkspaceRepository.PinVerifyStatus, String?) -> Unit) -> Unit,
     onEditProject: (newName: String, newDescription: String) -> Unit,
     onDeleteProject: () -> Unit
 ) {
@@ -1138,7 +1141,9 @@ private fun ProjectPinAdminDialog(
     var pinInput by remember { mutableStateOf("") }
     var pinConfirm by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
+    var infoBanner by remember { mutableStateOf<String?>(null) }
     var verifyingPin by remember { mutableStateOf(false) }
+    var savingPin by remember { mutableStateOf(false) }
     var nameInput by remember(workspace.id) { mutableStateOf(workspace.name) }
     var descInput by remember(workspace.id) { mutableStateOf(workspace.description) }
 
@@ -1156,6 +1161,7 @@ private fun ProjectPinAdminDialog(
                 when (stage) {
                     PinAdminStage.SETUP_PIN -> "Crear PIN de Seguridad"
                     PinAdminStage.VERIFY_PIN -> "Verificar PIN — ${workspace.name}"
+                    PinAdminStage.RESET_PIN -> "Restablecer PIN (Propietario)"
                     PinAdminStage.UNLOCKED_MENU -> "Administrar ${workspace.name}"
                     PinAdminStage.EDIT_FORM -> "Editar Proyecto"
                     PinAdminStage.CHANGE_PIN -> "Cambiar PIN de Seguridad"
@@ -1165,42 +1171,55 @@ private fun ProjectPinAdminDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                when (stage) {
-                    PinAdminStage.SETUP_PIN, PinAdminStage.CHANGE_PIN -> {
+                infoBanner?.let { banner ->
+                    Surface(color = kalpeColors.navyContainer, shape = RoundedCornerShape(10.dp)) {
                         Text(
-                            text = if (stage == PinAdminStage.SETUP_PIN) {
-                                "Antes de editar, restaurar o borrar '${workspace.name}', crea una clave de seguridad (PIN de 4 a 6 dígitos)."
-                            } else {
-                                "Ingresa tu nuevo PIN numérico de 4 a 6 dígitos para proteger este proyecto."
+                            text = banner,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = kalpeColors.onNavyContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+                when (stage) {
+                    PinAdminStage.SETUP_PIN, PinAdminStage.CHANGE_PIN, PinAdminStage.RESET_PIN -> {
+                        Text(
+                            text = when (stage) {
+                                PinAdminStage.SETUP_PIN ->
+                                    "Antes de editar, restaurar o borrar '${workspace.name}', crea una clave de seguridad (PIN de 4 a 6 dígitos)."
+                                PinAdminStage.RESET_PIN ->
+                                    "Tu sesión de Google confirma que eres el propietario de '${workspace.name}'. Define un nuevo PIN numérico de 4 a 6 dígitos para reemplazar el anterior."
+                                else ->
+                                    "Ingresa tu nuevo PIN numérico de 4 a 6 dígitos para proteger este proyecto."
                             },
                             style = MaterialTheme.typography.bodySmall
                         )
                         OutlinedTextField(
                             value = pinInput,
                             onValueChange = {
-                                if (it.length <= 6 && it.all(Char::isDigit)) {
-                                    pinInput = it
-                                    pinError = null
-                                }
+                                val digits = it.filter(Char::isDigit).take(6)
+                                pinInput = digits
+                                pinError = null
                             },
                             label = { Text("Nuevo PIN (4 a 6 dígitos)") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,
+                            enabled = !savingPin,
                             modifier = Modifier.fillMaxWidth().testTag("project_pin_setup_input")
                         )
                         OutlinedTextField(
                             value = pinConfirm,
                             onValueChange = {
-                                if (it.length <= 6 && it.all(Char::isDigit)) {
-                                    pinConfirm = it
-                                    pinError = null
-                                }
+                                val digits = it.filter(Char::isDigit).take(6)
+                                pinConfirm = digits
+                                pinError = null
                             },
                             label = { Text("Confirmar PIN") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,
+                            enabled = !savingPin,
                             modifier = Modifier.fillMaxWidth().testTag("project_pin_confirm_input")
                         )
                         pinError?.let { Text(it, color = kalpeColors.danger, style = MaterialTheme.typography.labelSmall) }
@@ -1208,24 +1227,38 @@ private fun ProjectPinAdminDialog(
 
                     PinAdminStage.VERIFY_PIN -> {
                         Text(
-                            text = "Ingresa el PIN de seguridad (4 a 6 dígitos) para desbloquear la edición, restauración o eliminación de este proyecto.",
+                            text = "Ingresa el PIN de seguridad (4 a 6 dígitos) para desbloquear la edición o eliminación de este proyecto.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         OutlinedTextField(
                             value = pinInput,
                             onValueChange = {
-                                if (it.length <= 6 && it.all(Char::isDigit)) {
-                                    pinInput = it
-                                    pinError = null
-                                }
+                                val digits = it.filter(Char::isDigit).take(6)
+                                pinInput = digits
+                                pinError = null
                             },
                             label = { Text("PIN de Seguridad") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             singleLine = true,
+                            enabled = !verifyingPin,
                             modifier = Modifier.fillMaxWidth().testTag("project_pin_verify_input")
                         )
                         pinError?.let { Text(it, color = kalpeColors.danger, style = MaterialTheme.typography.labelSmall) }
+                        if (isOwnerAccount) {
+                            TextButton(
+                                onClick = {
+                                    pinInput = ""
+                                    pinConfirm = ""
+                                    pinError = null
+                                    infoBanner = null
+                                    stage = PinAdminStage.RESET_PIN
+                                },
+                                modifier = Modifier.testTag("project_pin_owner_reset_button")
+                            ) {
+                                Text("¿Olvidaste tu PIN? Restablecer como Propietario")
+                            }
+                        }
                     }
 
                     PinAdminStage.UNLOCKED_MENU -> {
@@ -1247,6 +1280,7 @@ private fun ProjectPinAdminDialog(
                                 pinInput = ""
                                 pinConfirm = ""
                                 pinError = null
+                                infoBanner = null
                                 stage = PinAdminStage.CHANGE_PIN
                             },
                             modifier = Modifier.fillMaxWidth().testTag("pin_action_change_pin")
@@ -1259,7 +1293,7 @@ private fun ProjectPinAdminDialog(
                         OutlinedButton(
                             onClick = { stage = PinAdminStage.CONFIRM_DELETE },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = kalpeColors.danger),
-                            border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, kalpeColors.danger.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth().testTag("pin_action_delete_project")
                         ) {
                             Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1300,8 +1334,9 @@ private fun ProjectPinAdminDialog(
         },
         confirmButton = {
             when (stage) {
-                PinAdminStage.SETUP_PIN, PinAdminStage.CHANGE_PIN -> {
+                PinAdminStage.SETUP_PIN, PinAdminStage.CHANGE_PIN, PinAdminStage.RESET_PIN -> {
                     Button(
+                        enabled = !savingPin,
                         onClick = {
                             when {
                                 !ProjectSecurityHelper.isValidPinFormat(pinInput) ->
@@ -1309,16 +1344,25 @@ private fun ProjectPinAdminDialog(
                                 pinInput != pinConfirm ->
                                     pinError = "Los PIN ingresados no coinciden."
                                 else -> {
-                                    onSaveNewPin(pinInput)
-                                    pinInput = ""
-                                    pinConfirm = ""
-                                    stage = PinAdminStage.UNLOCKED_MENU
+                                    savingPin = true
+                                    pinError = null
+                                    onSaveNewPin(pinInput) { ok, errMsg ->
+                                        savingPin = false
+                                        if (ok) {
+                                            pinInput = ""
+                                            pinConfirm = ""
+                                            infoBanner = "Nuevo PIN guardado y confirmado en el servidor."
+                                            stage = PinAdminStage.UNLOCKED_MENU
+                                        } else {
+                                            pinError = errMsg ?: "No se pudo guardar el PIN en el servidor."
+                                        }
+                                    }
                                 }
                             }
                         },
                         modifier = Modifier.testTag("confirm_save_project_pin_button")
                     ) {
-                        Text("Guardar PIN")
+                        Text(if (savingPin) "Guardando..." else "Guardar PIN")
                     }
                 }
 
@@ -1328,14 +1372,25 @@ private fun ProjectPinAdminDialog(
                         onClick = {
                             verifyingPin = true
                             pinError = null
-                            onVerifyPin(pinInput) { ok, errMsg ->
+                            onVerifyPin(pinInput) { status, msg ->
                                 verifyingPin = false
-                                if (ok) {
-                                    pinInput = ""
-                                    pinError = null
-                                    stage = PinAdminStage.UNLOCKED_MENU
-                                } else {
-                                    pinError = errMsg ?: "PIN incorrecto. Intenta nuevamente."
+                                when (status) {
+                                    TeamWorkspaceRepository.PinVerifyStatus.MATCH -> {
+                                        pinInput = ""
+                                        pinError = null
+                                        infoBanner = null
+                                        stage = PinAdminStage.UNLOCKED_MENU
+                                    }
+                                    TeamWorkspaceRepository.PinVerifyStatus.NOT_CONFIGURED -> {
+                                        pinInput = ""
+                                        pinConfirm = ""
+                                        pinError = null
+                                        infoBanner = msg ?: "No se encontró un PIN guardado en el servidor. Configura uno ahora."
+                                        stage = PinAdminStage.SETUP_PIN
+                                    }
+                                    TeamWorkspaceRepository.PinVerifyStatus.MISMATCH -> {
+                                        pinError = msg ?: "El PIN ingresado no coincide. Intenta nuevamente."
+                                    }
                                 }
                             }
                         },
@@ -1357,7 +1412,7 @@ private fun ProjectPinAdminDialog(
                 PinAdminStage.CONFIRM_DELETE -> {
                     Button(
                         onClick = onDeleteProject,
-                        colors = ButtonDefaults.buttonColors(containerColor = CrimsonDanger)
+                        colors = ButtonDefaults.buttonColors(containerColor = kalpeColors.danger)
                     ) {
                         Text("Sí, Borrar")
                     }
@@ -1371,11 +1426,20 @@ private fun ProjectPinAdminDialog(
         dismissButton = {
             if (stage != PinAdminStage.UNLOCKED_MENU) {
                 TextButton(
+                    enabled = !savingPin && !verifyingPin,
                     onClick = {
                         when (stage) {
                             PinAdminStage.EDIT_FORM,
                             PinAdminStage.CHANGE_PIN,
-                            PinAdminStage.CONFIRM_DELETE -> stage = PinAdminStage.UNLOCKED_MENU
+                            PinAdminStage.CONFIRM_DELETE -> {
+                                infoBanner = null
+                                stage = PinAdminStage.UNLOCKED_MENU
+                            }
+                            PinAdminStage.RESET_PIN -> {
+                                infoBanner = null
+                                pinError = null
+                                stage = PinAdminStage.VERIFY_PIN
+                            }
                             else -> onDismiss()
                         }
                     }

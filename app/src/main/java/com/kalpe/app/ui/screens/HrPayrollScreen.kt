@@ -35,7 +35,6 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,10 +79,6 @@ import com.kalpe.app.data.model.PayrollRecord
 import com.kalpe.app.data.model.PayrollSettlementReason
 import com.kalpe.app.data.model.PayrollStatus
 import com.kalpe.app.data.model.PdfTextOverrides
-import com.kalpe.app.data.model.ReceptionLogDirection
-import com.kalpe.app.data.model.ReceptionLogEntry
-import com.kalpe.app.data.model.ReceptionLogType
-import com.kalpe.app.data.model.ReceptionStatus
 import com.kalpe.app.data.model.RecruitmentCandidate
 import com.kalpe.app.data.network.BcvRateService
 import com.kalpe.app.data.pdf.DepartmentPdfGenerator
@@ -124,9 +119,6 @@ fun HrPayrollScreen(
     onRequestUniformToWarehouse: (RecruitmentCandidate, Company) -> Unit,
     onHireCandidate: (RecruitmentCandidate, Company) -> Unit,
     onDeleteCandidate: (String) -> Unit,
-    onSaveReceptionLog: (String, ReceptionDialogInput) -> Unit,
-    onToggleReceptionValidated: (ReceptionLogEntry, Boolean) -> Unit,
-    onDeleteReceptionLog: (String) -> Unit,
     onNotify: (String) -> Unit,
     initialTab: Int = 0
 ) {
@@ -134,26 +126,22 @@ fun HrPayrollScreen(
     val company = snapshot.activeCompany
     val bcv = snapshot.settings.bcvRate
 
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) } // 0=Nómina, 1=Selección, 2=Recepción
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) } // 0=Nómina, 1=Selección
     var searchQuery by remember { mutableStateOf("") }
     var payrollFilter by remember { mutableStateOf<PayrollStatus?>(null) }
     var payrollClientFilter by remember { mutableStateOf<String?>(null) }
     var payrollMonthFilter by remember { mutableStateOf<String?>(null) }
     var stageFilter by remember { mutableStateOf<CandidateStage?>(null) }
     var candidateMonthFilter by remember { mutableStateOf<String?>(null) }
-    var receptionTypeFilter by remember { mutableStateOf<ReceptionLogType?>(null) }
-    var receptionMonthFilter by remember { mutableStateOf<String?>(null) }
 
     var editingPayroll by remember { mutableStateOf<PayrollRecord?>(null) }
     var showPayrollDialog by remember { mutableStateOf(false) }
     var voidPayrollTarget by remember { mutableStateOf<PayrollRecord?>(null) }
     var editingCandidate by remember { mutableStateOf<RecruitmentCandidate?>(null) }
     var showCandidateDialog by remember { mutableStateOf(false) }
-    var editingReception by remember { mutableStateOf<ReceptionLogEntry?>(null) }
-    var showReceptionDialog by remember { mutableStateOf(false) }
     var pdfReceiptRecord by remember { mutableStateOf<PayrollRecord?>(null) }
 
-    // Unified Export state for the active tab (0=Nómina, 1=Selección, 2=Recepción)
+    // Unified Export state for the active tab (0=Nómina, 1=Selección)
     var exportTabTarget by remember { mutableStateOf<Int?>(null) }
     var exportPreviewPayload by remember { mutableStateOf<ExportPreviewPayload?>(null) }
     var pdfTablePreview by remember { mutableStateOf<Triple<String, String, Pair<List<String>, List<List<String>>>>?>(null) }
@@ -180,9 +168,6 @@ fun HrPayrollScreen(
     val candidateMonths = remember(snapshot.recruitmentCandidates) {
         snapshot.recruitmentCandidates.mapNotNull { it.interviewDate.take(7).takeIf { m -> m.length == 7 } }.distinct().sortedDescending()
     }
-    val receptionMonths = remember(snapshot.receptionLogs) {
-        snapshot.receptionLogs.mapNotNull { it.logDate.take(7).takeIf { m -> m.length == 7 } }.distinct().sortedDescending()
-    }
 
     val filteredPayroll = remember(snapshot.payrollRecords, payrollFilter, payrollClientFilter, payrollMonthFilter, company?.shortName, searchQuery) {
         snapshot.payrollRecords.filter { rec ->
@@ -200,13 +185,6 @@ fun HrPayrollScreen(
                 SearchUtils.matchesNormalized(searchQuery, cand.fullName, cand.cedula, cand.targetRole, cand.targetWorkCenter, cand.phone, cand.email, cand.interviewNotes)
         }
     }
-    val filteredLogs = remember(snapshot.receptionLogs, receptionTypeFilter, receptionMonthFilter, searchQuery) {
-        snapshot.receptionLogs.filter { log ->
-            (receptionTypeFilter == null || log.typeEnum() == receptionTypeFilter) &&
-                (receptionMonthFilter == null || log.logDate.startsWith(receptionMonthFilter!!)) &&
-                SearchUtils.matchesNormalized(searchQuery, log.personName, log.organization, log.subject, log.documentRef, log.targetPerson, log.notes)
-        }
-    }
 
     Scaffold(
         floatingActionButton = {
@@ -215,21 +193,16 @@ fun HrPayrollScreen(
                     onClick = {
                         when (selectedTab) {
                             0 -> { editingPayroll = null; showPayrollDialog = true }
-                            1 -> { editingCandidate = null; showCandidateDialog = true }
-                            else -> { editingReception = null; showReceptionDialog = true }
+                            else -> { editingCandidate = null; showCandidateDialog = true }
                         }
                     },
-                    containerColor = NavyPrimary,
-                    contentColor = Color.White,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.testTag("hr_add_fab")
                 ) {
                     Icon(
                         Icons.Rounded.Add,
-                        contentDescription = when (selectedTab) {
-                            0 -> "Nuevo recibo de nómina"
-                            1 -> "Nuevo postulante"
-                            else -> "Nuevo registro de recepción"
-                        }
+                        contentDescription = if (selectedTab == 0) "Nuevo recibo de nómina" else "Nuevo postulante"
                     )
                 }
             }
@@ -254,18 +227,12 @@ fun HrPayrollScreen(
                     text = { Text("Selección (${snapshot.recruitmentCandidates.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("hr_tab_recruitment")
                 )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = { Text("Recepción (${snapshot.receptionLogs.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    modifier = Modifier.testTag("hr_tab_reception")
-                )
             }
 
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Buscar por trabajador, cédula, postulante, cliente o documento...") },
+                placeholder = { Text("Buscar por trabajador, cédula, cargo o postulante...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotBlank()) {
@@ -503,129 +470,6 @@ fun HrPayrollScreen(
                         item { Spacer(Modifier.height(72.dp)) }
                     }
                 }
-
-                else -> {
-                    val logs = snapshot.receptionLogs
-                    val waitingCount = logs.count { it.statusEnum() == ReceptionStatus.EN_ESPERA }
-                    val pendingValidationCount = logs.count { !it.validated && (it.directionEnum() == ReceptionLogDirection.SALIDA || it.directionEnum() == ReceptionLogDirection.ENTRADA) }
-
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        item {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Recepción — Validación Entradas / Salidas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text("Control mensual de visitas, despachos, notas internas y traslados.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                FilledTonalButton(
-                                    onClick = { exportTabTarget = 2 },
-                                    enabled = filteredLogs.isNotEmpty(),
-                                    modifier = Modifier.testTag("hr_export_reception_button")
-                                ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Exportar")
-                                }
-                            }
-                        }
-                        item {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KpiCard(
-                                    title = "Por Validar / Espera",
-                                    value = "$pendingValidationCount / $waitingCount",
-                                    subtitle = "Entradas/Salidas pendientes",
-                                    icon = Icons.Rounded.SupportAgent,
-                                    accentColor = if (pendingValidationCount > 0) kalpeColors.warning else kalpeColors.success,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                KpiCard(
-                                    title = "Historial Mensual",
-                                    value = "${filteredLogs.size}",
-                                    subtitle = "${logs.count { it.validated }} validados",
-                                    icon = Icons.Rounded.Badge,
-                                    accentColor = kalpeColors.navy,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                        if (receptionMonths.isNotEmpty()) {
-                            item {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    FilterChip(selected = receptionMonthFilter == null, onClick = { receptionMonthFilter = null }, label = { Text("Todos los meses") })
-                                    receptionMonths.forEach { m ->
-                                        FilterChip(selected = receptionMonthFilter == m, onClick = { receptionMonthFilter = if (receptionMonthFilter == m) null else m }, label = { Text(m) })
-                                    }
-                                }
-                            }
-                        }
-                        item {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                FilterChip(selected = receptionTypeFilter == null, onClick = { receptionTypeFilter = null }, label = { Text("Todos") })
-                                ReceptionLogType.entries.forEach { t ->
-                                    FilterChip(
-                                        selected = receptionTypeFilter == t,
-                                        onClick = { receptionTypeFilter = if (receptionTypeFilter == t) null else t },
-                                        label = { Text(t.label) }
-                                    )
-                                }
-                            }
-                        }
-                        if (filteredLogs.isEmpty()) {
-                            item {
-                                ErpEmptyState(
-                                    icon = Icons.Rounded.SupportAgent,
-                                    title = "Sin registros en Recepción",
-                                    subtitle = "Registra entradas y salidas de mercancía, visitas y paquetes con validación física."
-                                )
-                            }
-                        } else {
-                            items(filteredLogs, key = { it.id }) { log ->
-                                ReceptionLogCard(
-                                    log = log,
-                                    onToggleValidated = { onToggleReceptionValidated(log, !log.validated) },
-                                    onAdvanceStatus = {
-                                        if (company != null) {
-                                            val next = when (log.statusEnum()) {
-                                                ReceptionStatus.EN_ESPERA -> ReceptionStatus.ATENDIDO
-                                                ReceptionStatus.ATENDIDO -> ReceptionStatus.ENTREGADO
-                                                ReceptionStatus.ENTREGADO -> ReceptionStatus.CERRADO
-                                                ReceptionStatus.CERRADO -> ReceptionStatus.EN_ESPERA
-                                            }
-                                            onSaveReceptionLog(
-                                                company.id,
-                                                ReceptionDialogInput(
-                                                    existingId = log.id,
-                                                    logDate = log.logDate.ifBlank { BcvRateService.todayIso() },
-                                                    logTime = log.entryTime,
-                                                    entryType = log.typeEnum(),
-                                                    direction = log.directionEnum(),
-                                                    linkedModule = log.linkedModule,
-                                                    documentRef = log.documentRef,
-                                                    validated = log.validated,
-                                                    personName = log.personName,
-                                                    organization = log.organization,
-                                                    phone = log.phone,
-                                                    targetDepartment = log.targetPerson,
-                                                    subject = log.subject,
-                                                    status = next,
-                                                    handledBy = log.recordedBy,
-                                                    notes = log.notes
-                                                )
-                                            )
-                                        }
-                                    },
-                                    onEdit = { editingReception = log; showReceptionDialog = true },
-                                    onDelete = { onDeleteReceptionLog(log.id) }
-                                )
-                            }
-                        }
-                        item { Spacer(Modifier.height(72.dp)) }
-                    }
-                }
             }
         }
     }
@@ -659,17 +503,6 @@ fun HrPayrollScreen(
         )
     }
 
-    if (showReceptionDialog && company != null) {
-        ReceptionLogEditorDialog(
-            existing = editingReception,
-            onDismiss = { showReceptionDialog = false },
-            onSave = { input ->
-                onSaveReceptionLog(company.id, input)
-                showReceptionDialog = false
-            }
-        )
-    }
-
     exportTabTarget?.let { tab ->
         val (title, headers, rows, baseName) = when (tab) {
             0 -> {
@@ -693,7 +526,7 @@ fun HrPayrollScreen(
                 }
                 Quad("Historial de Nómina ${company?.shortName ?: ""}", h, r, "Nomina_${company?.shortName ?: "ERP"}")
             }
-            1 -> {
+            else -> {
                 val h = listOf("Nombre", "Cédula", "Cargo", "Estructura", "Fecha Entrevista", "Etapa", "Prueba Técnica", "Examen Médico", "Tallas Declaradas", "Tallas Reales", "Condición", "Solicitado Almacén")
                 val r = filteredCandidates.map { c ->
                     listOf(
@@ -707,17 +540,6 @@ fun HrPayrollScreen(
                     )
                 }
                 Quad("Historial Selección y Pruebas ${company?.shortName ?: ""}", h, r, "Seleccion_${company?.shortName ?: "ERP"}")
-            }
-            else -> {
-                val h = listOf("Fecha", "Hora", "Flujo", "Tipo", "Persona", "Empresa", "Doc Ref", "Módulo", "Asunto", "Estado", "Validado")
-                val r = filteredLogs.map { l ->
-                    listOf(
-                        l.logDate, l.entryTime, l.directionEnum().label, l.typeEnum().label,
-                        l.personName, l.organization, l.documentRef, l.linkedModule,
-                        l.subject, l.statusEnum().label, if (l.validated) "SI" else "NO"
-                    )
-                }
-                Quad("Control Mensual Recepción ${company?.shortName ?: ""}", h, r, "Recepcion_${company?.shortName ?: "ERP"}")
             }
         }
         val subtitle = "${company?.name ?: "Empresa"} • ${rows.size} registros"
@@ -1092,86 +914,4 @@ private fun CandidateCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ReceptionLogCard(
-    log: ReceptionLogEntry,
-    onToggleValidated: () -> Unit,
-    onAdvanceStatus: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val st = log.statusEnum()
-    val dir = log.directionEnum()
-    val (bg, fg) = when (st) {
-        ReceptionStatus.EN_ESPERA -> kalpeColors.warningContainer to kalpeColors.warning
-        ReceptionStatus.ATENDIDO -> kalpeColors.slateContainer to kalpeColors.slate
-        ReceptionStatus.ENTREGADO, ReceptionStatus.CERRADO -> kalpeColors.successContainer to kalpeColors.success
-    }
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        StatusPill(
-                            label = dir.label,
-                            containerColor = when (dir) {
-                                ReceptionLogDirection.ENTRADA -> EmeraldContainer
-                                ReceptionLogDirection.SALIDA -> AmberContainer
-                                ReceptionLogDirection.SEDE -> NavyContainer
-                            },
-                            contentColor = when (dir) {
-                                ReceptionLogDirection.ENTRADA -> EmeraldSuccess
-                                ReceptionLogDirection.SALIDA -> AmberTertiary
-                                ReceptionLogDirection.SEDE -> NavyPrimary
-                            }
-                        )
-                        if (log.documentRef.isNotBlank()) {
-                            StatusPill(log.documentRef, CyanContainer, CyanSecondary)
-                        }
-                        if (log.validated) {
-                            StatusPill("Validado Físicamente", EmeraldContainer, EmeraldSuccess)
-                        }
-                    }
-                    Text("${log.typeEnum().label}: ${log.personName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = listOf(log.logDate, log.entryTime, log.organization, log.phone).filter { it.isNotBlank() }.joinToString(" • "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                StatusPill(label = st.label, containerColor = bg, contentColor = fg)
-            }
-            Text("Dirigido a: ${log.targetPerson.ifBlank { "Administración" }} — ${log.subject}", style = MaterialTheme.typography.bodySmall)
-            if (log.notes.isNotBlank()) {
-                Text(log.notes, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilledTonalButton(
-                    onClick = onToggleValidated,
-                    colors = if (log.validated) ButtonDefaults.filledTonalButtonColors(containerColor = kalpeColors.successContainer) else ButtonDefaults.filledTonalButtonColors(),
-                    modifier = Modifier.testTag("validate_reception_${log.id}")
-                ) {
-                    Icon(if (log.validated) Icons.Rounded.Verified else Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (log.validated) "Validado" else "Validar")
-                }
-                Button(onClick = onAdvanceStatus) {
-                    Text(
-                        when (st) {
-                            ReceptionStatus.EN_ESPERA -> "Atendido"
-                            ReceptionStatus.ATENDIDO -> "Entregado"
-                            ReceptionStatus.ENTREGADO -> "Cerrar"
-                            ReceptionStatus.CERRADO -> "Reabrir"
-                        }
-                    )
-                }
-                OutlinedButton(onClick = onEdit) { Text("Editar") }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar registro de recepción", tint = kalpeColors.danger)
-                }
-            }
-        }
-    }
-}
+

@@ -152,6 +152,8 @@ fun TeamAuditScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var auditSearch by remember { mutableStateOf("") }
     var showCreateCodeDialog by remember { mutableStateOf(false) }
+    var customCodeTargetCompany by remember { mutableStateOf<Company?>(null) }
+    var showUnassignedCodes by remember { mutableStateOf(false) }
     var companyCodeTarget by remember { mutableStateOf<Company?>(null) }
     var editingCode by remember { mutableStateOf<WorkspaceInviteCode?>(null) }
     var qrPreviewCode by remember { mutableStateOf<WorkspaceInviteCode?>(null) }
@@ -327,85 +329,86 @@ fun TeamAuditScreen(
                         }
                     }
 
-                    // Per-Company Unique Irrepeatable Access Code + QR Cards
+                    // Per-Company Unique Irrepeatable Access Code + QR + Scoped History Cards
                     if (activeWorkspace != null && snapshot.companies.isNotEmpty()) {
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "Código Único por Empresa (${snapshot.companies.size})",
+                                    text = "Códigos de Acceso por Empresa (${snapshot.companies.size})",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Cada empresa tiene su propio código único e irrepetible con código QR y cupo de empleados.",
+                                    text = "Cada empresa agrupa su código único, código QR, códigos personalizados e historial propio.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                         items(snapshot.companies, key = { "company_code_${it.id}" }) { comp ->
-                            val activeCompanyCode = activeWorkspaceInviteCodes.firstOrNull {
-                                it.active && it.companyId == comp.id
-                            }
+                            val codesForCompany = activeWorkspaceInviteCodes.filter { it.companyId == comp.id }
+                            val activeCompanyCode = codesForCompany.firstOrNull { it.active }
                             CompanyAccessCodeCard(
                                 company = comp,
                                 activeCode = activeCompanyCode,
+                                companyCodes = codesForCompany,
                                 workspace = activeWorkspace,
                                 isOwner = isOwner,
                                 onGenerateOrRotate = { companyCodeTarget = comp },
+                                onCreateCustomCode = {
+                                    customCodeTargetCompany = comp
+                                    showCreateCodeDialog = true
+                                },
                                 onEditCode = { editingCode = it },
-                                onShowQr = { qrPreviewCode = it }
+                                onShowQr = { qrPreviewCode = it },
+                                onToggleCodeActive = { codeDoc, active -> onToggleInviteCodeActive(codeDoc, active) },
+                                onDeleteCode = { code -> onDeleteInviteCode(code) }
                             )
                         }
                     }
 
-                    // Invite Codes History / Other Codes scoped to this project
-                    if (activeWorkspace != null && isOwner) {
+                    // Only truly unassigned/legacy codes not linked to any company
+                    val knownCompanyIds = snapshot.companies.map { it.id }.toSet()
+                    val unassignedCodes = activeWorkspaceInviteCodes.filter {
+                        it.companyId.isBlank() || it.companyId !in knownCompanyIds
+                    }
+                    if (activeWorkspace != null && isOwner && unassignedCodes.isNotEmpty()) {
                         item {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Historial de Códigos (${activeWorkspaceInviteCodes.size})",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Exclusivos de '${activeWorkspace.name}'",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = { showCreateCodeDialog = true },
-                                    modifier = Modifier.testTag("team_create_code_button")
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Personalizado")
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Códigos generales sin empresa (${unassignedCodes.size})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Códigos antiguos o generales de '${activeWorkspace.name}'",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { showUnassignedCodes = !showUnassignedCodes },
+                                        modifier = Modifier.testTag("toggle_unassigned_codes_button")
+                                    ) {
+                                        Text(if (showUnassignedCodes) "Ocultar" else "Ver")
+                                    }
                                 }
                             }
                         }
-
-                        if (activeWorkspaceInviteCodes.isEmpty()) {
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "No hay códigos creados para este proyecto. Pulsa Generar Código Único en tu empresa o crea uno personalizado.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
-                                }
-                            }
-                        } else {
-                            items(activeWorkspaceInviteCodes, key = { it.code }) { codeDoc ->
+                        if (showUnassignedCodes) {
+                            items(unassignedCodes, key = { it.code }) { codeDoc ->
                                 InviteCodeCard(
                                     codeDoc = codeDoc,
                                     roleLabel = activeWorkspace.roleLabelForCode(codeDoc.assignedRole),
@@ -871,17 +874,22 @@ fun TeamAuditScreen(
         }
     }
 
-    // Create Invite Code Dialog
+    // Create Invite Code Dialog (scoped to selected company card)
     if (showCreateCodeDialog && activeWorkspace != null) {
+        val targetComp = customCodeTargetCompany ?: snapshot.activeCompany
         InviteCodeEditorDialog(
             existing = null,
-            workspaceName = activeWorkspace.name,
+            workspaceName = targetComp?.shortName?.ifBlank { targetComp.name } ?: activeWorkspace.name,
             roleOptions = roleOptions,
-            defaultCompany = snapshot.activeCompany,
-            onDismiss = { showCreateCodeDialog = false },
+            defaultCompany = targetComp,
+            onDismiss = {
+                showCreateCodeDialog = false
+                customCodeTargetCompany = null
+            },
             onConfirmCreate = { code, roleCode, label, areaPos, maxUses, compId, compName ->
                 onCreateCustomInviteCode(activeWorkspace, code, roleCode, label, maxUses, areaPos, compId, compName)
                 showCreateCodeDialog = false
+                customCodeTargetCompany = null
             },
             onConfirmUpdate = { _, _, _, _, _, _ -> }
         )
@@ -1054,7 +1062,7 @@ private fun InviteCodeCard(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (codeDoc.active) EmeraldSuccess.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, if (codeDoc.active) kalpeColors.success.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {

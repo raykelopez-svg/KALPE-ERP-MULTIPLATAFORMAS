@@ -635,4 +635,103 @@ class KalpeDomainUnitTest {
         assertEquals(1, opp.parsedContacts().size)
         assertEquals(listOf("gerencia@torre.com", "ana@empresa.com"), opp.allCorporateEmails())
     }
+
+    @Test
+    fun `error formatter preserves preformatted spanish transport diagnostic with cause`() {
+        val rawCause = RuntimeException("PERMISSION_DENIED: Missing or insufficient permissions.")
+        val diagMsg = "No se pudo actualizar el viaje VIAJE-003 (permiso denegado).\n" +
+            "Causa: El viaje guardado tiene fecha de creación (createdAt) nula o faltante.\n" +
+            "Solución: Revisa el dato indicado."
+        val formatted = com.kalpe.app.data.util.ErpErrorFormatter.format(
+            IllegalStateException(diagMsg, rawCause),
+            contextLabel = "actualizar el viaje VIAJE-003"
+        )
+        assertEquals(diagMsg, formatted)
+    }
+
+    @Test
+    fun `project security helper validates pin format and hashes deterministically per workspace`() {
+        assertTrue(com.kalpe.app.data.model.ProjectSecurityHelper.isValidPinFormat("1234"))
+        assertTrue(com.kalpe.app.data.model.ProjectSecurityHelper.isValidPinFormat(" 987654 "))
+        assertFalse(com.kalpe.app.data.model.ProjectSecurityHelper.isValidPinFormat("123"))
+        assertFalse(com.kalpe.app.data.model.ProjectSecurityHelper.isValidPinFormat("1234567"))
+        assertFalse(com.kalpe.app.data.model.ProjectSecurityHelper.isValidPinFormat("12a4"))
+
+        val h1 = com.kalpe.app.data.model.ProjectSecurityHelper.hashPin("ws_alpha", "482910")
+        val h2 = com.kalpe.app.data.model.ProjectSecurityHelper.hashPin(" ws_alpha ", " 482910 ")
+        val hOther = com.kalpe.app.data.model.ProjectSecurityHelper.hashPin("ws_beta", "482910")
+        assertEquals(64, h1.length)
+        assertEquals(h1, h2)
+        assertNotEquals(h1, hOther)
+    }
+
+    @Test
+    fun `module tour catalog covers every destination and separates hr from reception`() {
+        val guides = com.kalpe.app.ui.components.ModuleTourCatalog.allGuides
+        val covered = guides.map { it.destination }.toSet()
+        assertEquals(
+            com.kalpe.app.viewmodel.ErpDestination.entries.toSet(),
+            covered
+        )
+        val hrGuide = guides.first { it.destination == com.kalpe.app.viewmodel.ErpDestination.HR_PAYROLL }
+        assertTrue(hrGuide.steps.none { it.areaBadge.contains("Pestaña 3", ignoreCase = true) })
+        assertTrue(hrGuide.steps.none { it.title.contains("Recepción", ignoreCase = true) })
+        val receptionGuide = guides.first { it.destination == com.kalpe.app.viewmodel.ErpDestination.RECEPTION }
+        assertTrue(receptionGuide.steps.isNotEmpty())
+        val marketGuide = guides.first { it.destination == com.kalpe.app.viewmodel.ErpDestination.MARKET }
+        assertTrue(marketGuide.steps.isNotEmpty())
+    }
+
+    @Test
+    fun `reception alerts route independently from hr payroll`() {
+        val company = com.kalpe.app.data.model.Company(id = "c1", name = "Empresa Demo", shortName = "Demo")
+        val snapshot = com.kalpe.app.viewmodel.ErpWorkspaceSnapshot(
+            settings = com.kalpe.app.data.model.WorkspaceSettings(),
+            companies = listOf(company),
+            activeCompany = company,
+            products = emptyList(),
+            allProducts = emptyList(),
+            suppliers = emptyList(),
+            clients = emptyList(),
+            allClients = emptyList(),
+            kardex = emptyList(),
+            deliveryNotes = emptyList(),
+            purchaseRequests = emptyList(),
+            supplierPrices = emptyList(),
+            clientDotations = emptyList(),
+            allClientDotations = emptyList(),
+            workers = emptyList(),
+            eppRecords = emptyList(),
+            machineryAssets = emptyList(),
+            machineryMovements = emptyList(),
+            maintenanceTasks = emptyList(),
+            vendorInvoices = emptyList(),
+            auditLogs = emptyList(),
+            receptionLogs = listOf(
+                com.kalpe.app.data.model.ReceptionLogEntry(
+                    id = "r1",
+                    companyId = "c1",
+                    personName = "Visita Proveedor",
+                    validated = false,
+                    status = com.kalpe.app.data.model.ReceptionStatus.EN_ESPERA.code
+                )
+            )
+        )
+        val hrOnlyAlerts = com.kalpe.app.viewmodel.ErpAlertsEngine.compute(
+            snapshot = snapshot,
+            allowedDestinations = setOf(com.kalpe.app.viewmodel.ErpDestination.HR_PAYROLL),
+            activeRole = com.kalpe.app.data.model.ErpUserRole.RRHH
+        )
+        assertTrue(hrOnlyAlerts.none { it.id == "alert_hr_reception" })
+
+        val receptionOnlyAlerts = com.kalpe.app.viewmodel.ErpAlertsEngine.compute(
+            snapshot = snapshot,
+            allowedDestinations = setOf(com.kalpe.app.viewmodel.ErpDestination.RECEPTION),
+            activeRole = com.kalpe.app.data.model.ErpUserRole.OPERACIONES
+        )
+        val recAlert = receptionOnlyAlerts.firstOrNull { it.id == "alert_hr_reception" }
+        assertTrue(recAlert != null)
+        assertEquals(com.kalpe.app.viewmodel.ErpDestination.RECEPTION, recAlert?.targetDestination)
+    }
 }
+

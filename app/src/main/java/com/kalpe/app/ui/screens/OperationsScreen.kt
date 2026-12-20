@@ -260,7 +260,7 @@ fun OperationsScreen(
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Entradas (${snapshot.workerAttendance.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    text = { Text("Asistencia (${snapshot.workerAttendance.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("ops_tab_attendance")
                 )
                 Tab(

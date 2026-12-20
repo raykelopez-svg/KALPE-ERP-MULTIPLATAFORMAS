@@ -351,25 +351,10 @@ object ErpAlertsEngine {
             }
         }
 
-        // 8. RRHH, Selección & Recepción
+        // 8. RRHH y Selección
         if (ErpDestination.HR_PAYROLL in allowedDestinations) {
-            val waitingReception = snapshot.receptionLogs.filter {
-                !it.validated || it.statusEnum() == ReceptionStatus.EN_ESPERA
-            }
             val selectedNoUniformReq = snapshot.recruitmentCandidates.filter {
                 it.stageEnum() == CandidateStage.SELECCIONADO && !it.uniformRequestedToWarehouse
-            }
-            if (waitingReception.isNotEmpty()) {
-                alerts += ErpAlertItem(
-                    id = "alert_hr_reception",
-                    severity = ErpAlertSeverity.INFO,
-                    category = ErpAlertCategory.RRHH_FLOTA,
-                    title = "${waitingReception.size} movimiento(s) en Recepción sin validar",
-                    detail = "Visitas, salidas de despacho o entregas en espera de validación de entrada/salida.",
-                    companyName = companyName,
-                    targetDestination = ErpDestination.HR_PAYROLL,
-                    actionLabel = "Validar Recepción"
-                )
             }
             if (selectedNoUniformReq.isNotEmpty()) {
                 alerts += ErpAlertItem(
@@ -381,6 +366,25 @@ object ErpAlertsEngine {
                     companyName = companyName,
                     targetDestination = ErpDestination.HR_PAYROLL,
                     actionLabel = "Ir a Selección"
+                )
+            }
+        }
+
+        // 9. Recepción y Vigilancia (módulo independiente)
+        if (ErpDestination.RECEPTION in allowedDestinations) {
+            val waitingReception = snapshot.receptionLogs.filter {
+                !it.validated || it.statusEnum() == ReceptionStatus.EN_ESPERA
+            }
+            if (waitingReception.isNotEmpty()) {
+                alerts += ErpAlertItem(
+                    id = "alert_hr_reception",
+                    severity = ErpAlertSeverity.INFO,
+                    category = ErpAlertCategory.RRHH_FLOTA,
+                    title = "${waitingReception.size} movimiento(s) en Recepción sin validar",
+                    detail = "Visitas, salidas de despacho o entregas en espera de validación física en garita.",
+                    companyName = companyName,
+                    targetDestination = ErpDestination.RECEPTION,
+                    actionLabel = "Validar Recepción"
                 )
             }
         }

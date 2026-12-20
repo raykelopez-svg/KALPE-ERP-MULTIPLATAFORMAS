@@ -1377,7 +1377,7 @@ enum class ErpUserRole(
         code = "RRHH",
         label = "Nómina y Talento Humano",
         shortLabel = "Talento Humano",
-        description = "Gestión de nómina por cliente, reclutamiento, recepcionista y dotaciones EPP.",
+        description = "Gestión de nómina por cliente, reclutamiento y dotaciones EPP.",
         canApprovePurchases = false,
         canPayInvoices = false,
         canVoidNotes = false,

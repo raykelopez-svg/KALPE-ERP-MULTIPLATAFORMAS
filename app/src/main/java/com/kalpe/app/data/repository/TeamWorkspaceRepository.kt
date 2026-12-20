@@ -1295,6 +1295,8 @@ class TeamWorkspaceRepository private constructor(
         return "KLP-$slug-$randPart".take(32)
     }
 
+    enum class PinVerifyStatus { MATCH, MISMATCH, NOT_CONFIGURED }
+
     suspend fun setProjectSecurityPin(
         workspace: SharedWorkspace,
         rawPin: String
@@ -1303,7 +1305,7 @@ class TeamWorkspaceRepository private constructor(
         if (workspace.ownerUid != uid) {
             return Result.failure(IllegalStateException("Solo el propietario del proyecto puede configurar el PIN de seguridad."))
         }
-        val clean = rawPin.trim()
+        val clean = rawPin.trim().filter { it.isDigit() }
         if (!ProjectSecurityHelper.isValidPinFormat(clean)) {
             return Result.failure(IllegalArgumentException("El PIN debe tener entre 4 y 6 dígitos numéricos."))
         }
@@ -1320,13 +1322,13 @@ class TeamWorkspaceRepository private constructor(
                     "updatedAt" to now
                 )
             ).await()
+            val wsUpdate = mutableMapOf<String, Any>(
+                "hasSecurityPin" to true,
+                "securityPinHash" to "",
+                "updatedAt" to now
+            )
             db.collection("workspaces").document(workspace.id)
-                .update(
-                    mapOf(
-                        "hasSecurityPin" to true,
-                        "updatedAt" to now
-                    )
-                ).await()
+                .update(wsUpdate).await()
             Result.success(Unit)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
@@ -1337,14 +1339,14 @@ class TeamWorkspaceRepository private constructor(
     suspend fun verifyProjectSecurityPin(
         workspace: SharedWorkspace,
         rawPin: String
-    ): Result<Boolean> {
+    ): Result<PinVerifyStatus> {
         val uid = requireUserId()
         if (workspace.ownerUid != uid) {
             return Result.failure(IllegalStateException("Solo el propietario puede verificar el PIN del proyecto."))
         }
-        val clean = rawPin.trim()
+        val clean = rawPin.trim().filter { it.isDigit() }
         if (!ProjectSecurityHelper.isValidPinFormat(clean)) {
-            return Result.success(false)
+            return Result.success(PinVerifyStatus.MISMATCH)
         }
         val expectedHash = ProjectSecurityHelper.hashPin(workspace.id, clean)
         val pinRef = db.collection("workspaces").document(workspace.id)
@@ -1353,12 +1355,16 @@ class TeamWorkspaceRepository private constructor(
             val snap = runCatching { pinRef.get(Source.SERVER).await() }
                 .getOrElse { pinRef.get().await() }
             if (snap.exists()) {
-                val stored = snap.getString("pinHash").orEmpty()
-                return Result.success(stored.isNotBlank() && stored == expectedHash)
+                val stored = snap.getString("pinHash").orEmpty().trim()
+                if (stored.isBlank()) {
+                    return Result.success(PinVerifyStatus.NOT_CONFIGURED)
+                }
+                val ok = stored.equals(expectedHash, ignoreCase = true)
+                return Result.success(if (ok) PinVerifyStatus.MATCH else PinVerifyStatus.MISMATCH)
             }
             // Legacy migration fallback for workspaces created before private_security/pin
             if (workspace.securityPinHash.isNotBlank()) {
-                val ok = workspace.securityPinHash == expectedHash
+                val ok = workspace.securityPinHash.trim().equals(expectedHash, ignoreCase = true)
                 if (ok) {
                     runCatching {
                         pinRef.set(
@@ -1368,11 +1374,19 @@ class TeamWorkspaceRepository private constructor(
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
+                        db.collection("workspaces").document(workspace.id)
+                            .update(
+                                mapOf(
+                                    "hasSecurityPin" to true,
+                                    "securityPinHash" to "",
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
                     }
                 }
-                return Result.success(ok)
+                return Result.success(if (ok) PinVerifyStatus.MATCH else PinVerifyStatus.MISMATCH)
             }
-            Result.success(false)
+            Result.success(PinVerifyStatus.NOT_CONFIGURED)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, pinRef.path)
             Result.failure(e)

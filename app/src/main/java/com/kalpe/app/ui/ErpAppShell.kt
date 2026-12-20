@@ -40,7 +40,11 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Engineering
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import com.kalpe.app.ui.components.SpotlightTargetRegistry
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -139,6 +143,7 @@ import androidx.compose.material.icons.rounded.VerifiedUser
 import com.kalpe.app.data.firebase.KalpeCloudFunctionsClient
 import com.kalpe.app.ui.screens.LegalPrivacyScreen
 import com.kalpe.app.ui.screens.PurchaseApprovalsScreen
+import com.kalpe.app.ui.screens.ReceptionScreen
 import com.kalpe.app.ui.screens.SalesScreen
 import com.kalpe.app.ui.screens.SuperAdminScreen
 import com.kalpe.app.ui.screens.TeamAuditScreen
@@ -370,6 +375,7 @@ fun ErpAppShell(
     val showTutorialOverlay by viewModel.showTutorialOverlay.collectAsStateWithLifecycle()
     val openTourDirectory by viewModel.openTourDirectory.collectAsStateWithLifecycle()
     val completedTourModules by viewModel.completedTourModules.collectAsStateWithLifecycle()
+    val completedTourMissions by viewModel.completedTourMissions.collectAsStateWithLifecycle()
     val analyzingRequestId by viewModel.analyzingRequestId.collectAsStateWithLifecycle()
     val quoteDraftLines by viewModel.quoteDraftLines.collectAsStateWithLifecycle()
     val activeQuoteDraftId by viewModel.activeQuoteDraftId.collectAsStateWithLifecycle()
@@ -466,7 +472,13 @@ fun ErpAppShell(
                                 onClick = { companyMenuExpanded = true },
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.testTag("company_selector_chip")
+                                modifier = Modifier
+                                    .testTag("company_selector_chip")
+                                    .onGloballyPositioned { coords ->
+                                        val pos = coords.positionInRoot()
+                                        val rect = Rect(pos.x, pos.y, pos.x + coords.size.width, pos.y + coords.size.height)
+                                        SpotlightTargetRegistry.updateTarget("company_selector_chip", rect)
+                                    }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -573,7 +585,13 @@ fun ErpAppShell(
                         actions = {
                             IconButton(
                                 onClick = { showAlertsSheet = true },
-                                modifier = Modifier.testTag("topbar_alerts_button")
+                                modifier = Modifier
+                                    .testTag("topbar_alerts_button")
+                                    .onGloballyPositioned { coords ->
+                                        val pos = coords.positionInRoot()
+                                        val rect = Rect(pos.x, pos.y, pos.x + coords.size.width, pos.y + coords.size.height)
+                                        SpotlightTargetRegistry.updateTarget("topbar_alerts_button", rect)
+                                    }
                             ) {
                                 BadgedBox(
                                     badge = {
@@ -1214,10 +1232,8 @@ fun ErpAppShell(
                                         onNotify = viewModel::notifyMessage
                                     )
 
-                                    ErpDestination.HR_PAYROLL,
-                                    ErpDestination.RECEPTION -> HrPayrollScreen(
+                                    ErpDestination.HR_PAYROLL -> HrPayrollScreen(
                                         snapshot = data,
-                                        initialTab = if (destination == ErpDestination.RECEPTION) 2 else 0,
                                         onSavePayroll = { cid, input, bcv ->
                                             viewModel.savePayrollRecord(
                                                 existingId = input.existingId,
@@ -1284,6 +1300,11 @@ fun ErpAppShell(
                                         },
                                         onHireCandidate = viewModel::hireCandidateToWorker,
                                         onDeleteCandidate = viewModel::deleteRecruitmentCandidate,
+                                        onNotify = viewModel::notifyMessage
+                                    )
+
+                                    ErpDestination.RECEPTION -> ReceptionScreen(
+                                        snapshot = data,
                                         onSaveReceptionLog = { cid, input ->
                                             viewModel.saveReceptionLog(
                                                 existingId = input.existingId,
@@ -1992,9 +2013,13 @@ fun ErpAppShell(
         InteractiveTutorialOverlay(
             currentDestination = destination,
             allowedDestinations = allowedDestinations,
+            activeRole = activeRole,
             completedModules = completedTourModules,
+            completedMissions = completedTourMissions,
             openDirectoryInitially = openTourDirectory,
             onMarkModuleCompleted = viewModel::markTourModuleCompleted,
+            onMarkMissionCompleted = viewModel::markTourMissionCompleted,
+            onResetTutorialProgress = viewModel::resetTutorialProgress,
             onNavigateTo = viewModel::selectDestination,
             onDismiss = viewModel::dismissTutorial
         )

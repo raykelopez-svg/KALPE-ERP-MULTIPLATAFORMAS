@@ -592,15 +592,23 @@ class V3OperationsRepository private constructor(
                                 status == TransportTripStatus.RETORNANDO -> "EN_RUTA" to true
                             else -> "PROGRAMADA" to true
                         }
-                        tx.update(
-                            notesCol.document(nId),
-                            mapOf(
-                                "transportTripId" to (if (keepTripLink) tripRef.id else ""),
-                                "transportTripCode" to (if (keepTripLink) cleanCode else ""),
-                                "dispatchStatus" to newDispatchStatus,
-                                "updatedAt" to ts
+                        val targetTripId = if (keepTripLink) tripRef.id else ""
+                        val targetTripCode = if (keepTripLink) cleanCode else ""
+                        val curTripId = nSnap.getString("transportTripId").orEmpty()
+                        val curTripCode = nSnap.getString("transportTripCode").orEmpty()
+                        val curDispatch = nSnap.getString("dispatchStatus").orEmpty()
+                        // Avoid unnecessary cross-document writes when nothing on the note actually changed
+                        if (curTripId != targetTripId || curTripCode != targetTripCode || curDispatch != newDispatchStatus) {
+                            tx.update(
+                                notesCol.document(nId),
+                                mapOf(
+                                    "transportTripId" to targetTripId,
+                                    "transportTripCode" to targetTripCode,
+                                    "dispatchStatus" to newDispatchStatus,
+                                    "updatedAt" to ts
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }.await()
@@ -610,12 +618,13 @@ class V3OperationsRepository private constructor(
                     uid = uid,
                     workspaceId = activeWsId,
                     tripRef = tripRef,
+                    notesCol = notesCol,
                     noteIds = effectiveNoteIds
                 )
                 throw IllegalStateException(
                     "No se pudo actualizar el viaje $cleanCode (permiso denegado).\n" +
                         "Causa: $diagnostic\n" +
-                        "Solución: Corrige el dato indicado, verifica tu rol en Equipo y Auditoría o vuelve a iniciar sesión con Google.",
+                        "Solución: Revisa el dato indicado, confirma tu rol en Equipo y Auditoría o vuelve a iniciar sesión con Google.",
                     e
                 )
             }
@@ -627,6 +636,7 @@ class V3OperationsRepository private constructor(
         uid: String,
         workspaceId: String?,
         tripRef: com.google.firebase.firestore.DocumentReference,
+        notesCol: com.google.firebase.firestore.CollectionReference,
         noteIds: List<String>
     ): String {
         val reasons = mutableListOf<String>()
@@ -656,14 +666,35 @@ class V3OperationsRepository private constructor(
             val compId = tripSnap.getString("companyId").orEmpty()
             val createdObj = tripSnap.get("createdAt")
             val createdTs = tripSnap.getTimestamp("createdAt")
+            val stopsRaw = tripSnap.get("stops") as? List<*>
+            val notesRaw = tripSnap.get("notes") as? String
             if (owner.isBlank()) reasons += "El viaje guardado no tiene propietario (userId vacío)."
             else if (workspaceId.isNullOrBlank() && owner != uid) reasons += "El viaje pertenece a otro usuario ($owner)."
             if (compId.isBlank()) reasons += "El viaje guardado no tiene empresa válida (companyId)."
             if (createdObj == null) reasons += "El viaje guardado tiene fecha de creación (createdAt) nula o faltante."
             else if (createdTs == null) reasons += "El campo createdAt tiene un formato inválido (${createdObj.javaClass.simpleName})."
+            if (stopsRaw != null && stopsRaw.size > 30) reasons += "El viaje supera el máximo permitido de 30 paradas."
+            if (notesRaw != null && notesRaw.length > 300) reasons += "El campo observaciones supera 300 caracteres."
         }
         if (noteIds.isNotEmpty()) {
-            reasons += "Viaje con ${noteIds.size} nota(s) de entrega vinculada(s); verifica que sigan en estado EMITIDA."
+            val problematicNotes = mutableListOf<String>()
+            noteIds.take(5).forEach { nId ->
+                val nSnap = runCatching { notesCol.document(nId).get().await() }.getOrNull()
+                if (nSnap != null && nSnap.exists()) {
+                    val ctrl = nSnap.getString("controlNumber").orEmpty().ifBlank { nId }
+                    val st = nSnap.getString("status").orEmpty()
+                    val nCreated = nSnap.getTimestamp("createdAt")
+                    val nOwner = nSnap.getString("userId").orEmpty()
+                    if (!st.equals("EMITIDA", ignoreCase = true)) problematicNotes += "$ctrl (estado $st)"
+                    else if (nCreated == null) problematicNotes += "$ctrl (sin fecha createdAt)"
+                    else if (nOwner.isBlank()) problematicNotes += "$ctrl (sin propietario)"
+                }
+            }
+            if (problematicNotes.isNotEmpty()) {
+                reasons += "Notas vinculadas con incompatibilidad: ${problematicNotes.joinToString(", ")}."
+            } else {
+                reasons += "Viaje con ${noteIds.size} nota(s) vinculada(s)."
+            }
         }
         if (reasons.isEmpty()) {
             return "El servidor rechazó la escritura de transporte en ${tripRef.path} por reglas de seguridad."
