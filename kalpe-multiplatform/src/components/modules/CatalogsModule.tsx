@@ -8,38 +8,49 @@ import {
   Edit3,
   ExternalLink,
   History,
+  MapPin,
   Plus,
   QrCode,
+  Tag,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   ClientSite,
   Company,
   ErpRole,
   ErpSnapshot,
+  ImportEntityType,
   Product,
+  SpecialServiceInventoryItem,
   Supplier,
+  SupplierPriceEntry,
 } from '../../lib/types';
 import {
   adjustProductStock,
   createClientSite,
   createCompany,
+  createGenericWorkspaceRecord,
+  createOrUpdateSupplierPrice,
   createProduct,
   createSupplier,
   deleteClientSite,
+  deleteGenericWorkspaceRecord,
   deleteProduct,
   deleteSupplier,
+  deleteSupplierPrice,
   updateClientSite,
   updateCompany,
+  updateGenericWorkspaceRecord,
   updateProduct,
   updateSupplier,
+  updateWorkspaceSettings,
 } from '../../lib/erpService';
 import {
   belongsToCompanyInviteCode,
   classifyProductRubro,
   exportRowsToCsv,
   formatQty,
-  formatTimestamp,
   formatUsd,
   normalizeSearch,
 } from '../../lib/formatters';
@@ -54,6 +65,8 @@ import {
   TabPills,
   inputCls,
 } from '../UiPrimitives';
+import { LocationPinPickerModal } from '../tools/InteractiveMapComponents';
+import { QrLabelModal } from '../tools/QrScannerModal';
 
 interface Props {
   db: Firestore;
@@ -62,7 +75,19 @@ interface Props {
   snapshot: ErpSnapshot;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
   onRequestSwitchCompany?: (company: Company) => Promise<void>;
+  onOpenImport?: (entity: ImportEntityType) => void;
 }
+
+const DEFAULT_STOCK_CATEGORIES = [
+  'PRODUCTO QUIMICO',
+  'MATERIAL DE LIMPIEZA',
+  'UNIFORMES',
+  'EPP',
+  'MAQUINARIA',
+  'PAPELERIA',
+  'FERRETERIA',
+  'GENERAL',
+];
 
 export const CatalogsModule: React.FC<Props> = ({
   db,
@@ -71,17 +96,17 @@ export const CatalogsModule: React.FC<Props> = ({
   snapshot,
   onNotify,
   onRequestSwitchCompany,
+  onOpenImport,
 }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
 
-  const [tab, setTab] = useState<'inventory' | 'companies' | 'clients' | 'suppliers' | 'kardex'>('inventory');
+  const [tab, setTab] = useState<'inventory' | 'returnable' | 'prices' | 'suppliers' | 'clients' | 'companies'>('inventory');
   const [search, setSearch] = useState('');
   const [rubroFilter, setRubroFilter] = useState('TODOS');
   const [lowOnly, setLowOnly] = useState(false);
   const [clientActiveFilter, setClientActiveFilter] = useState<'TODOS' | 'ACTIVOS' | 'INACTIVOS'>('TODOS');
-  const [kardexTypeFilter, setKardexTypeFilter] = useState('TODOS');
   const [busy, setBusy] = useState(false);
 
   // Modals
@@ -90,19 +115,52 @@ export const CatalogsModule: React.FC<Props> = ({
   const [adjustProd, setAdjustProd] = useState<Product | null>(null);
   const [kardexProd, setKardexProd] = useState<Product | null>(null);
   const [delProd, setDelProd] = useState<Product | null>(null);
+  const [qrProduct, setQrProduct] = useState<Product | null>(null);
+  const [catManagerOpen, setCatManagerOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
 
+  // Returnable inventory modal
+  const [retModal, setRetModal] = useState(false);
+  const [editRet, setEditRet] = useState<SpecialServiceInventoryItem | null>(null);
+  const [rCode, setRCode] = useState('');
+  const [rName, setRName] = useState('');
+  const [rCat, setRCat] = useState('HERRAMIENTA / EQUIPO');
+  const [rUom, setRUom] = useState('UND');
+  const [rTotal, setRTotal] = useState('1');
+  const [rAvail, setRAvail] = useState('1');
+  const [rVal, setRVal] = useState('0');
+  const [rStatus, setRStatus] = useState<SpecialServiceInventoryItem['conditionStatus']>('DISPONIBLE');
+  const [rNotes, setRNotes] = useState('');
+
+  // Supplier price modal
+  const [priceModal, setPriceModal] = useState(false);
+  const [editPrice, setEditPrice] = useState<SupplierPriceEntry | null>(null);
+  const [spSku, setSpSku] = useState('');
+  const [spDesc, setSpDesc] = useState('');
+  const [spSupId, setSpSupId] = useState('');
+  const [spPrice, setSpPrice] = useState('0');
+  const [spIva, setSpIva] = useState(false);
+  const [spPres, setSpPres] = useState('');
+  const [spNotes, setSpNotes] = useState('');
+
+  // Company modal
   const [cmpModal, setCmpModal] = useState(false);
   const [editCmp, setEditCmp] = useState<Company | null>(null);
   const [qrCmp, setQrCmp] = useState<Company | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState('');
 
+  // Client modal
   const [cliModal, setCliModal] = useState(false);
   const [editCli, setEditCli] = useState<ClientSite | null>(null);
   const [delCli, setDelCli] = useState<ClientSite | null>(null);
 
+  // Supplier modal
   const [supModal, setSupModal] = useState(false);
   const [editSup, setEditSup] = useState<Supplier | null>(null);
   const [delSup, setDelSup] = useState<Supplier | null>(null);
+
+  // Map picker target
+  const [pinTarget, setPinTarget] = useState<'COMPANY' | 'CLIENT' | 'SUPPLIER' | null>(null);
 
   // Product form
   const [pSku, setPSku] = useState('');
@@ -122,21 +180,38 @@ export const CatalogsModule: React.FC<Props> = ({
   const [cShort, setCShort] = useState('');
   const [cRif, setCRif] = useState('');
   const [cAddr, setCAddr] = useState('');
+  const [cMaps, setCMaps] = useState('');
+  const [cLat, setCLat] = useState<number | undefined>(undefined);
+  const [cLng, setCLng] = useState<number | undefined>(undefined);
   const [cWh, setCWh] = useState('Almacén Principal');
   const [cWhPct, setCWhPct] = useState<0 | 75 | 100>(75);
   const [cPreNe, setCPreNe] = useState('NE');
   const [cPreOc, setCPreOc] = useState('OC');
+  const [cHeader, setCHeader] = useState('');
   const [cFooter, setCFooter] = useState('');
 
-  // Client form
+  // Client form (full APK fields)
   const [clName, setClName] = useState('');
   const [clAddr, setClAddr] = useState('');
+  const [clMaps, setClMaps] = useState('');
+  const [clLat, setClLat] = useState<number | undefined>(undefined);
+  const [clLng, setClLng] = useState<number | undefined>(undefined);
   const [clContact, setClContact] = useState('');
   const [clPhone, setClPhone] = useState('');
-  const [clMaps, setClMaps] = useState('');
   const [clLeader, setClLeader] = useState('');
   const [clOps, setClOps] = useState('0');
+  const [clUtil, setClUtil] = useState('0');
+  const [clVac, setClVac] = useState('0');
+  const [clUniform, setClUniform] = useState('');
+  const [clEppFreq, setClEppFreq] = useState('MENSUAL');
+  const [clStart, setClStart] = useState('07:00');
+  const [clEnd, setClEnd] = useState('16:00');
+  const [clPattern, setClPattern] = useState('LUN-VIE');
   const [clDot, setClDot] = useState('');
+  const [clRif, setClRif] = useState('');
+  const [clLegal, setClLegal] = useState('');
+  const [clTerms, setClTerms] = useState('CONTADO');
+  const [clNotes, setClNotes] = useState('');
   const [clActive, setClActive] = useState(true);
 
   // Supplier form
@@ -148,10 +223,26 @@ export const CatalogsModule: React.FC<Props> = ({
   const [sLog, setSLog] = useState<Supplier['logisticsMode']>('DELIVERY_GRATIS');
   const [sFreight, setSFreight] = useState('0');
   const [sCorr, setSCorr] = useState('');
+  const [sDist, setSDist] = useState('0');
+  const [sMins, setSMins] = useState('0');
   const [sPhone, setSPhone] = useState('');
   const [sWa, setSWa] = useState('');
+  const [sContact, setSContact] = useState('');
+  const [sCat, setSCat] = useState('');
+  const [sAddr, setSAddr] = useState('');
+  const [sMaps, setSMaps] = useState('');
+  const [sLat, setSLat] = useState<number | undefined>(undefined);
+  const [sLng, setSLng] = useState<number | undefined>(undefined);
+  const [sBank, setSBank] = useState('');
+  const [sNotes, setSNotes] = useState('');
+
+  const stockCategories = useMemo(() => {
+    const custom = snapshot.settings?.customStockCategories || [];
+    return Array.from(new Set([...DEFAULT_STOCK_CATEGORIES, ...custom]));
+  }, [snapshot.settings?.customStockCategories]);
 
   const companyProducts = useMemo(() => snapshot.products.filter((p) => p.companyId === cid), [snapshot.products, cid]);
+  const companyReturnable = useMemo(() => snapshot.specialServiceInventory.filter((i) => i.companyId === cid), [snapshot.specialServiceInventory, cid]);
   const companyClients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
   const companyKardex = useMemo(() => snapshot.kardex.filter((k) => k.companyId === cid), [snapshot.kardex, cid]);
 
@@ -164,6 +255,16 @@ export const CatalogsModule: React.FC<Props> = ({
       return normalizeSearch(`${p.sku} ${p.description} ${p.category} ${p.specs}`).includes(q);
     });
   }, [companyProducts, search, rubroFilter, lowOnly]);
+
+  const filteredReturnable = useMemo(() => {
+    const q = normalizeSearch(search);
+    return companyReturnable.filter((r) => !q || normalizeSearch(`${r.code} ${r.name} ${r.category} ${r.notes}`).includes(q));
+  }, [companyReturnable, search]);
+
+  const filteredPrices = useMemo(() => {
+    const q = normalizeSearch(search);
+    return snapshot.supplierPrices.filter((sp) => !q || normalizeSearch(`${sp.productSku} ${sp.productDescription} ${sp.supplierName} ${sp.presentation}`).includes(q));
+  }, [snapshot.supplierPrices, search]);
 
   const filteredClients = useMemo(() => {
     const q = normalizeSearch(search);
@@ -181,15 +282,6 @@ export const CatalogsModule: React.FC<Props> = ({
       (s) => !q || normalizeSearch(`${s.name} ${s.rif} ${s.corridor} ${s.phone} ${s.category}`).includes(q)
     );
   }, [snapshot.suppliers, search]);
-
-  const filteredKardex = useMemo(() => {
-    const q = normalizeSearch(search);
-    return companyKardex.filter((k) => {
-      if (kardexTypeFilter !== 'TODOS' && k.movementType !== kardexTypeFilter) return false;
-      if (!q) return true;
-      return normalizeSearch(`${k.productSku} ${k.productName} ${k.documentRef} ${k.notes} ${k.actorName}`).includes(q);
-    });
-  }, [companyKardex, search, kardexTypeFilter]);
 
   const activeCompanyCodes = useMemo(
     () => (c: Company | null) =>
@@ -210,10 +302,24 @@ export const CatalogsModule: React.FC<Props> = ({
     void QRCode.toDataURL(primaryCode.code, { width: 220, margin: 2 }).then(setQrDataUrl).catch(() => setQrDataUrl(''));
   }, [qrCmp, activeCompanyCodes]);
 
+  const addCustomCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newCategoryName.trim().toUpperCase();
+    if (!clean || !wsId) return;
+    const current = snapshot.settings?.customStockCategories || [];
+    if (stockCategories.includes(clean)) {
+      onNotify('Esa categoría ya existe.', 'error');
+      return;
+    }
+    await updateWorkspaceSettings(db, wsId, user, { customStockCategories: [...current, clean] });
+    setNewCategoryName('');
+    onNotify(`Categoría "${clean}" agregada.`);
+  };
+
   const openProductForm = (p?: Product) => {
     setEditProd(p || null);
     setPSku(p?.sku || '');
-    setPCat(p?.category || 'GENERAL');
+    setPCat(p?.category || stockCategories[0] || 'GENERAL');
     setPDesc(p?.description || '');
     setPUom(p?.uom || 'UND');
     setPIva(p?.ivaPercent ?? 16);
@@ -263,6 +369,97 @@ export const CatalogsModule: React.FC<Props> = ({
     }
   };
 
+  const openReturnableForm = (item?: SpecialServiceInventoryItem) => {
+    setEditRet(item || null);
+    setRCode(item?.code || `RET-${String(companyReturnable.length + 1).padStart(3, '0')}`);
+    setRName(item?.name || '');
+    setRCat(item?.category || 'EQUIPO DE SERVICIO');
+    setRUom(item?.uom || 'UND');
+    setRTotal(String(item?.totalQuantity ?? 1));
+    setRAvail(String(item?.availableQuantity ?? 1));
+    setRVal(String(item?.unitValueUsd ?? 0));
+    setRStatus(item?.conditionStatus || 'DISPONIBLE');
+    setRNotes(item?.notes || '');
+    setRetModal(true);
+  };
+
+  const saveReturnable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wsId || !cid) return;
+    const totalQty = Math.max(0, parseFloat(rTotal) || 0);
+    const availQty = Math.min(totalQty, Math.max(0, parseFloat(rAvail) || 0));
+    setBusy(true);
+    try {
+      const payload = {
+        userId: user.uid,
+        companyId: cid,
+        code: rCode.trim().toUpperCase(),
+        name: rName.trim(),
+        category: rCat.trim(),
+        uom: rUom.trim().toUpperCase() || 'UND',
+        totalQuantity: totalQty,
+        availableQuantity: availQty,
+        unitValueUsd: Math.max(0, parseFloat(rVal) || 0),
+        conditionStatus: rStatus,
+        notes: rNotes.trim(),
+      };
+      if (editRet) {
+        await updateGenericWorkspaceRecord(db, wsId, 'special_service_inventory', editRet.id, payload);
+        onNotify('Ítem retornable actualizado.');
+      } else {
+        await createGenericWorkspaceRecord(db, wsId, 'special_service_inventory', 'ret', payload);
+        onNotify('Ítem retornable registrado.');
+      }
+      setRetModal(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error guardando retornable', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openPriceForm = (sp?: SupplierPriceEntry) => {
+    setEditPrice(sp || null);
+    setSpSku(sp?.productSku || companyProducts[0]?.sku || '');
+    setSpDesc(sp?.productDescription || companyProducts[0]?.description || '');
+    setSpSupId(sp?.supplierId || snapshot.suppliers[0]?.id || '');
+    setSpPrice(String(sp?.unitPriceUsd ?? 0));
+    setSpIva(Boolean(sp?.includesIva));
+    setSpPres(sp?.presentation || '');
+    setSpNotes(sp?.notes || '');
+    setPriceModal(true);
+  };
+
+  const savePrice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wsId) return;
+    const sup = snapshot.suppliers.find((s) => s.id === spSupId);
+    if (!sup) {
+      onNotify('Selecciona un proveedor.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await createOrUpdateSupplierPrice(db, wsId, user, {
+        ...(editPrice ? { id: editPrice.id } : {}),
+        productSku: spSku,
+        productDescription: spDesc,
+        supplierId: sup.id,
+        supplierName: sup.name,
+        unitPriceUsd: parseFloat(spPrice) || 0,
+        includesIva: spIva,
+        presentation: spPres,
+        notes: spNotes,
+      });
+      onNotify('Precio de proveedor guardado.');
+      setPriceModal(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error guardando precio', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submitAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adjustProd || !wsId) return;
@@ -288,10 +485,14 @@ export const CatalogsModule: React.FC<Props> = ({
     setCShort(c?.shortName || '');
     setCRif(c?.rif || '');
     setCAddr(c?.fiscalAddress || '');
+    setCMaps(c?.mapsUrl || '');
+    setCLat(c?.latitude);
+    setCLng(c?.longitude);
     setCWh(c?.warehouseName || 'Almacén Principal');
     setCWhPct(c?.withholdingPercent ?? 75);
     setCPreNe(c?.prefixNe || 'NE');
     setCPreOc(c?.prefixOc || 'OC');
+    setCHeader(c?.pdfHeaderNote || '');
     setCFooter(c?.pdfFooterNote || '');
     setCmpModal(true);
   };
@@ -301,31 +502,26 @@ export const CatalogsModule: React.FC<Props> = ({
     if (!wsId) return;
     setBusy(true);
     try {
+      const payload = {
+        name: cName,
+        shortName: cShort.toUpperCase(),
+        rif: cRif.toUpperCase(),
+        fiscalAddress: cAddr,
+        mapsUrl: cMaps,
+        ...(typeof cLat === 'number' ? { latitude: cLat } : {}),
+        ...(typeof cLng === 'number' ? { longitude: cLng } : {}),
+        warehouseName: cWh,
+        withholdingPercent: cWhPct,
+        prefixNe: cPreNe.toUpperCase(),
+        prefixOc: cPreOc.toUpperCase(),
+        pdfHeaderNote: cHeader,
+        pdfFooterNote: cFooter,
+      };
       if (editCmp) {
-        await updateCompany(db, wsId, user, role, editCmp.id, {
-          name: cName,
-          shortName: cShort.toUpperCase(),
-          rif: cRif.toUpperCase(),
-          fiscalAddress: cAddr,
-          warehouseName: cWh,
-          withholdingPercent: cWhPct,
-          prefixNe: cPreNe.toUpperCase(),
-          prefixOc: cPreOc.toUpperCase(),
-          pdfFooterNote: cFooter,
-        });
+        await updateCompany(db, wsId, user, role, editCmp.id, payload);
         onNotify('Datos fiscales de la empresa actualizados.');
       } else {
-        await createCompany(db, wsId, user, role, {
-          name: cName,
-          shortName: cShort,
-          rif: cRif,
-          fiscalAddress: cAddr,
-          warehouseName: cWh,
-          withholdingPercent: cWhPct,
-          prefixNe: cPreNe,
-          prefixOc: cPreOc,
-          pdfFooterNote: cFooter,
-        });
+        await createCompany(db, wsId, user, role, payload);
         onNotify('Nueva empresa creada.');
       }
       setCmpModal(false);
@@ -340,12 +536,25 @@ export const CatalogsModule: React.FC<Props> = ({
     setEditCli(cl || null);
     setClName(cl?.name || '');
     setClAddr(cl?.address || '');
+    setClMaps(cl?.mapsUrl || '');
+    setClLat(cl?.latitude);
+    setClLng(cl?.longitude);
     setClContact(cl?.contactName || '');
     setClPhone(cl?.contactPhone || '');
-    setClMaps(cl?.mapsUrl || '');
     setClLeader(cl?.assignedLeaderName || '');
     setClOps(String(cl?.operatorCount ?? 0));
+    setClUtil(String(cl?.utilityCount ?? 0));
+    setClVac(String(cl?.vacationerCount ?? 0));
+    setClUniform(cl?.uniformType || '');
+    setClEppFreq(cl?.eppFrequency || 'MENSUAL');
+    setClStart(cl?.workStartTime || '07:00');
+    setClEnd(cl?.workEndTime || '16:00');
+    setClPattern(cl?.workDaysPattern || 'LUN-VIE');
     setClDot(cl?.dotationSummary || '');
+    setClRif(cl?.rif || '');
+    setClLegal(cl?.legalName || '');
+    setClTerms(cl?.paymentTerms || 'CONTADO');
+    setClNotes(cl?.commercialNotes || '');
     setClActive(cl?.active !== false);
     setCliModal(true);
   };
@@ -355,15 +564,28 @@ export const CatalogsModule: React.FC<Props> = ({
     if (!wsId || !cid) return;
     setBusy(true);
     try {
-      const payload = {
+      const payload: Partial<ClientSite> & { name: string } = {
         name: clName,
         address: clAddr,
+        mapsUrl: clMaps,
+        ...(typeof clLat === 'number' ? { latitude: clLat } : {}),
+        ...(typeof clLng === 'number' ? { longitude: clLng } : {}),
         contactName: clContact,
         contactPhone: clPhone,
-        mapsUrl: clMaps,
         assignedLeaderName: clLeader,
         operatorCount: parseInt(clOps, 10) || 0,
+        utilityCount: parseInt(clUtil, 10) || 0,
+        vacationerCount: parseInt(clVac, 10) || 0,
+        uniformType: clUniform,
+        eppFrequency: clEppFreq,
+        workStartTime: clStart,
+        workEndTime: clEnd,
+        workDaysPattern: clPattern,
         dotationSummary: clDot,
+        rif: clRif,
+        legalName: clLegal,
+        paymentTerms: clTerms,
+        commercialNotes: clNotes,
         active: clActive,
       };
       if (editCli) {
@@ -391,8 +613,18 @@ export const CatalogsModule: React.FC<Props> = ({
     setSLog(s?.logisticsMode || 'DELIVERY_GRATIS');
     setSFreight(String(s?.fixedFreightUsd ?? 0));
     setSCorr(s?.corridor || '');
+    setSDist(String(s?.distanceKm ?? 0));
+    setSMins(String(s?.travelMinutes ?? 0));
     setSPhone(s?.phone || '');
     setSWa(s?.whatsapp || '');
+    setSContact(s?.contactName || '');
+    setSCat(s?.category || '');
+    setSAddr(s?.address || '');
+    setSMaps(s?.mapsUrl || '');
+    setSLat(s?.latitude);
+    setSLng(s?.longitude);
+    setSBank(s?.bankDetails || '');
+    setSNotes(s?.notes || '');
     setSupModal(true);
   };
 
@@ -401,7 +633,7 @@ export const CatalogsModule: React.FC<Props> = ({
     if (!wsId) return;
     setBusy(true);
     try {
-      const payload = {
+      const payload: Partial<Supplier> & { name: string } = {
         name: sName,
         rif: sRif,
         paymentTerms: sTerms,
@@ -410,8 +642,18 @@ export const CatalogsModule: React.FC<Props> = ({
         logisticsMode: sLog,
         fixedFreightUsd: parseFloat(sFreight) || 0,
         corridor: sCorr,
+        distanceKm: parseFloat(sDist) || 0,
+        travelMinutes: parseInt(sMins, 10) || 0,
         phone: sPhone,
         whatsapp: sWa,
+        contactName: sContact,
+        category: sCat,
+        address: sAddr,
+        mapsUrl: sMaps,
+        ...(typeof sLat === 'number' ? { latitude: sLat } : {}),
+        ...(typeof sLng === 'number' ? { longitude: sLng } : {}),
+        bankDetails: sBank,
+        notes: sNotes,
       };
       if (editSup) {
         await updateSupplier(db, wsId, editSup.id, payload);
@@ -431,22 +673,38 @@ export const CatalogsModule: React.FC<Props> = ({
   const exportCurrentCsv = () => {
     if (tab === 'inventory') {
       exportRowsToCsv(`inventario_${company?.shortName}.csv`, ['SKU', 'Rubro', 'Categoría', 'Descripción', 'UOM', 'Stock', 'Mínimo', 'Costo USD'], filteredProducts.map((p) => [p.sku, classifyProductRubro(p).label, p.category, p.description, p.uom, p.currentStock, p.minStock, p.averageCostUsd.toFixed(2)]));
+    } else if (tab === 'returnable') {
+      exportRowsToCsv(`retornables_${company?.shortName}.csv`, ['Código', 'Equipo', 'Categoría', 'Total', 'Disponible', 'Valor USD', 'Estado'], filteredReturnable.map((r) => [r.code, r.name, r.category, r.totalQuantity, r.availableQuantity, r.unitValueUsd.toFixed(2), r.conditionStatus]));
+    } else if (tab === 'prices') {
+      exportRowsToCsv('precios_proveedores.csv', ['SKU', 'Descripción', 'Proveedor', 'Precio USD', 'Incl. IVA', 'Presentación'], filteredPrices.map((sp) => [sp.productSku, sp.productDescription, sp.supplierName, sp.unitPriceUsd.toFixed(2), sp.includesIva ? 'SI' : 'NO', sp.presentation]));
     } else if (tab === 'clients') {
       exportRowsToCsv(`clientes_${company?.shortName}.csv`, ['Nombre', 'Dirección', 'Contacto', 'Teléfono', 'Líder', 'Operarios', 'Estado'], filteredClients.map((c) => [c.name, c.address, c.contactName, c.contactPhone, c.assignedLeaderName || '', c.operatorCount || 0, c.active === false ? 'INACTIVO' : 'ACTIVO']));
     } else if (tab === 'suppliers') {
       exportRowsToCsv('proveedores.csv', ['Nombre', 'RIF', 'Condiciones', 'Logística', 'Flete USD', 'Corredor', 'Teléfono'], filteredSuppliers.map((s) => [s.name, s.rif, s.paymentTerms, s.logisticsMode, s.fixedFreightUsd, s.corridor, s.phone]));
-    } else if (tab === 'kardex') {
-      exportRowsToCsv(`kardex_${company?.shortName}.csv`, ['SKU', 'Producto', 'Tipo', 'Documento', 'Cantidad', 'Stock Final', 'Actor', 'Notas'], filteredKardex.map((k) => [k.productSku, k.productName, k.movementType, k.documentRef, k.quantity, k.resultingStock, k.actorName, k.notes]));
     }
   };
 
   return (
     <div className="space-y-4">
       <SectionHeader
-        title="Catálogos, Empresas y Kardex"
-        subtitle={`Aislamiento estricto para ${company?.name || ''}`}
+        title="Catálogos y Estructuras Maestras"
+        subtitle={`Inventario general, retornables, precios de proveedores, sedes y empresas — ${company?.name || ''}`}
         actions={
           <>
+            {onOpenImport && (tab === 'inventory' || tab === 'prices' || tab === 'suppliers') && (
+              <button
+                type="button"
+                onClick={() => onOpenImport(tab === 'prices' ? 'SUPPLIER_PRICES' : tab === 'suppliers' ? 'SUPPLIERS' : 'PRODUCTS')}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
+              >
+                <Upload className="h-3.5 w-3.5" /> Importar Excel/CSV
+              </button>
+            )}
+            {tab === 'inventory' && (
+              <button type="button" onClick={() => setCatManagerOpen(true)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
+                <Tag className="h-3.5 w-3.5" /> Categorías
+              </button>
+            )}
             {tab !== 'companies' && (
               <button type="button" onClick={exportCurrentCsv} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
                 <Download className="h-3.5 w-3.5" /> CSV
@@ -456,9 +714,11 @@ export const CatalogsModule: React.FC<Props> = ({
               type="button"
               onClick={() => {
                 if (tab === 'inventory') openProductForm();
-                else if (tab === 'companies') openCompanyForm();
-                else if (tab === 'clients') openClientForm();
+                else if (tab === 'returnable') openReturnableForm();
+                else if (tab === 'prices') openPriceForm();
                 else if (tab === 'suppliers') openSupplierForm();
+                else if (tab === 'clients') openClientForm();
+                else openCompanyForm();
               }}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
@@ -470,13 +730,17 @@ export const CatalogsModule: React.FC<Props> = ({
 
       <TabPills
         active={tab}
-        onChange={(id) => { setTab(id as typeof tab); setSearch(''); }}
+        onChange={(id) => {
+          setTab(id as typeof tab);
+          setSearch('');
+        }}
         tabs={[
-          { id: 'inventory', label: 'Inventario', count: companyProducts.length },
-          { id: 'companies', label: 'Empresas', count: snapshot.companies.length },
-          { id: 'clients', label: 'Clientes / Sedes', count: companyClients.length },
+          { id: 'inventory', label: 'Inventario General', count: companyProducts.length },
+          { id: 'returnable', label: 'Retornables / Equipos', count: companyReturnable.length },
+          { id: 'prices', label: 'Precios Proveedores', count: snapshot.supplierPrices.length },
           { id: 'suppliers', label: 'Proveedores', count: snapshot.suppliers.length },
-          { id: 'kardex', label: 'Kardex', count: companyKardex.length },
+          { id: 'clients', label: 'Estructuras Clientes', count: companyClients.length },
+          { id: 'companies', label: 'Empresas', count: snapshot.companies.length },
         ]}
       />
 
@@ -485,7 +749,17 @@ export const CatalogsModule: React.FC<Props> = ({
           search={search}
           onSearchChange={setSearch}
           placeholder="Buscar registros..."
-          resultCount={tab === 'inventory' ? filteredProducts.length : tab === 'clients' ? filteredClients.length : tab === 'suppliers' ? filteredSuppliers.length : filteredKardex.length}
+          resultCount={
+            tab === 'inventory'
+              ? filteredProducts.length
+              : tab === 'returnable'
+              ? filteredReturnable.length
+              : tab === 'prices'
+              ? filteredPrices.length
+              : tab === 'suppliers'
+              ? filteredSuppliers.length
+              : filteredClients.length
+          }
         >
           {tab === 'inventory' && (
             <>
@@ -508,24 +782,13 @@ export const CatalogsModule: React.FC<Props> = ({
               <option value="INACTIVOS">Inactivos</option>
             </select>
           )}
-          {tab === 'kardex' && (
-            <select value={kardexTypeFilter} onChange={(e) => setKardexTypeFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-              <option value="TODOS">Movimiento: Todos</option>
-              <option value="ENTRADA_COMPRA">Entrada compra</option>
-              <option value="SALIDA_ENTREGA">Salida entrega</option>
-              <option value="RETORNO">Retorno</option>
-              <option value="AJUSTE_POSITIVO">Ajuste +</option>
-              <option value="AJUSTE_NEGATIVO">Ajuste -</option>
-              <option value="REVERSO_ANULACION">Reverso anulación</option>
-            </select>
-          )}
         </SearchFilterBar>
       )}
 
-      {/* INVENTORY */}
+      {/* 1. INVENTORY */}
       {tab === 'inventory' && (
         filteredProducts.length === 0 ? (
-          <EmptyState title="Sin productos" subtitle="Agrega productos o ajusta los filtros de búsqueda." />
+          <EmptyState title="Sin productos" subtitle="Agrega productos manualmente o usa Importar Excel/CSV." />
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
             <table className="w-full text-left text-xs">
@@ -549,7 +812,7 @@ export const CatalogsModule: React.FC<Props> = ({
                       <td className="px-4 py-3">
                         <div className="font-mono font-bold text-kalpe-primary">{p.sku}</div>
                         <div className="font-semibold">{p.description}</div>
-                        <div className="text-[10px] text-kalpe-inkMuted">{p.category} · {p.uom}</div>
+                        <div className="text-[10px] text-kalpe-inkMuted">{p.category} · {p.uom} · IVA {p.ivaPercent}%</div>
                       </td>
                       <td className="px-4 py-3"><StatusBadge label={rubro.label} tone="neutral" /></td>
                       <td className={`px-4 py-3 text-right font-mono font-bold ${low ? 'text-kalpe-crimson' : 'text-kalpe-emerald'}`}>{formatQty(p.currentStock)}</td>
@@ -558,6 +821,7 @@ export const CatalogsModule: React.FC<Props> = ({
                       <td className="px-4 py-3 text-right font-mono font-bold">{formatUsd(p.currentStock * p.averageCostUsd)}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-1">
+                          <button type="button" onClick={() => setQrProduct(p)} className="rounded-lg border border-kalpe-border p-1.5" title="Etiqueta QR"><QrCode className="h-3.5 w-3.5" /></button>
                           <button type="button" onClick={() => setAdjustProd(p)} className="rounded-lg border border-kalpe-border p-1.5" title="Ajustar stock"><ArrowLeftRight className="h-3.5 w-3.5" /></button>
                           <button type="button" onClick={() => setKardexProd(p)} className="rounded-lg border border-kalpe-border p-1.5" title="Historial Kardex"><History className="h-3.5 w-3.5" /></button>
                           <button type="button" onClick={() => openProductForm(p)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar"><Edit3 className="h-3.5 w-3.5" /></button>
@@ -573,7 +837,143 @@ export const CatalogsModule: React.FC<Props> = ({
         )
       )}
 
-      {/* COMPANIES */}
+      {/* 2. RETURNABLE INVENTORY */}
+      {tab === 'returnable' && (
+        filteredReturnable.length === 0 ? (
+          <EmptyState title="Sin inventario retornable" subtitle="Registra herramientas, andamios o equipos prestables para Servicios Especiales." />
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {filteredReturnable.map((r) => (
+              <div key={r.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-mono font-bold text-kalpe-primary">{r.code}</div>
+                    <div className="text-sm font-bold">{r.name}</div>
+                    <div className="text-[11px] text-kalpe-inkMuted">{r.category} · {r.uom}</div>
+                  </div>
+                  <StatusBadge label={r.conditionStatus} tone={r.conditionStatus === 'DISPONIBLE' ? 'emerald' : r.conditionStatus === 'EN_SERVICIO' ? 'amber' : 'crimson'} />
+                </div>
+                <div className="mt-2 flex items-center justify-between rounded-xl bg-kalpe-surfaceAlt/50 px-3 py-2 text-[11px]">
+                  <span>Disponible: <strong className="text-kalpe-emerald">{formatQty(r.availableQuantity)}</strong> / {formatQty(r.totalQuantity)}</span>
+                  <span className="font-mono">{formatUsd(r.unitValueUsd)}</span>
+                </div>
+                <div className="mt-2 flex justify-end gap-1.5">
+                  <button type="button" onClick={() => openReturnableForm(r)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => void deleteGenericWorkspaceRecord(db, wsId, 'special_service_inventory', r.id).then(() => onNotify('Ítem retornable eliminado.'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      )}
+
+      {/* 3. SUPPLIER PRICES */}
+      {tab === 'prices' && (
+        filteredPrices.length === 0 ? (
+          <EmptyState title="Sin lista de precios de proveedores" subtitle="Carga precios por SKU y proveedor para alimentar el Cotizador inteligente." />
+        ) : (
+          <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
+                <tr>
+                  <th className="px-4 py-3">SKU / Descripción</th>
+                  <th className="px-4 py-3">Proveedor</th>
+                  <th className="px-4 py-3">Presentación</th>
+                  <th className="px-4 py-3 text-right">Precio USD</th>
+                  <th className="px-4 py-3">IVA</th>
+                  <th className="px-4 py-3 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-kalpe-border">
+                {filteredPrices.map((sp) => (
+                  <tr key={sp.id} className="hover:bg-kalpe-surfaceAlt/40">
+                    <td className="px-4 py-3"><span className="font-mono font-bold text-kalpe-primary">{sp.productSku}</span> {sp.productDescription}</td>
+                    <td className="px-4 py-3 font-semibold">{sp.supplierName}</td>
+                    <td className="px-4 py-3 text-kalpe-inkMuted">{sp.presentation || '—'}</td>
+                    <td className="px-4 py-3 text-right font-mono font-bold text-kalpe-emerald">{formatUsd(sp.unitPriceUsd)}</td>
+                    <td className="px-4 py-3"><StatusBadge label={sp.includesIva ? 'INCLUIDO' : '+ IVA'} tone={sp.includesIva ? 'emerald' : 'neutral'} /></td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex justify-end gap-1">
+                        <button type="button" onClick={() => openPriceForm(sp)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => void deleteSupplierPrice(db, wsId, sp.id).then(() => onNotify('Precio eliminado.'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      )}
+
+      {/* 4. SUPPLIERS */}
+      {tab === 'suppliers' && (
+        filteredSuppliers.length === 0 ? (
+          <EmptyState title="Sin proveedores" subtitle="Registra proveedores compartidos del grupo." />
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {filteredSuppliers.map((s) => (
+              <div key={s.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-bold">{s.name}</div>
+                    <div className="font-mono text-[10px] text-kalpe-inkMuted">{s.rif || 'Sin RIF'}</div>
+                  </div>
+                  <StatusBadge label={s.logisticsMode} tone="primary" />
+                </div>
+                <div className="mt-2 space-y-0.5 text-[11px] text-kalpe-inkMuted">
+                  <div>Condiciones: {s.paymentTerms} · {s.pricesIncludeIva ? 'Incl. IVA' : '+ IVA'} · Mín: {formatUsd(s.minOrderUsd)}</div>
+                  <div>Corredor: {s.corridor || '—'} ({s.distanceKm || 0} km · {s.travelMinutes || 0} min)</div>
+                  <div>Tel: {s.phone || '—'} {s.fixedFreightUsd > 0 ? `· Flete: ${formatUsd(s.fixedFreightUsd)}` : ''}</div>
+                </div>
+                <div className="mt-3 flex items-center justify-end gap-1.5">
+                  {s.mapsUrl && (
+                    <a href={s.mapsUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-kalpe-border p-1.5" title="Abrir Maps"><ExternalLink className="h-3.5 w-3.5" /></a>
+                  )}
+                  <button type="button" onClick={() => openSupplierForm(s)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => setDelSup(s)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      )}
+
+      {/* 5. CLIENTS */}
+      {tab === 'clients' && (
+        filteredClients.length === 0 ? (
+          <EmptyState title="Sin clientes / sedes" subtitle="Registra sedes para emitir notas, dotaciones MRP y cronogramas." />
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {filteredClients.map((c) => (
+              <div key={c.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-bold">{c.name}</div>
+                    <div className="text-[11px] text-kalpe-inkMuted">{c.address || 'Sin dirección'}</div>
+                  </div>
+                  <StatusBadge label={c.active === false ? 'INACTIVO' : 'ACTIVO'} tone={c.active === false ? 'neutral' : 'emerald'} />
+                </div>
+                <div className="mt-2 space-y-0.5 text-[11px] text-kalpe-inkMuted">
+                  <div>Contacto: <strong className="text-kalpe-ink">{c.contactName || '—'}</strong> {c.contactPhone}</div>
+                  <div>Líder: {c.assignedLeaderName || '—'} · Op: {c.operatorCount || 0} / Util: {c.utilityCount || 0} / Vac: {c.vacationerCount || 0}</div>
+                  <div>Horario: {c.workStartTime || '07:00'}-{c.workEndTime || '16:00'} ({c.workDaysPattern || 'LUN-VIE'})</div>
+                  {c.dotationSummary && <div className="truncate">Dotación: {c.dotationSummary}</div>}
+                </div>
+                <div className="mt-3 flex items-center justify-end gap-1.5">
+                  {c.mapsUrl && (
+                    <a href={c.mapsUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-kalpe-border p-1.5" title="Abrir Maps"><ExternalLink className="h-3.5 w-3.5" /></a>
+                  )}
+                  <button type="button" onClick={() => openClientForm(c)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => setDelCli(c)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      )}
+
+      {/* 6. COMPANIES */}
       {tab === 'companies' && (
         <div className="space-y-4">
           {company && (
@@ -630,110 +1030,29 @@ export const CatalogsModule: React.FC<Props> = ({
         </div>
       )}
 
-      {/* CLIENTS */}
-      {tab === 'clients' && (
-        filteredClients.length === 0 ? (
-          <EmptyState title="Sin clientes / sedes" subtitle="Registra sedes para emitir notas y planificar operaciones." />
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredClients.map((c) => (
-              <div key={c.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-bold">{c.name}</div>
-                    <div className="text-[11px] text-kalpe-inkMuted">{c.address || 'Sin dirección'}</div>
-                  </div>
-                  <StatusBadge label={c.active === false ? 'INACTIVO' : 'ACTIVO'} tone={c.active === false ? 'neutral' : 'emerald'} />
-                </div>
-                <div className="mt-2 space-y-0.5 text-[11px] text-kalpe-inkMuted">
-                  <div>Contacto: <strong className="text-kalpe-ink">{c.contactName || '—'}</strong> {c.contactPhone}</div>
-                  {c.assignedLeaderName && <div>Líder: {c.assignedLeaderName} · Operarios: {c.operatorCount || 0}</div>}
-                  {c.dotationSummary && <div className="truncate">Dotación: {c.dotationSummary}</div>}
-                </div>
-                <div className="mt-3 flex items-center justify-end gap-1.5">
-                  {c.mapsUrl && (
-                    <a href={c.mapsUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-kalpe-border p-1.5" title="Abrir Maps"><ExternalLink className="h-3.5 w-3.5" /></a>
-                  )}
-                  <button type="button" onClick={() => openClientForm(c)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => setDelCli(c)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
-                </div>
-              </div>
-            ))}
+      {/* Custom Category Modal */}
+      <ModalDialog open={catManagerOpen} title="Categorías Personalizadas de Inventario" size="sm" onClose={() => setCatManagerOpen(false)}>
+        <div className="space-y-3 text-xs">
+          <form onSubmit={addCustomCategory} className="flex gap-2">
+            <input value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} placeholder="Ej: EQUIPOS DE ALTURA" className={inputCls} />
+            <button type="submit" className="shrink-0 rounded-xl bg-kalpe-primary px-3 py-2 font-bold text-kalpe-primaryInk">Agregar</button>
+          </form>
+          <div className="flex flex-wrap gap-1.5">
+            {stockCategories.map((c) => <StatusBadge key={c} label={c} tone="neutral" />)}
           </div>
-        )
-      )}
-
-      {/* SUPPLIERS */}
-      {tab === 'suppliers' && (
-        filteredSuppliers.length === 0 ? (
-          <EmptyState title="Sin proveedores" subtitle="Registra proveedores compartidos del grupo." />
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredSuppliers.map((s) => (
-              <div key={s.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-bold">{s.name}</div>
-                    <div className="font-mono text-[10px] text-kalpe-inkMuted">{s.rif || 'Sin RIF'}</div>
-                  </div>
-                  <StatusBadge label={s.logisticsMode} tone="primary" />
-                </div>
-                <div className="mt-2 space-y-0.5 text-[11px] text-kalpe-inkMuted">
-                  <div>Condiciones: {s.paymentTerms} · {s.pricesIncludeIva ? 'Incl. IVA' : '+ IVA'}</div>
-                  <div>Corredor: {s.corridor || '—'} · Tel: {s.phone || '—'}</div>
-                  {s.fixedFreightUsd > 0 && <div>Flete fijo: {formatUsd(s.fixedFreightUsd)}</div>}
-                </div>
-                <div className="mt-3 flex items-center justify-end gap-1.5">
-                  {s.mapsUrl && (
-                    <a href={s.mapsUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-kalpe-border p-1.5"><ExternalLink className="h-3.5 w-3.5" /></a>
-                  )}
-                  <button type="button" onClick={() => openSupplierForm(s)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => setDelSup(s)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )
-      )}
-
-      {/* KARDEX */}
-      {tab === 'kardex' && (
-        <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
-              <tr>
-                <th className="px-4 py-3">Fecha</th>
-                <th className="px-4 py-3">SKU / Producto</th>
-                <th className="px-4 py-3">Movimiento</th>
-                <th className="px-4 py-3">Ref.</th>
-                <th className="px-4 py-3 text-right">Cant.</th>
-                <th className="px-4 py-3 text-right">Stock Final</th>
-                <th className="px-4 py-3">Actor / Notas</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-kalpe-border">
-              {filteredKardex.slice(0, 150).map((k) => (
-                <tr key={k.id}>
-                  <td className="px-4 py-2.5 text-[11px] text-kalpe-inkMuted">{formatTimestamp(k.createdAt)}</td>
-                  <td className="px-4 py-2.5"><span className="font-mono font-bold">{k.productSku}</span> {k.productName}</td>
-                  <td className="px-4 py-2.5"><StatusBadge label={k.movementType} tone={k.movementType.includes('SALIDA') || k.movementType.includes('NEGATIVO') ? 'crimson' : 'emerald'} /></td>
-                  <td className="px-4 py-2.5 font-mono">{k.documentRef}</td>
-                  <td className="px-4 py-2.5 text-right font-mono font-bold">{formatQty(k.quantity)}</td>
-                  <td className="px-4 py-2.5 text-right font-mono">{formatQty(k.resultingStock)}</td>
-                  <td className="px-4 py-2.5 text-[11px] text-kalpe-inkMuted">{k.actorName} · {k.notes}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </div>
-      )}
+      </ModalDialog>
 
       {/* Product Modal */}
       <ModalDialog open={prodModal} title={editProd ? `Editar ${editProd.sku}` : 'Nuevo Producto'} size="md" onClose={() => setProdModal(false)}>
         <form onSubmit={saveProduct} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="SKU *"><input required value={pSku} onChange={(e) => setPSku(e.target.value)} className={inputCls} /></Field>
-            <Field label="Categoría"><input value={pCat} onChange={(e) => setPCat(e.target.value)} className={inputCls} /></Field>
+            <Field label="Categoría">
+              <select value={pCat} onChange={(e) => setPCat(e.target.value)} className={inputCls}>
+                {stockCategories.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </Field>
           </div>
           <Field label="Descripción *"><input required value={pDesc} onChange={(e) => setPDesc(e.target.value)} className={inputCls} /></Field>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -751,6 +1070,67 @@ export const CatalogsModule: React.FC<Props> = ({
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setProdModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
             <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Returnable Modal */}
+      <ModalDialog open={retModal} title={editRet ? `Editar ${editRet.code}` : 'Nuevo Equipo Retornable'} size="md" onClose={() => setRetModal(false)}>
+        <form onSubmit={saveReturnable} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Código *"><input required value={rCode} onChange={(e) => setRCode(e.target.value)} className={inputCls} /></Field>
+            <Field label="Categoría"><input value={rCat} onChange={(e) => setRCat(e.target.value)} className={inputCls} /></Field>
+          </div>
+          <Field label="Nombre del Equipo *"><input required value={rName} onChange={(e) => setRName(e.target.value)} className={inputCls} /></Field>
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field label="Unidad"><input value={rUom} onChange={(e) => setRUom(e.target.value)} className={inputCls} /></Field>
+            <Field label="Cant. Total"><input type="number" step="1" min="0" value={rTotal} onChange={(e) => setRTotal(e.target.value)} className={inputCls} /></Field>
+            <Field label="Disponible"><input type="number" step="1" min="0" value={rAvail} onChange={(e) => setRAvail(e.target.value)} className={inputCls} /></Field>
+            <Field label="Valor USD"><input type="number" step="0.01" value={rVal} onChange={(e) => setRVal(e.target.value)} className={inputCls} /></Field>
+          </div>
+          <Field label="Estado">
+            <select value={rStatus} onChange={(e) => setRStatus(e.target.value as SpecialServiceInventoryItem['conditionStatus'])} className={inputCls}>
+              <option value="DISPONIBLE">Disponible</option>
+              <option value="EN_SERVICIO">En Servicio</option>
+              <option value="EN_REVISION">En Revisión</option>
+            </select>
+          </Field>
+          <Field label="Notas"><input value={rNotes} onChange={(e) => setRNotes(e.target.value)} className={inputCls} /></Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setRetModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Supplier Price Modal */}
+      <ModalDialog open={priceModal} title={editPrice ? 'Editar Precio de Proveedor' : 'Nuevo Precio de Proveedor'} size="md" onClose={() => setPriceModal(false)}>
+        <form onSubmit={savePrice} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="SKU *">
+              <input required list="sku-list" value={spSku} onChange={(e) => {
+                setSpSku(e.target.value);
+                const m = companyProducts.find((p) => p.sku.toUpperCase() === e.target.value.toUpperCase());
+                if (m) setSpDesc(m.description);
+              }} className={inputCls} />
+              <datalist id="sku-list">{companyProducts.map((p) => <option key={p.id} value={p.sku}>{p.description}</option>)}</datalist>
+            </Field>
+            <Field label="Proveedor *">
+              <select required value={spSupId} onChange={(e) => setSpSupId(e.target.value)} className={inputCls}>
+                {snapshot.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </Field>
+          </div>
+          <Field label="Descripción del producto"><input value={spDesc} onChange={(e) => setSpDesc(e.target.value)} className={inputCls} /></Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Precio unitario USD *"><input required type="number" step="0.01" value={spPrice} onChange={(e) => setSpPrice(e.target.value)} className={inputCls} /></Field>
+            <Field label="Presentación"><input value={spPres} onChange={(e) => setSpPres(e.target.value)} placeholder="Ej: Galón, Caja x24" className={inputCls} /></Field>
+          </div>
+          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={spIva} onChange={(e) => setSpIva(e.target.checked)} /> Precio incluye IVA (16%)</label>
+          <Field label="Notas"><input value={spNotes} onChange={(e) => setSpNotes(e.target.value)} className={inputCls} /></Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setPriceModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar Precio</button>
           </div>
         </form>
       </ModalDialog>
@@ -801,7 +1181,11 @@ export const CatalogsModule: React.FC<Props> = ({
             <Field label="Prefijo NE"><input value={cPreNe} onChange={(e) => setCPreNe(e.target.value)} className={inputCls} /></Field>
             <Field label="Prefijo OC"><input value={cPreOc} onChange={(e) => setCPreOc(e.target.value)} className={inputCls} /></Field>
           </div>
-          <Field label="Dirección Fiscal"><input value={cAddr} onChange={(e) => setCAddr(e.target.value)} className={inputCls} /></Field>
+          <div className="flex gap-2">
+            <div className="flex-1"><Field label="Dirección Fiscal / Base de Salida"><input value={cAddr} onChange={(e) => setCAddr(e.target.value)} className={inputCls} /></Field></div>
+            <button type="button" onClick={() => setPinTarget('COMPANY')} className="mt-5 flex items-center gap-1 rounded-xl border border-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primary"><MapPin className="h-3.5 w-3.5" /> Mapa</button>
+          </div>
+          <Field label="Nota encabezado PDF"><input value={cHeader} onChange={(e) => setCHeader(e.target.value)} className={inputCls} /></Field>
           <Field label="Pie de página PDF"><input value={cFooter} onChange={(e) => setCFooter(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setCmpModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
@@ -810,7 +1194,7 @@ export const CatalogsModule: React.FC<Props> = ({
         </form>
       </ModalDialog>
 
-      {/* QR Modal */}
+      {/* QR Company Modal */}
       <ModalDialog open={Boolean(qrCmp)} title={`Códigos y QR — ${qrCmp?.shortName || ''}`} size="sm" onClose={() => setQrCmp(null)}>
         {qrCmp && (
           <div className="space-y-3 text-center text-xs">
@@ -833,19 +1217,34 @@ export const CatalogsModule: React.FC<Props> = ({
         )}
       </ModalDialog>
 
-      {/* Client Modal */}
-      <ModalDialog open={cliModal} title={editCli ? 'Editar Cliente / Sede' : 'Nuevo Cliente / Sede'} size="md" onClose={() => setCliModal(false)}>
+      {/* Client Modal (Full APK fields + Pin) */}
+      <ModalDialog open={cliModal} title={editCli ? 'Editar Estructura de Cliente' : 'Nueva Estructura de Cliente'} size="lg" onClose={() => setCliModal(false)}>
         <form onSubmit={saveClient} className="space-y-3">
-          <Field label="Nombre de sede / cliente *"><input required value={clName} onChange={(e) => setClName(e.target.value)} className={inputCls} /></Field>
-          <Field label="Dirección"><input value={clAddr} onChange={(e) => setClAddr(e.target.value)} className={inputCls} /></Field>
           <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Nombre de sede / cliente *"><input required value={clName} onChange={(e) => setClName(e.target.value)} className={inputCls} /></Field>
+            <Field label="RIF Cliente"><input value={clRif} onChange={(e) => setClRif(e.target.value)} className={inputCls} /></Field>
+          </div>
+          <div className="flex gap-2">
+            <div className="flex-1"><Field label="Dirección"><input value={clAddr} onChange={(e) => setClAddr(e.target.value)} className={inputCls} /></Field></div>
+            <button type="button" onClick={() => setPinTarget('CLIENT')} className="mt-5 flex items-center gap-1 rounded-xl border border-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primary"><MapPin className="h-3.5 w-3.5" /> Fijar en Mapa</button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Contacto"><input value={clContact} onChange={(e) => setClContact(e.target.value)} className={inputCls} /></Field>
             <Field label="Teléfono"><input value={clPhone} onChange={(e) => setClPhone(e.target.value)} className={inputCls} /></Field>
             <Field label="Líder asignado"><input value={clLeader} onChange={(e) => setClLeader(e.target.value)} className={inputCls} /></Field>
-            <Field label="Cant. operarios"><input type="number" value={clOps} onChange={(e) => setClOps(e.target.value)} className={inputCls} /></Field>
+            <Field label="Operarios"><input type="number" value={clOps} onChange={(e) => setClOps(e.target.value)} className={inputCls} /></Field>
+            <Field label="Utileros"><input type="number" value={clUtil} onChange={(e) => setClUtil(e.target.value)} className={inputCls} /></Field>
+            <Field label="Vacacioneros"><input type="number" value={clVac} onChange={(e) => setClVac(e.target.value)} className={inputCls} /></Field>
+            <Field label="Entrada"><input value={clStart} onChange={(e) => setClStart(e.target.value)} className={inputCls} /></Field>
+            <Field label="Salida"><input value={clEnd} onChange={(e) => setClEnd(e.target.value)} className={inputCls} /></Field>
+            <Field label="Patrón días"><input value={clPattern} onChange={(e) => setClPattern(e.target.value)} className={inputCls} /></Field>
+            <Field label="Tipo Uniforme"><input value={clUniform} onChange={(e) => setClUniform(e.target.value)} className={inputCls} /></Field>
+            <Field label="Frec. EPP"><input value={clEppFreq} onChange={(e) => setClEppFreq(e.target.value)} className={inputCls} /></Field>
+            <Field label="Condiciones pago"><input value={clTerms} onChange={(e) => setClTerms(e.target.value)} className={inputCls} /></Field>
           </div>
           <Field label="Link Google Maps"><input value={clMaps} onChange={(e) => setClMaps(e.target.value)} className={inputCls} /></Field>
           <Field label="Resumen dotación"><input value={clDot} onChange={(e) => setClDot(e.target.value)} className={inputCls} /></Field>
+          <Field label="Notas comerciales / fiscales"><input value={clNotes} onChange={(e) => setClNotes(e.target.value)} className={inputCls} /></Field>
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={clActive} onChange={(e) => setClActive(e.target.checked)} /> Sede activa</label>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setCliModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
@@ -855,23 +1254,34 @@ export const CatalogsModule: React.FC<Props> = ({
       </ModalDialog>
 
       {/* Supplier Modal */}
-      <ModalDialog open={supModal} title={editSup ? 'Editar Proveedor' : 'Nuevo Proveedor'} size="md" onClose={() => setSupModal(false)}>
+      <ModalDialog open={supModal} title={editSup ? 'Editar Proveedor' : 'Nuevo Proveedor'} size="lg" onClose={() => setSupModal(false)}>
         <form onSubmit={saveSupplier} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Nombre *"><input required value={sName} onChange={(e) => setSName(e.target.value)} className={inputCls} /></Field>
             <Field label="RIF"><input value={sRif} onChange={(e) => setSRif(e.target.value)} className={inputCls} /></Field>
+            <Field label="Categoría"><input value={sCat} onChange={(e) => setSCat(e.target.value)} className={inputCls} /></Field>
             <Field label="Condiciones pago"><input value={sTerms} onChange={(e) => setSTerms(e.target.value)} className={inputCls} /></Field>
             <Field label="Logística">
               <select value={sLog} onChange={(e) => setSLog(e.target.value as Supplier['logisticsMode'])} className={inputCls}>
                 <option value="DELIVERY_GRATIS">Delivery gratis</option><option value="RETIRO_PROPIO">Retiro propio</option><option value="FLETE_FIJO">Flete fijo</option>
               </select>
             </Field>
-            <Field label="Pedido mín. USD"><input type="number" step="0.01" value={sMin} onChange={(e) => setSMin(e.target.value)} className={inputCls} /></Field>
             <Field label="Flete fijo USD"><input type="number" step="0.01" value={sFreight} onChange={(e) => setSFreight(e.target.value)} className={inputCls} /></Field>
+            <Field label="Pedido mín. USD"><input type="number" step="0.01" value={sMin} onChange={(e) => setSMin(e.target.value)} className={inputCls} /></Field>
+            <Field label="Contacto"><input value={sContact} onChange={(e) => setSContact(e.target.value)} className={inputCls} /></Field>
             <Field label="Teléfono"><input value={sPhone} onChange={(e) => setSPhone(e.target.value)} className={inputCls} /></Field>
             <Field label="WhatsApp"><input value={sWa} onChange={(e) => setSWa(e.target.value)} className={inputCls} /></Field>
+            <Field label="Corredor / Zona"><input value={sCorr} onChange={(e) => setSCorr(e.target.value)} className={inputCls} /></Field>
+            <Field label="Dist. (km) / Minutos">
+              <div className="flex gap-1"><input type="number" step="0.1" value={sDist} onChange={(e) => setSDist(e.target.value)} className={inputCls} /><input type="number" value={sMins} onChange={(e) => setSMins(e.target.value)} className={inputCls} /></div>
+            </Field>
           </div>
-          <Field label="Corredor / Zona"><input value={sCorr} onChange={(e) => setSCorr(e.target.value)} className={inputCls} /></Field>
+          <div className="flex gap-2">
+            <div className="flex-1"><Field label="Dirección"><input value={sAddr} onChange={(e) => setSAddr(e.target.value)} className={inputCls} /></Field></div>
+            <button type="button" onClick={() => setPinTarget('SUPPLIER')} className="mt-5 flex items-center gap-1 rounded-xl border border-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primary"><MapPin className="h-3.5 w-3.5" /> Mapa</button>
+          </div>
+          <Field label="Datos Bancarios"><input value={sBank} onChange={(e) => setSBank(e.target.value)} className={inputCls} /></Field>
+          <Field label="Notas"><input value={sNotes} onChange={(e) => setSNotes(e.target.value)} className={inputCls} /></Field>
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={sIva} onChange={(e) => setSIva(e.target.checked)} /> Precios incluyen IVA</label>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setSupModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
@@ -879,6 +1289,35 @@ export const CatalogsModule: React.FC<Props> = ({
           </div>
         </form>
       </ModalDialog>
+
+      {/* Location Pin Picker */}
+      <LocationPinPickerModal
+        open={Boolean(pinTarget)}
+        title={pinTarget === 'COMPANY' ? 'Ubicación Base Empresa' : pinTarget === 'CLIENT' ? 'Ubicación Cliente / Sede' : 'Ubicación Proveedor'}
+        initialLat={pinTarget === 'COMPANY' ? cLat : pinTarget === 'CLIENT' ? clLat : sLat}
+        initialLng={pinTarget === 'COMPANY' ? cLng : pinTarget === 'CLIENT' ? clLng : sLng}
+        initialAddress={pinTarget === 'COMPANY' ? cAddr : pinTarget === 'CLIENT' ? clAddr : sAddr}
+        onClose={() => setPinTarget(null)}
+        onSelect={(loc) => {
+          if (pinTarget === 'COMPANY') {
+            setCLat(loc.lat); setCLng(loc.lng); setCAddr(loc.address); setCMaps(loc.mapsUrl);
+          } else if (pinTarget === 'CLIENT') {
+            setClLat(loc.lat); setClLng(loc.lng); setClAddr(loc.address); setClMaps(loc.mapsUrl);
+          } else if (pinTarget === 'SUPPLIER') {
+            setSLat(loc.lat); setSLng(loc.lng); setSAddr(loc.address); setSMaps(loc.mapsUrl);
+          }
+          setPinTarget(null);
+        }}
+      />
+
+      {/* QR Product Label */}
+      <QrLabelModal
+        open={Boolean(qrProduct)}
+        code={qrProduct?.sku || ''}
+        title={qrProduct?.description || ''}
+        subtitle={`${qrProduct?.category || ''} · ${qrProduct?.uom || ''}`}
+        onClose={() => setQrProduct(null)}
+      />
 
       <ConfirmDialog open={Boolean(delProd)} title={`Eliminar ${delProd?.sku || ''}`} message="¿Eliminar este producto del catálogo?" danger busy={busy} onCancel={() => setDelProd(null)} onConfirm={() => { if (!delProd) return; setBusy(true); void deleteProduct(db, wsId, user, role, delProd).then(() => { onNotify('Producto eliminado.'); setDelProd(null); }).finally(() => setBusy(false)); }} />
       <ConfirmDialog open={Boolean(delCli)} title="Eliminar cliente / sede" message={`¿Eliminar ${delCli?.name || ''}?`} danger busy={busy} onCancel={() => setDelCli(null)} onConfirm={() => { if (!delCli) return; setBusy(true); void deleteClientSite(db, wsId, delCli.id).then(() => { onNotify('Cliente eliminado.'); setDelCli(null); }).finally(() => setBusy(false)); }} />

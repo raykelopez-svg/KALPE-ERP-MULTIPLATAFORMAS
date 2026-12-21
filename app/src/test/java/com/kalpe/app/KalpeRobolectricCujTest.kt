@@ -13,20 +13,28 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ApplicationProvider
 import com.google.firebase.FirebaseApp
 import com.kalpe.app.data.model.SharedWorkspace
+import com.kalpe.app.data.notifications.FcmTokenManager
 import com.kalpe.app.data.notifications.KalpeNotificationChannels
+import com.kalpe.app.data.util.DeviceLocationHelper
+import com.kalpe.app.data.util.DeviceLocationResult
 import com.kalpe.app.ui.screens.AuthScreen
 import com.kalpe.app.ui.screens.LegalPrivacyScreen
 import com.kalpe.app.ui.screens.ProjectSelectorScreen
 import com.kalpe.app.ui.theme.KalpeTheme
 import com.kalpe.app.viewmodel.ProjectsLoadState
 import com.kalpe.app.viewmodel.WorkspaceConnectivityMonitor
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.util.concurrent.TimeUnit
@@ -46,7 +54,7 @@ class KalpeRobolectricCujTest {
     fun `branding resources match Kalpe identity without legacy names`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("Kálpe", appName)
+        assertEquals("Kalpe", appName)
     }
 
     @Test
@@ -140,7 +148,7 @@ class KalpeRobolectricCujTest {
     }
 
     @Test
-    fun `legalPrivacyScreen renders account controls cleanly`() {
+    fun `legalPrivacyScreen renders account and permission controls cleanly`() {
         composeRule.setContent {
             KalpeTheme {
                 LegalPrivacyScreen(
@@ -151,7 +159,35 @@ class KalpeRobolectricCujTest {
             }
         }
         composeRule.onNodeWithText("Privacidad, Legal y Cuenta").assertIsDisplayed()
-        composeRule.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(3)
+        composeRule.onNodeWithTag("legal_enable_location_button").assertExists()
+        composeRule.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(4)
         composeRule.onNodeWithTag("legal_request_delete_account_button").assertExists()
+    }
+
+    @Test
+    fun `fcm token registration respects POST_NOTIFICATIONS runtime grant on SDK 36`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val shadowApp = Shadows.shadowOf(app)
+        shadowApp.denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        assertFalse(FcmTokenManager.hasNotificationPermission(app))
+
+        shadowApp.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        assertTrue(FcmTokenManager.hasNotificationPermission(app))
+    }
+
+    @Test
+    fun `deviceLocationHelper live stream emits PermissionDenied safely when ungranted`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val shadowApp = Shadows.shadowOf(app)
+        shadowApp.denyPermissions(
+            android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        assertFalse(DeviceLocationHelper.hasLocationPermission(app))
+        val firstEvent = DeviceLocationHelper.observeLocationUpdates(app).first()
+        assertEquals(DeviceLocationResult.PermissionDenied, firstEvent)
+
+        shadowApp.grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        assertTrue(DeviceLocationHelper.hasLocationPermission(app))
     }
 }

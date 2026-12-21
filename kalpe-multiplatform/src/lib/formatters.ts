@@ -1,16 +1,28 @@
 import type {
+  ClientInvoice,
   Company,
   DeliveryNote,
+  EppRecord,
+  MachineryAsset,
   MachineryMovement,
+  MachineryTechnician,
+  MaintenanceTask,
+  NoteTemplateConfig,
+  NoteTemplateType,
+  OperationSupervision,
   PayrollRecord,
   Product,
   PurchaseRequest,
+  QuoteDraftDocument,
+  SalesOpportunity,
   TransportTrip,
+  VendorInvoice,
   Worker,
   WorkerLoan,
   WorkspaceAccessRequest,
   WorkspaceInviteCode,
 } from './types';
+import { NOTE_TEMPLATE_TYPES } from './types';
 
 export function formatUsd(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -70,6 +82,103 @@ export function formatTimestamp(value: unknown): string {
   return String(value);
 }
 
+// ---------- SECURITY HELPERS (MATCHING ANDROID ProjectSecurityHelper) ----------
+export function normalizeUsername(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '');
+}
+
+export function isValidUsername(raw: string): boolean {
+  const trimmed = raw.trim().toLowerCase();
+  const normalized = normalizeUsername(raw);
+  return normalized.length >= 3 && normalized.length <= 32 && normalized === trimmed;
+}
+
+export function generateSaltHex(byteLength = 12): string {
+  const arr = new Uint8Array(byteLength);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(arr);
+  } else {
+    for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(arr)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function sha256Hex(text: string): Promise<string> {
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function hashMemberPasswordSha256(salt: string, rawPassword: string): Promise<string> {
+  const payload = `${salt.trim()}|NEXUSERP_MEMBER_V1|${rawPassword.trim()}`;
+  return sha256Hex(payload);
+}
+
+// ---------- GEO & MAPS HELPERS ----------
+export function distanceKmHaversine(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Number((R * c).toFixed(2));
+}
+
+export function resolveGoogleMapsCoordsFromText(raw: string): { lat: number; lng: number } | null {
+  const text = (raw || '').trim();
+  if (!text) return null;
+  const patterns = [
+    /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+    /[?&](?:q|ll|destination|origin)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+    /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/,
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m) {
+      const lat = Number(m[1]);
+      const lng = Number(m[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        return { lat, lng };
+      }
+    }
+  }
+  return null;
+}
+
+export function buildGoogleMapsDirectionsUrl(
+  originLat: number,
+  originLng: number,
+  stops: Array<{ lat: number; lng: number; address?: string; name?: string }>
+): string {
+  const validStops = stops.filter(
+    (s) => Number.isFinite(s.lat) && Number.isFinite(s.lng) && (s.lat !== 0 || s.lng !== 0)
+  );
+  if (validStops.length === 0) {
+    const first = stops[0];
+    const query = encodeURIComponent(first?.address || first?.name || 'Caracas, Venezuela');
+    return `https://www.google.com/maps/search/?api=1&query=${query}`;
+  }
+  const dest = validStops[validStops.length - 1];
+  const waypoints = validStops.slice(0, -1).map((s) => `${s.lat},${s.lng}`).join('|');
+  const origin = `${originLat || 10.4806},${originLng || -66.9036}`;
+  const base = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest.lat},${dest.lng}&travelmode=driving`;
+  return waypoints ? `${base}&waypoints=${encodeURIComponent(waypoints)}` : base;
+}
+
+// ---------- RUBRO & ISOLATION HELPERS ----------
 export type ProductRubroKey =
   | 'UNIFORMES_EPP'
   | 'PRODUCTOS_LIMPIEZA'
@@ -120,11 +229,6 @@ export function classifyProductRubro(p: Product): { key: ProductRubroKey; label:
   return { key: 'MATERIALES_LIMPIEZA', label: 'Materiales Limpieza' };
 }
 
-/**
- * Strict company isolation for workers:
- * Returns ONLY workers belonging to `activeCompanyId` PLUS workers currently
- * loaned INTO `activeCompanyId` via an active `WorkerLoan`.
- */
 export function getCompanyScopedWorkers(
   allWorkers: Worker[],
   allLoans: WorkerLoan[],
@@ -159,12 +263,6 @@ export function companyCodeTag(company: Company): string {
   return `[EMP:${short || company.id.slice(0, 6).toUpperCase()}]`;
 }
 
-/**
- * Strict company scoping for invite codes matching Android:
- * 1) Explicit `companyId` field stored by Android (highest priority, strict!)
- * 2) `[EMP:SHORTNAME]` tag inside `label`
- * 3) Prefix match `${SHORTNAME}-` or explicit company name/shortName in `label` or `companyName`
- */
 export function belongsToCompanyInviteCode(
   code: WorkspaceInviteCode,
   company: Company | null
@@ -209,6 +307,7 @@ export function belongsToCompanyAccessRequest(
   return false;
 }
 
+// ---------- CSV & SENIAT EXPORTERS ----------
 export function exportRowsToCsv(
   filename: string,
   headers: string[],
@@ -222,7 +321,11 @@ export function exportRowsToCsv(
     return str;
   };
   const csv = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\n');
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  downloadTextFile(filename, '\uFEFF' + csv, 'text/csv;charset=utf-8;');
+}
+
+export function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8;'): void {
+  const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -231,8 +334,230 @@ export function exportRowsToCsv(
   URL.revokeObjectURL(url);
 }
 
+/**
+ * Generates official SENIAT Tab-delimited IVA Withholding TXT file (Providencia 0049)
+ */
+export function exportSeniatRetencionTxt(
+  company: Company | null,
+  invoices: VendorInvoice[],
+  periodYm: string,
+  bcvRate: number
+): void {
+  const agentRif = (company?.rif || 'J000000000').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  const cleanYm = periodYm.replace(/[^0-9]/g, '').slice(0, 6) || todayIso().slice(0, 7).replace('-', '');
+  const lines = invoices
+    .filter((i) => i.status !== 'ANULADA' && i.withholdingUsd > 0)
+    .map((inv, idx) => {
+      const vendorRif = (inv.supplierRif || 'J000000000').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      const rate = inv.bcvRate > 0 ? inv.bcvRate : bcvRate;
+      const totalBs = ((inv.subtotalUsd + inv.ivaUsd) * rate).toFixed(2);
+      const baseBs = (inv.subtotalUsd * rate).toFixed(2);
+      const retBs = (inv.withholdingUsd * rate).toFixed(2);
+      const voucher = inv.withholdingVoucherNo || `${cleanYm}${String(idx + 1).padStart(8, '0')}`;
+      return [
+        agentRif,
+        cleanYm,
+        inv.issueDate || todayIso(),
+        'C',
+        '01',
+        vendorRif,
+        inv.invoiceNumber || '0',
+        inv.controlNumber || '00-0',
+        totalBs,
+        baseBs,
+        retBs,
+        '0',
+        voucher,
+        '0.00',
+        '16.00',
+        '0',
+      ].join('\t');
+    });
+
+  downloadTextFile(
+    `SENIAT_IVA_${company?.shortName || 'KALPE'}_${cleanYm}.txt`,
+    lines.join('\r\n')
+  );
+}
+
+export function exportSeniatBooksCsv(
+  type: 'COMPRA' | 'VENTA',
+  company: Company | null,
+  vendorInvoices: VendorInvoice[],
+  clientInvoices: ClientInvoice[],
+  bcvRate: number
+): void {
+  if (type === 'COMPRA') {
+    const rows = vendorInvoices
+      .filter((i) => i.status !== 'ANULADA')
+      .map((i, idx) => {
+        const rate = i.bcvRate > 0 ? i.bcvRate : bcvRate;
+        return [
+          idx + 1,
+          i.issueDate,
+          i.supplierRif,
+          i.supplierName,
+          i.invoiceNumber,
+          i.controlNumber,
+          i.withholdingVoucherNo || '—',
+          i.subtotalUsd.toFixed(2),
+          i.ivaUsd.toFixed(2),
+          i.withholdingUsd.toFixed(2),
+          (i.subtotalUsd * rate).toFixed(2),
+          (i.ivaUsd * rate).toFixed(2),
+          (i.withholdingUsd * rate).toFixed(2),
+          i.status,
+        ];
+      });
+    exportRowsToCsv(
+      `Libro_Compras_${company?.shortName || 'Kalpe'}_${todayIso()}.csv`,
+      [
+        'N°',
+        'Fecha',
+        'RIF Proveedor',
+        'Proveedor',
+        'Factura',
+        'Control',
+        'Comprobante Ret.',
+        'Base USD',
+        'IVA USD',
+        'Retenido USD',
+        'Base Bs',
+        'IVA Bs',
+        'Retenido Bs',
+        'Estado',
+      ],
+      rows
+    );
+  } else {
+    const rows = clientInvoices
+      .filter((i) => i.status !== 'ANULADA')
+      .map((i, idx) => {
+        const rate = i.bcvRate > 0 ? i.bcvRate : bcvRate;
+        return [
+          idx + 1,
+          i.issueDate,
+          i.clientRif || '—',
+          i.clientName,
+          i.invoiceNumber,
+          i.controlNumber,
+          i.subtotalUsd.toFixed(2),
+          i.ivaUsd.toFixed(2),
+          i.totalUsd.toFixed(2),
+          (i.totalUsd * rate).toFixed(2),
+          i.status,
+        ];
+      });
+    exportRowsToCsv(
+      `Libro_Ventas_${company?.shortName || 'Kalpe'}_${todayIso()}.csv`,
+      ['N°', 'Fecha', 'RIF Cliente', 'Cliente', 'Factura', 'Control', 'Base USD', 'IVA USD', 'Total USD', 'Total Bs', 'Estado'],
+      rows
+    );
+  }
+}
+
+// ---------- TEMPLATE RESOLUTION & PRINT ENGINE (ALL 12 TYPES) ----------
+export function resolveTemplate(
+  templates: NoteTemplateConfig[] | undefined,
+  company: Company | null,
+  type: NoteTemplateType
+): NoteTemplateConfig {
+  const found = (templates || []).find((t) => t.templateType === type);
+  const meta = NOTE_TEMPLATE_TYPES.find((m) => m.code === type)!;
+  return {
+    id: found?.id || type,
+    userId: found?.userId || '',
+    companyId: found?.companyId || company?.id || '',
+    templateType: type,
+    customTitle: found?.customTitle || meta.defaultTitle,
+    customSubtitle: found?.customSubtitle || '',
+    headerNote: found?.headerNote || company?.pdfHeaderNote || '',
+    introText:
+      found?.introText ||
+      (type === 'NOTA_ENTREGA' ? company?.pdfDeliveryIntro || '' : type === 'MAQUINARIA_TR_RT' ? company?.pdfMachineryIntro || '' : ''),
+    legalClause: found?.legalClause || '',
+    footerNote: found?.footerNote || company?.pdfFooterNote || '',
+    signatureLeftLabel: found?.signatureLeftLabel || 'ENTREGADO POR',
+    signatureCenterLabel: found?.signatureCenterLabel || 'TRANSPORTADO / SUPERVISADO POR',
+    signatureRightLabel: found?.signatureRightLabel || 'RECIBIDO CONFORME',
+    logoPosition: found?.logoPosition || 'LEFT',
+    logoScale: found?.logoScale || 1.0,
+    fontScale: found?.fontScale || 1.0,
+    primaryColorHex: found?.primaryColorHex || '#1B365D',
+    accentColorHex: found?.accentColorHex || '#0F766E',
+    showPrices: found?.showPrices ?? true,
+    showCodes: found?.showCodes ?? true,
+    showSignatures: found?.showSignatures ?? true,
+  };
+}
+
+export function wrapDocumentHtml(
+  title: string,
+  tpl: NoteTemplateConfig,
+  company: Company | null,
+  docCode: string,
+  statusLabel: string,
+  statusTone: 'teal' | 'red' | 'blue',
+  metaPairs: Array<[string, string]>,
+  bodyContentHtml: string,
+  totalsHtml = '',
+  signatureNames: [string, string, string] = ['', '', '']
+): string {
+  const primary = tpl.primaryColorHex || '#1B365D';
+  const accent = tpl.accentColorHex || '#0F766E';
+  const badgeBg = statusTone === 'red' ? '#FBEAEA' : statusTone === 'blue' ? '#EFF6FF' : '#E0F2EF';
+  const badgeColor = statusTone === 'red' ? '#B91C1C' : statusTone === 'blue' ? '#1D4ED8' : accent;
+  const logoSize = Math.round(48 * (tpl.logoScale || 1));
+  const fontSize = (13 * (tpl.fontScale || 1)).toFixed(1);
+  const logoSrc = company?.customLogoBase64?.startsWith('data:') ? company.customLogoBase64 : '/kalpe-logo-192.png';
+
+  const metaHtml = metaPairs
+    .map(([k, v]) => `<div><strong>${k}:</strong> ${v || '—'}</div>`)
+    .join('');
+
+  const flexDir = tpl.logoPosition === 'RIGHT' ? 'row-reverse' : 'row';
+
+  return `
+    <div style="font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:#111827;font-size:${fontSize}px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid ${primary};padding-bottom:14px;margin-bottom:16px;flex-direction:${flexDir};">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <img src="${logoSrc}" style="width:${logoSize}px;height:${logoSize}px;object-fit:contain;border-radius:8px;border:1px solid #E5E7EB;padding:2px;" alt="Logo" />
+          <div>
+            <h1 style="margin:0;color:${primary};font-size:1.45em;">${company?.name || 'Kalpe ERP'}</h1>
+            <div style="font-size:0.85em;color:#4B5563;">RIF: ${company?.rif || '—'} · ${company?.fiscalAddress || ''}</div>
+            ${tpl.headerNote ? `<div style="font-size:0.82em;color:${accent};font-weight:700;margin-top:2px;">${tpl.headerNote}</div>` : ''}
+          </div>
+        </div>
+        <div style="text-align:${tpl.logoPosition === 'CENTER' ? 'center' : 'right'};">
+          <div style="font-size:0.85em;color:${primary};font-weight:800;text-transform:uppercase;">${tpl.customTitle}</div>
+          ${tpl.customSubtitle ? `<div style="font-size:0.78em;color:#6B7280;">${tpl.customSubtitle}</div>` : ''}
+          ${tpl.showCodes ? `<div style="font-size:1.35em;font-weight:800;font-family:monospace;margin-top:2px;">${docCode}</div>` : ''}
+          <span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:0.82em;font-weight:700;background:${badgeBg};color:${badgeColor};margin-top:4px;">${statusLabel}</span>
+        </div>
+      </div>
+      ${tpl.introText ? `<p style="margin:0 0 12px 0;color:#374151;line-height:1.4;">${tpl.introText}</p>` : ''}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;background:#F3F4F6;padding:12px 14px;border-radius:10px;margin-bottom:14px;">
+        ${metaHtml}
+      </div>
+      ${bodyContentHtml}
+      ${totalsHtml}
+      ${tpl.legalClause ? `<div style="margin-top:14px;padding:10px 12px;border-left:3px solid ${accent};background:#F9FAFB;font-size:0.85em;color:#374151;">${tpl.legalClause}</div>` : ''}
+      ${
+        tpl.showSignatures
+          ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:52px;text-align:center;font-size:0.85em;">
+              <div style="border-top:1px solid #4B5563;padding-top:8px;"><strong>${tpl.signatureLeftLabel}</strong><br/>${signatureNames[0]}</div>
+              <div style="border-top:1px solid #4B5563;padding-top:8px;"><strong>${tpl.signatureCenterLabel}</strong><br/>${signatureNames[1]}</div>
+              <div style="border-top:1px solid #4B5563;padding-top:8px;"><strong>${tpl.signatureRightLabel}</strong><br/>${signatureNames[2]}</div>
+            </div>`
+          : ''
+      }
+      ${tpl.footerNote ? `<div style="margin-top:26px;border-top:1px solid #E5E7EB;padding-top:10px;font-size:0.82em;color:#6B7280;text-align:center;">${tpl.footerNote}</div>` : ''}
+    </div>
+  `;
+}
+
 function openPrintWindow(title: string, bodyHtml: string): void {
-  const win = window.open('', '_blank', 'width=940,height=760');
+  const win = window.open('', '_blank', 'width=960,height=780');
   if (!win) {
     window.print();
     return;
@@ -243,22 +568,12 @@ function openPrintWindow(title: string, bodyHtml: string): void {
     <meta charset="utf-8" />
     <title>${title}</title>
     <style>
-      body { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #111827; padding: 28px 34px; font-size: 13px; }
-      .header { display:flex; justify-content:space-between; align-items:flex-start; border-bottom:3px solid #1B365D; padding-bottom:14px; margin-bottom:18px; }
-      .brand { display:flex; align-items:center; gap:12px; }
-      .logo { width:48px; height:48px; object-fit:contain; border-radius:8px; border:1px solid #E5E7EB; padding:2px; }
-      .badge { display:inline-block; padding:3px 10px; border-radius:999px; font-size:11px; font-weight:700; background:#E0F2EF; color:#0F766E; }
-      .badge-red { background:#FBEAEA; color:#B91C1C; }
-      .meta { display:grid; grid-template-columns:1fr 1fr; gap:8px 20px; background:#F3F4F6; padding:12px 14px; border-radius:10px; margin-bottom:14px; }
-      table { width:100%; border-collapse:collapse; margin-top:12px; font-size:12px; }
-      th { background:#1B365D; color:#fff; text-align:left; padding:8px; }
-      td { padding:7px 8px; border-bottom:1px solid #D0D5DD; vertical-align:top; }
+      body { margin: 0; padding: 26px 32px; background: #fff; }
+      table { width:100%; border-collapse:collapse; margin-top:10px; font-size:0.92em; }
+      th { background:#1B365D; color:#fff; text-align:left; padding:7px 8px; }
+      td { padding:6px 8px; border-bottom:1px solid #D0D5DD; vertical-align:top; }
       .right { text-align:right; font-family:monospace; }
-      .totals { margin-top:16px; text-align:right; font-size:13px; }
-      .signs { display:grid; grid-template-columns:repeat(3,1fr); gap:24px; margin-top:56px; text-align:center; font-size:11px; }
-      .line { border-top:1px solid #4B5563; padding-top:8px; }
-      .footer { margin-top:32px; border-top:1px solid #E5E7EB; padding-top:10px; font-size:11px; color:#6B7280; text-align:center; }
-      @media print { body { padding: 12px; } }
+      @media print { body { padding: 10px; } }
     </style>
   </head>
   <body>${bodyHtml}<script>window.onload = () => { window.print(); };</script></body>
@@ -269,252 +584,510 @@ function openPrintWindow(title: string, bodyHtml: string): void {
 export function printDeliveryNoteDocument(
   note: DeliveryNote,
   company: Company | null,
-  bcvRate: number
+  bcvRate: number,
+  templates?: NoteTemplateConfig[]
 ): void {
+  const typeKey: NoteTemplateType =
+    note.noteType === 'RETORNO'
+      ? 'NOTA_RETORNO'
+      : note.serviceType === 'SERVICIO_ESPECIAL'
+      ? 'SERVICIO_ESPECIAL'
+      : 'NOTA_ENTREGA';
+  const tpl = resolveTemplate(templates, company, typeKey);
   const rowsHtml = note.items
     .map(
       (item, idx) => `
       <tr>
         <td>${idx + 1}</td>
-        <td style="font-family:monospace;">${item.sku || '—'}</td>
+        ${tpl.showCodes ? `<td style="font-family:monospace;">${item.sku || '—'}</td>` : ''}
         <td>${item.description}</td>
         <td class="right">${formatQty(item.quantity)} ${item.uom || ''}</td>
-        <td class="right">${formatUsd(item.unitCostUsd)}</td>
-        <td class="right">${formatUsd(item.quantity * item.unitCostUsd)}</td>
+        ${tpl.showPrices ? `<td class="right">${formatUsd(item.unitCostUsd)}</td><td class="right">${formatUsd(item.quantity * item.unitCostUsd)}</td>` : ''}
       </tr>`
     )
     .join('');
 
-  const typeLabel = note.noteType === 'RETORNO' ? 'NOTA DE RETORNO A ALMACÉN' : 'NOTA DE ENTREGA';
-  const badgeCls = note.status === 'ANULADA' ? 'badge badge-red' : 'badge';
-
-  openPrintWindow(
-    `${typeLabel} ${note.controlNumber}`,
-    `<div class="header">
-      <div class="brand">
-        <img src="/kalpe-logo-192.png" class="logo" alt="Kalpe" />
-        <div>
-          <h1 style="margin:0;color:#1B365D;font-size:20px;">${company?.name || 'Kalpe ERP'}</h1>
-          <div style="font-size:11px;color:#4B5563;">RIF: ${company?.rif || '—'} · ${company?.fiscalAddress || ''}</div>
-        </div>
-      </div>
-      <div style="text-align:right;">
-        <div style="font-size:11px;color:#4B5563;font-weight:700;">${typeLabel}</div>
-        <div style="font-size:18px;font-weight:800;font-family:monospace;">${note.controlNumber}</div>
-        <span class="${badgeCls}">${note.status}</span>
-      </div>
-    </div>
-    <div class="meta">
-      <div><strong>Cliente / Sede:</strong> ${note.clientName}</div>
-      <div><strong>Fecha / Emisión:</strong> ${formatTimestamp(note.createdAt)}</div>
-      <div><strong>Recibe:</strong> ${note.receiverName}</div>
-      <div><strong>Despacha:</strong> ${note.dispatcherName}</div>
-      <div><strong>Transporte:</strong> ${note.carrierName || 'Retiro en almacén'}</div>
-      <div><strong>Modalidad:</strong> ${note.serviceType || 'FIJO'} · ${note.noteScope || 'MATERIALES'}</div>
-      <div><strong>Tasa BCV:</strong> Bs. ${(note.bcvRateAtIssue || bcvRate).toFixed(2)}</div>
-      <div><strong>Despacho:</strong> ${note.dispatchStatus || 'SIN_DESPACHO'}</div>
-      <div style="grid-column:1 / -1;"><strong>Observaciones:</strong> ${note.notes || 'Sin observaciones'}</div>
-    </div>
+  const tableHtml = `
     ${note.status === 'ANULADA' ? `<div style="margin-bottom:12px;padding:10px;background:#FBEAEA;color:#B91C1C;border-radius:8px;"><strong>ANULADA:</strong> ${note.voidReason}</div>` : ''}
     <table>
-      <thead><tr><th>#</th><th>SKU</th><th>Descripción</th><th class="right">Cantidad</th><th class="right">Costo Unit.</th><th class="right">Subtotal</th></tr></thead>
+      <thead><tr><th>#</th>${tpl.showCodes ? '<th>SKU</th>' : ''}<th>Descripción</th><th class="right">Cantidad</th>${tpl.showPrices ? '<th class="right">Costo Unit.</th><th class="right">Subtotal</th>' : ''}</tr></thead>
       <tbody>${rowsHtml}</tbody>
-    </table>
-    <div class="totals">
-      <div><strong>Total USD:</strong> <span style="font-family:monospace;font-size:15px;">${formatUsd(note.totalUsd)}</span></div>
-      <div style="color:#4B5563;font-size:12px;">Equivalente BCV: ${formatBs(note.totalUsd, note.bcvRateAtIssue || bcvRate)}</div>
-    </div>
-    <div class="signs">
-      <div class="line"><strong>ENTREGADO POR</strong><br/>${note.dispatcherName}</div>
-      <div class="line"><strong>TRANSPORTADO POR</strong><br/>${note.carrierName || '—'}</div>
-      <div class="line"><strong>RECIBIDO CONFORME</strong><br/>${note.receiverName}</div>
-    </div>
-    ${company?.pdfFooterNote ? `<div class="footer">${company.pdfFooterNote}</div>` : ''}`
+    </table>`;
+
+  const totalsHtml = tpl.showPrices
+    ? `<div style="margin-top:14px;text-align:right;">
+        <div><strong>Total USD:</strong> <span style="font-family:monospace;font-size:1.15em;">${formatUsd(note.totalUsd)}</span></div>
+        <div style="color:#4B5563;font-size:0.9em;">Equivalente BCV: ${formatBs(note.totalUsd, note.bcvRateAtIssue || bcvRate)}</div>
+      </div>`
+    : '';
+
+  const html = wrapDocumentHtml(
+    `${tpl.customTitle} ${note.controlNumber}`,
+    tpl,
+    company,
+    note.controlNumber,
+    note.status,
+    note.status === 'ANULADA' ? 'red' : 'teal',
+    [
+      ['Cliente / Sede', note.clientName],
+      ['Fecha Emisión', formatTimestamp(note.createdAt)],
+      ['Recibe', note.receiverName],
+      ['Despacha', note.dispatcherName],
+      ['Transporte', note.carrierName || 'Retiro en almacén'],
+      ['Modalidad', `${note.serviceType || 'FIJO'} · ${note.noteScope || 'MATERIALES'}`],
+      ['Tasa BCV', `Bs. ${(note.bcvRateAtIssue || bcvRate).toFixed(2)}`],
+      ['Despacho / Viaje', `${note.dispatchStatus || 'SIN_DESPACHO'} ${note.transportTripCode ? '· ' + note.transportTripCode : ''}`],
+      ['Observaciones', note.notes || 'Sin observaciones'],
+      ['Motivo / Ref.', note.returnReason || note.referenceNoteCode || note.specialServiceCode || '—'],
+    ],
+    tableHtml,
+    totalsHtml,
+    [note.dispatcherName, note.carrierName || '—', note.receiverName]
   );
+
+  openPrintWindow(`${tpl.customTitle} ${note.controlNumber}`, html);
 }
 
 export function printPurchaseOrderDocument(
   req: PurchaseRequest,
   company: Company | null,
-  bcvRate: number
+  bcvRate: number,
+  templates?: NoteTemplateConfig[]
 ): void {
+  const tpl = resolveTemplate(templates, company, 'ORDEN_COMPRA');
   const rowsHtml = req.items
     .map(
       (i, idx) => `
       <tr>
         <td>${idx + 1}</td>
-        <td style="font-family:monospace;">${i.sku || '—'}</td>
+        ${tpl.showCodes ? `<td style="font-family:monospace;">${i.sku || '—'}</td>` : ''}
         <td>${i.description}</td>
         <td class="right">${formatQty(i.quantity)} ${i.uom || ''}</td>
-        <td class="right">${formatUsd(i.unitCostUsd)}</td>
-        <td class="right">${formatUsd(i.quantity * i.unitCostUsd)}</td>
+        ${tpl.showPrices ? `<td class="right">${formatUsd(i.unitCostUsd)}</td><td class="right">${formatUsd(i.quantity * i.unitCostUsd)}</td>` : ''}
       </tr>`
     )
     .join('');
 
-  openPrintWindow(
+  const tableHtml = `<table>
+    <thead><tr><th>#</th>${tpl.showCodes ? '<th>SKU</th>' : ''}<th>Descripción</th><th class="right">Cantidad</th>${tpl.showPrices ? '<th class="right">Precio Unit.</th><th class="right">Subtotal</th>' : ''}</tr></thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>`;
+
+  const totalsHtml = tpl.showPrices
+    ? `<div style="margin-top:14px;text-align:right;">
+        <div>Subtotal: <strong>${formatUsd(req.subtotalUsd)}</strong></div>
+        <div>IVA: <strong>${formatUsd(req.ivaUsd)}</strong></div>
+        <div>Retención IVA: <strong>-${formatUsd(req.withholdingUsd)}</strong></div>
+        <div style="font-size:1.15em;margin-top:4px;">Total Neto: <strong>${formatUsd(req.totalUsd)}</strong></div>
+        <div style="font-size:0.88em;color:#4B5563;">${formatBs(req.totalUsd, bcvRate)}</div>
+      </div>`
+    : '';
+
+  const html = wrapDocumentHtml(
     `Orden de Compra ${req.requestCode}`,
-    `<div class="header">
-      <div class="brand">
-        <img src="/kalpe-logo-192.png" class="logo" alt="Kalpe" />
-        <div>
-          <h1 style="margin:0;color:#1B365D;font-size:20px;">${company?.name || 'Kalpe ERP'}</h1>
-          <div style="font-size:11px;color:#4B5563;">RIF: ${company?.rif || '—'}</div>
-        </div>
-      </div>
-      <div style="text-align:right;">
-        <div style="font-size:11px;color:#4B5563;font-weight:700;">ORDEN / SOLICITUD DE COMPRA</div>
-        <div style="font-size:18px;font-weight:800;font-family:monospace;">${req.requestCode}</div>
-        <span class="badge">${req.status}</span>
-      </div>
-    </div>
-    <div class="meta">
-      <div><strong>Título:</strong> ${req.title}</div>
-      <div><strong>Proveedor:</strong> ${req.supplierName}</div>
-      <div><strong>Solicitante:</strong> ${req.requesterName}</div>
-      <div><strong>Urgencia:</strong> ${req.urgency}</div>
-      <div style="grid-column:1 / -1;"><strong>Justificación:</strong> ${req.justification || '—'}</div>
-    </div>
-    <table>
-      <thead><tr><th>#</th><th>SKU</th><th>Descripción</th><th class="right">Cantidad</th><th class="right">Precio Unit.</th><th class="right">Subtotal</th></tr></thead>
-      <tbody>${rowsHtml}</tbody>
-    </table>
-    <div class="totals">
-      <div>Subtotal: <strong>${formatUsd(req.subtotalUsd)}</strong></div>
-      <div>IVA: <strong>${formatUsd(req.ivaUsd)}</strong></div>
-      <div>Retención IVA: <strong>-${formatUsd(req.withholdingUsd)}</strong></div>
-      <div style="font-size:15px;margin-top:4px;">Total Neto: <strong>${formatUsd(req.totalUsd)}</strong></div>
-      <div style="font-size:11px;color:#4B5563;">${formatBs(req.totalUsd, bcvRate)}</div>
-    </div>
-    <div class="signs">
-      <div class="line"><strong>SOLICITADO POR</strong><br/>${req.requesterName}</div>
-      <div class="line"><strong>APROBADO GERENCIA</strong><br/>${req.approverNotes || 'Firma y Sello'}</div>
-      <div class="line"><strong>RECEPCIÓN ALMACÉN</strong><br/>Fecha y Firma</div>
-    </div>`
+    tpl,
+    company,
+    req.requestCode,
+    req.status,
+    req.status === 'RECHAZADA' ? 'red' : 'teal',
+    [
+      ['Título', req.title],
+      ['Proveedor', req.supplierName],
+      ['Solicitante', req.requesterName],
+      ['Urgencia', req.urgency],
+      ['Justificación', req.justification || '—'],
+      ['Decisión Gerencia', req.approverNotes || '—'],
+    ],
+    tableHtml,
+    totalsHtml,
+    [req.requesterName, req.approverNotes || 'Firma y Sello', 'Recepción Almacén']
   );
+
+  openPrintWindow(`Orden de Compra ${req.requestCode}`, html);
+}
+
+export function printQuoteDraftDocument(
+  draft: QuoteDraftDocument,
+  company: Company | null,
+  bcvRate: number,
+  templates?: NoteTemplateConfig[]
+): void {
+  const tpl = resolveTemplate(templates, company, 'COTIZACION_COMPRA');
+  const rowsHtml = draft.items
+    .map(
+      (i, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        ${tpl.showCodes ? `<td style="font-family:monospace;">${i.sku}</td>` : ''}
+        <td>${i.description}</td>
+        <td>${i.selectedSupplierName || 'Sin asignar'}</td>
+        <td class="right">${formatQty(i.quantity)} ${i.uom}</td>
+        ${tpl.showPrices ? `<td class="right">${formatUsd(i.unitBasePriceUsd)}</td><td class="right">${formatUsd(i.quantity * i.unitBasePriceUsd)}</td>` : ''}
+      </tr>`
+    )
+    .join('');
+
+  const html = wrapDocumentHtml(
+    `Cotización ${draft.quoteCode}`,
+    tpl,
+    company,
+    draft.quoteCode,
+    draft.status,
+    draft.status === 'RECHAZADA' ? 'red' : 'blue',
+    [
+      ['Título', draft.title],
+      ['Modo Lote', draft.batchMode],
+      ['Solicitante', draft.requesterName],
+      ['Observación', draft.observation || '—'],
+    ],
+    `<table><thead><tr><th>#</th>${tpl.showCodes ? '<th>SKU</th>' : ''}<th>Descripción</th><th>Proveedor Adjudicado</th><th class="right">Cant.</th>${tpl.showPrices ? '<th class="right">P. Unit.</th><th class="right">Total</th>' : ''}</tr></thead><tbody>${rowsHtml}</tbody></table>`,
+    tpl.showPrices
+      ? `<div style="margin-top:14px;text-align:right;">
+          <div>Subtotal: <strong>${formatUsd(draft.subtotalUsd)}</strong> · IVA: <strong>${formatUsd(draft.ivaUsd)}</strong></div>
+          <div style="font-size:1.15em;">Total Estimado: <strong>${formatUsd(draft.totalUsd)}</strong> (${formatBs(draft.totalUsd, bcvRate)})</div>
+        </div>`
+      : '',
+    [draft.requesterName, draft.approverNotes || 'Gerencia General', 'Compras']
+  );
+
+  openPrintWindow(`Cotización ${draft.quoteCode}`, html);
 }
 
 export function printPayrollReceiptDocument(
   rec: PayrollRecord,
-  company: Company | null
+  company: Company | null,
+  templates?: NoteTemplateConfig[]
 ): void {
-  openPrintWindow(
-    `Recibo Nómina ${rec.workerName} ${rec.periodLabel}`,
-    `<div class="header">
-      <div class="brand">
-        <img src="/kalpe-logo-192.png" class="logo" alt="Kalpe" />
-        <div>
-          <h1 style="margin:0;color:#1B365D;font-size:20px;">${company?.name || 'Kalpe ERP'}</h1>
-          <div style="font-size:11px;color:#4B5563;">RIF: ${company?.rif || '—'}</div>
-        </div>
-      </div>
-      <div style="text-align:right;">
-        <div style="font-size:11px;color:#4B5563;font-weight:700;">RECIBO DE PAGO DE NÓMINA</div>
-        <div style="font-size:15px;font-weight:800;">${rec.periodLabel}</div>
-        <span class="badge">${rec.status}</span>
-      </div>
-    </div>
-    <div class="meta">
-      <div><strong>Trabajador:</strong> ${rec.workerName}</div>
-      <div><strong>Cédula:</strong> ${rec.workerCedula}</div>
-      <div><strong>Cargo:</strong> ${rec.role}</div>
-      <div><strong>Centro / Sede:</strong> ${rec.workCenter}</div>
-      <div><strong>Motivo:</strong> ${rec.settlementReason || 'REGULAR'}</div>
-      <div><strong>Referencia:</strong> ${rec.paymentRef || '—'}</div>
-    </div>
-    <table>
-      <thead><tr><th>Concepto</th><th class="right">Asignación USD</th><th class="right">Deducción USD</th></tr></thead>
-      <tbody>
-        <tr><td>Salario Base</td><td class="right">${formatUsd(rec.baseSalaryUsd)}</td><td class="right">—</td></tr>
-        <tr><td>Cestaticket</td><td class="right">${formatUsd(rec.cestaticketUsd || 0)}</td><td class="right">—</td></tr>
-        <tr><td>Bonos / Otros</td><td class="right">${formatUsd((rec.bonusesUsd || 0) + (rec.nonSalaryBonusesUsd || 0))}</td><td class="right">—</td></tr>
-        <tr><td>Deducciones</td><td class="right">—</td><td class="right">${formatUsd(rec.deductionsUsd)}</td></tr>
-      </tbody>
-    </table>
-    <div class="totals">
-      <div style="font-size:16px;">Neto a Cobrar: <strong>${formatUsd(rec.netPayUsd)}</strong></div>
-      <div style="font-size:12px;color:#4B5563;">Equivalente BCV (${(rec.bcvRate || 1).toFixed(2)}): ${formatBs(rec.netPayUsd, rec.bcvRate || 1)}</div>
-    </div>
-    <div class="signs">
-      <div class="line"><strong>EMITIDO POR RRHH</strong></div>
-      <div class="line"><strong>APROBADO GERENCIA</strong></div>
-      <div class="line"><strong>RECIBÍ CONFORME</strong><br/>${rec.workerName}</div>
-    </div>`
+  const tpl = resolveTemplate(templates, company, 'RECIBO_NOMINA');
+  const tableHtml = `<table>
+    <thead><tr><th>Concepto</th><th class="right">Asignación USD</th><th class="right">Deducción USD</th></tr></thead>
+    <tbody>
+      <tr><td>Salario Base</td><td class="right">${formatUsd(rec.baseSalaryUsd)}</td><td class="right">—</td></tr>
+      <tr><td>Cestaticket</td><td class="right">${formatUsd(rec.cestaticketUsd || 0)}</td><td class="right">—</td></tr>
+      <tr><td>Bonos / Fines / Feriados / Vacaciones / Prestaciones</td><td class="right">${formatUsd((rec.bonusesUsd || 0) + (rec.nonSalaryBonusesUsd || 0) + (rec.weekendHolidayBonusUsd ?? rec.weekendHolidayUsd ?? 0) + (rec.vacationPayUsd ?? rec.vacationBonusUsd ?? 0) + (rec.prestacionesUsd ?? rec.severanceUsd ?? 0) + (rec.liquidationUsd ?? 0))}</td><td class="right">—</td></tr>
+      <tr><td>Deducciones</td><td class="right">—</td><td class="right">${formatUsd(rec.deductionsUsd)}</td></tr>
+    </tbody>
+  </table>`;
+  const totalsHtml = `<div style="margin-top:14px;text-align:right;">
+    <div style="font-size:1.2em;">Neto a Cobrar: <strong>${formatUsd(rec.netPayUsd)}</strong></div>
+    <div style="font-size:0.9em;color:#4B5563;">Equivalente BCV (${(rec.bcvRate || 1).toFixed(2)}): ${formatBs(rec.netPayUsd, rec.bcvRate || 1)}</div>
+  </div>`;
+
+  const html = wrapDocumentHtml(
+    `Recibo Nómina ${rec.workerName}`,
+    tpl,
+    company,
+    rec.periodLabel,
+    rec.status,
+    rec.status === 'ANULADA' ? 'red' : 'teal',
+    [
+      ['Trabajador', rec.workerName],
+      ['Cédula', rec.workerCedula],
+      ['Cargo', rec.role],
+      ['Centro / Sede', rec.workCenter],
+      ['Concepto / Liquidación', rec.settlementReason || 'REGULAR'],
+      ['Referencia Pago', rec.paymentRef || '—'],
+    ],
+    tableHtml,
+    totalsHtml,
+    ['RRHH', 'Gerencia General', rec.workerName]
   );
+
+  openPrintWindow(`Recibo Nómina ${rec.workerName}`, html);
+}
+
+export function printEppActaDocument(
+  records: EppRecord[],
+  company: Company | null,
+  templates?: NoteTemplateConfig[]
+): void {
+  const first = records[0];
+  if (!first) return;
+  const tpl = resolveTemplate(templates, company, 'ACTA_EPP');
+  const rowsHtml = records
+    .map(
+      (r, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        ${tpl.showCodes ? `<td style="font-family:monospace;">${r.itemCode}</td>` : ''}
+        <td>${r.itemDescription}</td>
+        <td class="right">${r.size}</td>
+        <td class="right">${formatQty(r.quantity)}</td>
+        <td>${r.reason}</td>
+      </tr>`
+    )
+    .join('');
+
+  const html = wrapDocumentHtml(
+    `Acta EPP ${first.controlNumber}`,
+    tpl,
+    company,
+    first.controlNumber,
+    first.recordType,
+    first.recordType === 'RETORNO' ? 'blue' : 'teal',
+    [
+      ['Trabajador', `${first.workerName} (${first.workerCedula})`],
+      ['Cargo / Sede', `${first.workerRole} · ${first.workCenter}`],
+      ['Fecha', first.recordDate || todayIso()],
+      ['Entregado por', first.deliveredBy],
+    ],
+    `<table><thead><tr><th>#</th>${tpl.showCodes ? '<th>Código</th>' : ''}<th>Artículo EPP / Uniforme</th><th class="right">Talla</th><th class="right">Cant.</th><th>Motivo</th></tr></thead><tbody>${rowsHtml}</tbody></table>`,
+    '',
+    [first.deliveredBy, 'Seguridad Industrial / SSL', first.workerName]
+  );
+
+  openPrintWindow(`Acta EPP ${first.controlNumber}`, html);
 }
 
 export function printMachineryMovementDocument(
   mv: MachineryMovement,
-  company: Company | null
+  company: Company | null,
+  templates?: NoteTemplateConfig[]
 ): void {
-  openPrintWindow(
+  const tpl = resolveTemplate(templates, company, 'MAQUINARIA_TR_RT');
+  const html = wrapDocumentHtml(
     `${mv.movementType} ${mv.controlNumber}`,
-    `<div class="header">
-      <div class="brand">
-        <img src="/kalpe-logo-192.png" class="logo" alt="Kalpe" />
-        <div>
-          <h1 style="margin:0;color:#1B365D;font-size:20px;">${company?.name || 'Kalpe ERP'}</h1>
-          <div style="font-size:11px;color:#4B5563;">RIF: ${company?.rif || '—'}</div>
-        </div>
-      </div>
-      <div style="text-align:right;">
-        <div style="font-size:11px;color:#4B5563;font-weight:700;">${mv.movementType === 'RETIRO' ? 'NOTA DE RETIRO (RT)' : 'NOTA DE TRASLADO (TR)'}</div>
-        <div style="font-size:18px;font-weight:800;font-family:monospace;">${mv.controlNumber}</div>
-      </div>
-    </div>
-    <div class="meta">
-      <div><strong>Equipo:</strong> ${mv.assetCode} — ${mv.assetDescription}</div>
-      <div><strong>Estado resultante:</strong> ${mv.resultingStatus}</div>
-      <div><strong>Origen:</strong> ${mv.originLocation}</div>
-      <div><strong>Destino:</strong> ${mv.destinationLocation}</div>
-      <div><strong>Transporte:</strong> ${mv.transportName || '—'}</div>
-      <div><strong>Motivo:</strong> ${mv.reason || '—'}</div>
-      <div style="grid-column:1 / -1;"><strong>Observaciones:</strong> ${mv.notes || '—'}</div>
-    </div>
-    <div class="signs">
-      <div class="line"><strong>DESPACHADO POR</strong><br/>${mv.dispatcherName}</div>
-      <div class="line"><strong>TRANSPORTADO POR</strong><br/>${mv.transportName || '—'}</div>
-      <div class="line"><strong>RECIBIDO POR</strong><br/>${mv.receiverName || '—'}</div>
-    </div>`
+    tpl,
+    company,
+    mv.controlNumber,
+    mv.movementType === 'RETIRO' ? 'NOTA DE RETIRO (RT)' : 'NOTA DE TRASLADO (TR)',
+    'blue',
+    [
+      ['Equipo', `${mv.assetCode} — ${mv.assetDescription}`],
+      ['Estado Resultante', mv.resultingStatus],
+      ['Origen', mv.originLocation],
+      ['Destino', mv.destinationLocation],
+      ['Transporte', mv.transportName || '—'],
+      ['Motivo', mv.reason || '—'],
+      ['Observaciones', mv.notes || '—'],
+    ],
+    '',
+    '',
+    [mv.dispatcherName, mv.transportName || '—', mv.receiverName || '—']
   );
+  openPrintWindow(`${mv.movementType} ${mv.controlNumber}`, html);
+}
+
+export function printMachineryScheduleDocument(
+  tasks: MaintenanceTask[],
+  technicians: MachineryTechnician[],
+  assets: MachineryAsset[],
+  monthLabel: string,
+  company: Company | null,
+  templates?: NoteTemplateConfig[]
+): void {
+  const tpl = resolveTemplate(templates, company, 'CRONOGRAMA_MAQUINARIA');
+  const symMap = new Map(technicians.map((t) => [t.fullName.toUpperCase(), t.printSymbol || '●']));
+  const rowsHtml = tasks
+    .map(
+      (t, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td>${t.scheduledDate}</td>
+        <td style="font-family:monospace;">${t.assetCode}</td>
+        <td>${t.assetDescription}</td>
+        <td>${t.location}</td>
+        <td>${symMap.get(t.technicianName.toUpperCase()) || '●'} ${t.technicianName}</td>
+        <td>${t.frequency} (${t.shift})</td>
+        <td>${t.status}</td>
+      </tr>`
+    )
+    .join('');
+
+  const legend = technicians
+    .filter((t) => t.active)
+    .map((t) => `${t.printSymbol || '●'} ${t.fullName} (${t.specialty})`)
+    .join(' · ');
+
+  const html = wrapDocumentHtml(
+    `Cronograma Maquinaria ${monthLabel}`,
+    tpl,
+    company,
+    monthLabel,
+    `${tasks.length} Visitas / ${assets.length} Equipos`,
+    'teal',
+    [
+      ['Mes / Periodo', monthLabel],
+      ['Técnicos Activos', legend || 'Sin técnicos registrados'],
+    ],
+    `<table><thead><tr><th>#</th><th>Fecha</th><th>Código</th><th>Equipo</th><th>Sede</th><th>Técnico</th><th>Frec.</th><th>Estado</th></tr></thead><tbody>${rowsHtml}</tbody></table>`,
+    '',
+    ['Mantenimiento', 'Operaciones', 'Gerencia']
+  );
+
+  openPrintWindow(`Cronograma Maquinaria ${monthLabel}`, html);
+}
+
+export function printSalesProposalDocument(
+  opp: SalesOpportunity,
+  company: Company | null,
+  bcvRate: number,
+  templates?: NoteTemplateConfig[]
+): void {
+  const tpl = resolveTemplate(templates, company, 'PROPUESTA_VENTAS');
+  const rowsHtml = (opp.quotedItems || [])
+    .map(
+      (i, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        ${tpl.showCodes ? `<td style="font-family:monospace;">${i.sku}</td>` : ''}
+        <td>${i.description}</td>
+        <td class="right">${formatQty(i.quantity)} ${i.uom}</td>
+        ${tpl.showPrices ? `<td class="right">${formatUsd(i.saleUnitUsd)}</td><td class="right">${formatUsd(i.quantity * i.saleUnitUsd)}</td>` : ''}
+      </tr>`
+    )
+    .join('');
+
+  const body = `
+    <div style="margin-bottom:10px;"><strong>Alcance Comercial:</strong><br/>${opp.scopeDescription || '—'}</div>
+    ${
+      rowsHtml
+        ? `<table><thead><tr><th>#</th>${tpl.showCodes ? '<th>SKU</th>' : ''}<th>Concepto</th><th class="right">Cant.</th>${tpl.showPrices ? '<th class="right">Precio Unit.</th><th class="right">Total</th>' : ''}</tr></thead><tbody>${rowsHtml}</tbody></table>`
+        : ''
+    }`;
+
+  const totalsHtml = tpl.showPrices
+    ? `<div style="margin-top:14px;text-align:right;">
+        <div>Monto Estimado Total: <strong>${formatUsd(opp.estimatedAmountUsd)}</strong></div>
+        <div>Recurrente Mensual: <strong>${formatUsd(opp.monthlyRecurringUsd)}/mes</strong></div>
+        <div style="font-size:0.88em;color:#4B5563;">${formatBs(opp.estimatedAmountUsd, bcvRate)}</div>
+      </div>`
+    : '';
+
+  const html = wrapDocumentHtml(
+    `Propuesta ${opp.proposalCode}`,
+    tpl,
+    company,
+    opp.proposalCode,
+    opp.stage,
+    'blue',
+    [
+      ['Cliente', opp.clientName],
+      ['Contacto', `${opp.contactName} (${opp.contactPhone})`],
+      ['Modalidad', opp.opportunityType],
+      ['Cierre Estimado', opp.expectedCloseDate || '—'],
+    ],
+    body,
+    totalsHtml,
+    ['Comercial / Ventas', 'Gerencia General', opp.clientName]
+  );
+
+  openPrintWindow(`Propuesta ${opp.proposalCode}`, html);
+}
+
+export function printOperationsScheduleDocument(
+  supervisions: OperationSupervision[],
+  company: Company | null,
+  templates?: NoteTemplateConfig[]
+): void {
+  const tpl = resolveTemplate(templates, company, 'CRONOGRAMA_OPERACIONES');
+  const rowsHtml = supervisions
+    .map(
+      (s, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td>${s.reportDate}</td>
+        <td>${s.clientName}</td>
+        <td>${s.leaderName}</td>
+        <td class="right">${s.presentOperators}/${s.assignedOperators}</td>
+        <td>${s.serviceStatus}</td>
+        <td>${s.checklistSummary || s.incidents || '—'}</td>
+      </tr>`
+    )
+    .join('');
+
+  const html = wrapDocumentHtml(
+    'Cronograma Operaciones y Supervisión',
+    tpl,
+    company,
+    todayIso(),
+    `${supervisions.length} Supervisiones`,
+    'teal',
+    [
+      ['Empresa', company?.name || 'Kalpe ERP'],
+      ['Fecha Emisión', todayIso()],
+    ],
+    `<table><thead><tr><th>#</th><th>Fecha</th><th>Cliente / Sede</th><th>Líder</th><th class="right">Asist.</th><th>Estado</th><th>Novedades</th></tr></thead><tbody>${rowsHtml}</tbody></table>`,
+    '',
+    ['Líder Operaciones', 'Coordinación', 'Gerencia']
+  );
+
+  openPrintWindow('Cronograma Operaciones', html);
 }
 
 export function printTransportSheetDocument(
   trip: TransportTrip,
-  company: Company | null
+  company: Company | null,
+  templates?: NoteTemplateConfig[]
 ): void {
-  openPrintWindow(
+  const tpl = resolveTemplate(templates, company, 'HOJA_RUTA_TRANSPORTE');
+  const stops = trip.stops || [];
+  const stopsTable =
+    stops.length > 0
+      ? `<table><thead><tr><th>#</th><th>Parada / Cliente</th><th>Dirección</th><th>Nota Entrega</th><th>Estado</th><th>Hora</th></tr></thead><tbody>${stops
+          .map(
+            (s) => `
+          <tr>
+            <td>${s.order}</td>
+            <td><strong>${s.destinationName}</strong><br/><span style="font-size:0.85em;color:#6B7280;">${s.destinationType}</span></td>
+            <td>${s.address || '—'}</td>
+            <td style="font-family:monospace;">${s.linkedDeliveryNoteCode || '—'}</td>
+            <td>${s.status}</td>
+            <td>${s.arrivalTime || '—'}</td>
+          </tr>`
+          )
+          .join('')}</tbody></table>`
+      : '';
+
+  const html = wrapDocumentHtml(
     `Hoja de Ruta ${trip.tripCode}`,
-    `<div class="header">
-      <div class="brand">
-        <img src="/kalpe-logo-192.png" class="logo" alt="Kalpe" />
-        <div>
-          <h1 style="margin:0;color:#1B365D;font-size:20px;">${company?.name || 'Kalpe ERP'}</h1>
-          <div style="font-size:11px;color:#4B5563;">RIF: ${company?.rif || '—'}</div>
-        </div>
-      </div>
-      <div style="text-align:right;">
-        <div style="font-size:11px;color:#4B5563;font-weight:700;">HOJA DE RUTA Y DESPACHO</div>
-        <div style="font-size:18px;font-weight:800;font-family:monospace;">${trip.tripCode}</div>
-        <span class="badge">${trip.status}</span>
-      </div>
-    </div>
-    <div class="meta">
-      <div><strong>Chofer:</strong> ${trip.driverName}</div>
-      <div><strong>Vehículo / Placa:</strong> ${trip.vehicleName} (${trip.vehiclePlate})</div>
-      <div><strong>Origen:</strong> ${trip.originName}</div>
-      <div><strong>Destino:</strong> ${trip.destinationName} ${trip.destinationAddress ? '— ' + trip.destinationAddress : ''}</div>
-      <div><strong>Fecha:</strong> ${trip.tripDate || '—'}</div>
-      <div><strong>Horarios:</strong> Salida ${trip.departureTime || '—'} · Llegada ${trip.arrivalTime || '—'} · Retorno ${trip.returnTime || '—'}</div>
-      <div><strong>Distancia:</strong> ${trip.distanceKm || 0} km</div>
-      <div><strong>Costos:</strong> Combustible ${formatUsd(trip.fuelCostUsd || 0)} · Peajes ${formatUsd(trip.tollCostUsd || 0)}</div>
-      <div style="grid-column:1 / -1;"><strong>Propósito:</strong> ${trip.purpose || '—'}</div>
-      <div style="grid-column:1 / -1;"><strong>Notas:</strong> ${trip.notes || '—'}</div>
-    </div>
-    <div class="signs">
-      <div class="line"><strong>CHOFER</strong><br/>${trip.driverName}</div>
-      <div class="line"><strong>SEGURIDAD / GARITA</strong></div>
-      <div class="line"><strong>RECEPCIÓN DESTINO</strong></div>
-    </div>`
+    tpl,
+    company,
+    trip.tripCode,
+    trip.status,
+    trip.status === 'CANCELADO' ? 'red' : 'blue',
+    [
+      ['Chofer', trip.driverName],
+      ['Vehículo / Placa', `${trip.vehicleName} (${trip.vehiclePlate})`],
+      ['Origen', `${trip.originName} ${trip.originAddress ? '— ' + trip.originAddress : ''}`],
+      ['Destino Principal', `${trip.destinationName} ${trip.destinationAddress ? '— ' + trip.destinationAddress : ''}`],
+      ['Fecha / Horarios', `${trip.tripDate || '—'} · Salida ${trip.departureTime || '—'} · Llegada ${trip.arrivalTime || '—'} · Retorno ${trip.returnTime || '—'}`],
+      ['Distancia / Costos', `${trip.distanceKm || 0} km · Combustible ${formatUsd(trip.fuelCostUsd || 0)} · Peajes ${formatUsd(trip.tollCostUsd || 0)}`],
+      ['Propósito', trip.purpose || '—'],
+      ['Notas', trip.notes || '—'],
+    ],
+    stopsTable,
+    '',
+    [trip.driverName, 'Seguridad / Garita', 'Recepción Destino']
   );
+  openPrintWindow(`Hoja de Ruta ${trip.tripCode}`, html);
+}
+
+export function previewNoteTemplateSample(
+  tpl: NoteTemplateConfig,
+  company: Company | null,
+  bcvRate: number
+): void {
+  const sampleHtml = wrapDocumentHtml(
+    `Vista Previa — ${tpl.templateType}`,
+    tpl,
+    company,
+    'MUESTRA-0001',
+    'VISTA PREVIA',
+    'teal',
+    [
+      ['Empresa', company?.name || 'KALPE DEMO'],
+      ['RIF', company?.rif || 'J-00000000-0'],
+      ['Cliente / Destinatario', 'SEDE CORPORATIVA DEMO'],
+      ['Fecha / Tasa BCV', `${todayIso()} · Bs. ${bcvRate.toFixed(2)}`],
+    ],
+    `<table><thead><tr><th>#</th>${tpl.showCodes ? '<th>Código</th>' : ''}<th>Descripción de Muestra</th><th class="right">Cantidad</th>${tpl.showPrices ? '<th class="right">Precio Unit.</th><th class="right">Subtotal</th>' : ''}</tr></thead><tbody>
+      <tr><td>1</td>${tpl.showCodes ? '<td style="font-family:monospace;">SKU-DEMO-01</td>' : ''}<td>Ítem de prueba para validar márgenes, escala y pie de firma</td><td class="right">10 UND</td>${tpl.showPrices ? '<td class="right">$12.50</td><td class="right">$125.00</td>' : ''}</tr>
+    </tbody></table>`,
+    tpl.showPrices
+      ? `<div style="margin-top:12px;text-align:right;"><strong>Total Muestra: $125.00</strong> (${formatBs(125, bcvRate)})</div>`
+      : '',
+    ['Usuario Emisor', 'Transporte / Supervisor', 'Receptor Final']
+  );
+  openPrintWindow(`Vista Previa ${tpl.templateType}`, sampleHtml);
 }

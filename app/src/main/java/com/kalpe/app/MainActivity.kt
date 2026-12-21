@@ -278,7 +278,7 @@ private fun KalpeRoot(
             ) { granted ->
                 if (granted) {
                     scope.launch(Dispatchers.IO) {
-                        FcmTokenManager.registerCurrentDeviceToken(appContext)
+                        FcmTokenManager.registerCurrentDeviceToken(appContext, forceRetry = true)
                     }
                 }
             }
@@ -287,7 +287,9 @@ private fun KalpeRoot(
                 withContext(Dispatchers.IO) {
                     KalpeTelemetry.initializeForUser(uid, null)
                     KalpeNotificationChannels.ensureChannels(appContext)
-                    FcmTokenManager.registerCurrentDeviceToken(appContext)
+                    if (FcmTokenManager.hasNotificationPermission(appContext)) {
+                        FcmTokenManager.registerCurrentDeviceToken(appContext)
+                    }
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val alreadyGranted = ContextCompat.checkSelfPermission(

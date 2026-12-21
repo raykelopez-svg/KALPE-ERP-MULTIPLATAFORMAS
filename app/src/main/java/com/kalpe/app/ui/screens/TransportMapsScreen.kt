@@ -66,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -237,6 +238,13 @@ fun TransportMapsScreen(
         driverLocationAddress: String,
         driverLocationUpdatedAt: String
     ) -> Unit,
+    onUpdateDriverLocationLive: (
+        tripId: String,
+        driverLat: Double,
+        driverLng: Double,
+        driverLocationAddress: String,
+        driverLocationUpdatedAt: String
+    ) -> Unit = { _, _, _, _, _ -> },
     onDeleteTrip: (String) -> Unit,
     onNotify: (String) -> Unit,
     onOpenDeliveryNotePdf: ((DeliveryNote) -> Unit)? = null
@@ -254,7 +262,13 @@ fun TransportMapsScreen(
     var editingTrip by remember { mutableStateOf<TransportTrip?>(null) }
     var isFetchingGps by remember { mutableStateOf(false) }
     var isGeocodingStops by remember { mutableStateOf(false) }
+    var hasLocationPermission by remember {
+        mutableStateOf(DeviceLocationHelper.hasLocationPermission(context))
+    }
+    var liveTrackingTripId by remember { mutableStateOf<String?>(null) }
+    var liveGpsInfo by remember { mutableStateOf<DeviceLocationResult.Success?>(null) }
     var pendingGpsCallback by remember { mutableStateOf<((DeviceLocationResult.Success) -> Unit)?>(null) }
+    var pendingLiveTripId by remember { mutableStateOf<String?>(null) }
 
     // Reason dialogs for Cancel / Skip Stop / Early Return
     var cancelTargetTrip by remember { mutableStateOf<TransportTrip?>(null) }
@@ -274,8 +288,10 @@ fun TransportMapsScreen(
             isFetchingGps = true
             when (val res = DeviceLocationHelper.fetchCurrentLocation(context)) {
                 is DeviceLocationResult.Success -> onSuccess(res)
-                DeviceLocationResult.PermissionDenied ->
+                DeviceLocationResult.PermissionDenied -> {
+                    hasLocationPermission = false
                     onNotify("Permiso de ubicación denegado. Actívalo en Ajustes para usar la dirección GPS real del chofer.")
+                }
                 DeviceLocationResult.LocationDisabled ->
                     onNotify("El GPS del teléfono está apagado. Enciende la ubicación del dispositivo e intenta de nuevo.")
                 is DeviceLocationResult.Unavailable ->
@@ -290,26 +306,107 @@ fun TransportMapsScreen(
     ) { grants ->
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        hasLocationPermission = granted
         val callback = pendingGpsCallback
+        val pendingTripId = pendingLiveTripId
         pendingGpsCallback = null
-        if (granted && callback != null) {
-            executeGpsFetch(callback)
-        } else if (!granted) {
-            onNotify("Se necesita permiso de ubicación para obtener tu dirección actual de salida.")
+        pendingLiveTripId = null
+        if (granted) {
+            if (callback != null) {
+                executeGpsFetch(callback)
+            } else if (!pendingTripId.isNullOrBlank()) {
+                liveTrackingTripId = pendingTripId
+                selectedTripIdForMap = pendingTripId
+                onNotify("GPS en tiempo real activado para este viaje.")
+            } else {
+                onNotify("Acceso a ubicación en tiempo real habilitado.")
+            }
+        } else {
+            onNotify("Se necesita permiso de ubicación para transmitir el GPS en tiempo real.")
         }
+    }
+
+    fun launchLocationPermissionPrompt() {
+        locationPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            )
+        )
     }
 
     fun requestCurrentGps(onSuccess: (DeviceLocationResult.Success) -> Unit) {
         if (DeviceLocationHelper.hasLocationPermission(context)) {
+            hasLocationPermission = true
             executeGpsFetch(onSuccess)
         } else {
+            pendingLiveTripId = null
             pendingGpsCallback = onSuccess
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                    Manifest.permission.ACCESS_FINE_LOCATION
-                )
-            )
+            launchLocationPermissionPrompt()
+        }
+    }
+
+    fun toggleLiveTracking(trip: TransportTrip) {
+        if (liveTrackingTripId == trip.id) {
+            liveTrackingTripId = null
+            onNotify("Transmisión GPS en tiempo real detenida para ${trip.tripCode}.")
+            return
+        }
+        if (!DeviceLocationHelper.hasLocationPermission(context)) {
+            pendingGpsCallback = null
+            pendingLiveTripId = trip.id
+            launchLocationPermissionPrompt()
+            return
+        }
+        if (!DeviceLocationHelper.isLocationEnabled(context)) {
+            onNotify("Enciende el GPS del dispositivo para compartir tu ubicación en tiempo real.")
+            return
+        }
+        hasLocationPermission = true
+        liveTrackingTripId = trip.id
+        selectedTripIdForMap = trip.id
+        onNotify("Transmitiendo GPS en tiempo real para ${trip.tripCode}.")
+    }
+
+    LaunchedEffect(liveTrackingTripId) {
+        val activeId = liveTrackingTripId ?: run {
+            liveGpsInfo = null
+            return@LaunchedEffect
+        }
+        DeviceLocationHelper.observeLocationUpdates(context, minTimeMs = 8_000L, minDistanceMeters = 12f)
+            .collect { res ->
+                when (res) {
+                    is DeviceLocationResult.Success -> {
+                        liveGpsInfo = res
+                        onUpdateDriverLocationLive(
+                            activeId,
+                            res.latitude,
+                            res.longitude,
+                            res.address,
+                            res.timestampIso
+                        )
+                    }
+                    DeviceLocationResult.PermissionDenied -> {
+                        hasLocationPermission = false
+                        liveTrackingTripId = null
+                        onNotify("Permiso de ubicación revocado. Actívalo para continuar compartiendo GPS en vivo.")
+                    }
+                    DeviceLocationResult.LocationDisabled -> {
+                        liveTrackingTripId = null
+                        onNotify("GPS desactivado en el dispositivo. Transmisión en tiempo real detenida.")
+                    }
+                    is DeviceLocationResult.Unavailable -> {
+                        onNotify(res.reason)
+                    }
+                }
+            }
+    }
+
+    LaunchedEffect(trips, liveTrackingTripId) {
+        val tid = liveTrackingTripId ?: return@LaunchedEffect
+        val tracked = trips.firstOrNull { it.id == tid }
+        if (tracked == null || !tracked.statusEnum().occupiesResources()) {
+            liveTrackingTripId = null
         }
     }
 
@@ -587,6 +684,94 @@ fun TransportMapsScreen(
                 }
             }
 
+            // Foreground Real-Time GPS Status & Permission Banner
+            if (!hasLocationPermission || liveTrackingTripId != null) {
+                item {
+                    val activeLiveTrip = trips.firstOrNull { it.id == liveTrackingTripId }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (!hasLocationPermission) {
+                            kalpeColors.warningContainer.copy(alpha = 0.55f)
+                        } else {
+                            kalpeColors.successContainer.copy(alpha = 0.55f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (!hasLocationPermission) kalpeColors.warning.copy(alpha = 0.45f)
+                            else kalpeColors.success.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GpsFixed,
+                                contentDescription = null,
+                                tint = if (!hasLocationPermission) kalpeColors.warning else kalpeColors.success,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (!hasLocationPermission) {
+                                    Text(
+                                        text = "Ubicación GPS en tiempo real desactivada",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Autoriza el acceso GPS en primer plano para rastrear choferes y despachos en el mapa.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    val liveCoordText = liveGpsInfo?.let {
+                                        it.address.ifBlank { "%.5f, %.5f".format(it.latitude, it.longitude) }
+                                    } ?: "Sincronizando señal GPS..."
+                                    Text(
+                                        text = "GPS en Tiempo Real Activo • ${activeLiveTrip?.tripCode ?: ""}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = kalpeColors.success
+                                    )
+                                    Text(
+                                        text = liveCoordText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (!hasLocationPermission) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        pendingGpsCallback = null
+                                        pendingLiveTripId = null
+                                        launchLocationPermissionPrompt()
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("transport_enable_location_button")
+                                ) {
+                                    Text("Permitir GPS")
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { liveTrackingTripId = null },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("transport_stop_live_gps_button")
+                                ) {
+                                    Text("Detener")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Real Interactive Leaflet + OSM Multi-Stop Route Map
             item {
                 val activeTrip = selectedTripForMap ?: filteredTrips.firstOrNull()
@@ -594,6 +779,7 @@ fun TransportMapsScreen(
                     company = company,
                     trip = activeTrip,
                     isGeocodingStops = isGeocodingStops,
+                    isLiveTracking = activeTrip != null && liveTrackingTripId == activeTrip.id,
                     onGeocodeMissingStops = { trip -> geocodeMissingStopsAndSave(trip) },
                     onOpenGoogleMaps = { trip -> openTripInGoogleMaps(trip, navigateToNextStopOnly = false) }
                 )
@@ -701,7 +887,9 @@ fun TransportMapsScreen(
                         isDelayed = trip.isRouteDelayed(nowMinutes),
                         isAssignedToCurrentUser = currentUserId.isNotBlank() && trip.driverUserId == currentUserId,
                         isFetchingGps = isFetchingGps,
+                        isLiveTracking = liveTrackingTripId == trip.id,
                         onSelectForMap = { selectedTripIdForMap = trip.id },
+                        onToggleLiveTracking = { toggleLiveTracking(trip) },
                         onUpdateDriverGps = {
                             requestCurrentGps { loc ->
                                 dispatchTripSave(
@@ -738,6 +926,8 @@ fun TransportMapsScreen(
                                     DeviceLocationHelper.isLocationEnabled(context) &&
                                     (trip.driverUserId.isBlank() || trip.driverUserId == currentUserId)
                                 if (shouldGrabGps) {
+                                    liveTrackingTripId = trip.id
+                                    selectedTripIdForMap = trip.id
                                     scope.launch {
                                         val locRes = DeviceLocationHelper.fetchCurrentLocation(context, timeoutMs = 4_500L)
                                         val gpsOk = locRes as? DeviceLocationResult.Success
@@ -800,6 +990,9 @@ fun TransportMapsScreen(
                             }
                         },
                         onCompleteReturn = {
+                            if (liveTrackingTripId == trip.id) {
+                                liveTrackingTripId = null
+                            }
                             dispatchTripSave(
                                 trip = trip,
                                 newStatus = TransportTripStatus.COMPLETADO,
@@ -1059,19 +1252,15 @@ private fun InteractiveRouteMapCard(
     company: Company?,
     trip: TransportTrip?,
     isGeocodingStops: Boolean,
+    isLiveTracking: Boolean = false,
     onGeocodeMissingStops: (TransportTrip) -> Unit,
     onOpenGoogleMaps: (TransportTrip) -> Unit
 ) {
     val originPt = remember(trip, company) {
-        when {
-            trip != null && trip.hasDriverGps() -> GeoDistanceHelper.resolveCoordinates(
-                explicitLat = trip.driverLat,
-                explicitLng = trip.driverLng,
-                address = trip.driverLocationAddress,
-                name = "GPS Chofer"
-            )
-            trip != null -> GeoDistanceHelper.resolveCoordinates(trip.originLat, trip.originLng, "", trip.originAddress, trip.originName)
-            else -> GeoDistanceHelper.resolveCoordinates(
+        if (trip != null) {
+            GeoDistanceHelper.resolveCoordinates(trip.originLat, trip.originLng, "", trip.originAddress, trip.originName)
+        } else {
+            GeoDistanceHelper.resolveCoordinates(
                 explicitLat = company?.latitude ?: 0.0,
                 explicitLng = company?.longitude ?: 0.0,
                 mapsUrl = company?.mapsUrl.orEmpty(),
@@ -1080,22 +1269,41 @@ private fun InteractiveRouteMapCard(
             )
         }
     }
+    val driverPt = remember(trip) {
+        if (trip != null && trip.hasDriverGps()) {
+            GeoDistanceHelper.resolveCoordinates(
+                explicitLat = trip.driverLat,
+                explicitLng = trip.driverLng,
+                address = trip.driverLocationAddress,
+                name = "GPS Chofer"
+            )
+        } else null
+    }
     val stops = remember(trip) { trip?.parsedStops().orEmpty() }
     val missingCoordCount = remember(stops) {
         stops.count { stop ->
             !GeoDistanceHelper.resolveCoordinates(stop.latitude, stop.longitude, stop.mapsUrl, stop.address, stop.destinationName).hasValidCoords()
         }
     }
-    val pins = remember(trip, originPt, stops) {
+    val pins = remember(trip, originPt, driverPt, stops) {
         val list = mutableListOf(
             MapRoutePin(
-                label = if (trip?.hasDriverGps() == true) "GPS Chofer: ${originPt.label}" else "Sede: ${originPt.label}",
+                label = "Sede: ${originPt.label}",
                 latitude = originPt.latitude,
                 longitude = originPt.longitude,
-                role = if (trip?.hasDriverGps() == true) "DRIVER_GPS" else "ORIGIN",
+                role = "ORIGIN",
                 orderNumber = 0
             )
         )
+        if (driverPt != null && GeoDistanceHelper.hasValidCoords(driverPt.latitude, driverPt.longitude)) {
+            list += MapRoutePin(
+                label = "GPS Chofer: ${trip?.driverLocationAddress?.ifBlank { driverPt.label } ?: driverPt.label}",
+                latitude = driverPt.latitude,
+                longitude = driverPt.longitude,
+                role = "DRIVER_GPS",
+                orderNumber = 0
+            )
+        }
         stops.forEach { stop ->
             val pt = GeoDistanceHelper.resolveCoordinates(stop.latitude, stop.longitude, stop.mapsUrl, stop.address, stop.destinationName)
             val role = when (stop.statusEnum()) {
@@ -1133,12 +1341,21 @@ private fun InteractiveRouteMapCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (trip != null && trip.distanceKm > 0.0) {
-                    ErpStatusPill(
-                        label = if (trip.estimatedMinutes > 0) "${"%.1f".format(trip.distanceKm)} km • ~${trip.estimatedMinutes} min" else "${"%.1f".format(trip.distanceKm)} km",
-                        containerColor = kalpeColors.slateContainer,
-                        contentColor = kalpeColors.slate
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (isLiveTracking) {
+                        ErpStatusPill(
+                            label = "EN VIVO",
+                            containerColor = kalpeColors.successContainer,
+                            contentColor = kalpeColors.success
+                        )
+                    }
+                    if (trip != null && trip.distanceKm > 0.0) {
+                        ErpStatusPill(
+                            label = if (trip.estimatedMinutes > 0) "${"%.1f".format(trip.distanceKm)} km • ~${trip.estimatedMinutes} min" else "${"%.1f".format(trip.distanceKm)} km",
+                            containerColor = kalpeColors.slateContainer,
+                            contentColor = kalpeColors.slate
+                        )
+                    }
                 }
             }
 
@@ -1146,6 +1363,28 @@ private fun InteractiveRouteMapCard(
                 pins = pins,
                 height = 240.dp
             )
+
+            if (trip != null && trip.hasDriverGps()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = kalpeColors.successContainer.copy(alpha = 0.28f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.GpsFixed, contentDescription = null, tint = kalpeColors.success, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Posición Chofer: ${trip.driverLocationAddress.ifBlank { "%.5f, %.5f".format(trip.driverLat, trip.driverLng) }}${if (trip.driverLocationUpdatedAt.isNotBlank()) " • ${trip.driverLocationUpdatedAt}" else ""}",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
 
             if (trip != null && missingCoordCount > 0) {
                 Surface(
@@ -1232,7 +1471,9 @@ private fun TransportTripCard(
     isDelayed: Boolean,
     isAssignedToCurrentUser: Boolean,
     isFetchingGps: Boolean,
+    isLiveTracking: Boolean = false,
     onSelectForMap: () -> Unit,
+    onToggleLiveTracking: () -> Unit = {},
     onUpdateDriverGps: () -> Unit,
     onStartDeparture: () -> Unit,
     onArriveActiveStop: (TransportRouteStop) -> Unit,
@@ -1326,10 +1567,10 @@ private fun TransportTripCard(
                 ErpStatusPill(label = st.label, containerColor = bg, contentColor = fg)
             }
 
-            if (trip.hasDriverGps()) {
+            if (trip.hasDriverGps() || isLiveTracking) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = kalpeColors.successContainer.copy(alpha = 0.25f),
+                    color = kalpeColors.successContainer.copy(alpha = if (isLiveTracking) 0.42f else 0.25f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1338,8 +1579,14 @@ private fun TransportTripCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(Icons.Rounded.GpsFixed, contentDescription = null, tint = kalpeColors.success, modifier = Modifier.size(14.dp))
+                        val gpsPrefix = if (isLiveTracking) "GPS en vivo" else "Ubicación GPS"
+                        val gpsBody = if (trip.hasDriverGps()) {
+                            "${trip.driverLocationAddress.ifBlank { "%.5f, %.5f".format(trip.driverLat, trip.driverLng) }}${if (trip.driverLocationUpdatedAt.isNotBlank()) " (${trip.driverLocationUpdatedAt.takeLast(5)})" else ""}"
+                        } else {
+                            "Esperando señal satelital..."
+                        }
                         Text(
-                            text = "Salida GPS: ${trip.driverLocationAddress.ifBlank { "%.5f, %.5f".format(trip.driverLat, trip.driverLng) }}${if (trip.driverLocationUpdatedAt.isNotBlank()) " (${trip.driverLocationUpdatedAt.takeLast(5)})" else ""}",
+                            text = "$gpsPrefix: $gpsBody",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
@@ -1612,6 +1859,16 @@ private fun TransportTripCard(
                     Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Ruta Maps")
+                }
+                if (st.occupiesResources()) {
+                    FilledTonalButton(
+                        onClick = onToggleLiveTracking,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("transport_live_gps_${trip.id}")
+                    ) {
+                        Icon(Icons.Rounded.GpsFixed, contentDescription = null, tint = if (isLiveTracking) kalpeColors.success else MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isLiveTracking) "Detener GPS" else "GPS en Vivo")
+                    }
                 }
                 if (st == TransportTripStatus.PROGRAMADO || st == TransportTripStatus.EN_RUTA || st == TransportTripStatus.LLEGO) {
                     OutlinedButton(

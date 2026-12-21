@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain, session } = require('electron');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
@@ -209,6 +209,15 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+      const originUrl = webContents?.getURL() || '';
+      const isLocalOrigin = originUrl.startsWith(`http://localhost:${PREFERRED_PORT}`) || originUrl.startsWith('http://localhost:');
+      if (isLocalOrigin && (permission === 'geolocation' || permission === 'media' || permission === 'notifications')) {
+        callback(true);
+        return;
+      }
+      callback(false);
+    });
     void createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {

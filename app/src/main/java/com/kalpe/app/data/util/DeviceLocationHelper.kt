@@ -14,6 +14,11 @@ import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -135,6 +140,125 @@ object DeviceLocationHelper {
             accuracyMeters = bestLocation.accuracy,
             timestampIso = isoNow
         )
+    }
+
+    /**
+     * Streams live foreground GPS / Network location updates while actively collected.
+     * Throttles reverse-geocoding requests by distance (60m) and time (25s).
+     */
+    @SuppressLint("MissingPermission")
+    fun observeLocationUpdates(
+        context: Context,
+        minTimeMs: Long = 8_000L,
+        minDistanceMeters: Float = 12f
+    ): Flow<DeviceLocationResult> = flow {
+        val appContext = context.applicationContext
+        if (!hasLocationPermission(appContext)) {
+            emit(DeviceLocationResult.PermissionDenied)
+            return@flow
+        }
+        val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm == null) {
+            emit(DeviceLocationResult.Unavailable("El dispositivo no expone un servicio de ubicación GPS."))
+            return@flow
+        }
+        if (!isLocationEnabled(appContext)) {
+            emit(DeviceLocationResult.LocationDisabled)
+            return@flow
+        }
+
+        val initial = fetchCurrentLocation(appContext, timeoutMs = 4_500L)
+        if (initial is DeviceLocationResult.PermissionDenied || initial is DeviceLocationResult.LocationDisabled) {
+            emit(initial)
+            return@flow
+        }
+        if (initial is DeviceLocationResult.Success) {
+            emit(initial)
+        }
+
+        var lastGeocodeLat = (initial as? DeviceLocationResult.Success)?.latitude ?: 0.0
+        var lastGeocodeLng = (initial as? DeviceLocationResult.Success)?.longitude ?: 0.0
+        var lastGeocodeAtMs = if (initial is DeviceLocationResult.Success) System.currentTimeMillis() else 0L
+        var lastAddress = (initial as? DeviceLocationResult.Success)?.address.orEmpty()
+
+        val updates = callbackFlow<Location> {
+            val hasFine = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val providers = buildList {
+                if (hasFine && runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+                    add(LocationManager.GPS_PROVIDER)
+                }
+                if (runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+                    add(LocationManager.NETWORK_PROVIDER)
+                }
+                if (isEmpty() && runCatching { lm.isProviderEnabled(LocationManager.PASSIVE_PROVIDER) }.getOrDefault(false)) {
+                    add(LocationManager.PASSIVE_PROVIDER)
+                }
+            }
+            if (providers.isEmpty()) {
+                close()
+                return@callbackFlow
+            }
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    if (GeoDistanceHelper.hasValidCoords(location.latitude, location.longitude)) {
+                        trySend(location)
+                    }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+                override fun onProviderEnabled(provider: String) = Unit
+                override fun onProviderDisabled(provider: String) = Unit
+            }
+            providers.forEach { provider ->
+                runCatching {
+                    lm.requestLocationUpdates(
+                        provider,
+                        minTimeMs,
+                        minDistanceMeters,
+                        listener,
+                        Looper.getMainLooper()
+                    )
+                }
+            }
+            awaitClose {
+                runCatching { lm.removeUpdates(listener) }
+            }
+        }.conflate()
+
+        updates.collect { loc ->
+            val nowMs = System.currentTimeMillis()
+            val distanceArray = FloatArray(1)
+            val movedMeters = if (lastGeocodeAtMs > 0L) {
+                Location.distanceBetween(lastGeocodeLat, lastGeocodeLng, loc.latitude, loc.longitude, distanceArray)
+                distanceArray[0]
+            } else {
+                Float.MAX_VALUE
+            }
+            val shouldGeocode = lastAddress.isBlank() || movedMeters >= 60f || (nowMs - lastGeocodeAtMs) >= 25_000L
+            if (shouldGeocode) {
+                val resolved = resolveAddressForCoords(appContext, loc.latitude, loc.longitude)
+                lastAddress = resolved
+                lastGeocodeLat = loc.latitude
+                lastGeocodeLng = loc.longitude
+                lastGeocodeAtMs = nowMs
+            }
+            val effectiveAddr = lastAddress.ifBlank {
+                String.format(Locale.US, "GPS %.5f, %.5f", loc.latitude, loc.longitude)
+            }
+            val isoNow = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
+            emit(
+                DeviceLocationResult.Success(
+                    latitude = loc.latitude,
+                    longitude = loc.longitude,
+                    address = effectiveAddr,
+                    accuracyMeters = loc.accuracy,
+                    timestampIso = isoNow
+                )
+            )
+        }
     }
 
     @SuppressLint("MissingPermission")

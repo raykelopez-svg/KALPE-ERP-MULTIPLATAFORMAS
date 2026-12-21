@@ -15,18 +15,24 @@ import type {
   EppRecord,
   ErpModuleId,
   ErpSnapshot,
+  ImportEntityType,
   InterCompanyStockRequest,
   KardexMovement,
   MachineryAsset,
   MachineryMovement,
+  MachineryTechnician,
   MaintenanceTask,
+  MarketConnection,
   MarketListing,
   MarketOrder,
   MarketRfq,
+  MarketVendor,
+  NoteTemplateConfig,
   OperationSupervision,
   PayrollRecord,
   Product,
   PurchaseRequest,
+  QuoteDraftDocument,
   ReceptionLog,
   RecruitmentCandidate,
   SalesOpportunity,
@@ -38,27 +44,36 @@ import type {
   TransportTrip,
   VendorInvoice,
   Worker,
+  WorkerAttendanceEntry,
   WorkerLoan,
   WorkspaceAccessRequest,
   WorkspaceInviteCode,
+  WorkspaceMemberCredential,
   WorkspaceSettings,
 } from './lib/types';
 import { updateWorkspaceSettings } from './lib/erpService';
 import { AuthScreen } from './components/AuthScreen';
 import { ProjectHubScreen } from './components/ProjectHubScreen';
 import { AppShell } from './components/AppShell';
+import { QrScannerModal } from './components/tools/QrScannerModal';
+import { ImportCenterModal } from './components/tools/ImportCenterModal';
 import { DashboardModule } from './components/modules/DashboardModule';
 import { DeliveryNotesModule } from './components/modules/DeliveryNotesModule';
 import { PurchasesModule } from './components/modules/PurchasesModule';
 import { CatalogsModule } from './components/modules/CatalogsModule';
+import { MrpModule } from './components/modules/MrpModule';
+import { KardexModule } from './components/modules/KardexModule';
+import { MarketModule } from './components/modules/MarketModule';
 import { FinanceModule } from './components/modules/FinanceModule';
 import { OperationsModule } from './components/modules/OperationsModule';
+import { EppModule } from './components/modules/EppModule';
 import { TransportModule } from './components/modules/TransportModule';
 import { MachineryModule } from './components/modules/MachineryModule';
 import { HrModule } from './components/modules/HrModule';
 import { ReceptionModule } from './components/modules/ReceptionModule';
 import { SalesModule } from './components/modules/SalesModule';
 import { GroupLoansModule } from './components/modules/GroupLoansModule';
+import { NoteTemplateStudioModule } from './components/modules/NoteTemplateStudioModule';
 import { TeamAuditModule } from './components/modules/TeamAuditModule';
 
 const EMPTY_SNAPSHOT: ErpSnapshot = {
@@ -72,6 +87,7 @@ const EMPTY_SNAPSHOT: ErpSnapshot = {
   kardex: [],
   deliveryNotes: [],
   purchaseRequests: [],
+  quoteDrafts: [],
   supplierPrices: [],
   clientDotations: [],
   vendorInvoices: [],
@@ -89,14 +105,20 @@ const EMPTY_SNAPSHOT: ErpSnapshot = {
   machineryAssets: [],
   machineryMovements: [],
   maintenanceTasks: [],
+  machineryTechnicians: [],
   supervisions: [],
+  workerAttendance: [],
   cleaningSchedules: [],
   specialServices: [],
   specialServiceInventory: [],
   salesOpportunities: [],
+  noteTemplates: [],
+  memberCredentials: [],
   inviteCodes: [],
   accessRequests: [],
   auditLogs: [],
+  marketVendors: [],
+  marketConnections: [],
   marketListings: [],
   marketRfqs: [],
   marketOrders: [],
@@ -122,6 +144,9 @@ export function App() {
   );
   const [syncFromCache, setSyncFromCache] = useState(false);
   const [hasPendingWrites, setHasPendingWrites] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importEntity, setImportEntity] = useState<ImportEntityType>('PRODUCTS');
 
   const lastLocalCompanySwitchRef = useRef<string | null>(null);
   const prevKnownCompanyIdRef = useRef<string | null>(null);
@@ -129,6 +154,11 @@ export function App() {
 
   const notify = useCallback((msg: string, tone: 'success' | 'error' = 'success') => {
     setToast({ msg, tone });
+  }, []);
+
+  const openImport = useCallback((entity: ImportEntityType = 'PRODUCTS') => {
+    setImportEntity(entity);
+    setImportOpen(true);
   }, []);
 
   useEffect(() => {
@@ -241,7 +271,6 @@ export function App() {
       )
     );
 
-    // Prefer Android's canonical settings/global document (fallback to 'main', then first doc)
     unsubs.push(
       onSnapshot(
         collection(fb.db, 'workspaces', wsId, 'settings'),
@@ -267,6 +296,7 @@ export function App() {
     bindCol<KardexMovement>('kardex', 'kardex');
     bindCol<DeliveryNote>('delivery_notes', 'deliveryNotes');
     bindCol<PurchaseRequest>('purchase_requests', 'purchaseRequests');
+    bindCol<QuoteDraftDocument>('quote_drafts', 'quoteDrafts', true);
     bindCol<SupplierPriceEntry>('supplier_prices', 'supplierPrices');
     bindCol<ClientDotationItem>('client_dotations', 'clientDotations', true);
     bindCol<VendorInvoice>('vendor_invoices', 'vendorInvoices');
@@ -284,11 +314,15 @@ export function App() {
     bindCol<MachineryAsset>('machinery_assets', 'machineryAssets');
     bindCol<MachineryMovement>('machinery_movements', 'machineryMovements', true);
     bindCol<MaintenanceTask>('maintenance_tasks', 'maintenanceTasks');
+    bindCol<MachineryTechnician>('machinery_technicians', 'machineryTechnicians', true);
     bindCol<OperationSupervision>('operation_supervisions', 'supervisions');
+    bindCol<WorkerAttendanceEntry>('worker_attendance', 'workerAttendance', true);
     bindCol<CleaningScheduleItem>('cleaning_schedules', 'cleaningSchedules', true);
     bindCol<SpecialService>('special_services', 'specialServices');
     bindCol<SpecialServiceInventoryItem>('special_service_inventory', 'specialServiceInventory', true);
     bindCol<SalesOpportunity>('sales_opportunities', 'salesOpportunities');
+    bindCol<NoteTemplateConfig>('note_templates', 'noteTemplates', true);
+    bindCol<WorkspaceMemberCredential>('member_credentials', 'memberCredentials', true);
     bindCol<AuditLogEntry>('audit_logs', 'auditLogs');
 
     unsubs.push(
@@ -319,6 +353,28 @@ export function App() {
 
     unsubs.push(
       onSnapshot(
+        collection(fb.db, 'market_vendors'),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketVendor, 'id'>) }));
+          setSnapshot((prev) => ({ ...prev, marketVendors: list }));
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(fb.db, 'market_connections'), where('buyerWorkspaceId', '==', wsId)),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketConnection, 'id'>) }));
+          setSnapshot((prev) => ({ ...prev, marketConnections: list }));
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
         collection(fb.db, 'market_listings'),
         (snap) => {
           const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketListing, 'id'>) }));
@@ -328,12 +384,21 @@ export function App() {
       )
     );
 
+    let wsRfqs: MarketRfq[] = [];
+    let openRfqs: MarketRfq[] = [];
+    const mergeRfqs = () => {
+      const map = new Map<string, MarketRfq>();
+      for (const r of wsRfqs) map.set(r.id, r);
+      for (const r of openRfqs) map.set(r.id, r);
+      setSnapshot((prev) => ({ ...prev, marketRfqs: Array.from(map.values()) }));
+    };
+
     unsubs.push(
       onSnapshot(
-        collection(fb.db, 'market_rfqs'),
+        query(collection(fb.db, 'market_rfqs'), where('buyerWorkspaceId', '==', wsId)),
         (snap) => {
-          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketRfq, 'id'>) }));
-          setSnapshot((prev) => ({ ...prev, marketRfqs: list }));
+          wsRfqs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketRfq, 'id'>) }));
+          mergeRfqs();
         },
         () => {}
       )
@@ -341,7 +406,22 @@ export function App() {
 
     unsubs.push(
       onSnapshot(
-        collection(fb.db, 'market_orders'),
+        query(
+          collection(fb.db, 'market_rfqs'),
+          where('isOpenMarket', '==', true),
+          where('status', '==', 'ABIERTA')
+        ),
+        (snap) => {
+          openRfqs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketRfq, 'id'>) }));
+          mergeRfqs();
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(fb.db, 'market_orders'), where('buyerWorkspaceId', '==', wsId)),
         (snap) => {
           const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketOrder, 'id'>) }));
           setSnapshot((prev) => ({ ...prev, marketOrders: list }));
@@ -467,6 +547,8 @@ export function App() {
         onSelectModule={setActiveModule}
         onConfirmSwitchCompany={handleSwitchCompany}
         onUpdateBcvRate={handleUpdateBcv}
+        onOpenQrScanner={() => setQrOpen(true)}
+        onOpenImport={() => openImport('PRODUCTS')}
         onBackToProjects={() => {
           setSelectedWorkspaceId(null);
           localStorage.removeItem('kalpe_selected_ws');
@@ -478,23 +560,52 @@ export function App() {
             {...commonProps}
             onNavigate={setActiveModule}
             onRequestSwitchCompany={handleSwitchCompany}
+            onOpenQrScanner={() => setQrOpen(true)}
+            onOpenImport={openImport}
+          />
+        )}
+        {activeModule === 'catalogs' && (
+          <CatalogsModule
+            {...commonProps}
+            onRequestSwitchCompany={handleSwitchCompany}
+            onOpenImport={openImport}
           />
         )}
         {activeModule === 'deliveries' && <DeliveryNotesModule {...commonProps} />}
-        {activeModule === 'purchases' && <PurchasesModule {...commonProps} />}
-        {activeModule === 'catalogs' && (
-          <CatalogsModule {...commonProps} onRequestSwitchCompany={handleSwitchCompany} />
-        )}
+        {activeModule === 'transport' && <TransportModule {...commonProps} />}
+        {activeModule === 'group_loans' && <GroupLoansModule {...commonProps} />}
+        {activeModule === 'mrp' && <MrpModule {...commonProps} onOpenImport={openImport} />}
+        {activeModule === 'kardex' && <KardexModule {...commonProps} />}
+        {activeModule === 'purchases' && <PurchasesModule {...commonProps} onOpenImport={openImport} />}
+        {activeModule === 'market' && <MarketModule {...commonProps} />}
         {activeModule === 'finance' && <FinanceModule {...commonProps} />}
         {activeModule === 'operations' && <OperationsModule {...commonProps} />}
-        {activeModule === 'transport' && <TransportModule {...commonProps} />}
-        {activeModule === 'machinery' && <MachineryModule {...commonProps} />}
-        {activeModule === 'hr' && <HrModule {...commonProps} />}
+        {activeModule === 'epp' && <EppModule {...commonProps} onOpenImport={openImport} />}
+        {activeModule === 'machinery' && <MachineryModule {...commonProps} onOpenImport={openImport} />}
+        {activeModule === 'hr' && <HrModule {...commonProps} onOpenImport={openImport} />}
         {activeModule === 'reception' && <ReceptionModule {...commonProps} />}
         {activeModule === 'sales' && <SalesModule {...commonProps} />}
-        {activeModule === 'group_loans' && <GroupLoansModule {...commonProps} />}
+        {activeModule === 'note_editor' && <NoteTemplateStudioModule {...commonProps} />}
         {activeModule === 'team' && <TeamAuditModule {...commonProps} />}
       </AppShell>
+
+      <QrScannerModal
+        open={qrOpen}
+        snapshot={resolvedSnapshot}
+        onClose={() => setQrOpen(false)}
+        onNavigateModule={(mod) => setActiveModule(mod)}
+      />
+
+      <ImportCenterModal
+        open={importOpen}
+        db={fb.db}
+        user={user}
+        role={userRole}
+        snapshot={resolvedSnapshot}
+        initialEntity={importEntity}
+        onClose={() => setImportOpen(false)}
+        onNotify={notify}
+      />
 
       {toast && (
         <div

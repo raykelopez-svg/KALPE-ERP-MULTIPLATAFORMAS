@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Security
@@ -69,6 +71,7 @@ import androidx.core.content.ContextCompat
 import com.kalpe.app.BuildConfig
 import com.kalpe.app.data.firebase.KalpeCloudFunctionsClient
 import com.kalpe.app.data.notifications.FcmTokenManager
+import com.kalpe.app.data.util.DeviceLocationHelper
 import com.kalpe.app.ui.components.StatusPill
 import com.kalpe.app.ui.theme.CrimsonContainer
 import com.kalpe.app.ui.theme.CrimsonDanger
@@ -110,10 +113,29 @@ fun LegalPrivacyScreen(
         notificationsGranted = granted
         scope.launch {
             if (granted) {
-                FcmTokenManager.registerCurrentDeviceToken(context.applicationContext)
+                FcmTokenManager.registerCurrentDeviceToken(context.applicationContext, forceRetry = true)
                 snackbarHostState.showSnackbar("Notificaciones push activadas en este dispositivo.")
             } else {
                 snackbarHostState.showSnackbar("Permiso de notificaciones denegado. Puedes activarlo en Ajustes del sistema.")
+            }
+        }
+    }
+
+    var locationGranted by remember {
+        mutableStateOf(DeviceLocationHelper.hasLocationPermission(context))
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        locationGranted = granted
+        scope.launch {
+            if (granted) {
+                snackbarHostState.showSnackbar("Ubicación GPS en tiempo real habilitada para Transporte y Mapas.")
+            } else {
+                snackbarHostState.showSnackbar("Permiso de ubicación denegado. Puedes activarlo en Ajustes del sistema.")
             }
         }
     }
@@ -217,9 +239,68 @@ fun LegalPrivacyScreen(
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .testTag("legal_enable_notifications_button")
                                 ) {
                                     Text("Activar Notificaciones Push")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(shape = RoundedCornerShape(10.dp), color = kalpeColors.slateContainer) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MyLocation,
+                                        contentDescription = null,
+                                        tint = kalpeColors.navy,
+                                        modifier = Modifier.padding(8.dp).size(22.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Ubicación GPS en Tiempo Real (Primer Plano)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Solo se utiliza en primer plano cuando un chofer o operador comparte su ruta activa en Transporte y Mapas.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                StatusPill(
+                                    label = if (locationGranted) "Activa" else "Inactiva",
+                                    containerColor = if (locationGranted) kalpeColors.successContainer else kalpeColors.slateContainer,
+                                    contentColor = if (locationGranted) kalpeColors.success else kalpeColors.slate
+                                )
+                            }
+                            if (!locationGranted) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        locationPermissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                Manifest.permission.ACCESS_FINE_LOCATION
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("legal_enable_location_button")
+                                ) {
+                                    Text("Permitir Ubicación en Tiempo Real")
                                 }
                             }
                         }

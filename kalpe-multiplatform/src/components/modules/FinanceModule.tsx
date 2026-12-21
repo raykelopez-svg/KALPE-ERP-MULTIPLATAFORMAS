@@ -6,6 +6,7 @@ import {
   CreditCard,
   Download,
   Edit3,
+  FileText,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -26,10 +27,13 @@ import {
   registerClientInvoiceCollection,
   registerVendorInvoicePayment,
   updateGenericWorkspaceRecord,
+  updateVendorInvoice,
   voidVendorInvoice,
 } from '../../lib/erpService';
 import {
   exportRowsToCsv,
+  exportSeniatBooksCsv,
+  exportSeniatRetencionTxt,
   formatBs,
   formatUsd,
   normalizeSearch,
@@ -63,9 +67,10 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
   const wsId = snapshot.workspace?.id || '';
   const bcvRate = snapshot.settings?.bcvRate || 45;
 
-  const [tab, setTab] = useState<'ap' | 'ar' | 'ledger' | 'assets'>('ap');
+  const [tab, setTab] = useState<'ap' | 'seniat' | 'ar' | 'ledger' | 'assets'>('ap');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('TODOS');
+  const [seniatMonth, setSeniatMonth] = useState(todayIso().slice(0, 7));
   const [busy, setBusy] = useState(false);
 
   // Vendor invoice modals
@@ -143,6 +148,15 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
   const arList = useMemo(() => snapshot.clientInvoices.filter((i) => i.companyId === cid), [snapshot.clientInvoices, cid]);
   const ledList = useMemo(() => snapshot.accountingEntries.filter((e) => e.companyId === cid), [snapshot.accountingEntries, cid]);
   const assetList = useMemo(() => snapshot.fixedAssets.filter((a) => a.companyId === cid), [snapshot.fixedAssets, cid]);
+
+  const seniatAp = useMemo(
+    () => apList.filter((i) => i.status !== 'ANULADA' && (!seniatMonth || i.issueDate.startsWith(seniatMonth))),
+    [apList, seniatMonth]
+  );
+  const seniatAr = useMemo(
+    () => arList.filter((i) => i.status !== 'ANULADA' && (!seniatMonth || i.issueDate.startsWith(seniatMonth))),
+    [arList, seniatMonth]
+  );
 
   const filteredAp = useMemo(() => {
     const q = normalizeSearch(search);
@@ -303,7 +317,7 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         concept: lConcept.trim(),
         documentRef: lRef.trim(),
         paymentMethod: lMethod,
-        amountUsd: Math.max(0, parseFloat(lAmount) || 0),
+        amountUsd: Math.max(0.01, parseFloat(lAmount) || 0.01),
         bcvRate,
         linkedServiceId: '',
         notes: lNotes.trim(),
@@ -372,23 +386,27 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
   return (
     <div className="space-y-4">
       <SectionHeader
-        title="Finanzas y Contabilidad"
-        subtitle={`CxP, CxC, Libro Diario y Activos Fijos para ${company?.name || ''}`}
+        title="Administración, Finanzas y SENIAT"
+        subtitle={`CxP, Declaraciones SENIAT (TXT/Libros), CxC, Libro Diario y Mobiliario para ${company?.name || ''}`}
         actions={
           <>
-            <button type="button" onClick={exportCsv} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"><Download className="h-3.5 w-3.5" /> CSV</button>
-            <button
-              type="button"
-              onClick={() => {
-                if (tab === 'ap') setApModal(true);
-                else if (tab === 'ar') setArModal(true);
-                else if (tab === 'ledger') openLedForm();
-                else openAssetForm();
-              }}
-              className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
-            >
-              <Plus className="h-3.5 w-3.5" /> Nuevo registro
-            </button>
+            {tab !== 'seniat' && (
+              <>
+                <button type="button" onClick={exportCsv} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"><Download className="h-3.5 w-3.5" /> CSV</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tab === 'ap') setApModal(true);
+                    else if (tab === 'ar') setArModal(true);
+                    else if (tab === 'ledger') openLedForm();
+                    else openAssetForm();
+                  }}
+                  className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Nuevo registro
+                </button>
+              </>
+            )}
           </>
         }
       />
@@ -405,9 +423,10 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         onChange={(id) => { setTab(id as typeof tab); setSearch(''); setStatusFilter('TODOS'); }}
         tabs={[
           { id: 'ap', label: 'Cuentas por Pagar', count: apList.length },
+          { id: 'seniat', label: 'SENIAT (TXT / Libros)', count: seniatAp.length + seniatAr.length },
           { id: 'ar', label: 'Cuentas por Cobrar', count: arList.length },
           { id: 'ledger', label: 'Libro Contable', count: ledList.length },
-          { id: 'assets', label: 'Activos Fijos', count: assetList.length },
+          { id: 'assets', label: 'Mobiliario / Activos', count: assetList.length },
         ]}
       />
 
@@ -422,18 +441,21 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         </div>
       )}
 
-      <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar factura, proveedor, concepto, código..." resultCount={tab === 'ap' ? filteredAp.length : tab === 'ar' ? filteredAr.length : tab === 'ledger' ? filteredLed.length : filteredAssets.length}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-          <option value="TODOS">Todos</option>
-          {tab === 'ap' && <><option value="PENDIENTE">Pendiente</option><option value="ABONADA">Abonada</option><option value="PAGADA">Pagada</option><option value="ANULADA">Anulada</option></>}
-          {tab === 'ar' && <><option value="EMITIDA">Emitida</option><option value="ABONADA">Abonada</option><option value="COBRADA">Cobrada</option><option value="ANULADA">Anulada</option></>}
-          {tab === 'ledger' && <><option value="INGRESO">Ingreso</option><option value="EGRESO">Egreso</option></>}
-          {tab === 'assets' && <><option value="OPERATIVO">Operativo</option><option value="EN_MANTENIMIENTO">En mant.</option><option value="EN_RESGUARDO">En resguardo</option><option value="DESINCORPORADO">Desincorporado</option></>}
-        </select>
-      </SearchFilterBar>
+      {tab !== 'seniat' && (
+        <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar factura, proveedor, concepto, código...">
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+            <option value="TODOS">Todos</option>
+            {tab === 'ap' && <><option value="PENDIENTE">Pendiente</option><option value="ABONADA">Abonada</option><option value="PAGADA">Pagada</option><option value="ANULADA">Anulada</option></>}
+            {tab === 'ar' && <><option value="EMITIDA">Emitida</option><option value="ABONADA">Abonada</option><option value="COBRADA">Cobrada</option><option value="ANULADA">Anulada</option></>}
+            {tab === 'ledger' && <><option value="INGRESO">Ingreso</option><option value="EGRESO">Egreso</option></>}
+            {tab === 'assets' && <><option value="OPERATIVO">Operativo</option><option value="EN_MANTENIMIENTO">En mant.</option><option value="EN_RESGUARDO">En resguardo</option><option value="DESINCORPORADO">Desincorporado</option></>}
+          </select>
+        </SearchFilterBar>
+      )}
 
+      {/* 1. AP */}
       {tab === 'ap' && (
-        filteredAp.length === 0 ? <EmptyState title="Sin facturas por pagar" subtitle="Registra facturas de proveedores para controlar pagos y retenciones." /> : (
+        filteredAp.length === 0 ? <EmptyState title="Sin facturas por pagar" subtitle="Registra facturas de proveedores para controlar pagos, etapas y retenciones." /> : (
           <div className="space-y-2.5">
             {filteredAp.map((inv) => {
               const bal = Math.max(0, inv.netPayableUsd - inv.paidUsd);
@@ -443,7 +465,8 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs font-bold text-kalpe-primary">Fac. {inv.invoiceNumber}</span>
                       <StatusBadge label={inv.status} tone={inv.status === 'PAGADA' ? 'emerald' : inv.status === 'ANULADA' ? 'crimson' : 'amber'} />
-                      {inv.withholdingVoucherNo && <StatusBadge label={`RET ${inv.withholdingVoucherNo}`} tone="neutral" />}
+                      {inv.workflowStage && <StatusBadge label={inv.workflowStage} tone="neutral" />}
+                      {inv.withholdingVoucherNo && <StatusBadge label={`RET ${inv.withholdingVoucherNo}`} tone="primary" />}
                     </div>
                     <div className="text-sm font-bold">{inv.supplierName}</div>
                     <div className="text-[11px] text-kalpe-inkMuted">Emisión {inv.issueDate} · Vence {inv.dueDate} · Ret. {inv.withholdingPercent}% ({formatUsd(inv.withholdingUsd)})</div>
@@ -455,9 +478,15 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
                     </div>
                     {inv.status !== 'PAGADA' && inv.status !== 'ANULADA' && (
                       <>
+                        {inv.workflowStage === 'CARGADA_COMPRAS' && (
+                          <button type="button" onClick={() => void updateVendorInvoice(db, wsId, inv.id, { workflowStage: 'SOLICITUD_PAGO_ADMIN' }).then(() => onNotify('Solicitud de pago enviada a Gerencia.'))} className="rounded-lg border border-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primary">Solicitar Pago</button>
+                        )}
                         <button type="button" onClick={() => { setPayTarget(inv); setPayAmount(bal.toFixed(2)); setPayRef(''); setPayVoucher(inv.withholdingVoucherNo || ''); }} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-3 py-1.5 text-[11px] font-bold text-white"><CreditCard className="h-3.5 w-3.5" /> Pagar / Abonar</button>
                         <button type="button" onClick={() => { setVoidApTarget(inv); setVoidReason(''); }} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Anular"><Ban className="h-3.5 w-3.5" /></button>
                       </>
+                    )}
+                    {inv.status === 'PAGADA' && inv.workflowStage !== 'RETENCION_ENVIADA' && (
+                      <button type="button" onClick={() => void updateVendorInvoice(db, wsId, inv.id, { workflowStage: 'RETENCION_ENVIADA', retencionSentAt: todayIso() }).then(() => onNotify('Comprobante de retención marcado como enviado.'))} className="rounded-lg border border-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-kalpe-emerald">Marcar Retención Enviada</button>
                     )}
                   </div>
                 </div>
@@ -467,6 +496,68 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         )
       )}
 
+      {/* 2. SENIAT */}
+      {tab === 'seniat' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+            <div className="flex items-center gap-3">
+              <Field label="Período fiscal (YYYY-MM)">
+                <input type="month" value={seniatMonth} onChange={(e) => setSeniatMonth(e.target.value)} className={inputCls} />
+              </Field>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  exportSeniatRetencionTxt(company, seniatAp, seniatMonth, bcvRate);
+                  onNotify(`Archivo TXT Providencia 0049 generado (${seniatAp.length} facturas).`);
+                }}
+                className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk"
+              >
+                <FileText className="h-3.5 w-3.5" /> Descargar TXT Retención IVA ({seniatAp.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  exportSeniatBooksCsv('COMPRA', company, seniatAp, seniatAr, bcvRate);
+                  exportSeniatBooksCsv('VENTA', company, seniatAp, seniatAr, bcvRate);
+                  onNotify('Libros de Compras y Ventas SENIAT descargados.');
+                }}
+                className="flex items-center gap-1.5 rounded-xl bg-kalpe-emerald px-4 py-2 font-bold text-white"
+              >
+                <Download className="h-3.5 w-3.5" /> Libros Compra & Venta CSV
+              </button>
+            </div>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+              <h3 className="mb-2 font-bold">Libro de Compras del Período ({seniatAp.length})</h3>
+              <div className="space-y-1.5">
+                {seniatAp.slice(0, 20).map((i) => (
+                  <div key={i.id} className="flex justify-between border-b border-kalpe-border py-1.5">
+                    <span>{i.issueDate} · {i.invoiceNumber} ({i.supplierName})</span>
+                    <span className="font-mono">Ret: {formatUsd(i.withholdingUsd)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+              <h3 className="mb-2 font-bold">Libro de Ventas del Período ({seniatAr.length})</h3>
+              <div className="space-y-1.5">
+                {seniatAr.slice(0, 20).map((i) => (
+                  <div key={i.id} className="flex justify-between border-b border-kalpe-border py-1.5">
+                    <span>{i.issueDate} · {i.invoiceNumber} ({i.clientName})</span>
+                    <span className="font-mono">IVA: {formatUsd(i.ivaUsd)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. AR */}
       {tab === 'ar' && (
         filteredAr.length === 0 ? <EmptyState title="Sin facturas por cobrar" subtitle="Emite facturas de clientes para hacer seguimiento a cobranzas." /> : (
           <div className="space-y-2.5">
@@ -475,18 +566,12 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
               return (
                 <div key={inv.id} className="flex flex-col justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 sm:flex-row sm:items-center">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-kalpe-primary">Fac. {inv.invoiceNumber}</span>
-                      <StatusBadge label={inv.status} tone={inv.status === 'COBRADA' ? 'emerald' : inv.status === 'ANULADA' ? 'crimson' : 'primary'} />
-                    </div>
+                    <div className="flex items-center gap-2"><span className="font-mono text-xs font-bold text-kalpe-primary">Fac. {inv.invoiceNumber}</span><StatusBadge label={inv.status} tone={inv.status === 'COBRADA' ? 'emerald' : inv.status === 'ANULADA' ? 'crimson' : 'primary'} /></div>
                     <div className="text-sm font-bold">{inv.clientName}</div>
                     <div className="text-[11px] text-kalpe-inkMuted">Emisión {inv.issueDate} · IVA {inv.ivaPercent}%</div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="mr-2 text-right font-mono text-xs">
-                      <div className="font-bold">Saldo {formatUsd(bal)}</div>
-                      <div className="text-[10px] text-kalpe-inkMuted">Total {formatUsd(inv.totalUsd)}</div>
-                    </div>
+                    <div className="mr-2 text-right font-mono text-xs"><div className="font-bold">Saldo {formatUsd(bal)}</div><div className="text-[10px] text-kalpe-inkMuted">Total {formatUsd(inv.totalUsd)}</div></div>
                     {inv.status !== 'COBRADA' && inv.status !== 'ANULADA' && (
                       <button type="button" onClick={() => { setCollectTarget(inv); setCollectAmount(bal.toFixed(2)); setCollectRef(''); }} className="rounded-lg bg-kalpe-primary px-3 py-1.5 text-[11px] font-bold text-kalpe-primaryInk">Cobrar</button>
                     )}
@@ -498,6 +583,7 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         )
       )}
 
+      {/* 4. LEDGER */}
       {tab === 'ledger' && (
         filteredLed.length === 0 ? <EmptyState title="Sin asientos contables" subtitle="Registra ingresos y egresos para el control financiero." /> : (
           <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
@@ -527,16 +613,14 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         )
       )}
 
+      {/* 5. ASSETS */}
       {tab === 'assets' && (
         filteredAssets.length === 0 ? <EmptyState title="Sin activos fijos registrados" subtitle="Registra mobiliario, computadoras y equipos administrativos." /> : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {filteredAssets.map((a) => (
               <div key={a.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-mono text-[11px] font-bold text-kalpe-primary">{a.assetCode}</div>
-                    <div className="text-sm font-bold">{a.name}</div>
-                  </div>
+                  <div><div className="font-mono text-[11px] font-bold text-kalpe-primary">{a.assetCode}</div><div className="text-sm font-bold">{a.name}</div></div>
                   <StatusBadge label={a.status} tone={a.status === 'OPERATIVO' ? 'emerald' : a.status === 'DESINCORPORADO' ? 'crimson' : 'amber'} />
                 </div>
                 <div className="mt-2 space-y-0.5 text-[11px] text-kalpe-inkMuted">
@@ -554,7 +638,7 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         )
       )}
 
-      {/* AP Modal */}
+      {/* Modals (AP, Pay, Void, AR, Collect, Ledger, Asset) */}
       <ModalDialog open={apModal} title="Nueva Factura por Pagar (CxP)" size="md" onClose={() => setApModal(false)}>
         <form onSubmit={submitAp} className="space-y-3">
           <Field label="Proveedor">
@@ -568,50 +652,36 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
             <Field label="RIF"><input value={apRif} onChange={(e) => setApRif(e.target.value)} className={inputCls} /></Field>
             <Field label="Nro. Factura *"><input required value={apNum} onChange={(e) => setApNum(e.target.value)} className={inputCls} /></Field>
             <Field label="Nro. Control"><input value={apCtrl} onChange={(e) => setApCtrl(e.target.value)} className={inputCls} /></Field>
-            <Field label="Fecha emisión"><input type="date" value={apIssue} onChange={(e) => setApIssue(e.target.value)} className={inputCls} /></Field>
-            <Field label="Fecha vencimiento"><input type="date" value={apDue} onChange={(e) => setApDue(e.target.value)} className={inputCls} /></Field>
+            <Field label="Emisión"><input type="date" value={apIssue} onChange={(e) => setApIssue(e.target.value)} className={inputCls} /></Field>
+            <Field label="Vencimiento"><input type="date" value={apDue} onChange={(e) => setApDue(e.target.value)} className={inputCls} /></Field>
             <Field label="Subtotal USD *"><input required type="number" step="0.01" value={apSub} onChange={(e) => { setApSub(e.target.value); const sub = parseFloat(e.target.value) || 0; setApIva((sub * 0.16).toFixed(2)); }} className={inputCls} /></Field>
             <Field label="IVA USD"><input type="number" step="0.01" value={apIva} onChange={(e) => setApIva(e.target.value)} className={inputCls} /></Field>
           </div>
           <Field label="Retención IVA">
-            <select value={apWhPct} onChange={(e) => setApWhPct(Number(e.target.value) as 0 | 75 | 100)} className={inputCls}>
-              <option value={0}>0%</option><option value={75}>75%</option><option value={100}>100%</option>
-            </select>
+            <select value={apWhPct} onChange={(e) => setApWhPct(Number(e.target.value) as 0 | 75 | 100)} className={inputCls}><option value={0}>0%</option><option value={75}>75%</option><option value={100}>100%</option></select>
           </Field>
           <Field label="Notas"><input value={apNotes} onChange={(e) => setApNotes(e.target.value)} className={inputCls} /></Field>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setApModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
-          </div>
+          <div className="flex justify-end gap-2"><button type="button" onClick={() => setApModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button></div>
         </form>
       </ModalDialog>
 
-      {/* Pay AP Modal */}
       <ModalDialog open={Boolean(payTarget)} title={`Pagar Fac. ${payTarget?.invoiceNumber || ''}`} size="sm" onClose={() => setPayTarget(null)}>
         <form onSubmit={submitPay} className="space-y-3">
           <Field label="Monto USD *"><input required type="number" step="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className={inputCls} /></Field>
           <Field label="Referencia bancaria *"><input required value={payRef} onChange={(e) => setPayRef(e.target.value)} className={inputCls} /></Field>
           <Field label="Comprobante retención IVA"><input value={payVoucher} onChange={(e) => setPayVoucher(e.target.value)} placeholder="Opcional" className={inputCls} /></Field>
-          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={payRecordLedger} onChange={(e) => setPayRecordLedger(e.target.checked)} /> Registrar egreso automáticamente en Libro Contable</label>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setPayTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-emerald px-4 py-2 text-xs font-bold text-white">Aplicar pago</button>
-          </div>
+          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={payRecordLedger} onChange={(e) => setPayRecordLedger(e.target.checked)} /> Registrar egreso en Libro Contable</label>
+          <div className="flex justify-end gap-2"><button type="button" onClick={() => setPayTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-emerald px-4 py-2 text-xs font-bold text-white">Aplicar pago</button></div>
         </form>
       </ModalDialog>
 
-      {/* Void AP Modal */}
       <ModalDialog open={Boolean(voidApTarget)} title={`Anular Fac. ${voidApTarget?.invoiceNumber || ''}`} size="sm" onClose={() => setVoidApTarget(null)}>
         <form onSubmit={(e) => { e.preventDefault(); if (!voidApTarget) return; setBusy(true); void voidVendorInvoice(db, wsId, user, role, voidApTarget, voidReason).then(() => { onNotify('Factura anulada.'); setVoidApTarget(null); }).finally(() => setBusy(false)); }} className="space-y-3">
           <Field label="Motivo *"><input required value={voidReason} onChange={(e) => setVoidReason(e.target.value)} className={inputCls} /></Field>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setVoidApTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-crimson px-4 py-2 text-xs font-bold text-white">Anular</button>
-          </div>
+          <div className="flex justify-end gap-2"><button type="button" onClick={() => setVoidApTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-crimson px-4 py-2 text-xs font-bold text-white">Anular</button></div>
         </form>
       </ModalDialog>
 
-      {/* AR Modal */}
       <ModalDialog open={arModal} title="Nueva Factura por Cobrar (CxC)" size="md" onClose={() => setArModal(false)}>
         <form onSubmit={submitAr} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -625,26 +695,18 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
             <Field label="IVA %"><select value={arIvaPct} onChange={(e) => setArIvaPct(Number(e.target.value) as 0 | 16)} className={inputCls}><option value={16}>16%</option><option value={0}>0%</option></select></Field>
           </div>
           <Field label="Notas"><input value={arNotes} onChange={(e) => setArNotes(e.target.value)} className={inputCls} /></Field>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setArModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
-          </div>
+          <div className="flex justify-end gap-2"><button type="button" onClick={() => setArModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button></div>
         </form>
       </ModalDialog>
 
-      {/* Collect AR Modal */}
       <ModalDialog open={Boolean(collectTarget)} title={`Cobrar Fac. ${collectTarget?.invoiceNumber || ''}`} size="sm" onClose={() => setCollectTarget(null)}>
         <form onSubmit={submitCollect} className="space-y-3">
           <Field label="Monto recibido USD *"><input required type="number" step="0.01" value={collectAmount} onChange={(e) => setCollectAmount(e.target.value)} className={inputCls} /></Field>
           <Field label="Referencia *"><input required value={collectRef} onChange={(e) => setCollectRef(e.target.value)} className={inputCls} /></Field>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setCollectTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-emerald px-4 py-2 text-xs font-bold text-white">Registrar cobro</button>
-          </div>
+          <div className="flex justify-end gap-2"><button type="button" onClick={() => setCollectTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-emerald px-4 py-2 text-xs font-bold text-white">Registrar cobro</button></div>
         </form>
       </ModalDialog>
 
-      {/* Ledger Modal */}
       <ModalDialog open={ledModal} title={editLed ? 'Editar Asiento' : 'Nuevo Asiento Contable'} size="md" onClose={() => setLedModal(false)}>
         <form onSubmit={submitLed} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -656,17 +718,13 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
           <Field label="Concepto *"><input required value={lConcept} onChange={(e) => setLConcept(e.target.value)} className={inputCls} /></Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Referencia"><input value={lRef} onChange={(e) => setLRef(e.target.value)} className={inputCls} /></Field>
-            <Field label="Monto USD *"><input required type="number" step="0.01" value={lAmount} onChange={(e) => setLAmount(e.target.value)} className={inputCls} /></Field>
+            <Field label="Monto USD *"><input required type="number" step="0.01" min="0.01" value={lAmount} onChange={(e) => setLAmount(e.target.value)} className={inputCls} /></Field>
           </div>
           <Field label="Notas"><input value={lNotes} onChange={(e) => setLNotes(e.target.value)} className={inputCls} /></Field>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setLedModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
-          </div>
+          <div className="flex justify-end gap-2"><button type="button" onClick={() => setLedModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button></div>
         </form>
       </ModalDialog>
 
-      {/* Asset Modal */}
       <ModalDialog open={assetModal} title={editAsset ? 'Editar Activo Fijo' : 'Nuevo Activo Fijo'} size="md" onClose={() => setAssetModal(false)}>
         <form onSubmit={submitAsset} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -681,15 +739,10 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
             <Field label="Costo USD"><input type="number" step="0.01" value={aCost} onChange={(e) => setACost(e.target.value)} className={inputCls} /></Field>
           </div>
           <Field label="Estado">
-            <select value={aStatus} onChange={(e) => setAStatus(e.target.value as CompanyFixedAsset['status'])} className={inputCls}>
-              <option value="OPERATIVO">Operativo</option><option value="EN_MANTENIMIENTO">En mantenimiento</option><option value="EN_RESGUARDO">En resguardo</option><option value="DESINCORPORADO">Desincorporado</option>
-            </select>
+            <select value={aStatus} onChange={(e) => setAStatus(e.target.value as CompanyFixedAsset['status'])} className={inputCls}><option value="OPERATIVO">Operativo</option><option value="EN_MANTENIMIENTO">En mantenimiento</option><option value="EN_RESGUARDO">En resguardo</option><option value="DESINCORPORADO">Desincorporado</option></select>
           </Field>
           <Field label="Notas"><input value={aNotes} onChange={(e) => setANotes(e.target.value)} className={inputCls} /></Field>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setAssetModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
-          </div>
+          <div className="flex justify-end gap-2"><button type="button" onClick={() => setAssetModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button></div>
         </form>
       </ModalDialog>
 

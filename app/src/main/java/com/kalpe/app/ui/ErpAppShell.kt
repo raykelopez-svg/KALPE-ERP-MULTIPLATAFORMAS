@@ -1483,6 +1483,7 @@ fun ErpAppShell(
                                         currentUserId = viewModel.currentUserId,
                                         currentUserName = viewModel.currentUserName,
                                         onSaveTrip = viewModel::saveTransportTrip,
+                                        onUpdateDriverLocationLive = viewModel::updateTransportDriverLocationLive,
                                         onDeleteTrip = viewModel::deleteTransportTrip,
                                         onNotify = viewModel::notifyMessage,
                                         onOpenDeliveryNotePdf = { note ->

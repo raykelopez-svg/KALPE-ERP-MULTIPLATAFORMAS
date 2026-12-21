@@ -6014,6 +6014,29 @@ class ErpViewModel(
         res
     }
 
+    fun updateTransportDriverLocationLive(
+        tripId: String,
+        driverLat: Double,
+        driverLng: Double,
+        driverLocationAddress: String,
+        driverLocationUpdatedAt: String
+    ) {
+        if (tripId.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                v3OperationsRepository.updateTransportDriverLocationLive(
+                    tripId = tripId,
+                    driverLat = driverLat,
+                    driverLng = driverLng,
+                    driverLocationAddress = driverLocationAddress,
+                    driverLocationUpdatedAt = driverLocationUpdatedAt
+                )
+            }.onFailure { err ->
+                android.util.Log.w("ErpViewModel", "Live GPS sync deferred: ${err.message}")
+            }
+        }
+    }
+
     fun deleteTransportTrip(id: String) = runAuditedDelete(
         collection = "transport_trips",
         docId = id,

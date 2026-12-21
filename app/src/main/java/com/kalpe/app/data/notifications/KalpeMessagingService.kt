@@ -13,6 +13,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.auth
@@ -31,6 +33,9 @@ import kotlinx.coroutines.tasks.await
 import java.security.MessageDigest
 
 private const val FCM_TAG = "KalpeFCM"
+private const val FCM_PREFS = "kalpe_fcm_state"
+private const val KEY_QUOTA_BACKOFF_AT = "too_many_registrations_at"
+private const val QUOTA_BACKOFF_MS = 24L * 60L * 60L * 1000L
 
 object KalpeNotificationChannels {
     const val CHANNEL_MARKET = "kalpe_market"
@@ -77,12 +82,63 @@ object FcmTokenManager {
         return "dev_" + digest.take(12).joinToString("") { "%02x".format(it) }
     }
 
-    suspend fun registerCurrentDeviceToken(context: Context, explicitToken: String? = null) {
+    fun hasNotificationPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun Throwable.hasRegistrationQuotaError(): Boolean {
+        var cur: Throwable? = this
+        while (cur != null) {
+            val msg = cur.message.orEmpty()
+            if (msg.contains("TOO_MANY_REGISTRATIONS", ignoreCase = true)) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
+    }
+
+    suspend fun registerCurrentDeviceToken(
+        context: Context,
+        explicitToken: String? = null,
+        forceRetry: Boolean = false
+    ) {
         val uid = Firebase.auth.currentUser?.uid ?: return
+        val prefs = context.getSharedPreferences(FCM_PREFS, Context.MODE_PRIVATE)
         try {
             KalpeNotificationChannels.ensureChannels(context)
-            val token = explicitToken ?: FirebaseMessaging.getInstance().token.await()
+            if (explicitToken == null && !hasNotificationPermission(context)) {
+                return
+            }
+            if (!forceRetry && explicitToken == null) {
+                val backoffAt = prefs.getLong(KEY_QUOTA_BACKOFF_AT, 0L)
+                if (backoffAt > 0L && (System.currentTimeMillis() - backoffAt) < QUOTA_BACKOFF_MS) {
+                    return
+                }
+            }
+            val gmsStatus = runCatching {
+                GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+            }.getOrDefault(ConnectionResult.SERVICE_MISSING)
+            if (gmsStatus != ConnectionResult.SUCCESS) {
+                return
+            }
+
+            val messaging = FirebaseMessaging.getInstance()
+            if (!messaging.isAutoInitEnabled) {
+                messaging.isAutoInitEnabled = true
+            }
+
+            val token = explicitToken ?: messaging.token.await()
             if (token.isBlank()) return
+            prefs.edit().remove(KEY_QUOTA_BACKOFF_AT).apply()
+
             val docId = deviceDocId(context)
             val now = Timestamp.now()
             val db = FirestoreProvider.get(context)
@@ -105,7 +161,13 @@ object FcmTokenManager {
                 .await()
             Log.d(FCM_TAG, "FCM token synced for $docId")
         } catch (e: Exception) {
-            Log.w(FCM_TAG, "FCM token registration skipped: ${e.message}")
+            if (e.hasRegistrationQuotaError()) {
+                prefs.edit().putLong(KEY_QUOTA_BACKOFF_AT, System.currentTimeMillis()).apply()
+                runCatching { FirebaseMessaging.getInstance().isAutoInitEnabled = false }
+                Log.w(FCM_TAG, "FCM registration backed off due to device quota (TOO_MANY_REGISTRATIONS)")
+            } else {
+                Log.w(FCM_TAG, "FCM token registration skipped: ${e.message}")
+            }
         }
     }
 

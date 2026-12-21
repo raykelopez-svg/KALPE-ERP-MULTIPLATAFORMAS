@@ -6,14 +6,21 @@ import {
   Download,
   Edit3,
   Eye,
+  MapPin,
   Plus,
   Printer,
+  QrCode,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { DeliveryNote, ErpRole, ErpSnapshot, Product } from '../../lib/types';
+import type { DeliveryNote, ErpRole, ErpSnapshot, Product, SpecialService } from '../../lib/types';
 import {
+  createGenericWorkspaceRecord,
+  deleteGenericWorkspaceRecord,
   issueDeliveryNote,
-  updateDeliveryNote,
+  logAudit,
+  updateDeliveryNoteDispatch,
+  updateGenericWorkspaceRecord,
   voidDeliveryNote,
 } from '../../lib/erpService';
 import {
@@ -24,6 +31,7 @@ import {
   formatUsd,
   normalizeSearch,
   printDeliveryNoteDocument,
+  todayIso,
 } from '../../lib/formatters';
 import {
   EmptyState,
@@ -33,8 +41,11 @@ import {
   SectionHeader,
   StatTile,
   StatusBadge,
+  TabPills,
   inputCls,
 } from '../UiPrimitives';
+import { LocationPinPickerModal } from '../tools/InteractiveMapComponents';
+import { QrLabelModal } from '../tools/QrScannerModal';
 
 interface Props {
   db: Firestore;
@@ -50,6 +61,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const bcvRate = snapshot.settings?.bcvRate || 45;
   const wsId = snapshot.workspace?.id || '';
 
+  const [tab, setTab] = useState<'notes' | 'special_services'>('notes');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'TODOS' | 'ENTREGA' | 'RETORNO'>('TODOS');
   const [statusFilter, setStatusFilter] = useState<'TODOS' | 'EMITIDA' | 'ANULADA'>('TODOS');
@@ -61,12 +73,16 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const [editNote, setEditNote] = useState<DeliveryNote | null>(null);
   const [voidTarget, setVoidTarget] = useState<DeliveryNote | null>(null);
   const [voidReason, setVoidReason] = useState('');
+  const [qrNote, setQrNote] = useState<DeliveryNote | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Create form
+  // Create Note form
   const [noteType, setNoteType] = useState<'ENTREGA' | 'RETORNO'>('ENTREGA');
   const [noteScope, setNoteScope] = useState<'MATERIALES' | 'EPP_UNIFORMES' | 'MIXTO'>('MATERIALES');
   const [serviceType, setServiceType] = useState<'FIJO' | 'SERVICIO_NO_FIJO' | 'SERVICIO_ESPECIAL'>('FIJO');
+  const [specialServiceId, setSpecialServiceId] = useState('');
+  const [returnReason, setReturnReason] = useState('');
+  const [referenceNoteCode, setReferenceNoteCode] = useState('');
   const [clientId, setClientId] = useState('');
   const [customClientName, setCustomClientName] = useState('');
   const [receiverName, setReceiverName] = useState('');
@@ -75,24 +91,31 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const [skuSearch, setSkuSearch] = useState('');
   const [cart, setCart] = useState<Array<{ product: Product; quantity: number }>>([]);
 
-  // Edit form
-  const [editReceiver, setEditReceiver] = useState('');
-  const [editCarrier, setEditCarrier] = useState('');
+  // Dispatch edit (strictly allowed keys by firestore.rules)
   const [editDispatch, setEditDispatch] = useState<DeliveryNote['dispatchStatus']>('SIN_DESPACHO');
-  const [editNotes, setEditNotes] = useState('');
 
-  const companyProducts = useMemo(
-    () => snapshot.products.filter((p) => p.companyId === cid),
-    [snapshot.products, cid]
-  );
-  const companyClients = useMemo(
-    () => snapshot.clients.filter((c) => c.companyId === cid),
-    [snapshot.clients, cid]
-  );
-  const companyNotes = useMemo(
-    () => snapshot.deliveryNotes.filter((n) => n.companyId === cid),
-    [snapshot.deliveryNotes, cid]
-  );
+  // Special Service Modal
+  const [ssModal, setSsModal] = useState(false);
+  const [editSs, setEditSs] = useState<SpecialService | null>(null);
+  const [ssClient, setSsClient] = useState('');
+  const [ssLoc, setSsLoc] = useState('');
+  const [ssMaps, setSsMaps] = useState('');
+  const [ssLat, setSsLat] = useState<number | undefined>(undefined);
+  const [ssLng, setSsLng] = useState<number | undefined>(undefined);
+  const [ssDesc, setSsDesc] = useState('');
+  const [ssDate, setSsDate] = useState(todayIso());
+  const [ssDays, setSsDays] = useState('1');
+  const [ssSup, setSsSup] = useState('');
+  const [ssCost, setSsCost] = useState('0');
+  const [ssBilled, setSsBilled] = useState('0');
+  const [ssStatus, setSsStatus] = useState<SpecialService['status']>('PROGRAMADO');
+  const [ssNotes, setSsNotes] = useState('');
+  const [ssPinOpen, setSsPinOpen] = useState(false);
+
+  const companyProducts = useMemo(() => snapshot.products.filter((p) => p.companyId === cid), [snapshot.products, cid]);
+  const companyClients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
+  const companyNotes = useMemo(() => snapshot.deliveryNotes.filter((n) => n.companyId === cid), [snapshot.deliveryNotes, cid]);
+  const companyServices = useMemo(() => snapshot.specialServices.filter((s) => s.companyId === cid), [snapshot.specialServices, cid]);
 
   const filteredNotes = useMemo(() => {
     const q = normalizeSearch(search);
@@ -102,27 +125,31 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
       if (scopeFilter !== 'TODOS' && (n.noteScope || 'MATERIALES') !== scopeFilter) return false;
       if (dispatchFilter !== 'TODOS' && (n.dispatchStatus || 'SIN_DESPACHO') !== dispatchFilter) return false;
       if (!q) return true;
-      const hay = normalizeSearch(
-        `${n.controlNumber} ${n.clientName} ${n.receiverName} ${n.carrierName} ${n.dispatcherName} ${n.notes}`
-      );
-      return hay.includes(q);
+      return normalizeSearch(
+        `${n.controlNumber} ${n.clientName} ${n.receiverName} ${n.carrierName} ${n.dispatcherName} ${n.notes} ${n.specialServiceCode || ''}`
+      ).includes(q);
     });
   }, [companyNotes, search, typeFilter, statusFilter, scopeFilter, dispatchFilter]);
 
+  const filteredServices = useMemo(() => {
+    const q = normalizeSearch(search);
+    return companyServices.filter(
+      (s) => !q || normalizeSearch(`${s.serviceCode} ${s.clientName} ${s.siteLocation} ${s.serviceDescription} ${s.supervisorName}`).includes(q)
+    );
+  }, [companyServices, search]);
+
   const pickerProducts = useMemo(() => {
     const q = normalizeSearch(skuSearch);
-    return companyProducts
-      .filter((p) => !q || normalizeSearch(`${p.sku} ${p.description} ${p.category}`).includes(q))
-      .slice(0, 30);
+    return companyProducts.filter((p) => !q || normalizeSearch(`${p.sku} ${p.description} ${p.category}`).includes(q)).slice(0, 30);
   }, [companyProducts, skuSearch]);
 
   const stats = useMemo(() => {
     const issued = companyNotes.filter((n) => n.status === 'EMITIDA');
     const returns = companyNotes.filter((n) => n.noteType === 'RETORNO' && n.status === 'EMITIDA');
-    const voided = companyNotes.filter((n) => n.status === 'ANULADA');
+    const specialActive = companyServices.filter((s) => s.status !== 'CANCELADO' && s.status !== 'FACTURADO').length;
     const totalUsd = issued.reduce((s, n) => s + n.totalUsd, 0);
-    return { issued: issued.length, returns: returns.length, voided: voided.length, totalUsd };
-  }, [companyNotes]);
+    return { issued: issued.length, returns: returns.length, specialActive, totalUsd };
+  }, [companyNotes, companyServices]);
 
   const addToCart = (product: Product) => {
     setCart((prev) => {
@@ -144,7 +171,8 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
       return;
     }
     const chosenClient = companyClients.find((c) => c.id === clientId);
-    const finalClientName = chosenClient?.name || customClientName.trim();
+    const linkedSs = serviceType === 'SERVICIO_ESPECIAL' ? companyServices.find((s) => s.id === specialServiceId) : undefined;
+    const finalClientName = chosenClient?.name || linkedSs?.clientName || customClientName.trim();
     if (!finalClientName) {
       onNotify('Selecciona o escribe el cliente / sede.', 'error');
       return;
@@ -152,14 +180,19 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     setBusy(true);
     try {
       const code = await issueDeliveryNote(db, wsId, user, role, company, bcvRate, {
-        clientId: chosenClient?.id || '',
+        clientId: chosenClient?.id || linkedSs?.id || 'CLI-MANUAL',
         clientName: finalClientName,
-        receiverName,
+        receiverName: receiverName.trim().length >= 2 ? receiverName.trim() : 'Receptor Sede',
         carrierName,
         notes: notesText,
         noteType,
         noteScope,
         serviceType,
+        returnReason: noteType === 'RETORNO' ? returnReason : undefined,
+        referenceNoteCode: noteType === 'RETORNO' ? referenceNoteCode : undefined,
+        specialServiceId: linkedSs?.id,
+        specialServiceCode: linkedSs?.serviceCode,
+        specialServiceName: linkedSs?.serviceDescription,
         items: cart,
       });
       onNotify(`Nota ${code} emitida correctamente.`);
@@ -169,6 +202,8 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
       setCarrierName('');
       setNotesText('');
       setCustomClientName('');
+      setReturnReason('');
+      setReferenceNoteCode('');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error al emitir nota', 'error');
     } finally {
@@ -176,29 +211,21 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     }
   };
 
-  const openEdit = (n: DeliveryNote) => {
+  const openEditDispatch = (n: DeliveryNote) => {
     setEditNote(n);
-    setEditReceiver(n.receiverName || '');
-    setEditCarrier(n.carrierName || '');
     setEditDispatch(n.dispatchStatus || 'SIN_DESPACHO');
-    setEditNotes(n.notes || '');
   };
 
-  const saveEdit = async (e: React.FormEvent) => {
+  const saveEditDispatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editNote || !wsId) return;
     setBusy(true);
     try {
-      await updateDeliveryNote(db, wsId, user, role, editNote, {
-        receiverName: editReceiver.trim(),
-        carrierName: editCarrier.trim(),
-        dispatchStatus: editDispatch,
-        notes: editNotes.trim(),
-      });
-      onNotify(`Nota ${editNote.controlNumber} actualizada.`);
+      await updateDeliveryNoteDispatch(db, wsId, user, role, editNote, { dispatchStatus: editDispatch });
+      onNotify(`Estado de despacho de ${editNote.controlNumber} actualizado.`);
       setEditNote(null);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error actualizando nota', 'error');
+      onNotify(err instanceof Error ? err.message : 'Error actualizando despacho', 'error');
     } finally {
       setBusy(false);
     }
@@ -220,46 +247,108 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     }
   };
 
+  const openSpecialServiceForm = (s?: SpecialService) => {
+    setEditSs(s || null);
+    setSsClient(s?.clientName || companyClients[0]?.name || '');
+    setSsLoc(s?.siteLocation || '');
+    setSsMaps(s?.siteMapsUrl || '');
+    setSsLat(s?.siteLatitude);
+    setSsLng(s?.siteLongitude);
+    setSsDesc(s?.serviceDescription || '');
+    setSsDate(s?.scheduledDate || todayIso());
+    setSsDays(String(s?.durationDays ?? 1));
+    setSsSup(s?.supervisorName || user.displayName || '');
+    setSsCost(String(s?.estimatedCostUsd ?? 0));
+    setSsBilled(String(s?.billedAmountUsd ?? 0));
+    setSsStatus(s?.status || 'PROGRAMADO');
+    setSsNotes(s?.notes || '');
+    setSsModal(true);
+  };
+
+  const saveSpecialService = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wsId || !cid) return;
+    setBusy(true);
+    try {
+      const code = editSs?.serviceCode || `SE-${String(Date.now()).slice(-5)}`;
+      const payload = {
+        userId: user.uid,
+        companyId: cid,
+        serviceCode: code,
+        clientName: ssClient.trim(),
+        siteLocation: ssLoc.trim(),
+        ...(ssMaps ? { siteMapsUrl: ssMaps } : {}),
+        ...(typeof ssLat === 'number' ? { siteLatitude: ssLat } : {}),
+        ...(typeof ssLng === 'number' ? { siteLongitude: ssLng } : {}),
+        serviceDescription: ssDesc.trim(),
+        scheduledDate: ssDate,
+        durationDays: Math.max(1, parseInt(ssDays, 10) || 1),
+        supervisorName: ssSup.trim(),
+        estimatedCostUsd: Math.max(0, parseFloat(ssCost) || 0),
+        billedAmountUsd: Math.max(0, parseFloat(ssBilled) || 0),
+        status: ssStatus,
+        notes: ssNotes.trim(),
+      };
+      if (editSs) {
+        await updateGenericWorkspaceRecord(db, wsId, 'special_services', editSs.id, payload);
+        onNotify(`Servicio Especial ${code} actualizado.`);
+      } else {
+        await createGenericWorkspaceRecord(db, wsId, 'special_services', 'srv', payload);
+        await logAudit(db, wsId, user, cid, role, 'NOTES', 'CREAR_SERVICIO_ESPECIAL', code, `${ssClient}: ${ssDesc}`);
+        onNotify(`Servicio Especial ${code} creado.`);
+      }
+      setSsModal(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error guardando servicio especial', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const exportCsv = () => {
-    exportRowsToCsv(
-      `notas_entrega_${company?.shortName || 'kalpe'}.csv`,
-      ['Control', 'Tipo', 'Alcance', 'Servicio', 'Cliente', 'Receptor', 'Transporte', 'Estado', 'Despacho', 'Total USD', 'BCV'],
-      filteredNotes.map((n) => [
-        n.controlNumber,
-        n.noteType || 'ENTREGA',
-        n.noteScope || 'MATERIALES',
-        n.serviceType || 'FIJO',
-        n.clientName,
-        n.receiverName,
-        n.carrierName,
-        n.status,
-        n.dispatchStatus || 'SIN_DESPACHO',
-        n.totalUsd.toFixed(2),
-        (n.bcvRateAtIssue || bcvRate).toFixed(2),
-      ])
-    );
+    if (tab === 'notes') {
+      exportRowsToCsv(
+        `notas_entrega_${company?.shortName || 'kalpe'}.csv`,
+        ['Control', 'Tipo', 'Alcance', 'Servicio', 'Cliente', 'Receptor', 'Transporte', 'Estado', 'Despacho', 'Total USD', 'BCV'],
+        filteredNotes.map((n) => [
+          n.controlNumber,
+          n.noteType || 'ENTREGA',
+          n.noteScope || 'MATERIALES',
+          n.serviceType || 'FIJO',
+          n.clientName,
+          n.receiverName,
+          n.carrierName,
+          n.status,
+          n.dispatchStatus || 'SIN_DESPACHO',
+          n.totalUsd.toFixed(2),
+          (n.bcvRateAtIssue || bcvRate).toFixed(2),
+        ])
+      );
+    } else {
+      exportRowsToCsv(
+        `servicios_especiales_${company?.shortName || 'kalpe'}.csv`,
+        ['Código', 'Cliente', 'Ubicación', 'Descripción', 'Fecha', 'Supervisor', 'Estado', 'Costo Est.', 'Facturado USD'],
+        filteredServices.map((s) => [s.serviceCode, s.clientName, s.siteLocation, s.serviceDescription, s.scheduledDate, s.supervisorName, s.status, s.estimatedCostUsd.toFixed(2), s.billedAmountUsd.toFixed(2)])
+      );
+    }
   };
 
   return (
     <div className="space-y-4">
       <SectionHeader
-        title="Notas de Entrega y Retornos"
-        subtitle={`Control correlativo estricto para ${company?.name || ''} · Reverso automático en Kardex`}
+        title="Notas de Entrega, Retornos y Servicios Especiales"
+        subtitle={`Control correlativo estricto para ${company?.name || ''} · Plantillas PDF corporativas`}
         actions={
           <>
-            <button
-              type="button"
-              onClick={exportCsv}
-              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold hover:border-kalpe-primary"
-            >
+            <button type="button" onClick={exportCsv} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold hover:border-kalpe-primary">
               <Download className="h-3.5 w-3.5" /> CSV
             </button>
             <button
               type="button"
-              onClick={() => setCreateOpen(true)}
+              onClick={() => (tab === 'notes' ? setCreateOpen(true) : openSpecialServiceForm())}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
-              <Plus className="h-3.5 w-3.5" /> Emitir Nota
+              <Plus className="h-3.5 w-3.5" /> {tab === 'notes' ? 'Emitir Nota' : 'Nuevo Servicio Especial'}
             </button>
           </>
         }
@@ -268,141 +357,153 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label="Notas Emitidas" value={String(stats.issued)} tone="emerald" />
         <StatTile label="Retornos Activos" value={String(stats.returns)} tone="primary" />
-        <StatTile label="Anuladas" value={String(stats.voided)} tone={stats.voided > 0 ? 'crimson' : 'default'} />
+        <StatTile label="Servicios Especiales" value={String(stats.specialActive)} tone="amber" />
         <StatTile label="Valor Emitido" value={formatUsd(stats.totalUsd)} helper={formatBs(stats.totalUsd, bcvRate)} />
       </div>
 
-      <SearchFilterBar
-        search={search}
-        onSearchChange={setSearch}
-        placeholder="Buscar por control, cliente, receptor, transporte..."
-        resultCount={filteredNotes.length}
-      >
-        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as 'TODOS' | 'ENTREGA' | 'RETORNO')} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-          <option value="TODOS">Tipo: Todos</option>
-          <option value="ENTREGA">Entregas</option>
-          <option value="RETORNO">Retornos</option>
-        </select>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'TODOS' | 'EMITIDA' | 'ANULADA')} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-          <option value="TODOS">Estado: Todos</option>
-          <option value="EMITIDA">Emitidas</option>
-          <option value="ANULADA">Anuladas</option>
-        </select>
-        <select value={scopeFilter} onChange={(e) => setScopeFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-          <option value="TODOS">Alcance: Todos</option>
-          <option value="MATERIALES">Materiales</option>
-          <option value="EPP_UNIFORMES">EPP / Uniformes</option>
-          <option value="MIXTO">Mixto</option>
-        </select>
-        <select value={dispatchFilter} onChange={(e) => setDispatchFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-          <option value="TODOS">Despacho: Todos</option>
-          <option value="SIN_DESPACHO">Sin despacho</option>
-          <option value="PROGRAMADA">Programada</option>
-          <option value="EN_RUTA">En ruta</option>
-          <option value="ENTREGADA">Entregada</option>
-          <option value="REPROGRAMAR">Reprogramar</option>
-        </select>
+      <TabPills
+        active={tab}
+        onChange={(id) => {
+          setTab(id as typeof tab);
+          setSearch('');
+        }}
+        tabs={[
+          { id: 'notes', label: 'Notas de Entrega y Retorno', count: companyNotes.length },
+          { id: 'special_services', label: 'Servicios Especiales', count: companyServices.length },
+        ]}
+      />
+
+      <SearchFilterBar search={search} onSearchChange={setSearch} placeholder={tab === 'notes' ? 'Buscar control, cliente, receptor...' : 'Buscar código, cliente o servicio...'} resultCount={tab === 'notes' ? filteredNotes.length : filteredServices.length}>
+        {tab === 'notes' && (
+          <>
+            <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as 'TODOS' | 'ENTREGA' | 'RETORNO')} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+              <option value="TODOS">Tipo: Todos</option><option value="ENTREGA">Entregas</option><option value="RETORNO">Retornos</option>
+            </select>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'TODOS' | 'EMITIDA' | 'ANULADA')} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+              <option value="TODOS">Estado: Todos</option><option value="EMITIDA">Emitidas</option><option value="ANULADA">Anuladas</option>
+            </select>
+            <select value={scopeFilter} onChange={(e) => setScopeFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+              <option value="TODOS">Alcance: Todos</option><option value="MATERIALES">Materiales</option><option value="EPP_UNIFORMES">EPP / Uniformes</option><option value="MIXTO">Mixto</option>
+            </select>
+            <select value={dispatchFilter} onChange={(e) => setDispatchFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+              <option value="TODOS">Despacho: Todos</option><option value="SIN_DESPACHO">Sin despacho</option><option value="PROGRAMADA">Programada</option><option value="EN_RUTA">En ruta</option><option value="ENTREGADA">Entregada</option><option value="REPROGRAMAR">Reprogramar</option>
+            </select>
+          </>
+        )}
       </SearchFilterBar>
 
-      {filteredNotes.length === 0 ? (
-        <EmptyState
-          title="Sin notas para los filtros actuales"
-          subtitle="Ajusta los filtros o emite una nueva nota de entrega o retorno."
-        />
-      ) : (
-        <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] font-bold uppercase tracking-wider text-kalpe-inkMuted">
-              <tr>
-                <th className="px-4 py-3">Control</th>
-                <th className="px-4 py-3">Cliente / Sede</th>
-                <th className="px-4 py-3">Receptor</th>
-                <th className="px-4 py-3">Alcance / Despacho</th>
-                <th className="px-4 py-3 text-right">Total USD</th>
-                <th className="px-4 py-3">Estado</th>
-                <th className="px-4 py-3 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-kalpe-border">
-              {filteredNotes.map((n) => (
-                <tr key={n.id} className="hover:bg-kalpe-surfaceAlt/40">
-                  <td className="px-4 py-3">
-                    <div className="font-mono font-bold text-kalpe-ink">{n.controlNumber}</div>
-                    <div className="text-[10px] text-kalpe-inkMuted">
-                      {n.noteType || 'ENTREGA'} · {n.items.length} ítems
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 font-semibold">{n.clientName}</td>
-                  <td className="px-4 py-3 text-kalpe-inkMuted">{n.receiverName || '—'}</td>
-                  <td className="px-4 py-3">
-                    <div className="text-[11px]">{n.noteScope || 'MATERIALES'}</div>
-                    <div className="font-mono text-[10px] text-kalpe-inkMuted">{n.dispatchStatus || 'SIN_DESPACHO'}</div>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <div className="font-mono font-bold">{formatUsd(n.totalUsd)}</div>
-                    <div className="font-mono text-[10px] text-kalpe-inkMuted">
-                      {formatBs(n.totalUsd, n.bcvRateAtIssue || bcvRate)}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <StatusBadge label={n.status} tone={n.status === 'ANULADA' ? 'crimson' : 'emerald'} />
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setDetailNote(n)}
-                        className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary"
-                        title="Ver detalle"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEdit(n)}
-                        className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary"
-                        title="Editar nota / despacho"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => printDeliveryNoteDocument(n, company, bcvRate)}
-                        className="rounded-lg border border-kalpe-border px-2 py-1.5 text-[11px] font-bold hover:border-kalpe-primary"
-                        title="Imprimir PDF"
-                      >
-                        <Printer className="inline h-3.5 w-3.5" />
-                      </button>
-                      {n.status === 'EMITIDA' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVoidTarget(n);
-                            setVoidReason('');
-                          }}
-                          className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson hover:bg-kalpe-crimson-soft"
-                          title="Anular y revertir stock"
-                        >
-                          <Ban className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </td>
+      {/* TAB 1: NOTES */}
+      {tab === 'notes' && (
+        filteredNotes.length === 0 ? (
+          <EmptyState title="Sin notas para los filtros actuales" subtitle="Ajusta los filtros o emite una nueva nota de entrega o retorno." />
+        ) : (
+          <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] font-bold uppercase tracking-wider text-kalpe-inkMuted">
+                <tr>
+                  <th className="px-4 py-3">Control</th>
+                  <th className="px-4 py-3">Cliente / Sede</th>
+                  <th className="px-4 py-3">Receptor</th>
+                  <th className="px-4 py-3">Alcance / Despacho</th>
+                  <th className="px-4 py-3 text-right">Total USD</th>
+                  <th className="px-4 py-3">Estado</th>
+                  <th className="px-4 py-3 text-right">Acciones</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-kalpe-border">
+                {filteredNotes.map((n) => (
+                  <tr key={n.id} className="hover:bg-kalpe-surfaceAlt/40">
+                    <td className="px-4 py-3">
+                      <div className="font-mono font-bold text-kalpe-ink">{n.controlNumber}</div>
+                      <div className="text-[10px] text-kalpe-inkMuted">
+                        {n.noteType || 'ENTREGA'} · {n.items.length} ítems {n.specialServiceCode ? `· ${n.specialServiceCode}` : ''}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 font-semibold">{n.clientName}</td>
+                    <td className="px-4 py-3 text-kalpe-inkMuted">{n.receiverName || '—'}</td>
+                    <td className="px-4 py-3">
+                      <div className="text-[11px]">{n.noteScope || 'MATERIALES'}</div>
+                      <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                        {n.dispatchStatus || 'SIN_DESPACHO'} {n.transportTripCode ? `(${n.transportTripCode})` : ''}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="font-mono font-bold">{formatUsd(n.totalUsd)}</div>
+                      <div className="font-mono text-[10px] text-kalpe-inkMuted">{formatBs(n.totalUsd, n.bcvRateAtIssue || bcvRate)}</div>
+                    </td>
+                    <td className="px-4 py-3"><StatusBadge label={n.status} tone={n.status === 'ANULADA' ? 'crimson' : 'emerald'} /></td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center justify-end gap-1">
+                        <button type="button" onClick={() => setDetailNote(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="Ver detalle"><Eye className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => openEditDispatch(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="Estado despacho"><Edit3 className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => setQrNote(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="QR"><QrCode className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => printDeliveryNoteDocument(n, company, bcvRate, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border px-2 py-1.5 text-[11px] font-bold hover:border-kalpe-primary" title="Imprimir PDF"><Printer className="inline h-3.5 w-3.5" /></button>
+                        {n.status === 'EMITIDA' && (
+                          <button type="button" onClick={() => { setVoidTarget(n); setVoidReason(''); }} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson hover:bg-kalpe-crimson-soft" title="Anular y revertir stock"><Ban className="h-3.5 w-3.5" /></button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      )}
+
+      {/* TAB 2: SPECIAL SERVICES */}
+      {tab === 'special_services' && (
+        filteredServices.length === 0 ? (
+          <EmptyState title="Sin servicios especiales" subtitle="Registra operativos especiales y emite sus notas de materiales o maquinaria." />
+        ) : (
+          <div className="grid gap-3 md:grid-cols-2">
+            {filteredServices.map((s) => (
+              <div key={s.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="h-3.5 w-3.5 text-kalpe-amber" />
+                      <span className="font-mono font-bold text-kalpe-primary">{s.serviceCode}</span>
+                      <StatusBadge label={s.status} tone={s.status === 'COMPLETADO' || s.status === 'FACTURADO' ? 'emerald' : s.status === 'CANCELADO' ? 'crimson' : 'amber'} />
+                    </div>
+                    <div className="mt-1 text-sm font-bold">{s.clientName}</div>
+                    <div className="text-[11px] text-kalpe-inkMuted">{s.serviceDescription}</div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div className="font-bold text-kalpe-emerald">{formatUsd(s.billedAmountUsd)}</div>
+                    <div className="text-[10px] text-kalpe-inkMuted">Costo est: {formatUsd(s.estimatedCostUsd)}</div>
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-kalpe-inkMuted">
+                  <span>Fecha: {s.scheduledDate} ({s.durationDays || 1}d)</span>
+                  <span>Supervisor: {s.supervisorName || '—'}</span>
+                  {s.siteLocation && <span>Lugar: {s.siteLocation}</span>}
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setServiceType('SERVICIO_ESPECIAL');
+                      setSpecialServiceId(s.id);
+                      setCustomClientName(s.clientName);
+                      setTab('notes');
+                      setCreateOpen(true);
+                    }}
+                    className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk"
+                  >
+                    + Emitir Nota Entrega
+                  </button>
+                  <button type="button" onClick={() => openSpecialServiceForm(s)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => void deleteGenericWorkspaceRecord(db, wsId, 'special_services', s.id).then(() => onNotify('Servicio eliminado.'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
       )}
 
       {/* Detail Modal */}
-      <ModalDialog
-        open={Boolean(detailNote)}
-        title={`Detalle ${detailNote?.controlNumber || ''}`}
-        subtitle={`${detailNote?.clientName || ''} · ${formatTimestamp(detailNote?.createdAt)}`}
-        size="lg"
-        onClose={() => setDetailNote(null)}
-      >
+      <ModalDialog open={Boolean(detailNote)} title={`Detalle ${detailNote?.controlNumber || ''}`} subtitle={`${detailNote?.clientName || ''} · ${formatTimestamp(detailNote?.createdAt)}`} size="lg" onClose={() => setDetailNote(null)}>
         {detailNote && (
           <div className="space-y-4 text-xs">
             <div className="grid gap-2 rounded-xl border border-kalpe-border bg-kalpe-bg/50 p-3 sm:grid-cols-3">
@@ -416,6 +517,9 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
               <div><span className="text-kalpe-inkMuted">BCV:</span> <strong>Bs. {(detailNote.bcvRateAtIssue || bcvRate).toFixed(2)}</strong></div>
               <div><StatusBadge label={detailNote.status} tone={detailNote.status === 'ANULADA' ? 'crimson' : 'emerald'} /></div>
             </div>
+            {detailNote.returnReason && (
+              <div className="rounded-xl border border-kalpe-border p-3"><strong>Motivo retorno:</strong> {detailNote.returnReason} {detailNote.referenceNoteCode ? `(Ref: ${detailNote.referenceNoteCode})` : ''}</div>
+            )}
             {detailNote.notes && (
               <div className="rounded-xl border border-kalpe-border p-3">
                 <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Observaciones</div>
@@ -452,39 +556,23 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
               </table>
             </div>
             <div className="flex items-center justify-between pt-2">
-              <button
-                type="button"
-                onClick={() => printDeliveryNoteDocument(detailNote, company, bcvRate)}
-                className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk"
-              >
+              <button type="button" onClick={() => printDeliveryNoteDocument(detailNote, company, bcvRate, snapshot.noteTemplates)} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk">
                 <Printer className="h-3.5 w-3.5" /> Imprimir PDF Corporativo
               </button>
               <div className="text-right">
                 <div className="font-mono text-base font-bold">{formatUsd(detailNote.totalUsd)}</div>
-                <div className="font-mono text-[11px] text-kalpe-inkMuted">
-                  {formatBs(detailNote.totalUsd, detailNote.bcvRateAtIssue || bcvRate)}
-                </div>
+                <div className="font-mono text-[11px] text-kalpe-inkMuted">{formatBs(detailNote.totalUsd, detailNote.bcvRateAtIssue || bcvRate)}</div>
               </div>
             </div>
           </div>
         )}
       </ModalDialog>
 
-      {/* Edit Modal */}
-      <ModalDialog open={Boolean(editNote)} title={`Editar ${editNote?.controlNumber || ''}`} size="sm" onClose={() => setEditNote(null)}>
-        <form onSubmit={saveEdit} className="space-y-3">
-          <Field label="Receptor">
-            <input value={editReceiver} onChange={(e) => setEditReceiver(e.target.value)} className={inputCls} />
-          </Field>
-          <Field label="Transporte / Chofer">
-            <input value={editCarrier} onChange={(e) => setEditCarrier(e.target.value)} className={inputCls} />
-          </Field>
+      {/* Edit Dispatch Status Modal */}
+      <ModalDialog open={Boolean(editNote)} title={`Despacho — ${editNote?.controlNumber || ''}`} size="sm" onClose={() => setEditNote(null)}>
+        <form onSubmit={saveEditDispatch} className="space-y-3">
           <Field label="Estado de despacho">
-            <select
-              value={editDispatch || 'SIN_DESPACHO'}
-              onChange={(e) => setEditDispatch(e.target.value as DeliveryNote['dispatchStatus'])}
-              className={inputCls}
-            >
+            <select value={editDispatch || 'SIN_DESPACHO'} onChange={(e) => setEditDispatch(e.target.value as DeliveryNote['dispatchStatus'])} className={inputCls}>
               <option value="SIN_DESPACHO">Sin despacho</option>
               <option value="PROGRAMADA">Programada</option>
               <option value="EN_RUTA">En ruta</option>
@@ -492,14 +580,9 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
               <option value="REPROGRAMAR">Reprogramar</option>
             </select>
           </Field>
-          <Field label="Observaciones">
-            <textarea rows={3} value={editNotes} onChange={(e) => setEditNotes(e.target.value)} className={inputCls} />
-          </Field>
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setEditNote(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">
-              {busy ? 'Guardando...' : 'Guardar cambios'}
-            </button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">{busy ? 'Guardando...' : 'Actualizar despacho'}</button>
           </div>
         </form>
       </ModalDialog>
@@ -507,17 +590,13 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
       {/* Void Modal */}
       <ModalDialog open={Boolean(voidTarget)} title={`Anular ${voidTarget?.controlNumber || ''}`} size="sm" onClose={() => setVoidTarget(null)}>
         <form onSubmit={confirmVoid} className="space-y-3">
-          <p className="text-xs text-kalpe-inkMuted">
-            Al anular esta nota, el sistema revertirá automáticamente las cantidades en el inventario y registrará el movimiento en Kardex.
-          </p>
-          <Field label="Motivo de anulación *">
-            <input required value={voidReason} onChange={(e) => setVoidReason(e.target.value)} placeholder="Ej: Error en cantidades o devolución total" className={inputCls} />
+          <p className="text-xs text-kalpe-inkMuted">Al anular esta nota, el sistema revertirá automáticamente las cantidades en el inventario y registrará el movimiento en Kardex.</p>
+          <Field label="Motivo de anulación * (mín. 3 letras)">
+            <input required minLength={3} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} placeholder="Ej: Error en cantidades o devolución total" className={inputCls} />
           </Field>
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setVoidTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-crimson px-4 py-2 text-xs font-bold text-white">
-              {busy ? 'Anulando...' : 'Confirmar anulación'}
-            </button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-crimson px-4 py-2 text-xs font-bold text-white">{busy ? 'Anulando...' : 'Confirmar anulación'}</button>
           </div>
         </form>
       </ModalDialog>
@@ -548,24 +627,32 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
             </Field>
           </div>
 
+          {serviceType === 'SERVICIO_ESPECIAL' && companyServices.length > 0 && (
+            <Field label="Vincular a Servicio Especial">
+              <select value={specialServiceId} onChange={(e) => setSpecialServiceId(e.target.value)} className={inputCls}>
+                <option value="">-- Ninguno / Manual --</option>
+                {companyServices.map((s) => <option key={s.id} value={s.id}>{s.serviceCode} — {s.clientName} ({s.serviceDescription})</option>)}
+              </select>
+            </Field>
+          )}
+
+          {noteType === 'RETORNO' && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Motivo de retorno *"><input required value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Sobrante de obra / Cambio talla / Fin operativo" className={inputCls} /></Field>
+              <Field label="Nota de referencia (NE origen)"><input value={referenceNoteCode} onChange={(e) => setReferenceNoteCode(e.target.value)} placeholder="Ej: NE-00014" className={inputCls} /></Field>
+            </div>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Cliente / Sede registrada">
               <select value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputCls}>
                 <option value="">-- Seleccionar o escribir abajo --</option>
-                {companyClients.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
+                {companyClients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </Field>
-            <Field label="O nombre libre de cliente / sede">
-              <input value={customClientName} onChange={(e) => setCustomClientName(e.target.value)} placeholder="Solo si no está en la lista" className={inputCls} />
-            </Field>
-            <Field label="Persona que recibe">
-              <input required value={receiverName} onChange={(e) => setReceiverName(e.target.value)} className={inputCls} />
-            </Field>
-            <Field label="Transporte / Chofer">
-              <input value={carrierName} onChange={(e) => setCarrierName(e.target.value)} placeholder="Opcional" className={inputCls} />
-            </Field>
+            <Field label="O nombre libre de cliente / sede"><input value={customClientName} onChange={(e) => setCustomClientName(e.target.value)} placeholder="Solo si no está en la lista" className={inputCls} /></Field>
+            <Field label="Persona que recibe *"><input required minLength={2} value={receiverName} onChange={(e) => setReceiverName(e.target.value)} className={inputCls} /></Field>
+            <Field label="Transporte / Chofer"><input value={carrierName} onChange={(e) => setCarrierName(e.target.value)} placeholder="Opcional" className={inputCls} /></Field>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
@@ -574,17 +661,10 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
               <input value={skuSearch} onChange={(e) => setSkuSearch(e.target.value)} placeholder="Buscar SKU o descripción..." className={inputCls} />
               <div className="max-h-56 space-y-1 overflow-y-auto">
                 {pickerProducts.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => addToCart(p)}
-                    className="flex w-full items-center justify-between rounded-lg border border-kalpe-border bg-kalpe-bg/40 px-2.5 py-1.5 text-left text-[11px] hover:border-kalpe-primary"
-                  >
+                  <button key={p.id} type="button" onClick={() => addToCart(p)} className="flex w-full items-center justify-between rounded-lg border border-kalpe-border bg-kalpe-bg/40 px-2.5 py-1.5 text-left text-[11px] hover:border-kalpe-primary">
                     <div className="min-w-0 pr-2">
                       <div className="truncate font-semibold">{p.description}</div>
-                      <div className="font-mono text-[10px] text-kalpe-inkMuted">
-                        {p.sku} · Stock: {formatQty(p.currentStock)} {p.uom}
-                      </div>
+                      <div className="font-mono text-[10px] text-kalpe-inkMuted">{p.sku} · Stock: {formatQty(p.currentStock)} {p.uom}</div>
                     </div>
                     <span className="shrink-0 font-mono font-bold text-kalpe-primary">+ Agregar</span>
                   </button>
@@ -595,9 +675,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
             <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
               <div className="flex items-center justify-between text-xs font-bold">
                 <span>Líneas en la nota ({cart.length})</span>
-                <span className="font-mono text-kalpe-emerald">
-                  {formatUsd(cart.reduce((s, c) => s + c.quantity * c.product.averageCostUsd, 0))}
-                </span>
+                <span className="font-mono text-kalpe-emerald">{formatUsd(cart.reduce((s, c) => s + c.quantity * c.product.averageCostUsd, 0))}</span>
               </div>
               {cart.length === 0 ? (
                 <p className="py-8 text-center text-xs text-kalpe-inkMuted">Haz clic en los productos de la izquierda para agregarlos.</p>
@@ -609,24 +687,8 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                         <div className="truncate font-semibold">{c.product.description}</div>
                         <div className="font-mono text-[10px] text-kalpe-inkMuted">{c.product.sku} · {formatUsd(c.product.averageCostUsd)}</div>
                       </div>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={c.quantity}
-                        onChange={(e) => {
-                          const qty = parseFloat(e.target.value) || 0;
-                          setCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: qty } : it)));
-                        }}
-                        className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
-                        className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <input type="number" step="0.01" min="0.01" value={c.quantity} onChange={(e) => { const q = parseFloat(e.target.value) || 0; setCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it))); }} className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs" />
+                      <button type="button" onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))} className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"><Trash2 className="h-3.5 w-3.5" /></button>
                     </div>
                   ))}
                 </div>
@@ -634,18 +696,64 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
             </div>
           </div>
 
-          <Field label="Observaciones">
-            <input value={notesText} onChange={(e) => setNotesText(e.target.value)} className={inputCls} />
-          </Field>
-
+          <Field label="Observaciones"><input value={notesText} onChange={(e) => setNotesText(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-5 py-2 text-xs font-bold text-kalpe-primaryInk">
-              {busy ? 'Emitiendo...' : 'Emitir y descontar Kardex'}
-            </button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-5 py-2 text-xs font-bold text-kalpe-primaryInk">{busy ? 'Emitiendo...' : 'Emitir y descontar Kardex'}</button>
           </div>
         </form>
       </ModalDialog>
+
+      {/* Special Service Modal */}
+      <ModalDialog open={ssModal} title={editSs ? `Editar ${editSs.serviceCode}` : 'Nuevo Servicio Especial'} size="md" onClose={() => setSsModal(false)}>
+        <form onSubmit={saveSpecialService} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Cliente *"><input required value={ssClient} onChange={(e) => setSsClient(e.target.value)} className={inputCls} /></Field>
+            <Field label="Supervisor"><input value={ssSup} onChange={(e) => setSsSup(e.target.value)} className={inputCls} /></Field>
+          </div>
+          <div className="flex gap-2">
+            <div className="flex-1"><Field label="Ubicación"><input value={ssLoc} onChange={(e) => setSsLoc(e.target.value)} className={inputCls} /></Field></div>
+            <button type="button" onClick={() => setSsPinOpen(true)} className="mt-5 flex items-center gap-1 rounded-xl border border-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primary"><MapPin className="h-3.5 w-3.5" /> Mapa</button>
+          </div>
+          <Field label="Descripción del servicio *"><input required value={ssDesc} onChange={(e) => setSsDesc(e.target.value)} className={inputCls} /></Field>
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field label="Fecha"><input type="date" value={ssDate} onChange={(e) => setSsDate(e.target.value)} className={inputCls} /></Field>
+            <Field label="Días"><input type="number" min="1" value={ssDays} onChange={(e) => setSsDays(e.target.value)} className={inputCls} /></Field>
+            <Field label="Costo Est. USD"><input type="number" step="0.01" value={ssCost} onChange={(e) => setSsCost(e.target.value)} className={inputCls} /></Field>
+            <Field label="Facturado USD"><input type="number" step="0.01" value={ssBilled} onChange={(e) => setSsBilled(e.target.value)} className={inputCls} /></Field>
+          </div>
+          <Field label="Estado">
+            <select value={ssStatus} onChange={(e) => setSsStatus(e.target.value as SpecialService['status'])} className={inputCls}>
+              <option value="COTIZADO">Cotizado</option><option value="PROGRAMADO">Programado</option><option value="EN_EJECUCION">En Ejecución</option><option value="COMPLETADO">Completado</option><option value="FACTURADO">Facturado</option><option value="CANCELADO">Cancelado</option>
+            </select>
+          </Field>
+          <Field label="Notas"><input value={ssNotes} onChange={(e) => setSsNotes(e.target.value)} className={inputCls} /></Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setSsModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      <LocationPinPickerModal
+        open={ssPinOpen}
+        title="Ubicación de Servicio Especial"
+        initialLat={ssLat}
+        initialLng={ssLng}
+        initialAddress={ssLoc}
+        onClose={() => setSsPinOpen(false)}
+        onSelect={(loc) => {
+          setSsLat(loc.lat); setSsLng(loc.lng); setSsLoc(loc.address); setSsMaps(loc.mapsUrl); setSsPinOpen(false);
+        }}
+      />
+
+      <QrLabelModal
+        open={Boolean(qrNote)}
+        code={qrNote?.controlNumber || ''}
+        title={qrNote?.clientName || ''}
+        subtitle={`${qrNote?.noteType || 'ENTREGA'} · ${qrNote?.items.length || 0} líneas`}
+        onClose={() => setQrNote(null)}
+      />
     </div>
   );
 };

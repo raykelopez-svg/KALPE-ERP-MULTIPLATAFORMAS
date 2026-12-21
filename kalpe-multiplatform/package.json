@@ -19,15 +19,19 @@
   },
   "dependencies": {
     "firebase": "^11.4.0",
+    "jsqr": "^1.4.0",
+    "leaflet": "^1.9.4",
     "lucide-react": "^0.475.0",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.1.0",
     "@capacitor/core": "^7.1.0",
     "@capacitor/ios": "^7.1.0",
+    "@types/leaflet": "^1.9.16",
     "@types/node": "^22.13.4",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19.0.10",

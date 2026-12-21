@@ -7,12 +7,14 @@ import {
   Building2,
   ClipboardList,
   FilePlus2,
+  FileSpreadsheet,
+  QrCode,
   ShoppingCart,
   Truck,
   Users,
   Wrench,
 } from 'lucide-react';
-import type { Company, ErpModuleId, ErpRole, ErpSnapshot } from '../../lib/types';
+import type { Company, ErpModuleId, ErpRole, ErpSnapshot, ImportEntityType } from '../../lib/types';
 import {
   belongsToCompanyAccessRequest,
   classifyProductRubro,
@@ -20,6 +22,7 @@ import {
   formatUsd,
   getCompanyScopedWorkers,
 } from '../../lib/formatters';
+import { APK_DEPARTMENT_ORDER, getAllowedNavItems } from '../AppShell';
 import { InlineBarChart, SectionHeader, StatTile, StatusBadge } from '../UiPrimitives';
 
 interface Props {
@@ -30,9 +33,17 @@ interface Props {
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
   onNavigate: (id: ErpModuleId) => void;
   onRequestSwitchCompany?: (company: Company) => Promise<void>;
+  onOpenQrScanner?: () => void;
+  onOpenImport?: (entity: ImportEntityType) => void;
 }
 
-export const DashboardModule: React.FC<Props> = ({ snapshot, onNavigate }) => {
+export const DashboardModule: React.FC<Props> = ({
+  role,
+  snapshot,
+  onNavigate,
+  onOpenQrScanner,
+  onOpenImport,
+}) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const bcvRate = snapshot.settings?.bcvRate || 45;
@@ -86,6 +97,17 @@ export const DashboardModule: React.FC<Props> = ({ snapshot, onNavigate }) => {
       (r) => r.status === 'PENDIENTE' && belongsToCompanyAccessRequest(r, company, snapshot.inviteCodes)
     );
 
+    const eppRecords = snapshot.eppRecords.filter((e) => e.companyId === cid);
+    const kardexCount = snapshot.kardex.filter((k) => k.companyId === cid).length;
+    const dotationsCount = snapshot.clientDotations.filter((d) => d.companyId === cid).length;
+    const receptionOpen = snapshot.receptionLogs.filter(
+      (r) => r.companyId === cid && r.status === 'EN_ESPERA'
+    ).length;
+    const supervisionsCount = snapshot.supervisions.filter((s) => s.companyId === cid).length;
+    const salesCount = snapshot.salesOpportunities.filter((s) => s.companyId === cid).length;
+    const templatesCount = snapshot.noteTemplates.filter((t) => t.companyId === cid).length;
+    const marketCount = snapshot.marketListings.length + snapshot.marketOrders.length;
+
     const rubroBuckets: Record<string, number> = {
       'Uniformes y EPP': 0,
       'Productos Limpieza': 0,
@@ -96,6 +118,26 @@ export const DashboardModule: React.FC<Props> = ({ snapshot, onNavigate }) => {
       const r = classifyProductRubro(p);
       rubroBuckets[r.label] = (rubroBuckets[r.label] || 0) + p.currentStock * p.averageCostUsd;
     }
+
+    const moduleBadges: Partial<Record<ErpModuleId, string>> = {
+      catalogs: `${products.length} SKUs`,
+      deliveries: `${issuedNotes.length} emit.`,
+      transport: `${activeTrips.length} activ.`,
+      group_loans: `${activeLoans.length} prést.`,
+      mrp: `${dotationsCount} dot.`,
+      kardex: `${kardexCount} mov.`,
+      purchases: `${pendingPurchases.length} pend.`,
+      market: `${marketCount} reg.`,
+      finance: `${vInvoices.length} fact.`,
+      operations: `${supervisionsCount} sup.`,
+      epp: `${eppRecords.length} actas`,
+      machinery: `${machinery.length} eq.`,
+      hr: `${activeWorkers.length} act.`,
+      reception: `${receptionOpen} esp.`,
+      sales: `${salesCount} op.`,
+      note_editor: `${templatesCount || 12} fmt.`,
+      team: `${pendingAccess.length} sol.`,
+    };
 
     return {
       products,
@@ -121,9 +163,23 @@ export const DashboardModule: React.FC<Props> = ({ snapshot, onNavigate }) => {
       activeLoans,
       pendingInter,
       pendingAccess,
+      eppRecords,
       rubroBuckets,
+      moduleBadges,
     };
   }, [snapshot, cid, company]);
+
+  const allowedNav = useMemo(() => getAllowedNavItems(snapshot, role), [snapshot, role]);
+  const departmentSections = useMemo(
+    () =>
+      APK_DEPARTMENT_ORDER.filter((g) => g !== 'Principal')
+        .map((group) => ({
+          group,
+          items: allowedNav.filter((i) => i.group === group),
+        }))
+        .filter((s) => s.items.length > 0),
+    [allowedNav]
+  );
 
   const netBalance = data.income - data.expense;
   const totalAlertCount =
@@ -141,6 +197,24 @@ export const DashboardModule: React.FC<Props> = ({ snapshot, onNavigate }) => {
         subtitle={`RIF ${company?.rif || '—'} · ${company?.warehouseName || 'Almacén'} · Tasa BCV Bs. ${bcvRate.toFixed(2)} · Sincronización en vivo`}
         actions={
           <>
+            {onOpenQrScanner && (
+              <button
+                type="button"
+                onClick={onOpenQrScanner}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3.5 py-2 text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
+              >
+                <QrCode className="h-3.5 w-3.5 text-kalpe-primary" /> Escáner QR
+              </button>
+            )}
+            {onOpenImport && (
+              <button
+                type="button"
+                onClick={() => onOpenImport('PRODUCTS')}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3.5 py-2 text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-kalpe-emerald" /> Importar Excel
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onNavigate('deliveries')}
@@ -217,11 +291,73 @@ export const DashboardModule: React.FC<Props> = ({ snapshot, onNavigate }) => {
           onClick={() => onNavigate('finance')}
         />
         <StatTile
-          label="Personal / Flota"
+          label="Personal / Flota / EPP"
           value={`${data.activeWorkers.length} / ${data.machOk}`}
-          helper={`${data.loanedIn.length} préstamo · ${data.machRepair} por reparar · ${data.activeTrips.length} viajes`}
-          onClick={() => onNavigate('hr')}
+          helper={`${data.eppRecords.length} actas EPP · ${data.machRepair} por reparar · ${data.activeTrips.length} viajes`}
+          onClick={() => onNavigate('epp')}
         />
+      </div>
+
+      {/* Exact 5 APK Departments Hub Grid */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-extrabold uppercase tracking-wide text-kalpe-ink">
+              Departamentos y Módulos Kalpe ({allowedNav.length})
+            </h3>
+            <p className="text-xs text-kalpe-inkMuted">
+              Organización 1:1 idéntica a la aplicación móvil Android
+            </p>
+          </div>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          {departmentSections.map((sec) => (
+            <div
+              key={sec.group}
+              className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4"
+            >
+              <div className="mb-3 flex items-center justify-between border-b border-kalpe-border pb-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-kalpe-primary">
+                  {sec.group}
+                </h4>
+                <StatusBadge label={`${sec.items.length} mód.`} tone="neutral" />
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {sec.items.map((item) => {
+                  const Icon = item.icon;
+                  const badge = data.moduleBadges[item.id];
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onNavigate(item.id)}
+                      className="group flex items-start gap-3 rounded-xl border border-kalpe-border bg-kalpe-bg/50 p-3 text-left transition hover:border-kalpe-primary hover:bg-kalpe-surfaceAlt/60"
+                    >
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-kalpe-primary-soft text-kalpe-primary">
+                        <Icon className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-xs font-bold text-kalpe-ink group-hover:text-kalpe-primary">
+                            {item.label}
+                          </span>
+                          {badge && (
+                            <span className="shrink-0 font-mono text-[10px] font-bold text-kalpe-inkMuted">
+                              {badge}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 line-clamp-1 text-[11px] text-kalpe-inkMuted">
+                          {item.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Visual Breakdown Charts */}

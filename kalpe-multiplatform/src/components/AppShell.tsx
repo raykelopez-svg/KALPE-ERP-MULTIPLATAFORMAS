@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   LayoutDashboard,
   FileText,
@@ -26,32 +26,227 @@ import {
   WifiOff,
   RefreshCw,
   ArrowLeftRight,
+  HardHat,
+  BarChart3,
+  History,
+  Store,
+  FileEdit,
+  QrCode,
+  FileSpreadsheet,
 } from 'lucide-react';
-import type { Company, ErpModuleId, ErpRole, ErpSnapshot } from '../lib/types';
+import { MODULE_CODE_MAP, type Company, type ErpModuleId, type ErpRole, type ErpSnapshot } from '../lib/types';
 import { belongsToCompanyAccessRequest } from '../lib/formatters';
 import { HelpCenterModal } from './HelpCenterModal';
 
-export const ERP_NAV_ITEMS: Array<{
+export interface ErpNavItem {
   id: ErpModuleId;
   label: string;
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
   group: string;
-}> = [
-  { id: 'dashboard', label: 'Panel Ejecutivo', shortLabel: 'Panel', icon: LayoutDashboard, group: 'Principal' },
-  { id: 'deliveries', label: 'Notas de Entrega', shortLabel: 'Entregas', icon: FileText, group: 'Operación' },
-  { id: 'purchases', label: 'Compras y Cotizador', shortLabel: 'Compras', icon: ShoppingCart, group: 'Operación' },
-  { id: 'catalogs', label: 'Catálogos y Kardex', shortLabel: 'Catálogos', icon: Package, group: 'Operación' },
-  { id: 'finance', label: 'Finanzas y Contabilidad', shortLabel: 'Finanzas', icon: Landmark, group: 'Administración' },
-  { id: 'operations', label: 'Operaciones y Especiales', shortLabel: 'Operaciones', icon: ClipboardCheck, group: 'Campo' },
-  { id: 'transport', label: 'Transporte y Maps', shortLabel: 'Transporte', icon: Truck, group: 'Campo' },
-  { id: 'machinery', label: 'Maquinaria y Manto.', shortLabel: 'Maquinaria', icon: Wrench, group: 'Campo' },
-  { id: 'hr', label: 'RRHH, Nómina y EPP', shortLabel: 'RRHH', icon: Users, group: 'Talento' },
-  { id: 'reception', label: 'Recepción', shortLabel: 'Recepción', icon: PhoneIncoming, group: 'Talento' },
-  { id: 'sales', label: 'Ventas y Market B2B', shortLabel: 'Ventas', icon: TrendingUp, group: 'Comercial' },
-  { id: 'group_loans', label: 'Préstamos y Grupo', shortLabel: 'Grupo', icon: ArrowLeftRight, group: 'Control' },
-  { id: 'team', label: 'Equipo, Códigos y Auditoría', shortLabel: 'Equipo', icon: ShieldCheck, group: 'Control' },
+  description: string;
+}
+
+export const APK_DEPARTMENT_ORDER: string[] = [
+  'Principal',
+  'Almacén, Inventario y Logística',
+  'Compras, Administración y Contabilidad',
+  'Operaciones, EPP y Flota',
+  'Talento Humano, Recepción y Comercial',
+  'Formatos PDF, Seguridad y Auditoría',
 ];
+
+export const ERP_NAV_ITEMS: ErpNavItem[] = [
+  {
+    id: 'dashboard',
+    label: 'Panel Ejecutivo',
+    shortLabel: 'Panel',
+    icon: LayoutDashboard,
+    group: 'Principal',
+    description: 'KPIs globales, alertas y acceso por departamento',
+  },
+  // Departamento 1: Almacén, Inventario y Logística
+  {
+    id: 'catalogs',
+    label: 'Catálogos y SKUs',
+    shortLabel: 'Catálogos',
+    icon: Package,
+    group: 'Almacén, Inventario y Logística',
+    description: 'Empresas, catálogo maestro, clientes y sedes',
+  },
+  {
+    id: 'deliveries',
+    label: 'Notas de Entrega',
+    shortLabel: 'Entregas',
+    icon: FileText,
+    group: 'Almacén, Inventario y Logística',
+    description: 'Despacho, retorno y servicios especiales',
+  },
+  {
+    id: 'transport',
+    label: 'Transporte y Maps',
+    shortLabel: 'Transporte',
+    icon: Truck,
+    group: 'Almacén, Inventario y Logística',
+    description: 'Viajes, paradas multi-punto, mapa interactivo y GPS',
+  },
+  {
+    id: 'group_loans',
+    label: 'Préstamos y Grupo',
+    shortLabel: 'Grupo',
+    icon: ArrowLeftRight,
+    group: 'Almacén, Inventario y Logística',
+    description: 'Préstamo de personal y stock interempresa',
+  },
+  {
+    id: 'mrp',
+    label: 'Planificación MRP',
+    shortLabel: 'MRP',
+    icon: BarChart3,
+    group: 'Almacén, Inventario y Logística',
+    description: 'Dotación mensual de clientes y explosión de compra',
+  },
+  {
+    id: 'kardex',
+    label: 'Kardex de Stock',
+    shortLabel: 'Kardex',
+    icon: History,
+    group: 'Almacén, Inventario y Logística',
+    description: 'Trazabilidad histórica y saldo de movimientos',
+  },
+  // Departamento 2: Compras, Administración y Contabilidad
+  {
+    id: 'purchases',
+    label: 'Compras y Cotizador',
+    shortLabel: 'Compras',
+    icon: ShoppingCart,
+    group: 'Compras, Administración y Contabilidad',
+    description: 'Solicitudes OC, comparador de proveedores y recepción',
+  },
+  {
+    id: 'market',
+    label: 'Market B2B y RFQ',
+    shortLabel: 'Market',
+    icon: Store,
+    group: 'Compras, Administración y Contabilidad',
+    description: 'Proveedores verificados, licitaciones RFQ y pedidos B2B',
+  },
+  {
+    id: 'finance',
+    label: 'Finanzas y Contabilidad',
+    shortLabel: 'Finanzas',
+    icon: Landmark,
+    group: 'Compras, Administración y Contabilidad',
+    description: 'CxP, CxC, SENIAT TXT/CSV, libro contable y activos fijos',
+  },
+  // Departamento 3: Operaciones, EPP y Flota
+  {
+    id: 'operations',
+    label: 'Operaciones y Rutas',
+    shortLabel: 'Operaciones',
+    icon: ClipboardCheck,
+    group: 'Operaciones, EPP y Flota',
+    description: 'Supervisión, asistencia/backups y cronogramas',
+  },
+  {
+    id: 'epp',
+    label: 'EPP y Uniformes',
+    shortLabel: 'EPP',
+    icon: HardHat,
+    group: 'Operaciones, EPP y Flota',
+    description: 'Actas LOPCYMAT, matriz de tallas e inventario EPP',
+  },
+  {
+    id: 'machinery',
+    label: 'Maquinaria y Manto.',
+    shortLabel: 'Maquinaria',
+    icon: Wrench,
+    group: 'Operaciones, EPP y Flota',
+    description: 'Flota QR, técnicos, calendario, sedes y notas TR/RT',
+  },
+  // Departamento 4: Talento Humano, Recepción y Comercial
+  {
+    id: 'hr',
+    label: 'RRHH y Nómina',
+    shortLabel: 'RRHH',
+    icon: Users,
+    group: 'Talento Humano, Recepción y Comercial',
+    description: 'Directorio, nómina, liquidaciones y selección',
+  },
+  {
+    id: 'reception',
+    label: 'Recepción y Accesos',
+    shortLabel: 'Recepción',
+    icon: PhoneIncoming,
+    group: 'Talento Humano, Recepción y Comercial',
+    description: 'Visitantes, paquetería, citas y validación documental',
+  },
+  {
+    id: 'sales',
+    label: 'Ventas y Licitaciones',
+    shortLabel: 'Ventas',
+    icon: TrendingUp,
+    group: 'Talento Humano, Recepción y Comercial',
+    description: 'CRM de clientes, propuestas de presupuesto y embudo',
+  },
+  // Departamento 5: Formatos PDF, Seguridad y Auditoría
+  {
+    id: 'note_editor',
+    label: 'Editor Plantillas PDF',
+    shortLabel: 'Plantillas',
+    icon: FileEdit,
+    group: 'Formatos PDF, Seguridad y Auditoría',
+    description: 'Estudio visual para los 12 formatos corporativos PDF',
+  },
+  {
+    id: 'team',
+    label: 'Equipo y Auditoría',
+    shortLabel: 'Equipo',
+    icon: ShieldCheck,
+    group: 'Formatos PDF, Seguridad y Auditoría',
+    description: 'Códigos QR, credenciales, roles personalizados y bitácora',
+  },
+];
+
+const BUILTIN_ROLE_MODULES: Record<string, ErpModuleId[]> = {
+  GERENCIA: ERP_NAV_ITEMS.map((i) => i.id),
+  ADMINISTRACION: [
+    'dashboard',
+    'finance',
+    'purchases',
+    'market',
+    'deliveries',
+    'catalogs',
+    'hr',
+    'sales',
+    'note_editor',
+    'team',
+  ],
+  COMPRAS: ['dashboard', 'purchases', 'market', 'catalogs', 'mrp', 'kardex', 'finance'],
+  ALMACEN: ['dashboard', 'catalogs', 'deliveries', 'transport', 'group_loans', 'mrp', 'kardex', 'purchases'],
+  OPERACIONES: ['dashboard', 'operations', 'epp', 'machinery', 'deliveries', 'transport', 'reception'],
+  MANTENIMIENTO: ['dashboard', 'machinery', 'operations', 'epp', 'kardex'],
+  TRANSPORTE: ['dashboard', 'transport', 'deliveries', 'machinery'],
+  RRHH: ['dashboard', 'hr', 'epp', 'group_loans', 'reception'],
+  VENTAS: ['dashboard', 'sales', 'deliveries', 'catalogs', 'market', 'note_editor'],
+};
+
+export function getAllowedNavItems(snapshot: ErpSnapshot, userRole: ErpRole): ErpNavItem[] {
+  if (userRole === 'GERENCIA') return ERP_NAV_ITEMS;
+  const custom = snapshot.workspace?.customRoles?.find((r) => r.code === userRole);
+  if (custom) {
+    const allowedCodes = new Set(custom.allowedModules || []);
+    return ERP_NAV_ITEMS.filter(
+      (item) => item.id === 'dashboard' || allowedCodes.has(MODULE_CODE_MAP[item.id])
+    );
+  }
+  const list = BUILTIN_ROLE_MODULES[userRole];
+  if (list) {
+    const set = new Set(list);
+    return ERP_NAV_ITEMS.filter((item) => set.has(item.id));
+  }
+  return ERP_NAV_ITEMS;
+}
 
 interface AppShellProps {
   snapshot: ErpSnapshot;
@@ -66,6 +261,8 @@ interface AppShellProps {
   onSelectModule: (id: ErpModuleId) => void;
   onConfirmSwitchCompany: (company: Company) => Promise<void>;
   onUpdateBcvRate: (rate: number) => Promise<void>;
+  onOpenQrScanner: () => void;
+  onOpenImport: () => void;
   onBackToProjects: () => void;
   onSignOut: () => void;
   children: React.ReactNode;
@@ -84,6 +281,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onSelectModule,
   onConfirmSwitchCompany,
   onUpdateBcvRate,
+  onOpenQrScanner,
+  onOpenImport,
   onBackToProjects,
   onSignOut,
   children,
@@ -99,6 +298,25 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const activeCompany = snapshot.activeCompany;
   const bcvRate = snapshot.settings?.bcvRate || 45;
+
+  const allowedItems = useMemo(() => getAllowedNavItems(snapshot, userRole), [snapshot, userRole]);
+  const groupedNav = useMemo(() => {
+    return APK_DEPARTMENT_ORDER.map((group) => ({
+      group,
+      items: allowedItems.filter((i) => i.group === group),
+    })).filter((g) => g.items.length > 0);
+  }, [allowedItems]);
+
+  const mobileQuickIds = useMemo(() => {
+    const preferred: ErpModuleId[] = ['dashboard', 'deliveries', 'purchases', 'operations', 'team'];
+    const allowedSet = new Set(allowedItems.map((i) => i.id));
+    const result = preferred.filter((id) => allowedSet.has(id));
+    for (const item of allowedItems) {
+      if (result.length >= 5) break;
+      if (!result.includes(item.id)) result.push(item.id);
+    }
+    return result;
+  }, [allowedItems]);
 
   const companyProducts = snapshot.products.filter((p) => p.companyId === activeCompany?.id);
   const lowStockCount = companyProducts.filter((p) => p.currentStock <= p.minStock).length;
@@ -127,13 +345,17 @@ export const AppShell: React.FC<AppShellProps> = ({
       r.status === 'PENDIENTE' &&
       belongsToCompanyAccessRequest(r, activeCompany, snapshot.inviteCodes)
   ).length;
+  const openReception = snapshot.receptionLogs.filter(
+    (r) => r.companyId === activeCompany?.id && r.status === 'EN_ESPERA'
+  ).length;
   const totalAlerts =
     lowStockCount +
     pendingPurchases +
     pendingInvoices +
     repairMachinery +
     pendingLoans +
-    pendingCompanyRequests;
+    pendingCompanyRequests +
+    openReception;
 
   const handleRequestSwitch = (company: Company) => {
     setCompanyDropdownOpen(false);
@@ -160,10 +382,44 @@ export const AppShell: React.FC<AppShellProps> = ({
     setBcvModalOpen(false);
   };
 
+  const renderNavGroups = (onPick?: () => void) => (
+    <div className="space-y-4">
+      {groupedNav.map(({ group, items }) => (
+        <div key={group} className="space-y-1">
+          <div className="px-3 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-kalpe-inkMuted">
+            {group}
+          </div>
+          {items.map((item) => {
+            const active = activeModule === item.id;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onSelectModule(item.id);
+                  onPick?.();
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
+                  active
+                    ? 'bg-kalpe-primary text-kalpe-primaryInk shadow-sm'
+                    : 'text-kalpe-inkMuted hover:bg-kalpe-surfaceAlt hover:text-kalpe-ink'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div className="safe-top flex h-screen w-full overflow-hidden bg-kalpe-bg text-kalpe-ink">
-      {/* Desktop Sidebar */}
-      <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-kalpe-border bg-kalpe-surface lg:flex">
+      {/* Desktop Sidebar organized by exact 5 APK Departments */}
+      <aside className="no-print hidden w-72 shrink-0 flex-col border-r border-kalpe-border bg-kalpe-surface lg:flex">
         <div className="flex items-center gap-3 border-b border-kalpe-border px-4 py-4">
           <img
             src="/kalpe-logo-192.png"
@@ -178,29 +434,11 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-          {ERP_NAV_ITEMS.map((item) => {
-            const active = activeModule === item.id;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                onClick={() => onSelectModule(item.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition ${
-                  active
-                    ? 'bg-kalpe-primary text-kalpe-primaryInk shadow-sm'
-                    : 'text-kalpe-inkMuted hover:bg-kalpe-surfaceAlt hover:text-kalpe-ink'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <nav className="flex-1 overflow-y-auto p-3">{renderNavGroups()}</nav>
 
-        <div className="border-t border-kalpe-border p-3 space-y-1">
+        <div className="space-y-1 border-t border-kalpe-border p-3">
           <button
+            type="button"
             onClick={onBackToProjects}
             className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-kalpe-inkMuted hover:bg-kalpe-surfaceAlt hover:text-kalpe-ink"
           >
@@ -208,6 +446,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             Cambiar de proyecto
           </button>
           <button
+            type="button"
             onClick={onSignOut}
             className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-kalpe-crimson hover:bg-kalpe-crimson-soft"
           >
@@ -223,6 +462,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         <header className="no-print z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-kalpe-border bg-kalpe-surface px-4">
           <div className="flex min-w-0 items-center gap-2">
             <button
+              type="button"
               onClick={() => setMobileMenuOpen(true)}
               className="flex h-10 w-10 items-center justify-center rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-ink lg:hidden"
               aria-label="Abrir menú"
@@ -233,13 +473,14 @@ export const AppShell: React.FC<AppShellProps> = ({
             {/* Active Company Selector with Strict Confirmation */}
             <div className="relative">
               <button
+                type="button"
                 onClick={() => setCompanyDropdownOpen((v) => !v)}
                 className="flex items-center gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2 text-left transition hover:border-kalpe-primary"
               >
                 <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-kalpe-primary text-[10px] font-extrabold text-kalpe-primaryInk">
                   {(activeCompany?.shortName || 'KP').slice(0, 2)}
                 </span>
-                <div className="max-w-[140px] sm:max-w-[220px]">
+                <div className="max-w-[130px] sm:max-w-[210px]">
                   <div className="truncate text-xs font-bold leading-tight">
                     {activeCompany?.shortName || 'Sin empresa'}
                   </div>
@@ -260,6 +501,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     return (
                       <button
                         key={c.id}
+                        type="button"
                         onClick={() => handleRequestSwitch(c)}
                         className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs transition ${
                           isCurrent
@@ -285,6 +527,28 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Global QR Scanner Button */}
+            <button
+              type="button"
+              onClick={onOpenQrScanner}
+              className="flex h-10 items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
+              title="Escáner QR Global (SKU, Maquinaria, Notas, OC)"
+            >
+              <QrCode className="h-4 w-4 text-kalpe-primary" />
+              <span className="hidden md:inline">QR</span>
+            </button>
+
+            {/* Global Excel/CSV Importer Button */}
+            <button
+              type="button"
+              onClick={onOpenImport}
+              className="flex h-10 items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
+              title="Importador Excel/CSV (Productos, Precios, Dotaciones, Personal, Flota)"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-kalpe-emerald" />
+              <span className="hidden md:inline">Importar</span>
+            </button>
+
             {/* Live Sync Indicator */}
             <div
               title={
@@ -294,7 +558,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     ? 'Sincronizando cambios en tiempo real...'
                     : 'Conectado y sincronizado con todos los dispositivos'
               }
-              className={`hidden items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold sm:flex ${
+              className={`hidden items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold xl:flex ${
                 !isOnline || syncFromCache
                   ? 'border-kalpe-amber/40 bg-kalpe-amber/10 text-kalpe-amber'
                   : hasPendingWrites
@@ -321,6 +585,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
 
             <button
+              type="button"
               onClick={() => {
                 setBcvInput(bcvRate.toFixed(2));
                 setBcvModalOpen(true);
@@ -332,6 +597,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => setAlertsOpen((v) => !v)}
               className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-ink hover:border-kalpe-primary"
               aria-label="Alertas"
@@ -345,6 +611,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={() => setHelpOpen(true)}
               className="flex h-10 w-10 items-center justify-center rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-primary hover:border-kalpe-primary"
               aria-label="Centro de ayuda"
@@ -353,6 +620,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={onToggleTheme}
               className="flex h-10 w-10 items-center justify-center rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-ink hover:border-kalpe-primary"
               aria-label="Cambiar tema"
@@ -367,13 +635,15 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {/* Mobile/iOS Bottom Nav */}
         <nav className="no-print safe-bottom fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-kalpe-border bg-kalpe-surface/95 px-2 py-1.5 backdrop-blur lg:hidden">
-          {(['dashboard', 'deliveries', 'purchases', 'catalogs', 'team'] as ErpModuleId[]).map((id) => {
-            const item = ERP_NAV_ITEMS.find((n) => n.id === id)!;
+          {mobileQuickIds.map((id) => {
+            const item = ERP_NAV_ITEMS.find((n) => n.id === id);
+            if (!item) return null;
             const Icon = item.icon;
             const active = activeModule === id;
             return (
               <button
                 key={id}
+                type="button"
                 onClick={() => onSelectModule(id)}
                 className={`flex min-h-[48px] min-w-[56px] flex-col items-center justify-center rounded-xl px-2 py-1 text-[10px] font-semibold ${
                   active ? 'text-kalpe-primary' : 'text-kalpe-inkMuted'
@@ -387,42 +657,30 @@ export const AppShell: React.FC<AppShellProps> = ({
         </nav>
       </div>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Drawer with all 5 Departments */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex bg-black/70 lg:hidden">
-          <div className="flex h-full w-72 flex-col bg-kalpe-surface p-4 shadow-2xl">
+          <div className="flex h-full w-80 flex-col bg-kalpe-surface p-4 shadow-2xl">
             <div className="mb-3 flex items-center justify-between border-b border-kalpe-border pb-3">
-              <div className="text-sm font-bold">{snapshot.workspace?.name || 'Kalpe ERP'}</div>
+              <div>
+                <div className="text-sm font-bold">{snapshot.workspace?.name || 'Kalpe ERP'}</div>
+                <div className="font-mono text-[10px] text-kalpe-primary">
+                  {userRole} · {userName}
+                </div>
+              </div>
               <button
+                type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-kalpe-inkMuted"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-kalpe-inkMuted"
+                aria-label="Cerrar menú"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="flex-1 space-y-1 overflow-y-auto">
-              {ERP_NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = activeModule === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      onSelectModule(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold ${
-                      active ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'text-kalpe-inkMuted'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <div className="flex-1 overflow-y-auto">{renderNavGroups(() => setMobileMenuOpen(false))}</div>
             <div className="mt-3 space-y-1 border-t border-kalpe-border pt-3">
               <button
+                type="button"
                 onClick={onBackToProjects}
                 className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-kalpe-inkMuted"
               >
@@ -430,6 +688,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 Cambiar de proyecto
               </button>
               <button
+                type="button"
                 onClick={onSignOut}
                 className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-kalpe-crimson"
               >
@@ -462,12 +721,14 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
+                type="button"
                 onClick={() => setPendingSwitchCompany(null)}
                 className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold text-kalpe-inkMuted"
               >
                 Cancelar
               </button>
               <button
+                type="button"
                 onClick={executeCompanySwitch}
                 disabled={switchingCompany}
                 className="rounded-xl bg-kalpe-amber px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
@@ -523,12 +784,18 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <h3 className="text-sm font-bold">Alertas — {activeCompany?.shortName}</h3>
                 <p className="text-[11px] text-kalpe-inkMuted">Filtradas por empresa activa</p>
               </div>
-              <button onClick={() => setAlertsOpen(false)} className="rounded-lg p-1 text-kalpe-inkMuted">
+              <button
+                type="button"
+                onClick={() => setAlertsOpen(false)}
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-kalpe-inkMuted"
+                aria-label="Cerrar alertas"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="space-y-3 text-xs">
+            <div className="space-y-2.5 text-xs">
               <button
+                type="button"
                 onClick={() => {
                   onSelectModule('catalogs');
                   setAlertsOpen(false);
@@ -539,6 +806,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <span className="font-mono font-bold text-kalpe-crimson">{lowStockCount}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   onSelectModule('purchases');
                   setAlertsOpen(false);
@@ -549,6 +817,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <span className="font-mono font-bold text-kalpe-amber">{pendingPurchases}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   onSelectModule('finance');
                   setAlertsOpen(false);
@@ -559,6 +828,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <span className="font-mono font-bold text-kalpe-amber">{pendingInvoices}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   onSelectModule('machinery');
                   setAlertsOpen(false);
@@ -569,6 +839,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <span className="font-mono font-bold text-kalpe-amber">{repairMachinery}</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   onSelectModule('group_loans');
                   setAlertsOpen(false);
@@ -579,6 +850,18 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <span className="font-mono font-bold text-kalpe-primary">{pendingLoans}</span>
               </button>
               <button
+                type="button"
+                onClick={() => {
+                  onSelectModule('reception');
+                  setAlertsOpen(false);
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3 text-left"
+              >
+                <span>Recepción en espera</span>
+                <span className="font-mono font-bold text-kalpe-amber">{openReception}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   onSelectModule('team');
                   setAlertsOpen(false);

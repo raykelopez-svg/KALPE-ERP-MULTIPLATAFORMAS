@@ -14,23 +14,42 @@ import type {
   ClientInvoice,
   ClientSite,
   Company,
+  CustomRoleDefinition,
   DeliveryNote,
   DocumentLineItem,
+  EppRecord,
   ErpRole,
   InterCompanyStockRequest,
   MachineryAsset,
   MachineryMovement,
+  MachineryTechnician,
+  MarketListing,
+  MarketOrder,
+  MarketRfq,
+  MarketVendor,
+  NoteTemplateConfig,
   Product,
   PurchaseRequest,
+  QuoteDraftDocument,
   RecruitmentCandidate,
   Supplier,
   SupplierPriceEntry,
+  TransportRouteStop,
+  TransportTrip,
   VendorInvoice,
   Worker,
+  WorkerAttendanceEntry,
   WorkerLoan,
   WorkspaceAccessRequest,
 } from './types';
-import { companyCodeTag, makeSafeId, todayIso } from './formatters';
+import {
+  companyCodeTag,
+  generateSaltHex,
+  hashMemberPasswordSha256,
+  makeSafeId,
+  normalizeUsername,
+  todayIso,
+} from './formatters';
 
 function wsDoc(db: Firestore, workspaceId: string, col: string, id: string) {
   return doc(db, 'workspaces', workspaceId, col, id);
@@ -112,7 +131,6 @@ export async function createBlankWorkspace(
     updatedAt: serverTimestamp(),
   });
 
-  // Always match Android's canonical settings/global document
   batch.set(wsDoc(db, workspaceId, 'settings', 'global'), {
     userId: user.uid,
     bcvRate: input.bcvRate > 0 ? input.bcvRate : 45,
@@ -164,9 +182,13 @@ export async function updateWorkspaceSettings(
   db: Firestore,
   workspaceId: string,
   user: User,
-  patch: { bcvRate?: number; activeCompanyId?: string }
+  patch: {
+    bcvRate?: number;
+    activeCompanyId?: string;
+    customStockCategories?: string[];
+    customMachineryCategories?: string[];
+  }
 ): Promise<void> {
-  // Android always reads & writes workspaces/{wsId}/settings/global
   const ref = wsDoc(db, workspaceId, 'settings', 'global');
   const existing = await getDoc(ref);
   if (!existing.exists()) {
@@ -177,6 +199,8 @@ export async function updateWorkspaceSettings(
       bcvSource: 'MANUAL',
       activeCompanyId: patch.activeCompanyId ?? '',
       seeded: true,
+      ...(patch.customStockCategories ? { customStockCategories: patch.customStockCategories } : {}),
+      ...(patch.customMachineryCategories ? { customMachineryCategories: patch.customMachineryCategories } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -204,6 +228,9 @@ export async function createCompany(
     withholdingPercent: 0 | 75 | 100;
     prefixOc?: string;
     prefixNe?: string;
+    mapsUrl?: string;
+    latitude?: number;
+    longitude?: number;
     pdfHeaderNote?: string;
     pdfFooterNote?: string;
   }
@@ -215,6 +242,9 @@ export async function createCompany(
     shortName: input.shortName.trim().toUpperCase(),
     rif: input.rif.trim().toUpperCase(),
     fiscalAddress: input.fiscalAddress.trim(),
+    ...(input.mapsUrl ? { mapsUrl: input.mapsUrl.trim() } : {}),
+    ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
+    ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
     withholdingAgent: input.withholdingPercent > 0,
     withholdingPercent: input.withholdingPercent,
     warehouseName: input.warehouseName.trim() || 'Almacén Principal',
@@ -346,22 +376,12 @@ export async function adjustProductStock(
     quantity: Math.abs(delta),
     unitCostUsd: product.averageCostUsd,
     resultingStock: nextStock,
-    notes: reason.trim() || 'Ajuste manual de stock desde escritorio',
+    notes: reason.trim() || 'Ajuste manual de stock',
     actorName: (user.displayName || user.email || 'Usuario').slice(0, 100),
     createdAt: serverTimestamp(),
   });
   await batch.commit();
-  await logAudit(
-    db,
-    workspaceId,
-    user,
-    product.companyId,
-    role,
-    'KARDEX',
-    'AJUSTE_STOCK',
-    product.sku,
-    `Ajuste ${delta >= 0 ? '+' : ''}${delta} en ${product.description} (Stock: ${nextStock})`
-  );
+  await logAudit(db, workspaceId, user, product.companyId, role, 'KARDEX', 'AJUSTE_STOCK', product.sku, `Ajuste ${delta >= 0 ? '+' : ''}${delta} en ${product.description} (Stock: ${nextStock})`);
 }
 
 // ---------- CLIENTS ----------
@@ -378,6 +398,8 @@ export async function createClientSite(
     name: input.name.trim(),
     address: (input.address || '').trim(),
     mapsUrl: (input.mapsUrl || '').trim(),
+    ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
+    ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
     active: input.active ?? true,
     contactName: (input.contactName || '').trim(),
     contactPhone: (input.contactPhone || '').trim(),
@@ -430,7 +452,7 @@ export async function createSupplier(
   await setDoc(wsDoc(db, workspaceId, 'suppliers', makeSafeId('sup')), {
     userId: user.uid,
     name: input.name.trim(),
-    rif: (input.rif || '').trim().toUpperCase(),
+    rif: (input.rif || 'J-00000000-0').trim().toUpperCase(),
     paymentTerms: (input.paymentTerms || 'CONTADO').trim(),
     pricesIncludeIva: Boolean(input.pricesIncludeIva),
     minOrderUsd: Math.max(0, Number(input.minOrderUsd || 0)),
@@ -443,6 +465,8 @@ export async function createSupplier(
     whatsapp: (input.whatsapp || '').trim(),
     address: (input.address || '').trim(),
     mapsUrl: (input.mapsUrl || '').trim(),
+    ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
+    ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
     contactName: (input.contactName || '').trim(),
     category: (input.category || '').trim(),
     bankDetails: (input.bankDetails || '').trim(),
@@ -532,6 +556,11 @@ export async function issueDeliveryNote(
     noteType: 'ENTREGA' | 'RETORNO';
     noteScope?: 'MATERIALES' | 'EPP_UNIFORMES' | 'MIXTO';
     serviceType?: 'FIJO' | 'SERVICIO_NO_FIJO' | 'SERVICIO_ESPECIAL';
+    returnReason?: string;
+    referenceNoteCode?: string;
+    specialServiceId?: string;
+    specialServiceCode?: string;
+    specialServiceName?: string;
     items: Array<{ product: Product; quantity: number }>;
   }
 ): Promise<string> {
@@ -559,6 +588,11 @@ export async function issueDeliveryNote(
     noteType: input.noteType,
     noteScope: input.noteScope || 'MATERIALES',
     serviceType: input.serviceType || 'FIJO',
+    ...(input.returnReason ? { returnReason: input.returnReason.trim() } : {}),
+    ...(input.referenceNoteCode ? { referenceNoteCode: input.referenceNoteCode.trim() } : {}),
+    ...(input.specialServiceId ? { specialServiceId: input.specialServiceId } : {}),
+    ...(input.specialServiceCode ? { specialServiceCode: input.specialServiceCode } : {}),
+    ...(input.specialServiceName ? { specialServiceName: input.specialServiceName } : {}),
     clientId: input.clientId,
     clientName: input.clientName,
     receiverName: input.receiverName.trim(),
@@ -611,19 +645,22 @@ export async function issueDeliveryNote(
   return controlNumber;
 }
 
-export async function updateDeliveryNote(
+// Strictly follows firestore.rules affectedKeys(['transportTripId','transportTripCode','dispatchStatus','updatedAt'])
+export async function updateDeliveryNoteDispatch(
   db: Firestore,
   workspaceId: string,
   user: User,
   role: ErpRole,
   note: DeliveryNote,
-  patch: Partial<Pick<DeliveryNote, 'receiverName' | 'carrierName' | 'notes' | 'dispatchStatus' | 'transportTripCode'>>
+  patch: { dispatchStatus: DeliveryNote['dispatchStatus']; transportTripId?: string; transportTripCode?: string }
 ): Promise<void> {
   await updateDoc(wsDoc(db, workspaceId, 'delivery_notes', note.id), {
-    ...patch,
+    dispatchStatus: patch.dispatchStatus || 'SIN_DESPACHO',
+    transportTripId: patch.transportTripId ?? note.transportTripId ?? '',
+    transportTripCode: patch.transportTripCode ?? note.transportTripCode ?? '',
     updatedAt: serverTimestamp(),
   });
-  await logAudit(db, workspaceId, user, note.companyId, role, 'NOTES', 'EDITAR_NOTA', note.controlNumber, `Actualizada nota ${note.controlNumber} (${patch.dispatchStatus || note.dispatchStatus})`);
+  await logAudit(db, workspaceId, user, note.companyId, role, 'NOTES', 'ESTADO_DESPACHO', note.controlNumber, `Despacho actualizado: ${patch.dispatchStatus}`);
 }
 
 export async function voidDeliveryNote(
@@ -635,6 +672,9 @@ export async function voidDeliveryNote(
   products: Product[],
   reason: string
 ): Promise<void> {
+  if (note.dispatchStatus === 'PROGRAMADA' || note.dispatchStatus === 'EN_RUTA') {
+    throw new Error('No se puede anular una nota que está PROGRAMADA o EN RUTA en Transporte.');
+  }
   const actor = (user.displayName || user.email || 'Gerencia').slice(0, 100);
   const batch = writeBatch(db);
   batch.update(wsDoc(db, workspaceId, 'delivery_notes', note.id), {
@@ -673,7 +713,231 @@ export async function voidDeliveryNote(
   await logAudit(db, workspaceId, user, note.companyId, role, 'NOTES', 'ANULAR_NOTA', note.controlNumber, `Anulada: ${reason.trim()}`);
 }
 
-// ---------- PURCHASES ----------
+// ---------- TRANSPORT TRIPS (MULTI-STOP & 1:1 DELIVERY NOTE LOCK) ----------
+export async function createTransportTripWithStops(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  company: Company,
+  input: {
+    driverName: string;
+    vehicleName: string;
+    vehiclePlate: string;
+    originName: string;
+    originAddress: string;
+    originLat: number;
+    originLng: number;
+    stops: TransportRouteStop[];
+    purpose: string;
+    tripDate: string;
+    departureTime: string;
+    distanceKm: number;
+    estimatedMinutes: number;
+    fuelCostUsd: number;
+    tollCostUsd: number;
+    notes: string;
+  }
+): Promise<string> {
+  const tripId = makeSafeId('trp');
+  const tripCode = `VIAJE-${String(Date.now()).slice(-5)}`;
+  const primaryStop = input.stops[0];
+  if (!primaryStop) throw new Error('Agrega al menos una parada de destino.');
+
+  const linkedNoteIds = Array.from(
+    new Set(input.stops.map((s) => s.linkedDeliveryNoteId).filter((id) => id.trim().length > 0))
+  );
+  const linkedNoteCodes = input.stops
+    .map((s) => s.linkedDeliveryNoteCode)
+    .filter((c) => c.trim().length > 0)
+    .join(', ');
+
+  const batch = writeBatch(db);
+  batch.set(wsDoc(db, workspaceId, 'transport_trips', tripId), {
+    userId: user.uid,
+    companyId: company.id,
+    tripCode,
+    driverName: input.driverName.trim(),
+    vehicleName: input.vehicleName.trim(),
+    vehiclePlate: input.vehiclePlate.trim().toUpperCase(),
+    originName: input.originName.trim() || company.warehouseName || 'Almacén Principal',
+    originAddress: input.originAddress.trim(),
+    originLat: Number(input.originLat) || 10.4806,
+    originLng: Number(input.originLng) || -66.9036,
+    destinationName: primaryStop.destinationName.trim(),
+    destinationAddress: primaryStop.address.trim(),
+    destinationMapsUrl: primaryStop.mapsUrl.trim(),
+    destinationLat: Number(primaryStop.latitude) || 0,
+    destinationLng: Number(primaryStop.longitude) || 0,
+    stops: input.stops.map((s, idx) => ({ ...s, order: idx + 1 })),
+    activeStopId: primaryStop.stopId,
+    linkedDeliveryNoteIds: linkedNoteIds,
+    linkedDocumentRef: linkedNoteCodes,
+    purpose: input.purpose.trim(),
+    tripDate: input.tripDate || todayIso(),
+    departureTime: input.departureTime.trim(),
+    arrivalTime: '',
+    returnTime: '',
+    distanceKm: Math.max(0, Number(input.distanceKm) || 0),
+    estimatedMinutes: Math.max(0, Math.round(Number(input.estimatedMinutes) || 0)),
+    fuelCostUsd: Math.max(0, Number(input.fuelCostUsd) || 0),
+    tollCostUsd: Math.max(0, Number(input.tollCostUsd) || 0),
+    status: 'PROGRAMADO',
+    notes: input.notes.trim(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  // Atomically lock linked delivery notes (only allowed fields in firestore.rules)
+  for (const noteId of linkedNoteIds) {
+    batch.update(wsDoc(db, workspaceId, 'delivery_notes', noteId), {
+      transportTripId: tripId,
+      transportTripCode: tripCode,
+      dispatchStatus: 'PROGRAMADA',
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+  await logAudit(db, workspaceId, user, company.id, role, 'TRANSPORT', 'CREAR_VIAJE', tripCode, `Viaje ${tripCode} con ${input.stops.length} parada(s) — Chofer ${input.driverName}`);
+  return tripCode;
+}
+
+export async function advanceTransportTripStatus(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  trip: TransportTrip,
+  nextStatus: TransportTrip['status'],
+  timeHm: string,
+  reason = ''
+): Promise<void> {
+  const batch = writeBatch(db);
+  const patch: Record<string, unknown> = {
+    status: nextStatus,
+    updatedAt: serverTimestamp(),
+  };
+  if (nextStatus === 'EN_RUTA') patch.departureTime = trip.departureTime || timeHm;
+  if (nextStatus === 'LLEGO') patch.arrivalTime = timeHm;
+  if (nextStatus === 'COMPLETADO') patch.returnTime = timeHm;
+  if (nextStatus === 'CANCELADO') patch.cancelReason = reason.trim();
+
+  // Keep stops aligned if cancelling or completing
+  if (Array.isArray(trip.stops) && trip.stops.length > 0 && nextStatus === 'EN_RUTA') {
+    patch.stops = trip.stops.map((s, i) =>
+      i === 0 && s.status === 'PENDIENTE' ? { ...s, status: 'EN_CURSO' } : s
+    );
+  }
+
+  batch.update(wsDoc(db, workspaceId, 'transport_trips', trip.id), patch);
+
+  // Sync linked delivery notes status strictly via allowed fields
+  const noteIds = Array.from(
+    new Set([...(trip.linkedDeliveryNoteIds || []), ...(trip.stops || []).map((s) => s.linkedDeliveryNoteId).filter(Boolean)])
+  );
+  const noteDispatchStatus: DeliveryNote['dispatchStatus'] =
+    nextStatus === 'PROGRAMADO'
+      ? 'PROGRAMADA'
+      : nextStatus === 'EN_RUTA' || nextStatus === 'LLEGO' || nextStatus === 'RETORNANDO'
+      ? 'EN_RUTA'
+      : nextStatus === 'COMPLETADO'
+      ? 'ENTREGADA'
+      : 'REPROGRAMAR';
+
+  for (const nid of noteIds) {
+    batch.update(wsDoc(db, workspaceId, 'delivery_notes', nid), {
+      transportTripId: nextStatus === 'CANCELADO' ? '' : trip.id,
+      transportTripCode: nextStatus === 'CANCELADO' ? '' : trip.tripCode,
+      dispatchStatus: noteDispatchStatus,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+  await logAudit(db, workspaceId, user, trip.companyId, role, 'TRANSPORT', `ESTADO_${nextStatus}`, trip.tripCode, `Viaje ${trip.tripCode} → ${nextStatus}`);
+}
+
+export async function updateTransportStopStatus(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  trip: TransportTrip,
+  stopId: string,
+  nextStopStatus: TransportRouteStop['status'],
+  timeHm: string,
+  skipReason = ''
+): Promise<void> {
+  const stops = trip.stops || [];
+  if (stops.length === 0) return;
+
+  const updatedStops = stops.map((s) =>
+    s.stopId === stopId
+      ? {
+          ...s,
+          status: nextStopStatus,
+          arrivalTime: nextStopStatus === 'LLEGADO' ? timeHm : s.arrivalTime,
+          skipReason: nextStopStatus === 'OMITIDA' ? skipReason.trim() : s.skipReason,
+        }
+      : s
+  );
+
+  // Auto promote next PENDIENTE stop to EN_CURSO
+  const nextPendingIdx = updatedStops.findIndex((s) => s.status === 'PENDIENTE');
+  if ((nextStopStatus === 'LLEGADO' || nextStopStatus === 'OMITIDA') && nextPendingIdx >= 0) {
+    updatedStops[nextPendingIdx] = { ...updatedStops[nextPendingIdx], status: 'EN_CURSO' };
+  }
+
+  const targetStop = updatedStops.find((s) => s.stopId === stopId);
+  const allDone = updatedStops.every((s) => s.status === 'LLEGADO' || s.status === 'OMITIDA');
+  const nextTripStatus: TransportTrip['status'] = allDone ? 'LLEGO' : trip.status === 'PROGRAMADO' ? 'EN_RUTA' : trip.status;
+
+  const batch = writeBatch(db);
+  batch.update(wsDoc(db, workspaceId, 'transport_trips', trip.id), {
+    stops: updatedStops,
+    activeStopId: nextPendingIdx >= 0 ? updatedStops[nextPendingIdx].stopId : stopId,
+    status: nextTripStatus,
+    ...(allDone ? { arrivalTime: timeHm } : {}),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (targetStop?.linkedDeliveryNoteId) {
+    batch.update(wsDoc(db, workspaceId, 'delivery_notes', targetStop.linkedDeliveryNoteId), {
+      transportTripId: trip.id,
+      transportTripCode: trip.tripCode,
+      dispatchStatus:
+        nextStopStatus === 'LLEGADO' ? 'ENTREGADA' : nextStopStatus === 'OMITIDA' ? 'REPROGRAMAR' : 'EN_RUTA',
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+  await logAudit(db, workspaceId, user, trip.companyId, role, 'TRANSPORT', `PARADA_${nextStopStatus}`, trip.tripCode, `${targetStop?.destinationName || stopId}: ${nextStopStatus}`);
+}
+
+export async function updateTransportTripDriverLocation(
+  db: Firestore,
+  workspaceId: string,
+  tripId: string,
+  driverLat: number,
+  driverLng: number,
+  driverLocationAddress: string,
+  driverLocationUpdatedAt: string
+): Promise<void> {
+  if (!workspaceId || !tripId) return;
+  const safeLat = Math.max(-90, Math.min(90, Number(driverLat) || 0));
+  const safeLng = Math.max(-180, Math.min(180, Number(driverLng) || 0));
+  await updateDoc(wsDoc(db, workspaceId, 'transport_trips', tripId), {
+    driverLat: safeLat,
+    driverLng: safeLng,
+    driverLocationAddress: driverLocationAddress.trim().slice(0, 250),
+    driverLocationUpdatedAt: driverLocationUpdatedAt.trim().slice(0, 40),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+// ---------- PURCHASES & QUOTE DRAFTS ----------
 export async function createPurchaseRequest(
   db: Firestore,
   workspaceId: string,
@@ -687,6 +951,7 @@ export async function createPurchaseRequest(
     urgency: 'BAJA' | 'MEDIA' | 'ALTA' | 'CRITICA';
     justification: string;
     items: DocumentLineItem[];
+    autoApprove?: boolean;
   }
 ): Promise<string> {
   const requestCode = `${company.prefixOc || 'OC'}-${String(company.nextOcNumber || 1).padStart(5, '0')}`;
@@ -709,7 +974,7 @@ export async function createPurchaseRequest(
     supplierId: input.supplierId,
     supplierName: input.supplierName,
     urgency: input.urgency,
-    status: 'PENDIENTE',
+    status: input.autoApprove ? 'APROBADA' : 'PENDIENTE',
     justification: input.justification.trim(),
     items: input.items,
     subtotalUsd,
@@ -718,8 +983,8 @@ export async function createPurchaseRequest(
     totalUsd,
     aiRecommendation: '',
     aiRecommendedSupplier: input.supplierName,
-    aiDecisionScore: 80,
-    approverNotes: '',
+    aiDecisionScore: 85,
+    approverNotes: input.autoApprove ? 'Aprobada en lote gerencial' : '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -793,7 +1058,7 @@ export async function receivePurchaseRequest(
     });
   }
   await batch.commit();
-  await logAudit(db, workspaceId, user, req.companyId, role, 'PURCHASES', 'RECIBIR_OC', req.requestCode, `Mercancía ingresada al almacén`);
+  await logAudit(db, workspaceId, user, req.companyId, role, 'PURCHASES', 'RECIBIR_OC', req.requestCode, 'Mercancía ingresada al almacén');
 }
 
 export async function deletePurchaseRequest(
@@ -805,6 +1070,46 @@ export async function deletePurchaseRequest(
 ): Promise<void> {
   await deleteDoc(wsDoc(db, workspaceId, 'purchase_requests', req.id));
   await logAudit(db, workspaceId, user, req.companyId, role, 'PURCHASES', 'ELIMINAR_OC', req.requestCode, `Eliminada solicitud ${req.requestCode}`);
+}
+
+export async function saveQuoteDraft(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  draft: Partial<QuoteDraftDocument> & { companyId: string; title: string; items: QuoteDraftDocument['items'] }
+): Promise<string> {
+  const id = draft.id || makeSafeId('qdr');
+  const quoteCode = draft.quoteCode || `COT-${String(Date.now()).slice(-5)}`;
+  const payload = {
+    userId: user.uid,
+    companyId: draft.companyId,
+    quoteCode,
+    title: draft.title.trim(),
+    status: draft.status || 'EN_PROCESO',
+    batchMode: draft.batchMode || 'PUNTUAL',
+    requesterName: (draft.requesterName || user.displayName || user.email || 'Compras').slice(0, 100),
+    observation: (draft.observation || '').trim(),
+    items: draft.items,
+    subtotalUsd: Number(draft.subtotalUsd || 0),
+    ivaUsd: Number(draft.ivaUsd || 0),
+    withholdingUsd: Number(draft.withholdingUsd || 0),
+    totalUsd: Number(draft.totalUsd || 0),
+    respectMinOrder: draft.respectMinOrder ?? true,
+    proximityWeight: Number(draft.proximityWeight ?? 0.3),
+    approverNotes: (draft.approverNotes || '').trim(),
+    rejectionReason: (draft.rejectionReason || '').trim(),
+    cancelReason: (draft.cancelReason || '').trim(),
+    linkedPurchaseCodes: draft.linkedPurchaseCodes || [],
+    updatedAt: serverTimestamp(),
+  };
+  if (draft.id) {
+    await updateDoc(wsDoc(db, workspaceId, 'quote_drafts', id), payload);
+  } else {
+    await setDoc(wsDoc(db, workspaceId, 'quote_drafts', id), { ...payload, createdAt: serverTimestamp() });
+  }
+  await logAudit(db, workspaceId, user, draft.companyId, role, 'PURCHASES', 'GUARDAR_COTIZACION', quoteCode, `${draft.title} ($${payload.totalUsd.toFixed(2)})`);
+  return id;
 }
 
 // ---------- FINANCE ----------
@@ -854,7 +1159,7 @@ export async function createVendorInvoice(
     paidUsd: 0,
     bcvRate: bcvRate > 0 ? bcvRate : 45,
     status: 'PENDIENTE',
-    workflowStage: 'REGISTRADA_ADMIN',
+    workflowStage: 'CARGADA_COMPRAS',
     lastPaymentRef: '',
     notes: input.notes.trim(),
     createdAt: serverTimestamp(),
@@ -926,7 +1231,7 @@ export async function registerVendorInvoicePayment(
       amountUsd,
       bcvRate: options.bcvRate || inv.bcvRate || 45,
       linkedServiceId: '',
-      notes: `Auto-registrado desde CxP`,
+      notes: 'Auto-registrado desde CxP',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -952,6 +1257,8 @@ export async function createClientInvoice(
     subtotalUsd: number;
     ivaPercent: 0 | 16;
     notes: string;
+    salesOpportunityId?: string;
+    salesProposalCode?: string;
   }
 ): Promise<void> {
   const ivaUsd = Number(((input.subtotalUsd * input.ivaPercent) / 100).toFixed(2));
@@ -961,6 +1268,8 @@ export async function createClientInvoice(
     companyId,
     invoiceNumber: input.invoiceNumber.trim(),
     controlNumber: input.controlNumber.trim(),
+    ...(input.salesOpportunityId ? { salesOpportunityId: input.salesOpportunityId } : {}),
+    ...(input.salesProposalCode ? { salesProposalCode: input.salesProposalCode } : {}),
     clientName: input.clientName.trim(),
     clientRif: input.clientRif.trim().toUpperCase(),
     issueDate: input.issueDate || todayIso(),
@@ -1012,7 +1321,7 @@ export async function registerClientInvoiceCollection(
       amountUsd,
       bcvRate: inv.bcvRate || 45,
       linkedServiceId: '',
-      notes: `Auto-registrado desde CxC`,
+      notes: 'Auto-registrado desde CxC',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1032,7 +1341,7 @@ export async function deleteAccountingEntry(
   await logAudit(db, workspaceId, user, entry.companyId, role, 'FINANCE', 'ELIMINAR_ASIENTO', entry.documentRef || entry.id, `Eliminado: ${entry.concept}`);
 }
 
-// ---------- MACHINERY MOVEMENTS (ATOMIC TR / RT) ----------
+// ---------- MACHINERY MOVEMENTS & TECHNICIANS ----------
 export async function registerMachineryMovement(
   db: Firestore,
   workspaceId: string,
@@ -1071,7 +1380,6 @@ export async function registerMachineryMovement(
     reason: input.reason.trim(),
     notes: input.notes.trim(),
     createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
   });
   batch.update(wsDoc(db, workspaceId, 'machinery_assets', asset.id), {
     currentLocation: input.destinationLocation.trim(),
@@ -1081,6 +1389,136 @@ export async function registerMachineryMovement(
   await batch.commit();
   await logAudit(db, workspaceId, user, company.id, role, 'MACHINERY', input.movementType, controlNumber, `${asset.code} movido a ${input.destinationLocation}`);
   return controlNumber;
+}
+
+export async function saveMachineryTechnician(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  tech: Partial<MachineryTechnician> & { companyId: string; fullName: string }
+): Promise<void> {
+  const id = tech.id || makeSafeId('mtec');
+  const payload = {
+    userId: user.uid,
+    companyId: tech.companyId,
+    fullName: tech.fullName.trim(),
+    phone: (tech.phone || '').trim(),
+    specialty: (tech.specialty || 'Mantenimiento Preventivo y Correctivo').trim(),
+    notes: (tech.notes || '').trim(),
+    active: tech.active ?? true,
+    availableWeekdays: tech.availableWeekdays?.length ? tech.availableWeekdays : [1, 2, 3, 4, 5],
+    allowWeekends: Boolean(tech.allowWeekends),
+    printSymbol: tech.printSymbol || '●',
+    updatedAt: serverTimestamp(),
+  };
+  if (tech.id) {
+    await updateDoc(wsDoc(db, workspaceId, 'machinery_technicians', id), payload);
+  } else {
+    await setDoc(wsDoc(db, workspaceId, 'machinery_technicians', id), { ...payload, createdAt: serverTimestamp() });
+  }
+}
+
+// ---------- EPP & WORKER ATTENDANCE ----------
+export async function recordEppDeliveryOrReturn(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  company: Company,
+  input: {
+    recordType: 'ENTREGA' | 'RETORNO';
+    worker: Worker;
+    product?: Product | null;
+    itemCode: string;
+    itemDescription: string;
+    size: string;
+    quantity: number;
+    reason: string;
+    notes: string;
+  }
+): Promise<string> {
+  const controlNumber = `EPP-${company.shortName || 'KP'}-${String(Date.now()).slice(-5)}`;
+  const actor = (user.displayName || user.email || 'RRHH/SSL').slice(0, 100);
+  const qty = Math.max(1, Number(input.quantity));
+  const batch = writeBatch(db);
+  batch.set(wsDoc(db, workspaceId, 'epp_records', makeSafeId('epp')), {
+    userId: user.uid,
+    companyId: company.id,
+    controlNumber,
+    recordType: input.recordType,
+    workerId: input.worker.id,
+    workerCedula: input.worker.cedula,
+    workerName: input.worker.fullName,
+    workerRole: input.worker.role,
+    workCenter: input.worker.workCenter || company.shortName,
+    productId: input.product?.id || '',
+    itemCode: input.itemCode.trim().toUpperCase(),
+    itemDescription: input.itemDescription.trim(),
+    size: input.size.trim() || 'UNICA',
+    quantity: qty,
+    reason: input.reason.trim() || 'Dotación reglamentaria LOPCYMAT',
+    notes: input.notes.trim(),
+    deliveredBy: actor,
+    recordDate: todayIso(),
+    createdAt: serverTimestamp(),
+  });
+
+  if (input.product) {
+    const nextStock =
+      input.recordType === 'RETORNO'
+        ? Number((input.product.currentStock + qty).toFixed(2))
+        : Math.max(0, Number((input.product.currentStock - qty).toFixed(2)));
+    batch.update(wsDoc(db, workspaceId, 'products', input.product.id), {
+      currentStock: nextStock,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(wsDoc(db, workspaceId, 'kardex', makeSafeId('kdx')), {
+      userId: user.uid,
+      companyId: company.id,
+      productId: input.product.id,
+      productSku: input.product.sku,
+      productName: input.product.description,
+      movementType: input.recordType === 'RETORNO' ? 'RETORNO' : 'SALIDA_ENTREGA',
+      documentRef: controlNumber,
+      quantity: qty,
+      unitCostUsd: input.product.averageCostUsd,
+      resultingStock: nextStock,
+      notes: `EPP ${input.recordType} · ${input.worker.fullName}`,
+      actorName: actor,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+  await logAudit(db, workspaceId, user, company.id, role, 'EPP', `EPP_${input.recordType}`, controlNumber, `${input.itemDescription} (${qty}) → ${input.worker.fullName}`);
+  return controlNumber;
+}
+
+export async function recordWorkerAttendance(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  entry: Omit<WorkerAttendanceEntry, 'id' | 'userId' | 'createdAt'>
+): Promise<void> {
+  await setDoc(wsDoc(db, workspaceId, 'worker_attendance', makeSafeId('att')), {
+    userId: user.uid,
+    companyId: entry.companyId,
+    workerId: entry.workerId,
+    workerCedula: entry.workerCedula,
+    workerName: entry.workerName,
+    workerCompanyName: entry.workerCompanyName,
+    isBackup: Boolean(entry.isBackup),
+    clientId: entry.clientId,
+    clientName: entry.clientName,
+    leaderName: entry.leaderName || '',
+    attendanceDate: entry.attendanceDate || todayIso(),
+    checkInTime: entry.checkInTime || '',
+    checkOutTime: entry.checkOutTime || '',
+    status: entry.status,
+    notes: entry.notes.trim(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 // ---------- GROUP & INTER-COMPANY LOANS ----------
@@ -1176,8 +1614,11 @@ export async function createInterCompanyRequest(
     sourceCompanyId: input.sourceCompany.id,
     sourceCompanyName: input.sourceCompany.name,
     requesterName: (user.displayName || user.email || 'Almacén').slice(0, 100),
+    approverName: '',
     status: 'PENDIENTE',
     items: input.items,
+    linkedDeliveryNoteId: '',
+    linkedDeliveryNoteCode: '',
     notes: input.notes.trim(),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -1344,6 +1785,243 @@ export async function hireCandidateToWorker(
   await logAudit(db, workspaceId, user, company.id, role, 'HR', 'CONTRATAR', candidate.cedula, `${candidate.fullName} incorporado a nómina`);
 }
 
+// ---------- NOTE TEMPLATE STUDIO ----------
+export async function saveNoteTemplateConfig(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  tpl: NoteTemplateConfig
+): Promise<void> {
+  const docId = `${tpl.companyId}_${tpl.templateType}`;
+  const ref = wsDoc(db, workspaceId, 'note_templates', docId);
+  const existing = await getDoc(ref);
+  const payload = {
+    userId: user.uid,
+    companyId: tpl.companyId,
+    templateType: tpl.templateType,
+    customTitle: tpl.customTitle.trim(),
+    customSubtitle: tpl.customSubtitle.trim(),
+    headerNote: tpl.headerNote.trim(),
+    introText: tpl.introText.trim(),
+    legalClause: tpl.legalClause.trim(),
+    footerNote: tpl.footerNote.trim(),
+    signatureLeftLabel: tpl.signatureLeftLabel.trim(),
+    signatureCenterLabel: tpl.signatureCenterLabel.trim(),
+    signatureRightLabel: tpl.signatureRightLabel.trim(),
+    logoPosition: tpl.logoPosition || 'LEFT',
+    logoScale: Math.max(0.5, Math.min(2.0, Number(tpl.logoScale) || 1.0)),
+    fontScale: Math.max(0.7, Math.min(1.5, Number(tpl.fontScale) || 1.0)),
+    primaryColorHex: tpl.primaryColorHex.trim() || '#1B365D',
+    accentColorHex: tpl.accentColorHex.trim() || '#0F766E',
+    showPrices: Boolean(tpl.showPrices),
+    showCodes: Boolean(tpl.showCodes),
+    showSignatures: Boolean(tpl.showSignatures),
+    updatedAt: serverTimestamp(),
+  };
+  if (existing.exists()) {
+    await updateDoc(ref, payload);
+  } else {
+    await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+  }
+  await logAudit(db, workspaceId, user, tpl.companyId, role, 'NOTE_EDITOR', 'GUARDAR_PLANTILLA', tpl.templateType, `Plantilla ${tpl.templateType} actualizada`);
+}
+
+// ---------- MARKET B2B OPERATIONS ----------
+export async function registerMarketVendor(
+  db: Firestore,
+  user: User,
+  input: Omit<MarketVendor, 'id' | 'ownerUid' | 'verifiedStatus' | 'trustScore' | 'completedOrdersCount' | 'onTimeRatePercent' | 'planTier' | 'active'>
+): Promise<string> {
+  const vendorId = makeSafeId('vnd');
+  await setDoc(doc(db, 'market_vendors', vendorId), {
+    ...input,
+    ownerUid: user.uid,
+    verifiedStatus: 'PENDIENTE',
+    trustScore: 500,
+    completedOrdersCount: 0,
+    onTimeRatePercent: 100,
+    planTier: 'FREE',
+    acceptedTermsAt: serverTimestamp(),
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return vendorId;
+}
+
+export async function publishMarketListing(
+  db: Firestore,
+  user: User,
+  vendor: MarketVendor,
+  input: {
+    itemType: MarketListing['itemType'];
+    sku: string;
+    title: string;
+    description: string;
+    category: string;
+    uom: string;
+    priceMode: MarketListing['priceMode'];
+    publicPriceUsd: number;
+    includesIva: boolean;
+    minQty: number;
+    availability: MarketListing['availability'];
+  }
+): Promise<void> {
+  const tokens = `${input.title} ${input.sku} ${input.category} ${vendor.companyName}`
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 30);
+  await setDoc(doc(db, 'market_listings', makeSafeId('mlst')), {
+    vendorId: vendor.id,
+    ownerUid: user.uid,
+    vendorName: vendor.companyName,
+    vendorVerified: vendor.verifiedStatus === 'VERIFICADO',
+    itemType: input.itemType,
+    sku: input.sku.trim().toUpperCase(),
+    title: input.title.trim(),
+    description: input.description.trim(),
+    category: input.category.trim() || 'GENERAL',
+    uom: input.uom.trim().toUpperCase() || 'UND',
+    priceMode: input.priceMode,
+    publicPriceUsd: Math.max(0, Number(input.publicPriceUsd)),
+    includesIva: input.includesIva,
+    minQty: Math.max(1, Number(input.minQty) || 1),
+    availability: input.availability,
+    coverageZones: vendor.coverageZones || [],
+    searchTokens: tokens,
+    priceValidUntil: '',
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function createMarketConnection(
+  db: Firestore,
+  workspaceId: string,
+  buyerName: string,
+  vendor: MarketVendor,
+  requestVip: boolean
+): Promise<void> {
+  const connId = `${workspaceId}_${vendor.id}`;
+  await setDoc(doc(db, 'market_connections', connId), {
+    buyerWorkspaceId: workspaceId,
+    buyerName,
+    vendorId: vendor.id,
+    vendorOwnerUid: vendor.ownerUid,
+    vendorName: vendor.companyName,
+    localSupplierId: '',
+    status: requestVip ? 'SOLICITUD_VIP' : 'CONECTADO',
+    vipDiscountPercent: 0,
+    approvedCreditDays: 0,
+    autoSyncPrices: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function createMarketRfq(
+  db: Firestore,
+  user: User,
+  workspaceId: string,
+  buyerName: string,
+  input: {
+    title: string;
+    category: string;
+    deliveryZone: string;
+    requiredDate: string;
+    notes: string;
+    sourceModule: 'COMPRAS' | 'VENTAS';
+    items: Array<{ sku: string; description: string; uom: string; quantity: number }>;
+  }
+): Promise<string> {
+  const rfqCode = `RFQ-${String(Date.now()).slice(-6)}`;
+  await setDoc(doc(db, 'market_rfqs', makeSafeId('rfq')), {
+    rfqCode,
+    buyerWorkspaceId: workspaceId,
+    buyerOwnerUid: user.uid,
+    buyerName,
+    sourceModule: input.sourceModule,
+    title: input.title.trim(),
+    category: input.category.trim() || 'GENERAL',
+    deliveryZone: input.deliveryZone.trim(),
+    requiredDate: input.requiredDate || todayIso(),
+    notes: input.notes.trim(),
+    items: input.items,
+    invitedVendorIds: [],
+    invitedVendorOwnerUids: [],
+    isOpenMarket: true,
+    status: 'ABIERTA',
+    awardedVendorId: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return rfqCode;
+}
+
+export async function createMarketOrderFromListing(
+  db: Firestore,
+  workspaceId: string,
+  company: Company,
+  listing: MarketListing,
+  vendor: MarketVendor | undefined,
+  qty: number,
+  deliveryAddress: string
+): Promise<string> {
+  const orderCode = `MKT-${String(Date.now()).slice(-6)}`;
+  const subtotal = Number((listing.publicPriceUsd * qty).toFixed(2));
+  const iva = listing.includesIva ? 0 : Number((subtotal * 0.16).toFixed(2));
+  const freight = vendor?.logisticsMode === 'FLETE_FIJO' ? vendor.fixedFreightUsd : 0;
+  const total = Number((subtotal + iva + freight).toFixed(2));
+
+  await setDoc(doc(db, 'market_orders', makeSafeId('mord')), {
+    orderCode,
+    buyerWorkspaceId: workspaceId,
+    buyerName: company.name,
+    buyerRif: company.rif,
+    buyerPurchaseRequestId: '',
+    vendorId: listing.vendorId,
+    vendorOwnerUid: listing.ownerUid || vendor?.ownerUid || '',
+    vendorName: listing.vendorName,
+    items: [
+      {
+        sku: listing.sku,
+        description: listing.title,
+        uom: listing.uom,
+        quantity: qty,
+        unitPriceUsd: listing.publicPriceUsd,
+      },
+    ],
+    subtotalUsd: subtotal,
+    ivaUsd: iva,
+    freightUsd: freight,
+    totalUsd: total,
+    deliveryAddress: deliveryAddress || company.fiscalAddress,
+    deliveryMapsUrl: company.mapsUrl || '',
+    paymentTerms: vendor?.paymentTerms || 'CONTADO',
+    status: 'ENVIADA',
+    vendorInvoiceNumber: '',
+    vendorControlNumber: '',
+    notes: 'Orden generada desde Kalpe Market B2B Multiplataforma',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return orderCode;
+}
+
+export async function updateMarketOrderStatus(
+  db: Firestore,
+  order: MarketOrder,
+  nextStatus: string
+): Promise<void> {
+  await updateDoc(doc(db, 'market_orders', order.id), {
+    status: nextStatus,
+    updatedAt: serverTimestamp(),
+  });
+}
+
 // ---------- GENERIC HELPERS ----------
 export async function createGenericWorkspaceRecord(
   db: Firestore,
@@ -1384,7 +2062,7 @@ export async function deleteGenericWorkspaceRecord(
   await deleteDoc(wsDoc(db, workspaceId, collectionName, docId));
 }
 
-// ---------- TEAM, INVITE CODES & WORKSPACE MEMBERS ----------
+// ---------- TEAM, INVITE CODES, CUSTOM ROLES & MEMBER CREDENTIALS ----------
 export async function createCompanyScopedInviteCode(
   db: Firestore,
   workspaceId: string,
@@ -1398,7 +2076,6 @@ export async function createCompanyScopedInviteCode(
   const code = (input.customCode?.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || `${short}-${rand}`).slice(0, 32);
   const label = `${companyCodeTag(company)} ${company.name} · ${input.assignedRole}`.slice(0, 120);
 
-  // Strictly matches firestore.rules hasOnly(...) — DO NOT include companyId/companyName on create
   await setDoc(doc(db, 'invite_codes', code), {
     code,
     workspaceId,
@@ -1454,7 +2131,6 @@ export async function approveAccessRequest(
     lastJoinCode: req.inviteCode,
     updatedAt: serverTimestamp(),
   });
-  // Strictly respects firestore.rules owner affectedKeys()
   batch.update(doc(db, 'workspace_access_requests', req.id), {
     status: 'APROBADA',
     updatedAt: serverTimestamp(),
@@ -1504,6 +2180,63 @@ export async function assignWorkspaceMemberCompany(
     memberCompanyIds: { ...(ws.memberCompanyIds || {}), [uid]: companyId },
     updatedAt: serverTimestamp(),
   });
+}
+
+export async function saveWorkspaceCustomRoles(
+  db: Firestore,
+  workspaceId: string,
+  customRoles: CustomRoleDefinition[]
+): Promise<void> {
+  await updateDoc(doc(db, 'workspaces', workspaceId), {
+    customRoles,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function saveMemberCredential(
+  db: Firestore,
+  workspaceId: string,
+  input: {
+    memberUid: string;
+    memberEmail: string;
+    memberName: string;
+    companyId: string;
+    companyName: string;
+    username: string;
+    rawPassword: string;
+    assignedRole: ErpRole;
+    active: boolean;
+  }
+): Promise<void> {
+  const cleanUser = normalizeUsername(input.username);
+  if (cleanUser.length < 3) throw new Error('Usuario debe tener al menos 3 caracteres válidos (a-z, 0-9, ., _, -).');
+  if (input.rawPassword.trim().length < 4) throw new Error('La contraseña debe tener al menos 4 caracteres.');
+  const salt = generateSaltHex(12);
+  const hash = await hashMemberPasswordSha256(salt, input.rawPassword);
+
+  await setDoc(wsDoc(db, workspaceId, 'member_credentials', input.memberUid), {
+    workspaceId,
+    companyId: input.companyId,
+    companyName: input.companyName,
+    memberUid: input.memberUid,
+    memberEmail: input.memberEmail,
+    memberName: input.memberName,
+    username: cleanUser,
+    passwordSalt: salt,
+    passwordHash: hash,
+    assignedRole: input.assignedRole,
+    active: input.active,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteMemberCredential(
+  db: Firestore,
+  workspaceId: string,
+  memberUid: string
+): Promise<void> {
+  await deleteDoc(wsDoc(db, workspaceId, 'member_credentials', memberUid));
 }
 
 export async function removeWorkspaceMember(

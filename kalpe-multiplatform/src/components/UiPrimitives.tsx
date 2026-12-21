@@ -151,7 +151,7 @@ export const ConfirmDialog: React.FC<{
 );
 
 export const TabPills: React.FC<{
-  tabs: Array<{ id: string; label: string; count?: number }>;
+  tabs: Array<{ id: string; label: string; count?: number; icon?: React.ReactNode }>;
   active: string;
   onChange: (id: string) => void;
 }> = ({ tabs, active, onChange }) => (
@@ -167,6 +167,7 @@ export const TabPills: React.FC<{
             : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:border-kalpe-primary/50 hover:text-kalpe-ink'
         }`}
       >
+        {tab.icon}
         <span>{tab.label}</span>
         {typeof tab.count === 'number' && (
           <span

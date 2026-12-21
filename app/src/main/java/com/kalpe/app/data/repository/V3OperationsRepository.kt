@@ -632,6 +632,27 @@ class V3OperationsRepository private constructor(
         }
     }
 
+    suspend fun updateTransportDriverLocationLive(
+        tripId: String,
+        driverLat: Double,
+        driverLng: Double,
+        driverLocationAddress: String,
+        driverLocationUpdatedAt: String
+    ): Result<Unit> = runFirestoreWrite("transport_trips", tripId) { _, col, ts ->
+        require(tripId.isNotBlank()) { "Identificador de viaje requerido." }
+        val safeLat = (if (driverLat.isFinite()) driverLat else 0.0).coerceIn(-90.0, 90.0)
+        val safeLng = (if (driverLng.isFinite()) driverLng else 0.0).coerceIn(-180.0, 180.0)
+        col.document(tripId).update(
+            mapOf(
+                "driverLat" to safeLat,
+                "driverLng" to safeLng,
+                "driverLocationAddress" to driverLocationAddress.trim().take(250),
+                "driverLocationUpdatedAt" to driverLocationUpdatedAt.trim().take(40),
+                "updatedAt" to ts
+            )
+        ).await()
+    }
+
     private suspend fun buildTransportPermissionDiagnostic(
         uid: String,
         workspaceId: String?,
