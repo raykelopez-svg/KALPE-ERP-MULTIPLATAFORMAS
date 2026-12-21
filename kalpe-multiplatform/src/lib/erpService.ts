@@ -1,5 +1,6 @@
 import {
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   serverTimestamp,
@@ -11,6 +12,9 @@ import {
 import type { User } from 'firebase/auth';
 import type {
   AccountingEntry,
+  AssignedWorkerRef,
+  AuditLogEntry,
+  CleaningScheduleItem,
   ClientInvoice,
   ClientSite,
   Company,
@@ -22,7 +26,9 @@ import type {
   InterCompanyStockRequest,
   MachineryAsset,
   MachineryMovement,
+  MachineryServiceConfig,
   MachineryTechnician,
+  MaintenanceTask,
   MarketListing,
   MarketOrder,
   MarketRfq,
@@ -32,6 +38,7 @@ import type {
   PurchaseRequest,
   QuoteDraftDocument,
   RecruitmentCandidate,
+  SalesOpportunity,
   Supplier,
   SupplierPriceEntry,
   TransportRouteStop,
@@ -48,6 +55,7 @@ import {
   hashMemberPasswordSha256,
   makeSafeId,
   normalizeUsername,
+  stripBase64Prefix,
   todayIso,
 } from './formatters';
 
@@ -187,6 +195,7 @@ export async function updateWorkspaceSettings(
     activeCompanyId?: string;
     customStockCategories?: string[];
     customMachineryCategories?: string[];
+    machineryServiceConfigs?: MachineryServiceConfig[];
   }
 ): Promise<void> {
   const ref = wsDoc(db, workspaceId, 'settings', 'global');
@@ -201,6 +210,7 @@ export async function updateWorkspaceSettings(
       seeded: true,
       ...(patch.customStockCategories ? { customStockCategories: patch.customStockCategories } : {}),
       ...(patch.customMachineryCategories ? { customMachineryCategories: patch.customMachineryCategories } : {}),
+      ...(patch.machineryServiceConfigs ? { machineryServiceConfigs: patch.machineryServiceConfigs } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -231,8 +241,11 @@ export async function createCompany(
     mapsUrl?: string;
     latitude?: number;
     longitude?: number;
+    customLogoBase64?: string;
     pdfHeaderNote?: string;
     pdfFooterNote?: string;
+    pdfDeliveryIntro?: string;
+    pdfMachineryIntro?: string;
   }
 ): Promise<string> {
   const id = makeSafeId('cmp');
@@ -252,8 +265,11 @@ export async function createCompany(
     prefixNe: (input.prefixNe || 'NE').trim().toUpperCase(),
     nextNeNumber: 1,
     nextOcNumber: 1,
+    customLogoBase64: stripBase64Prefix(input.customLogoBase64),
     pdfHeaderNote: (input.pdfHeaderNote || '').trim(),
     pdfFooterNote: (input.pdfFooterNote || '').trim(),
+    pdfDeliveryIntro: (input.pdfDeliveryIntro || '').trim(),
+    pdfMachineryIntro: (input.pdfMachineryIntro || '').trim(),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -272,11 +288,14 @@ export async function updateCompany(
   const clean: Record<string, unknown> = { ...patch, updatedAt: serverTimestamp() };
   delete clean.id;
   delete clean.userId;
+  if ('customLogoBase64' in clean) {
+    clean.customLogoBase64 = stripBase64Prefix(patch.customLogoBase64);
+  }
   if (typeof patch.withholdingPercent === 'number') {
     clean.withholdingAgent = patch.withholdingPercent > 0;
   }
   await updateDoc(wsDoc(db, workspaceId, 'companies', companyId), clean);
-  await logAudit(db, workspaceId, user, companyId, role, 'CATALOGS', 'EDITAR_EMPRESA', patch.rif || companyId, `Datos fiscales actualizados: ${patch.name || companyId}`);
+  await logAudit(db, workspaceId, user, companyId, role, 'CATALOGS', 'EDITAR_EMPRESA', patch.rif || companyId, `Datos fiscales y marca actualizados: ${patch.name || companyId}`);
 }
 
 // ---------- PRODUCTS & KARDEX ----------
@@ -410,11 +429,17 @@ export async function createClientSite(
     vacationerCount: Number(input.vacationerCount || 0),
     uniformType: (input.uniformType || '').trim(),
     eppFrequency: (input.eppFrequency || '').trim(),
+    eppProfileNotes: (input.eppProfileNotes || '').trim(),
     workStartTime: (input.workStartTime || '').trim(),
     workEndTime: (input.workEndTime || '').trim(),
     workDaysPattern: (input.workDaysPattern || '').trim(),
+    isInterdiario: Boolean(input.isInterdiario),
+    visitDurationMinutes: Math.max(0, Number(input.visitDurationMinutes || 0)),
     rif: (input.rif || '').trim().toUpperCase(),
     legalName: (input.legalName || '').trim(),
+    fiscalAddress: (input.fiscalAddress || '').trim(),
+    corporateEmails: Array.isArray(input.corporateEmails) ? input.corporateEmails : [],
+    contacts: Array.isArray(input.contacts) ? input.contacts : [],
     paymentTerms: (input.paymentTerms || '').trim(),
     commercialNotes: (input.commercialNotes || '').trim(),
     createdAt: serverTimestamp(),
@@ -463,6 +488,8 @@ export async function createSupplier(
     travelMinutes: Number(input.travelMinutes || 0),
     phone: (input.phone || '').trim(),
     whatsapp: (input.whatsapp || '').trim(),
+    emails: Array.isArray(input.emails) ? input.emails : [],
+    contacts: Array.isArray(input.contacts) ? input.contacts : [],
     address: (input.address || '').trim(),
     mapsUrl: (input.mapsUrl || '').trim(),
     ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
@@ -561,6 +588,7 @@ export async function issueDeliveryNote(
     specialServiceId?: string;
     specialServiceCode?: string;
     specialServiceName?: string;
+    assignedWorkers?: AssignedWorkerRef[];
     items: Array<{ product: Product; quantity: number }>;
   }
 ): Promise<string> {
@@ -580,6 +608,7 @@ export async function issueDeliveryNote(
   );
   const actor = (user.displayName || user.email || 'Almacén').slice(0, 100);
   const batch = writeBatch(db);
+  const firstWorker = input.assignedWorkers?.[0];
 
   batch.set(wsDoc(db, workspaceId, 'delivery_notes', noteId), {
     userId: user.uid,
@@ -593,6 +622,8 @@ export async function issueDeliveryNote(
     ...(input.specialServiceId ? { specialServiceId: input.specialServiceId } : {}),
     ...(input.specialServiceCode ? { specialServiceCode: input.specialServiceCode } : {}),
     ...(input.specialServiceName ? { specialServiceName: input.specialServiceName } : {}),
+    ...(input.assignedWorkers?.length ? { assignedWorkers: input.assignedWorkers } : {}),
+    ...(firstWorker ? { workerName: firstWorker.workerName, workerCedula: firstWorker.workerCedula } : {}),
     clientId: input.clientId,
     clientName: input.clientName,
     receiverName: input.receiverName.trim(),
@@ -1435,9 +1466,10 @@ export async function recordEppDeliveryOrReturn(
     quantity: number;
     reason: string;
     notes: string;
+    controlNumber?: string;
   }
 ): Promise<string> {
-  const controlNumber = `EPP-${company.shortName || 'KP'}-${String(Date.now()).slice(-5)}`;
+  const controlNumber = input.controlNumber?.trim() || `EPP-${company.shortName || 'KP'}-${String(Date.now()).slice(-5)}`;
   const actor = (user.displayName || user.email || 'RRHH/SSL').slice(0, 100);
   const qty = Math.max(1, Number(input.quantity));
   const batch = writeBatch(db);
@@ -1771,9 +1803,9 @@ export async function hireCandidateToWorker(
     status: 'ACTIVO',
     hireDate: todayIso(),
     exitDate: '',
-    shirtSize: candidate.declaredShirtSize || '',
-    pantsSize: candidate.declaredPantsSize || '',
-    bootSize: candidate.declaredBootSize || '',
+    shirtSize: candidate.fittedShirtSize || candidate.declaredShirtSize || '',
+    pantsSize: candidate.fittedPantsSize || candidate.declaredPantsSize || '',
+    bootSize: candidate.fittedBootSize || candidate.declaredBootSize || '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -2108,6 +2140,65 @@ export async function deleteInviteCode(db: Firestore, code: string): Promise<voi
   await deleteDoc(doc(db, 'invite_codes', code));
 }
 
+export async function approveAccessRequestWithCredential(
+  db: Firestore,
+  req: WorkspaceAccessRequest,
+  companyId: string,
+  companyName: string,
+  assignedRole: ErpRole,
+  username: string,
+  rawPassword: string
+): Promise<void> {
+  const cleanUser = normalizeUsername(username);
+  if (cleanUser.length < 3) throw new Error('Usuario debe tener al menos 3 caracteres válidos (a-z, 0-9, ., _, -).');
+  if (rawPassword.trim().length < 4) throw new Error('La contraseña debe tener al menos 4 caracteres.');
+
+  const wsRef = doc(db, 'workspaces', req.workspaceId);
+  const wsSnap = await getDoc(wsRef);
+  if (!wsSnap.exists()) throw new Error('Proyecto no encontrado.');
+  const ws = wsSnap.data();
+  const memberUids: string[] = Array.isArray(ws.memberUids) ? [...ws.memberUids] : [];
+  if (!memberUids.includes(req.applicantUid)) {
+    memberUids.push(req.applicantUid);
+  }
+  const salt = generateSaltHex(12);
+  const hash = await hashMemberPasswordSha256(salt, rawPassword);
+  const cleanRole = (assignedRole || req.requestedRole || 'ALMACEN').trim().toUpperCase();
+
+  const batch = writeBatch(db);
+  batch.update(wsRef, {
+    memberUids,
+    memberRoles: { ...(ws.memberRoles || {}), [req.applicantUid]: cleanRole },
+    memberNames: { ...(ws.memberNames || {}), [req.applicantUid]: req.applicantName },
+    memberEmails: { ...(ws.memberEmails || {}), [req.applicantUid]: req.applicantEmail },
+    memberCompanyIds: { ...(ws.memberCompanyIds || {}), [req.applicantUid]: companyId },
+    lastJoinCode: req.inviteCode,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'workspace_access_requests', req.id), {
+    status: 'APROBADA',
+    requestedRole: cleanRole,
+    assignedUsername: cleanUser,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(wsDoc(db, req.workspaceId, 'member_credentials', req.applicantUid), {
+    workspaceId: req.workspaceId,
+    companyId,
+    companyName,
+    memberUid: req.applicantUid,
+    memberEmail: req.applicantEmail,
+    memberName: req.applicantName,
+    username: cleanUser,
+    passwordSalt: salt,
+    passwordHash: hash,
+    assignedRole: cleanRole,
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
 export async function approveAccessRequest(
   db: Firestore,
   req: WorkspaceAccessRequest,
@@ -2182,13 +2273,123 @@ export async function assignWorkspaceMemberCompany(
   });
 }
 
+export async function updateWorkspaceRolePermissions(
+  db: Firestore,
+  workspaceId: string,
+  roleCode: string,
+  allowedModules: string[],
+  customRoleDef?: CustomRoleDefinition
+): Promise<void> {
+  const cleanCode = roleCode.trim().toUpperCase();
+  const normalized = Array.from(new Set(['DASHBOARD', ...allowedModules.map((m) => m.trim().toUpperCase())])).sort();
+  const updates: Record<string, unknown> = {
+    [`rolePermissions.${cleanCode}`]: normalized,
+    updatedAt: serverTimestamp(),
+  };
+  if (customRoleDef) {
+    updates[`customRoles.${cleanCode}`] = { ...customRoleDef, allowedModules: normalized };
+  }
+  await updateDoc(doc(db, 'workspaces', workspaceId), updates);
+}
+
+export async function saveWorkspaceCustomRole(
+  db: Firestore,
+  workspaceId: string,
+  roleDef: CustomRoleDefinition
+): Promise<void> {
+  const cleanCode = roleDef.code.trim().toUpperCase();
+  const allowed = Array.from(new Set(['DASHBOARD', ...(roleDef.allowedModules || [])])).sort();
+  const sanitized: CustomRoleDefinition = { ...roleDef, code: cleanCode, allowedModules: allowed };
+  await updateDoc(doc(db, 'workspaces', workspaceId), {
+    [`customRoles.${cleanCode}`]: sanitized,
+    [`rolePermissions.${cleanCode}`]: allowed,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteWorkspaceCustomRole(
+  db: Firestore,
+  workspaceId: string,
+  roleCode: string
+): Promise<void> {
+  const cleanCode = roleCode.trim().toUpperCase();
+  await updateDoc(doc(db, 'workspaces', workspaceId), {
+    [`customRoles.${cleanCode}`]: deleteField(),
+    [`rolePermissions.${cleanCode}`]: deleteField(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
 export async function saveWorkspaceCustomRoles(
   db: Firestore,
   workspaceId: string,
   customRoles: CustomRoleDefinition[]
 ): Promise<void> {
+  const map: Record<string, CustomRoleDefinition> = {};
+  for (const r of customRoles) {
+    const code = r.code.trim().toUpperCase();
+    map[code] = { ...r, code };
+  }
   await updateDoc(doc(db, 'workspaces', workspaceId), {
-    customRoles,
+    customRoles: map,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function blockWorkspaceUser(
+  db: Firestore,
+  workspaceId: string,
+  targetUid: string,
+  targetEmail: string
+): Promise<void> {
+  const wsRef = doc(db, 'workspaces', workspaceId);
+  const wsSnap = await getDoc(wsRef);
+  if (!wsSnap.exists()) throw new Error('Proyecto no encontrado.');
+  const ws = wsSnap.data();
+  if (ws.ownerUid === targetUid) throw new Error('No se puede bloquear al propietario del proyecto.');
+  const memberUids: string[] = (Array.isArray(ws.memberUids) ? ws.memberUids : []).filter((id: string) => id !== targetUid);
+  const blockedUids: string[] = Array.from(new Set([...(Array.isArray(ws.blockedUids) ? ws.blockedUids : []), ...(targetUid ? [targetUid] : [])]));
+  const cleanEmail = targetEmail.trim().toLowerCase();
+  const blockedEmails: string[] = Array.from(new Set([...(Array.isArray(ws.blockedEmails) ? ws.blockedEmails : []), ...(cleanEmail ? [cleanEmail] : [])]));
+  const memberRoles = { ...(ws.memberRoles || {}) };
+  const memberNames = { ...(ws.memberNames || {}) };
+  const memberEmails = { ...(ws.memberEmails || {}) };
+  const memberCompanyIds = { ...(ws.memberCompanyIds || {}) };
+  delete memberRoles[targetUid];
+  delete memberNames[targetUid];
+  delete memberEmails[targetUid];
+  delete memberCompanyIds[targetUid];
+
+  await updateDoc(wsRef, {
+    memberUids,
+    blockedUids,
+    blockedEmails,
+    memberRoles,
+    memberNames,
+    memberEmails,
+    memberCompanyIds,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function unblockWorkspaceUser(
+  db: Firestore,
+  workspaceId: string,
+  targetUid?: string | null,
+  targetEmail?: string | null
+): Promise<void> {
+  const wsRef = doc(db, 'workspaces', workspaceId);
+  const wsSnap = await getDoc(wsRef);
+  if (!wsSnap.exists()) throw new Error('Proyecto no encontrado.');
+  const ws = wsSnap.data();
+  const blockedUids = (Array.isArray(ws.blockedUids) ? ws.blockedUids : []).filter((u: string) => u !== targetUid);
+  const cleanEmail = (targetEmail || '').trim().toLowerCase();
+  const blockedEmails = (Array.isArray(ws.blockedEmails) ? ws.blockedEmails : []).filter(
+    (e: string) => e.trim().toLowerCase() !== cleanEmail
+  );
+  await updateDoc(wsRef, {
+    blockedUids,
+    blockedEmails,
     updatedAt: serverTimestamp(),
   });
 }
@@ -2269,3 +2470,424 @@ export async function removeWorkspaceMember(
     updatedAt: serverTimestamp(),
   });
 }
+
+export async function restoreAuditSnapshot(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  entry: AuditLogEntry
+): Promise<void> {
+  if (!entry.restorable || !entry.snapshotCollection || !entry.snapshotJson) {
+    throw new Error('Este evento no contiene un snapshot restaurable.');
+  }
+  const parsed = JSON.parse(entry.snapshotJson) as Record<string, unknown>;
+  const targetId = entry.snapshotDocId || makeSafeId('rst');
+  const batch = writeBatch(db);
+  batch.set(wsDoc(db, workspaceId, entry.snapshotCollection, targetId), {
+    ...parsed,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(wsDoc(db, workspaceId, 'audit_logs', entry.id), {
+    restoredAt: new Date().toISOString(),
+    restoredBy: user.displayName || user.email || user.uid,
+  });
+  await batch.commit();
+  await logAudit(db, workspaceId, user, entry.companyId, role, 'AUDIT', 'RESTAURAR_SNAPSHOT', entry.documentRef, `Restaurado ${entry.snapshotCollection}/${targetId}`);
+}
+
+// ---------- SALES WON AUTOMATION (BILLING + WAREHOUSE + TRANSPORT + HR) ----------
+export async function executeSalesWonWorkflow(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  company: Company,
+  opp: SalesOpportunity,
+  bcvRate: number
+): Promise<void> {
+  const batch = writeBatch(db);
+  // 1. Mark notifications across all 4 downstream departments
+  batch.update(wsDoc(db, workspaceId, 'sales_opportunities', opp.id), {
+    stage: 'GANADO',
+    probabilityPercent: 100,
+    billingNotified: true,
+    warehouseNotified: true,
+    transportNotified: true,
+    recruitmentNotified: true,
+    updatedAt: serverTimestamp(),
+  });
+
+  // 2. If Servicio Especial, auto-register scheduled Special Service if none created
+  if (opp.opportunityType === 'SERVICIO_ESPECIAL') {
+    batch.set(wsDoc(db, workspaceId, 'special_services', makeSafeId('spc')), {
+      userId: user.uid,
+      companyId: company.id,
+      serviceCode: `SE-${opp.proposalCode}`,
+      clientName: opp.clientName,
+      siteLocation: opp.clientAddress || opp.clientName,
+      siteMapsUrl: opp.clientMapsUrl || '',
+      serviceDescription: opp.scopeDescription || `Servicio adjudicado desde ${opp.proposalCode}`,
+      scheduledDate: opp.expectedCloseDate || todayIso(),
+      durationDays: 1,
+      supervisorName: opp.contactName || 'Operaciones',
+      linkedSalesId: opp.id,
+      linkedSalesCode: opp.proposalCode,
+      estimatedCostUsd: opp.costBaseUsd || 0,
+      billedAmountUsd: opp.estimatedAmountUsd || 0,
+      status: 'PROGRAMADO',
+      notes: `Generado automáticamente al aprobar ${opp.proposalCode}`,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  // 3. Create pre-billing draft in Client Invoices if amount > 0
+  if (opp.estimatedAmountUsd > 0 && !opp.billingNotified) {
+    const subtotal = Number(opp.estimatedAmountUsd.toFixed(2));
+    const ivaUsd = Number((subtotal * 0.16).toFixed(2));
+    const totalUsd = Number((subtotal + ivaUsd).toFixed(2));
+    batch.set(wsDoc(db, workspaceId, 'client_invoices', makeSafeId('cinv')), {
+      userId: user.uid,
+      companyId: company.id,
+      invoiceNumber: `PRE-${opp.proposalCode}`,
+      controlNumber: 'POR-EMITIR',
+      salesOpportunityId: opp.id,
+      salesProposalCode: opp.proposalCode,
+      clientName: opp.clientName,
+      clientRif: opp.clientRif || '',
+      issueDate: todayIso(),
+      dueDate: opp.expectedCloseDate || todayIso(),
+      items: [],
+      subtotalUsd: subtotal,
+      ivaPercent: 16,
+      ivaUsd,
+      totalUsd,
+      collectedUsd: 0,
+      bcvRate: bcvRate > 0 ? bcvRate : 45,
+      status: 'EMITIDA',
+      notes: `Pre-factura generada por cierre GANADO de ${opp.proposalCode}`,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+  await logAudit(
+    db,
+    workspaceId,
+    user,
+    company.id,
+    role,
+    'SALES',
+    'CIERRE_GANADO_4_DEPTOS',
+    opp.proposalCode,
+    `Flujo ejecutado (Administración, Almacén, Transporte y RRHH) para ${opp.clientName}`
+  );
+}
+
+// ---------- MACHINERY MONTHLY SCHEDULE BATCH ENGINE ----------
+export async function clearMaintenanceTasksForMonth(
+  db: Firestore,
+  workspaceId: string,
+  tasks: MaintenanceTask[],
+  companyId: string,
+  yearMonth: string
+): Promise<number> {
+  const targets = tasks.filter(
+    (t) => t.companyId === companyId && (t.scheduledDate || '').startsWith(`${yearMonth}-`)
+  );
+  if (targets.length === 0) return 0;
+  const batch = writeBatch(db);
+  for (const t of targets) {
+    batch.delete(wsDoc(db, workspaceId, 'maintenance_tasks', t.id));
+  }
+  await batch.commit();
+  return targets.length;
+}
+
+export async function generateMachineryMonthlySchedule(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  companyId: string,
+  yearMonth: string,
+  assets: MachineryAsset[],
+  configs: MachineryServiceConfig[],
+  technicians: MachineryTechnician[],
+  existingTasks: MaintenanceTask[],
+  overwriteExisting: boolean
+): Promise<number> {
+  const [yStr, mStr] = yearMonth.split('-');
+  const year = Number(yStr) || new Date().getFullYear();
+  const monthIdx = Math.max(0, Math.min(11, (Number(mStr) || 1) - 1));
+  const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+
+  if (overwriteExisting) {
+    await clearMaintenanceTasksForMonth(db, workspaceId, existingTasks, companyId, yearMonth);
+  }
+
+  const existingKeys = new Set(
+    (overwriteExisting ? [] : existingTasks)
+      .filter((t) => t.companyId === companyId && (t.scheduledDate || '').startsWith(`${yearMonth}-`))
+      .map((t) => `${t.assetCode.toUpperCase()}|${t.scheduledDate}`)
+  );
+
+  const activeTechs = technicians.filter((t) => t.companyId === companyId && t.active);
+  const resolveAllowedDate = (rawDay: number, techName: string): string => {
+    const desired = Math.max(1, Math.min(daysInMonth, rawDay || 10));
+    const techObj = activeTechs.find((t) => t.fullName.toUpperCase() === techName.trim().toUpperCase());
+    const isAllowed = (day: number) => {
+      const dowJs = new Date(year, monthIdx, day).getDay(); // 0=Sun..6=Sat
+      const isoDow = dowJs === 0 ? 7 : dowJs;
+      if (techObj) {
+        if (!techObj.allowWeekends && (isoDow === 6 || isoDow === 7)) return false;
+        const avail = techObj.availableWeekdays?.length ? techObj.availableWeekdays : [1, 2, 3, 4, 5];
+        return avail.includes(isoDow);
+      }
+      return isoDow !== 6 && isoDow !== 7;
+    };
+    if (isAllowed(desired)) return `${yearMonth}-${String(desired).padStart(2, '0')}`;
+    for (let offset = 1; offset <= daysInMonth; offset++) {
+      if (desired + offset <= daysInMonth && isAllowed(desired + offset)) {
+        return `${yearMonth}-${String(desired + offset).padStart(2, '0')}`;
+      }
+      if (desired - offset >= 1 && isAllowed(desired - offset)) {
+        return `${yearMonth}-${String(desired - offset).padStart(2, '0')}`;
+      }
+    }
+    return `${yearMonth}-${String(desired).padStart(2, '0')}`;
+  };
+
+  const includedConfigs = configs.filter((c) => c.included);
+  const assetsByLoc = new Map<string, MachineryAsset[]>();
+  for (const a of assets.filter((x) => x.companyId === companyId)) {
+    const key = (a.currentLocation || 'SIN SEDE').trim().toUpperCase();
+    const arr = assetsByLoc.get(key) || [];
+    arr.push(a);
+    assetsByLoc.set(key, arr);
+  }
+
+  const fallbackTech = activeTechs[0]?.fullName || 'Técnico Asignado';
+  const batch = writeBatch(db);
+  let created = 0;
+
+  for (const cfg of includedConfigs) {
+    const locAssets = assetsByLoc.get(cfg.location.trim().toUpperCase()) || [];
+    if (locAssets.length === 0) continue;
+    const visits: Array<{ day: number; tech: string; shift: string }> = [
+      { day: cfg.dayV1 || 10, tech: cfg.techV1 || fallbackTech, shift: cfg.shiftV1 || 'MAÑANA' },
+    ];
+    if (cfg.frequency === 'QUINCENAL') {
+      visits.push({
+        day: cfg.dayV2 && cfg.dayV2 > 0 ? cfg.dayV2 : Math.min(28, (cfg.dayV1 || 10) + 14),
+        tech: cfg.techV2 || cfg.techV1 || fallbackTech,
+        shift: cfg.shiftV2 || cfg.shiftV1 || 'TARDE',
+      });
+    }
+
+    for (const v of visits) {
+      const dateIso = resolveAllowedDate(v.day, v.tech);
+      for (const asset of locAssets) {
+        const key = `${asset.code.toUpperCase()}|${dateIso}`;
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        batch.set(wsDoc(db, workspaceId, 'maintenance_tasks', makeSafeId('mnt')), {
+          userId: user.uid,
+          companyId,
+          assetId: asset.id,
+          assetCode: asset.code,
+          assetDescription: asset.description,
+          location: asset.currentLocation,
+          technicianName: v.tech,
+          frequency: cfg.frequency || 'MENSUAL',
+          shift: v.shift === 'TARDE' ? 'TARDE' : 'MAÑANA',
+          scheduledDate: dateIso,
+          status: 'PENDIENTE',
+          notes: `Planificado ${yearMonth} (${cfg.frequency})`,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        created++;
+      }
+    }
+  }
+
+  if (created > 0) {
+    await batch.commit();
+  }
+  return created;
+}
+
+// ---------- OPERATIONS LEADER MONTHLY CLEANING SCHEDULE BATCH ----------
+export async function clearCleaningSchedulesForMonth(
+  db: Firestore,
+  workspaceId: string,
+  schedules: CleaningScheduleItem[],
+  companyId: string,
+  yearMonth: string
+): Promise<number> {
+  const targets = schedules.filter(
+    (s) => s.companyId === companyId && (s.scheduledVisitDate || '').startsWith(`${yearMonth}-`)
+  );
+  if (targets.length === 0) return 0;
+  const batch = writeBatch(db);
+  for (const s of targets) {
+    batch.delete(wsDoc(db, workspaceId, 'cleaning_schedules', s.id));
+  }
+  await batch.commit();
+  return targets.length;
+}
+
+export async function generateLeaderMonthlyCleaningBatch(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  company: Company,
+  input: {
+    yearMonth: string;
+    leaderName: string;
+    selectedClients: ClientSite[];
+    activities: string[];
+    selectedWeekdays: number[];
+    frequency: CleaningScheduleItem['frequency'];
+    visitsPerWeek: number;
+    visitsPerMonth: number;
+    includeAdminDays: boolean;
+    adminWeekdays: number[];
+    transportMode: 'TRANSPORTE_PUBLICO' | 'CHOFER_ASIGNADO';
+    driverName: string;
+    workWeekends: boolean;
+    shiftStart?: string;
+    shiftEnd?: string;
+  }
+): Promise<number> {
+  const [yStr, mStr] = input.yearMonth.split('-');
+  const year = Number(yStr) || new Date().getFullYear();
+  const monthIdx = Math.max(0, Math.min(11, (Number(mStr) || 1) - 1));
+  const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+  const allowedWeekdays = input.selectedWeekdays.length ? input.selectedWeekdays : [1, 2, 3, 4, 5];
+  const adminDays = input.adminWeekdays.length ? input.adminWeekdays : [5];
+  const fieldActivities = input.activities.filter((a) => a !== 'ADMINISTRATIVO');
+  const activeField = fieldActivities.length ? fieldActivities : ['INSPECCION'];
+  const dayNames: Record<number, string> = { 1: 'Lunes', 2: 'Martes', 3: 'Miércoles', 4: 'Jueves', 5: 'Viernes', 6: 'Sábado', 7: 'Domingo' };
+
+  const targetMonthly =
+    input.frequency === 'DIARIA'
+      ? daysInMonth
+      : input.frequency === 'INTERDIARIA'
+      ? Math.ceil(daysInMonth / 2)
+      : input.frequency === 'SEMANAL'
+      ? Math.max(1, input.visitsPerWeek) * 4
+      : input.frequency === 'QUINCENAL'
+      ? 2
+      : Math.max(1, input.visitsPerMonth);
+
+  const clientCountMap = new Map<string, number>();
+  const clientWeekMap = new Map<string, number>();
+  let actIdx = 0;
+  const batch = writeBatch(db);
+  let created = 0;
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const jsDate = new Date(year, monthIdx, day);
+    const jsDow = jsDate.getDay();
+    const isoDow = jsDow === 0 ? 7 : jsDow;
+    if (!input.workWeekends && (isoDow === 6 || isoDow === 7)) continue;
+    const dateIso = `${input.yearMonth}-${String(day).padStart(2, '0')}`;
+    const weekNum = Math.ceil((day + new Date(year, monthIdx, 1).getDay()) / 7);
+
+    if (input.includeAdminDays && adminDays.includes(isoDow)) {
+      batch.set(wsDoc(db, workspaceId, 'cleaning_schedules', makeSafeId('cln')), {
+        userId: user.uid,
+        companyId: company.id,
+        clientId: company.id,
+        clientName: `OFICINA PRINCIPAL (${company.shortName})`,
+        leaderName: input.leaderName,
+        areaName: 'Administración / Documentación',
+        taskDescription: 'Gestión administrativa, reportes operativos, recaudos y actas',
+        activityType: 'ADMINISTRATIVO',
+        frequency: input.frequency,
+        dayOfWeek: dayNames[isoDow] || 'Lunes',
+        selectedWeekdays: adminDays,
+        shift: `${input.shiftStart || '07:00'} - ${input.shiftEnd || '16:00'}`,
+        assignedOperatorNames: input.leaderName,
+        coverageStatus: 'ASIGNADO',
+        workWeekends: input.workWeekends,
+        leaderVisitMode: input.transportMode,
+        leaderDriverName: input.transportMode === 'CHOFER_ASIGNADO' ? input.driverName : '',
+        scheduledVisitDate: dateIso,
+        scheduledTimeRange: '07:30 - 10:00',
+        status: 'PENDIENTE',
+        notes: 'Bloque administrativo en sede',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      created++;
+    }
+
+    if (!allowedWeekdays.includes(isoDow)) continue;
+    if (input.frequency === 'INTERDIARIA' && day % 2 === 0) continue;
+
+    for (const site of input.selectedClients) {
+      if (site.isInterdiario && day % 2 === 0) continue;
+      const soFar = clientCountMap.get(site.id) || 0;
+      if (soFar >= targetMonthly) continue;
+      const wKey = `${site.id}_${weekNum}`;
+      const wSoFar = clientWeekMap.get(wKey) || 0;
+      if (input.frequency === 'SEMANAL' && wSoFar >= Math.max(1, input.visitsPerWeek)) continue;
+      if (input.frequency === 'QUINCENAL') {
+        if (soFar === 0 && day > 14) continue;
+        if (soFar === 1 && day < 15) continue;
+      }
+
+      const activity = activeField[actIdx % activeField.length];
+      actIdx++;
+      const totalStaff = (site.operatorCount || 0) + (site.utilityCount || 0) + (site.vacationerCount || 0);
+
+      batch.set(wsDoc(db, workspaceId, 'cleaning_schedules', makeSafeId('cln')), {
+        userId: user.uid,
+        companyId: company.id,
+        clientId: site.id,
+        clientName: site.name,
+        leaderName: input.leaderName,
+        areaName: `${activity} · ${site.workDaysPattern || 'Lun-Vie'}`,
+        taskDescription:
+          activity === 'ENTREGA_PRODUCTOS'
+            ? `Entrega y verificación de insumos / dotación en ${site.name}`
+            : activity === 'SEGUIMIENTO'
+            ? `Seguimiento operativo, incidencias y control de personal en ${site.name}`
+            : `Inspección de calidad, asistencia y checklist de servicio (${site.name})`,
+        activityType: activity,
+        frequency: input.frequency,
+        dayOfWeek: dayNames[isoDow] || 'Lunes',
+        selectedWeekdays: allowedWeekdays,
+        weeklyFrequencyCount: input.visitsPerWeek,
+        monthlyFrequencyCount: targetMonthly,
+        shift: `${site.workStartTime || '07:00'} - ${site.workEndTime || '16:00'}`,
+        assignedOperatorNames: totalStaff > 0 ? `${totalStaff} emp.` : 'Cuadrilla asignada',
+        coverageStatus: 'ASIGNADO',
+        workWeekends: input.workWeekends,
+        leaderVisitMode: input.transportMode,
+        leaderDriverName: input.transportMode === 'CHOFER_ASIGNADO' ? input.driverName : '',
+        scheduledVisitDate: dateIso,
+        scheduledTimeRange: `${site.workStartTime || '08:00'} - ${site.workEndTime || '10:00'}`,
+        estimatedTransitMinutes: input.transportMode === 'TRANSPORTE_PUBLICO' ? 30 : 20,
+        status: 'PENDIENTE',
+        notes: `Planificado desde Generador de Líder (${input.frequency})`,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      clientCountMap.set(site.id, soFar + 1);
+      clientWeekMap.set(wKey, wSoFar + 1);
+      created++;
+    }
+  }
+
+  if (created > 0) {
+    await batch.commit();
+  }
+  return created;
+}
+

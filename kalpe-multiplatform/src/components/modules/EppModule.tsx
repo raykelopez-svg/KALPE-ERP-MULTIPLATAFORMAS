@@ -3,27 +3,40 @@ import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
   BarChart3,
+  ChevronDown,
+  ChevronUp,
   Download,
+  Edit3,
   FileSpreadsheet,
   HardHat,
   Plus,
   Printer,
   ShieldCheck,
+  Trash2,
+  UserCheck,
+  UserMinus,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import type {
   ErpRole,
   ErpSnapshot,
   ImportEntityType,
+  Product,
   Worker,
 } from '../../lib/types';
-import { recordEppDeliveryOrReturn } from '../../lib/erpService';
+import {
+  createGenericWorkspaceRecord,
+  recordEppDeliveryOrReturn,
+  updateGenericWorkspaceRecord,
+} from '../../lib/erpService';
 import {
   exportRowsToCsv,
   formatQty,
   getCompanyScopedWorkers,
   normalizeSearch,
   printEppActaDocument,
+  todayIso,
 } from '../../lib/formatters';
 import {
   EmptyState,
@@ -46,23 +59,50 @@ interface Props {
   onOpenImport?: (entity: ImportEntityType) => void;
 }
 
+interface EppCartLine {
+  productId: string;
+  itemCode: string;
+  itemDescription: string;
+  size: string;
+  quantity: number;
+}
+
 export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, onOpenImport }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
 
-  const [tab, setTab] = useState<'workers' | 'actas' | 'stats'>('actas');
+  // Exact 3 APK tabs in order: Personal -> Notas -> Inventario
+  const [tab, setTab] = useState<'workers' | 'actas' | 'stats'>('workers');
   const [search, setSearch] = useState('');
   const [workerFilter, setWorkerFilter] = useState<'ACTIVO' | 'PRESTAMO' | 'RETIRADO' | 'TODOS'>('ACTIVO');
   const [typeFilter, setTypeFilter] = useState<'TODOS' | 'ENTREGA' | 'RETORNO'>('TODOS');
   const [yearFilter, setYearFilter] = useState('');
   const [monthFilter, setMonthFilter] = useState('');
+  const [showSiteRules, setShowSiteRules] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // Modal state
+  // Worker CRUD modal (owned strictly by Personal & EPP module, 1:1 APK)
+  const [workerModal, setWorkerModal] = useState(false);
+  const [editWorker, setEditWorker] = useState<Worker | null>(null);
+  const [wCed, setWCed] = useState('');
+  const [wName, setWName] = useState('');
+  const [wRole, setWRole] = useState('');
+  const [wCenter, setWCenter] = useState('');
+  const [wHire, setWHire] = useState(todayIso());
+  const [wShirt, setWShirt] = useState('');
+  const [wPants, setWPants] = useState('');
+  const [wBoot, setWBoot] = useState('');
+  const [wStart, setWStart] = useState('08:00');
+  const [wEnd, setWEnd] = useState('17:00');
+  const [wDays, setWDays] = useState('LUN-VIE');
+  const [wInter, setWInter] = useState(false);
+
+  // Batch EPP Delivery/Return Modal
   const [eppModal, setEppModal] = useState(false);
   const [epType, setEpType] = useState<'ENTREGA' | 'RETORNO'>('ENTREGA');
   const [epWorkerId, setEpWorkerId] = useState('');
+  const [epCondition, setEpCondition] = useState<'NUEVO' | 'USADO'>('NUEVO');
   const [epProductId, setEpProductId] = useState('');
   const [epCode, setEpCode] = useState('EPP');
   const [epDesc, setEpDesc] = useState('');
@@ -70,6 +110,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
   const [epQty, setEpQty] = useState('1');
   const [epReason, setEpReason] = useState('DOTACIÓN REGLAMENTARIA LOPCYMAT');
   const [epNotes, setEpNotes] = useState('');
+  const [epCart, setEpCart] = useState<EppCartLine[]>([]);
 
   const scopedWorkers = useMemo(
     () => getCompanyScopedWorkers(snapshot.workers, snapshot.workerLoans, cid),
@@ -91,6 +132,13 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
   const allCompanyProducts = useMemo(
     () => snapshot.products.filter((p) => p.companyId === cid),
     [snapshot.products, cid]
+  );
+  const clientsWithEppRules = useMemo(
+    () =>
+      snapshot.clients.filter(
+        (c) => c.companyId === cid && (c.uniformType || c.eppFrequency || c.eppProfileNotes)
+      ),
+    [snapshot.clients, cid]
   );
 
   const filteredWorkers = useMemo(() => {
@@ -129,16 +177,92 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
     return Array.from(map.values()).sort((a, b) => b.delivered - a.delivered);
   }, [filteredEpp]);
 
+  const eppBreakdown = useMemo(() => {
+    let deliveredQty = 0;
+    let returnedQty = 0;
+    let nuevoCount = 0;
+    let usadoCount = 0;
+    for (const r of companyEpp) {
+      if (r.recordType === 'ENTREGA') deliveredQty += r.quantity;
+      else returnedQty += r.quantity;
+      const txt = normalizeSearch(`${r.notes} ${r.reason} ${r.itemDescription}`);
+      if (txt.includes('usado')) usadoCount += r.quantity;
+      else nuevoCount += r.quantity;
+    }
+    return { deliveredQty, returnedQty, nuevoCount, usadoCount };
+  }, [companyEpp]);
+
   const years = useMemo(
     () => Array.from(new Set(companyEpp.map((e) => (e.recordDate || '').slice(0, 4)).filter((y) => y.length === 4))).sort().reverse(),
     [companyEpp]
   );
+
+  const openWorkerForm = (w?: Worker) => {
+    setEditWorker(w || null);
+    setWCed(w?.cedula || '');
+    setWName(w?.fullName || '');
+    setWRole(w?.role || '');
+    setWCenter(w?.workCenter || '');
+    setWHire(w?.hireDate || todayIso());
+    setWShirt(w?.shirtSize || '');
+    setWPants(w?.pantsSize || '');
+    setWBoot(w?.bootSize || '');
+    setWStart(w?.workStartTime || '08:00');
+    setWEnd(w?.workEndTime || '17:00');
+    setWDays(w?.workDaysPattern || 'LUN-VIE');
+    setWInter(Boolean(w?.isInterdiario));
+    setWorkerModal(true);
+  };
+
+  const saveWorker = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!company || !wsId) return;
+    setBusy(true);
+    const payload = {
+      companyId: editWorker?.companyId || company.id,
+      companyName: editWorker?.companyName || company.name,
+      cedula: wCed.trim().toUpperCase(),
+      fullName: wName.trim().toUpperCase(),
+      role: wRole.trim().toUpperCase(),
+      workCenter: wCenter.trim(),
+      status: editWorker?.status || 'ACTIVO',
+      hireDate: wHire,
+      exitDate: editWorker?.exitDate || '',
+      shirtSize: wShirt.trim().toUpperCase(),
+      pantsSize: wPants.trim().toUpperCase(),
+      bootSize: wBoot.trim().toUpperCase(),
+      workStartTime: wStart.trim(),
+      workEndTime: wEnd.trim(),
+      workDaysPattern: wDays.trim(),
+      isInterdiario: wInter,
+    };
+    try {
+      if (editWorker) await updateGenericWorkspaceRecord(db, wsId, 'workers', editWorker.id, payload);
+      else await createGenericWorkspaceRecord(db, wsId, 'workers', 'wrk', { ...payload, userId: user.uid });
+      onNotify('Trabajador guardado.');
+      setWorkerModal(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error guardando trabajador', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleWorkerStatus = async (w: Worker) => {
+    const next = w.status === 'ACTIVO' ? 'RETIRADO' : 'ACTIVO';
+    await updateGenericWorkspaceRecord(db, wsId, 'workers', w.id, {
+      status: next,
+      exitDate: next === 'RETIRADO' ? todayIso() : '',
+    });
+    onNotify(`${w.fullName} marcado como ${next}.`);
+  };
 
   const openEppForm = (type: 'ENTREGA' | 'RETORNO', prefillWorker?: Worker) => {
     const activeList = scopedWorkers.filter((w) => w.status === 'ACTIVO');
     const chosen = prefillWorker || activeList[0];
     setEpType(type);
     setEpWorkerId(chosen?.id || '');
+    setEpCondition('NUEVO');
     setEpProductId('');
     setEpCode('EPP');
     setEpDesc('');
@@ -146,6 +270,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
     setEpQty('1');
     setEpReason(type === 'ENTREGA' ? 'DOTACIÓN REGLAMENTARIA LOPCYMAT' : 'RETORNO POR RECAMBIO / EGRESO');
     setEpNotes('');
+    setEpCart([]);
     setEppModal(true);
   };
 
@@ -165,6 +290,27 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
     }
   };
 
+  const addCurrentLineToCart = () => {
+    if (!epDesc.trim()) {
+      onNotify('Ingresa la descripción del ítem EPP antes de agregarlo.', 'error');
+      return;
+    }
+    setEpCart((prev) => [
+      ...prev,
+      {
+        productId: epProductId,
+        itemCode: (epCode || 'EPP').trim().toUpperCase(),
+        itemDescription: epDesc.trim(),
+        size: (epSize || 'UNICA').trim().toUpperCase(),
+        quantity: Math.max(1, parseFloat(epQty) || 1),
+      },
+    ]);
+    setEpProductId('');
+    setEpCode('EPP');
+    setEpDesc('');
+    setEpQty('1');
+  };
+
   const saveEpp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!company || !wsId) return;
@@ -173,21 +319,41 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
       onNotify('Selecciona un trabajador válido.', 'error');
       return;
     }
-    const product = allCompanyProducts.find((p) => p.id === epProductId) || null;
+    const itemsToRecord: EppCartLine[] = [...epCart];
+    if (epDesc.trim()) {
+      itemsToRecord.push({
+        productId: epProductId,
+        itemCode: (epCode || 'EPP').trim().toUpperCase(),
+        itemDescription: epDesc.trim(),
+        size: (epSize || 'UNICA').trim().toUpperCase(),
+        quantity: Math.max(1, parseFloat(epQty) || 1),
+      });
+    }
+    if (itemsToRecord.length === 0) {
+      onNotify('Agrega al menos un artículo EPP o uniforme al acta.', 'error');
+      return;
+    }
+
     setBusy(true);
     try {
-      const code = await recordEppDeliveryOrReturn(db, wsId, user, role, company, {
-        recordType: epType,
-        worker,
-        product,
-        itemCode: epCode || 'EPP',
-        itemDescription: epDesc,
-        size: epSize || 'UNICA',
-        quantity: Math.max(1, parseFloat(epQty) || 1),
-        reason: epReason,
-        notes: epNotes,
-      });
-      onNotify(`Acta ${code} (${epType}) registrada${product ? ' e inventario Kardex actualizado' : ''}.`);
+      const sharedControl = `EPP-${company.shortName || 'KP'}-${String(Date.now()).slice(-5)}`;
+      const taggedNotes = `[${epCondition}] ${epNotes.trim()}`.trim();
+      for (const line of itemsToRecord) {
+        const product: Product | null = allCompanyProducts.find((p) => p.id === line.productId) || null;
+        await recordEppDeliveryOrReturn(db, wsId, user, role, company, {
+          recordType: epType,
+          worker,
+          product,
+          itemCode: line.itemCode,
+          itemDescription: line.itemDescription,
+          size: line.size,
+          quantity: line.quantity,
+          reason: epReason,
+          notes: taggedNotes,
+          controlNumber: sharedControl,
+        });
+      }
+      onNotify(`Acta ${sharedControl} (${itemsToRecord.length} ítems · ${epType}) registrada.`);
       setEppModal(false);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error registrando EPP', 'error');
@@ -199,8 +365,8 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
   return (
     <div className="space-y-4">
       <SectionHeader
-        title="EPP, Uniformes y Dotación Personal (LOPCYMAT)"
-        subtitle={`Control independiente de tallas, entregas, retornos y actas firmadas para ${company?.name || ''}`}
+        title="Personal, Uniformes y EPP (LOPCYMAT)"
+        subtitle={`Directorio maestro de trabajadores, tallas, dotaciones por estructura y actas firmadas para ${company?.name || ''}`}
         actions={
           <>
             {onOpenImport && (
@@ -209,22 +375,39 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                 onClick={() => onOpenImport('WORKERS')}
                 className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
               >
-                <FileSpreadsheet className="h-3.5 w-3.5" /> Importar Tallas
+                <FileSpreadsheet className="h-3.5 w-3.5" /> Importar Personal / Tallas
               </button>
             )}
             <button
               type="button"
-              onClick={() =>
-                exportRowsToCsv(
-                  `epp_${company?.shortName}.csv`,
-                  ['Control', 'Fecha', 'Tipo', 'Cédula', 'Trabajador', 'Sede', 'Código', 'Ítem', 'Talla', 'Cantidad', 'Motivo'],
-                  filteredEpp.map((e) => [e.controlNumber, e.recordDate || '', e.recordType, e.workerCedula, e.workerName, e.workCenter, e.itemCode, e.itemDescription, e.size, e.quantity, e.reason])
-                )
-              }
+              onClick={() => {
+                if (tab === 'workers') {
+                  exportRowsToCsv(
+                    `personal_${company?.shortName}.csv`,
+                    ['Cédula', 'Nombre', 'Cargo', 'Sede', 'Estado', 'Horario', 'Camisa', 'Pantalón', 'Bota'],
+                    filteredWorkers.map((w) => [w.cedula, w.fullName, w.role, w.workCenter, w.isLoanedIn ? 'PRESTAMO' : w.status, `${w.workStartTime || ''}-${w.workEndTime || ''}`, w.shirtSize, w.pantsSize, w.bootSize])
+                  );
+                } else {
+                  exportRowsToCsv(
+                    `epp_${company?.shortName}.csv`,
+                    ['Control', 'Fecha', 'Tipo', 'Cédula', 'Trabajador', 'Sede', 'Código', 'Ítem', 'Talla', 'Cantidad', 'Motivo'],
+                    filteredEpp.map((e) => [e.controlNumber, e.recordDate || '', e.recordType, e.workerCedula, e.workerName, e.workCenter, e.itemCode, e.itemDescription, e.size, e.quantity, e.reason])
+                  );
+                }
+              }}
               className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
             >
               <Download className="h-3.5 w-3.5" /> CSV
             </button>
+            {tab === 'workers' && (
+              <button
+                type="button"
+                onClick={() => openWorkerForm()}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+              >
+                <UserPlus className="h-3.5 w-3.5" /> Nuevo Trabajador
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openEppForm('RETORNO')}
@@ -237,19 +420,20 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
               onClick={() => openEppForm('ENTREGA')}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
-              <Plus className="h-3.5 w-3.5" /> Entregar EPP / Uniforme
+              <Plus className="h-3.5 w-3.5" /> Entregar EPP
             </button>
           </>
         }
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile label="Personal Activo" value={String(scopedWorkers.filter((w) => w.status === 'ACTIVO').length)} tone="emerald" />
-        <StatTile label="Entregas EPP" value={String(companyEpp.filter((e) => e.recordType === 'ENTREGA').length)} tone="primary" />
-        <StatTile label="Retornos EPP" value={String(companyEpp.filter((e) => e.recordType === 'RETORNO').length)} />
-        <StatTile label="SKUs EPP en Almacén" value={String(eppProducts.length)} helper="Vinculado a Kardex" />
+        <StatTile label="Personal Activo" value={String(scopedWorkers.filter((w) => w.status === 'ACTIVO').length)} tone="emerald" helper={`${scopedWorkers.filter((w) => w.isLoanedIn).length} en préstamo entrante`} onClick={() => setTab('workers')} />
+        <StatTile label="Entregas EPP" value={String(companyEpp.filter((e) => e.recordType === 'ENTREGA').length)} tone="primary" helper={`${formatQty(eppBreakdown.deliveredQty)} unid.`} onClick={() => setTab('actas')} />
+        <StatTile label="Retornos EPP" value={String(companyEpp.filter((e) => e.recordType === 'RETORNO').length)} helper={`${formatQty(eppBreakdown.returnedQty)} unid.`} onClick={() => setTab('actas')} />
+        <StatTile label="SKUs EPP en Almacén" value={String(eppProducts.length)} helper="Vinculado a Kardex" onClick={() => setTab('stats')} />
       </div>
 
+      {/* Exact 3 APK Tabs: Personal, Notas, Inventario */}
       <TabPills
         active={tab}
         onChange={(id) => {
@@ -257,25 +441,38 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
           setSearch('');
         }}
         tabs={[
-          { id: 'actas', label: 'Actas EPP / Uniformes', count: companyEpp.length, icon: <ShieldCheck className="h-3.5 w-3.5" /> },
-          { id: 'workers', label: 'Personal y Tallas', count: scopedWorkers.filter((w) => w.status === 'ACTIVO').length, icon: <Users className="h-3.5 w-3.5" /> },
-          { id: 'stats', label: 'Estadísticas e Inventario EPP', count: eppProducts.length, icon: <BarChart3 className="h-3.5 w-3.5" /> },
+          { id: 'workers', label: 'Personal', count: scopedWorkers.filter((w) => w.status === 'ACTIVO').length, icon: <Users className="h-3.5 w-3.5" /> },
+          { id: 'actas', label: 'Notas', count: companyEpp.length, icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+          { id: 'stats', label: 'Inventario', count: eppProducts.length, icon: <BarChart3 className="h-3.5 w-3.5" /> },
         ]}
       />
 
       <SearchFilterBar
         search={search}
         onSearchChange={setSearch}
-        placeholder="Buscar trabajador, cédula, ítem EPP, talla, control..."
+        placeholder="Buscar trabajador, cédula, cargo, sede, ítem EPP, control..."
         resultCount={tab === 'workers' ? filteredWorkers.length : tab === 'actas' ? filteredEpp.length : itemStats.length}
       >
         {tab === 'workers' && (
-          <select value={workerFilter} onChange={(e) => setWorkerFilter(e.target.value as typeof workerFilter)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs font-semibold">
-            <option value="ACTIVO">Activos</option>
-            <option value="PRESTAMO">En Préstamo</option>
-            <option value="RETIRADO">Retirados</option>
-            <option value="TODOS">Todos</option>
-          </select>
+          <div className="flex flex-wrap gap-1">
+            {([
+              { id: 'ACTIVO', label: 'Activos' },
+              { id: 'PRESTAMO', label: 'Préstamo' },
+              { id: 'RETIRADO', label: 'Retirados' },
+              { id: 'TODOS', label: 'Todos' },
+            ] as const).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setWorkerFilter(chip.id)}
+                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${
+                  workerFilter === chip.id ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
         )}
         {tab === 'actas' && (
           <>
@@ -295,6 +492,106 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
           </>
         )}
       </SearchFilterBar>
+
+      {tab === 'workers' && (
+        <div className="space-y-3">
+          {clientsWithEppRules.length > 0 && (
+            <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface text-xs">
+              <button
+                type="button"
+                onClick={() => setShowSiteRules((v) => !v)}
+                className="flex w-full items-center justify-between px-4 py-3 font-bold"
+              >
+                <span>Dotación EPP / Uniformes por Estructura ({clientsWithEppRules.length} sedes)</span>
+                {showSiteRules ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              </button>
+              {showSiteRules && (
+                <div className="grid gap-2 border-t border-kalpe-border p-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {clientsWithEppRules.map((cl) => (
+                    <div key={cl.id} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-2.5">
+                      <div className="font-bold">{cl.name}</div>
+                      <div className="text-[11px] text-kalpe-primary">{cl.uniformType || 'Uniforme estándar'} · {cl.eppFrequency || 'Mensual'}</div>
+                      {cl.eppProfileNotes && <div className="mt-0.5 text-[10px] text-kalpe-inkMuted">{cl.eppProfileNotes}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {filteredWorkers.length === 0 ? (
+            <EmptyState title="Sin trabajadores en este filtro" subtitle="Crea o importa trabajadores aquí para gestionar sus tallas, estado y dotaciones EPP." />
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
+                  <tr>
+                    <th className="px-4 py-3">Trabajador</th>
+                    <th className="px-4 py-3">Sede / Cargo / Horario</th>
+                    <th className="px-4 py-3">Tallas (Cam/Pan/Bot)</th>
+                    <th className="px-4 py-3">Estado</th>
+                    <th className="px-4 py-3 text-right">Acciones y Dotación</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-kalpe-border">
+                  {filteredWorkers.map((w) => (
+                    <tr key={w.id} className="hover:bg-kalpe-surfaceAlt/40">
+                      <td className="px-4 py-2.5">
+                        <div className="font-bold">{w.fullName}</div>
+                        <div className="font-mono text-[10px] text-kalpe-inkMuted">{w.cedula}</div>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <div>{w.workCenter || '—'} · <span className="text-kalpe-inkMuted">{w.role}</span></div>
+                        {w.workDaysPattern && (
+                          <div className="text-[10px] text-kalpe-inkMuted">{w.workDaysPattern} ({w.workStartTime || '08:00'}-{w.workEndTime || '17:00'})</div>
+                        )}
+                        {w.isLoanedIn && <div className="text-[10px] text-kalpe-primary">Préstamo desde {w.loanOriginCompany}</div>}
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-[11px]">
+                        {w.shirtSize || '—'} / {w.pantsSize || '—'} / {w.bootSize || '—'}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <StatusBadge label={w.isLoanedIn ? 'PRÉSTAMO' : w.status} tone={w.isLoanedIn ? 'primary' : w.status === 'ACTIVO' ? 'emerald' : 'neutral'} />
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEppForm('ENTREGA', w)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-kalpe-primary px-2 py-1 text-[11px] font-bold text-kalpe-primaryInk"
+                          >
+                            <HardHat className="h-3 w-3" /> Entregar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEppForm('RETORNO', w)}
+                            className="rounded-lg border border-kalpe-border px-2 py-1 text-[11px] font-bold"
+                          >
+                            Retorno
+                          </button>
+                          <button type="button" onClick={() => openWorkerForm(w)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar trabajador">
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          {!w.isLoanedIn && (
+                            <button
+                              type="button"
+                              onClick={() => void toggleWorkerStatus(w)}
+                              className="rounded-lg border border-kalpe-border p-1.5"
+                              title={w.status === 'ACTIVO' ? 'Retirar trabajador' : 'Reingresar trabajador'}
+                            >
+                              {w.status === 'ACTIVO' ? <UserMinus className="h-3.5 w-3.5 text-kalpe-crimson" /> : <UserCheck className="h-3.5 w-3.5 text-kalpe-emerald" />}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {tab === 'actas' && (
         filteredEpp.length === 0 ? (
@@ -334,7 +631,10 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                     <td className="px-4 py-2.5 text-right">
                       <button
                         type="button"
-                        onClick={() => printEppActaDocument([e], company, snapshot.noteTemplates)}
+                        onClick={() => {
+                          const grouped = companyEpp.filter((x) => x.controlNumber === e.controlNumber);
+                          printEppActaDocument(grouped.length > 0 ? grouped : [e], company, snapshot.noteTemplates);
+                        }}
                         className="inline-flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1 text-[11px] font-bold hover:border-kalpe-primary"
                       >
                         <Printer className="h-3.5 w-3.5" /> Acta PDF
@@ -348,111 +648,92 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
         )
       )}
 
-      {tab === 'workers' && (
-        filteredWorkers.length === 0 ? (
-          <EmptyState title="Sin trabajadores en este filtro" subtitle="Importa o crea trabajadores en RRHH para asignarles tallas y dotaciones EPP." />
-        ) : (
-          <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
-                <tr>
-                  <th className="px-4 py-3">Trabajador</th>
-                  <th className="px-4 py-3">Sede / Cargo</th>
-                  <th className="px-4 py-3">Camisa</th>
-                  <th className="px-4 py-3">Pantalón</th>
-                  <th className="px-4 py-3">Bota</th>
-                  <th className="px-4 py-3 text-right">Dotación Rápida</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-kalpe-border">
-                {filteredWorkers.map((w) => (
-                  <tr key={w.id} className="hover:bg-kalpe-surfaceAlt/40">
-                    <td className="px-4 py-2.5">
-                      <div className="font-bold">{w.fullName}</div>
-                      <div className="font-mono text-[10px] text-kalpe-inkMuted">{w.cedula}</div>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <div>{w.workCenter || '—'}</div>
-                      <div className="text-[10px] text-kalpe-inkMuted">{w.role}</div>
-                    </td>
-                    <td className="px-4 py-2.5 font-mono">{w.shirtSize || '—'}</td>
-                    <td className="px-4 py-2.5 font-mono">{w.pantsSize || '—'}</td>
-                    <td className="px-4 py-2.5 font-mono">{w.bootSize || '—'}</td>
-                    <td className="px-4 py-2.5 text-right">
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEppForm('ENTREGA', w)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-kalpe-primary px-2.5 py-1 text-[11px] font-bold text-kalpe-primaryInk"
-                        >
-                          <HardHat className="h-3 w-3" /> Entregar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEppForm('RETORNO', w)}
-                          className="rounded-lg border border-kalpe-border px-2.5 py-1 text-[11px] font-bold"
-                        >
-                          Retorno
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
-      )}
-
       {tab === 'stats' && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
-            <h4 className="mb-3 text-sm font-extrabold">Resumen por Artículo EPP / Uniforme</h4>
-            {itemStats.length === 0 ? (
-              <p className="text-kalpe-inkMuted">No hay movimientos en el periodo seleccionado.</p>
-            ) : (
-              <div className="space-y-2">
-                {itemStats.map((st) => (
-                  <div key={st.item} className="flex items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 px-3 py-2">
-                    <div>
-                      <div className="font-bold">{st.item}</div>
-                      <div className="text-[10px] text-kalpe-inkMuted">Tallas: {Array.from(st.sizes).join(', ') || 'UNICA'}</div>
-                    </div>
-                    <div className="text-right font-mono">
-                      <div className="font-bold text-kalpe-emerald">Entregado: {formatQty(st.delivered)}</div>
-                      {st.returned > 0 && <div className="text-[10px] text-kalpe-amber">Retornado: {formatQty(st.returned)}</div>}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <StatTile label="Unidades Entregadas" value={formatQty(eppBreakdown.deliveredQty)} tone="emerald" />
+            <StatTile label="Unidades Retornadas" value={formatQty(eppBreakdown.returnedQty)} tone="amber" />
+            <StatTile label="Dotación Condición Nuevo" value={formatQty(eppBreakdown.nuevoCount)} tone="primary" />
+            <StatTile label="Dotación Condición Usado" value={formatQty(eppBreakdown.usadoCount)} />
           </div>
 
-          <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
-            <h4 className="mb-3 text-sm font-extrabold">Stock Disponible EPP en Almacén</h4>
-            {eppProducts.length === 0 ? (
-              <p className="text-kalpe-inkMuted">No se detectaron productos de EPP o Uniformes en el inventario de esta empresa.</p>
-            ) : (
-              <div className="space-y-2">
-                {eppProducts.map((p) => (
-                  <div key={p.id} className="flex items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 px-3 py-2">
-                    <div>
-                      <div className="font-mono text-[10px] font-bold text-kalpe-primary">{p.sku}</div>
-                      <div className="font-semibold">{p.description}</div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+              <h4 className="mb-3 text-sm font-extrabold">Resumen por Artículo EPP / Uniforme</h4>
+              {itemStats.length === 0 ? (
+                <p className="text-kalpe-inkMuted">No hay movimientos en el periodo seleccionado.</p>
+              ) : (
+                <div className="space-y-2">
+                  {itemStats.map((st) => (
+                    <div key={st.item} className="flex items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 px-3 py-2">
+                      <div>
+                        <div className="font-bold">{st.item}</div>
+                        <div className="text-[10px] text-kalpe-inkMuted">Tallas: {Array.from(st.sizes).join(', ') || 'UNICA'}</div>
+                      </div>
+                      <div className="text-right font-mono">
+                        <div className="font-bold text-kalpe-emerald">Entregado: {formatQty(st.delivered)}</div>
+                        {st.returned > 0 && <div className="text-[10px] text-kalpe-amber">Retornado: {formatQty(st.returned)}</div>}
+                      </div>
                     </div>
-                    <StatusBadge label={`${formatQty(p.currentStock)} ${p.uom}`} tone={p.currentStock <= p.minStock ? 'crimson' : 'emerald'} />
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+              <h4 className="mb-3 text-sm font-extrabold">Stock Disponible EPP en Almacén</h4>
+              {eppProducts.length === 0 ? (
+                <p className="text-kalpe-inkMuted">No se detectaron productos de EPP o Uniformes en el inventario de esta empresa.</p>
+              ) : (
+                <div className="space-y-2">
+                  {eppProducts.map((p) => (
+                    <div key={p.id} className="flex items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 px-3 py-2">
+                      <div>
+                        <div className="font-mono text-[10px] font-bold text-kalpe-primary">{p.sku}</div>
+                        <div className="font-semibold">{p.description}</div>
+                      </div>
+                      <StatusBadge label={`${formatQty(p.currentStock)} ${p.uom}`} tone={p.currentStock <= p.minStock ? 'crimson' : 'emerald'} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Modal Entrega/Retorno */}
-      <ModalDialog open={eppModal} title={epType === 'ENTREGA' ? 'Nueva Acta de Entrega EPP' : 'Registrar Retorno EPP'} size="md" onClose={() => setEppModal(false)}>
-        <form onSubmit={saveEpp} className="space-y-3">
+      {/* Worker CRUD Modal (1:1 APK Personal Tab) */}
+      <ModalDialog open={workerModal} title={editWorker ? 'Editar Trabajador' : 'Nuevo Trabajador'} size="md" onClose={() => setWorkerModal(false)}>
+        <form onSubmit={saveWorker} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Cédula *"><input required minLength={4} value={wCed} onChange={(e) => setWCed(e.target.value)} className={inputCls} /></Field>
+            <Field label="Fecha ingreso"><input type="date" value={wHire} onChange={(e) => setWHire(e.target.value)} className={inputCls} /></Field>
+          </div>
+          <Field label="Nombre completo *"><input required minLength={2} value={wName} onChange={(e) => setWName(e.target.value)} className={inputCls} /></Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Cargo *"><input required value={wRole} onChange={(e) => setWRole(e.target.value)} className={inputCls} /></Field>
+            <Field label="Centro / Sede"><input value={wCenter} onChange={(e) => setWCenter(e.target.value)} className={inputCls} /></Field>
+            <Field label="Hora entrada"><input type="time" value={wStart} onChange={(e) => setWStart(e.target.value)} className={inputCls} /></Field>
+            <Field label="Hora salida"><input type="time" value={wEnd} onChange={(e) => setWEnd(e.target.value)} className={inputCls} /></Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field label="Días Laborales"><input value={wDays} onChange={(e) => setWDays(e.target.value)} className={inputCls} /></Field>
+            <Field label="Camisa"><input value={wShirt} onChange={(e) => setWShirt(e.target.value)} className={inputCls} /></Field>
+            <Field label="Pantalón"><input value={wPants} onChange={(e) => setWPants(e.target.value)} className={inputCls} /></Field>
+            <Field label="Bota"><input value={wBoot} onChange={(e) => setWBoot(e.target.value)} className={inputCls} /></Field>
+          </div>
+          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={wInter} onChange={(e) => setWInter(e.target.checked)} /> Régimen Interdiario</label>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setWorkerModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Multi-item Batch Modal Entrega/Retorno */}
+      <ModalDialog open={eppModal} title={epType === 'ENTREGA' ? 'Nueva Acta de Entrega EPP (Multi-Ítem)' : 'Registrar Retorno EPP'} size="lg" onClose={() => setEppModal(false)}>
+        <form onSubmit={saveEpp} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Tipo de Acta">
               <select value={epType} onChange={(e) => setEpType(e.target.value as 'ENTREGA' | 'RETORNO')} className={inputCls}>
                 <option value="ENTREGA">Entrega de EPP / Uniforme</option>
@@ -466,26 +747,60 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                 ))}
               </select>
             </Field>
+            <Field label="Condición">
+              <select value={epCondition} onChange={(e) => setEpCondition(e.target.value as 'NUEVO' | 'USADO')} className={inputCls}>
+                <option value="NUEVO">Nuevo</option>
+                <option value="USADO">Usado / Reasignado</option>
+              </select>
+            </Field>
           </div>
-          <Field label="Descontar / Ingresar desde Inventario Almacén (opcional)">
-            <select value={epProductId} onChange={(e) => handleSelectProduct(e.target.value)} className={inputCls}>
-              <option value="">-- Solo acta administrativa (sin mover Kardex) --</option>
-              {(eppProducts.length > 0 ? eppProducts : allCompanyProducts).map((p) => (
-                <option key={p.id} value={p.id}>{p.sku} — {p.description} (Stock: {formatQty(p.currentStock)})</option>
-              ))}
-            </select>
-          </Field>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Código Ítem *"><input required minLength={1} value={epCode} onChange={(e) => setEpCode(e.target.value)} className={inputCls} /></Field>
-            <Field label="Talla *"><input required minLength={1} value={epSize} onChange={(e) => setEpSize(e.target.value)} className={inputCls} /></Field>
-            <Field label="Cantidad *"><input required type="number" min="1" step="1" value={epQty} onChange={(e) => setEpQty(e.target.value)} className={inputCls} /></Field>
+
+          <div className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
+            <div className="text-[11px] font-bold">Agregar Artículos al Lote del Acta</div>
+            <Field label="Vincular producto de Inventario (opcional)">
+              <select value={epProductId} onChange={(e) => handleSelectProduct(e.target.value)} className={inputCls}>
+                <option value="">-- Solo acta administrativa (sin mover Kardex) --</option>
+                {(eppProducts.length > 0 ? eppProducts : allCompanyProducts).map((p) => (
+                  <option key={p.id} value={p.id}>{p.sku} — {p.description} (Stock: {formatQty(p.currentStock)})</option>
+                ))}
+              </select>
+            </Field>
+            <div className="grid gap-2 sm:grid-cols-4">
+              <Field label="Código Ítem"><input value={epCode} onChange={(e) => setEpCode(e.target.value)} className={inputCls} /></Field>
+              <Field label="Talla"><input value={epSize} onChange={(e) => setEpSize(e.target.value)} className={inputCls} /></Field>
+              <Field label="Cantidad"><input type="number" min="1" step="1" value={epQty} onChange={(e) => setEpQty(e.target.value)} className={inputCls} /></Field>
+              <div className="flex items-end">
+                <button type="button" onClick={addCurrentLineToCart} className="w-full rounded-xl border border-kalpe-primary bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary">
+                  + Agregar al Lote
+                </button>
+              </div>
+            </div>
+            <Field label="Descripción Artículo EPP / Uniforme"><input value={epDesc} onChange={(e) => setEpDesc(e.target.value)} placeholder="Ej: Botas de seguridad puntera de acero" className={inputCls} /></Field>
+
+            {epCart.length > 0 && (
+              <div className="mt-2 space-y-1">
+                <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Artículos en este lote ({epCart.length})</div>
+                {epCart.map((line, idx) => (
+                  <div key={`${line.itemCode}_${idx}`} className="flex items-center justify-between rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1.5 text-xs">
+                    <span>
+                      <strong className="font-mono text-kalpe-primary">{line.itemCode}</strong> · {line.itemDescription} · Talla {line.size} · Cant. {line.quantity}
+                    </span>
+                    <button type="button" onClick={() => setEpCart((prev) => prev.filter((_, i) => i !== idx))} className="text-kalpe-crimson">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-          <Field label="Descripción Artículo EPP / Uniforme *"><input required minLength={2} value={epDesc} onChange={(e) => setEpDesc(e.target.value)} placeholder="Ej: Botas de seguridad puntera de acero" className={inputCls} /></Field>
+
           <Field label="Motivo (LOPCYMAT) *"><input required minLength={2} value={epReason} onChange={(e) => setEpReason(e.target.value)} className={inputCls} /></Field>
           <Field label="Observaciones"><input value={epNotes} onChange={(e) => setEpNotes(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setEppModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Registrar y Emitir Acta</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">
+              {busy ? 'Registrando...' : 'Registrar y Emitir Acta'}
+            </button>
           </div>
         </form>
       </ModalDialog>

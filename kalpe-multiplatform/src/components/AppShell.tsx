@@ -34,9 +34,15 @@ import {
   QrCode,
   FileSpreadsheet,
 } from 'lucide-react';
-import { MODULE_CODE_MAP, type Company, type ErpModuleId, type ErpRole, type ErpSnapshot } from '../lib/types';
-import { belongsToCompanyAccessRequest } from '../lib/formatters';
+import type { Company, ErpModuleId, ErpRole, ErpSnapshot } from '../lib/types';
+import {
+  belongsToCompanyAccessRequest,
+  getAllowedModuleCodesForRole,
+  isModuleIdAllowed,
+  resolveRoleLabel,
+} from '../lib/formatters';
 import { HelpCenterModal } from './HelpCenterModal';
+import { CompanyLogoBadge } from './UiPrimitives';
 
 export interface ErpNavItem {
   id: ErpModuleId;
@@ -63,123 +69,123 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     shortLabel: 'Panel',
     icon: LayoutDashboard,
     group: 'Principal',
-    description: 'KPIs globales, alertas y acceso por departamento',
+    description: 'Resumen gerencial, KPIs, alertas y accesos',
   },
-  // Departamento 1: Almacén, Inventario y Logística
+  // Departamento 1: Almacén, Inventario y Logística (6 módulos)
   {
     id: 'catalogs',
-    label: 'Catálogos y SKUs',
+    label: 'Catálogos y Estructuras',
     shortLabel: 'Catálogos',
     icon: Package,
     group: 'Almacén, Inventario y Logística',
-    description: 'Empresas, catálogo maestro, clientes y sedes',
+    description: 'Productos, proveedores, estructuras de clientes y logos',
   },
   {
     id: 'deliveries',
-    label: 'Notas de Entrega',
+    label: 'Notas de Entrega / Retorno',
     shortLabel: 'Entregas',
     icon: FileText,
     group: 'Almacén, Inventario y Logística',
-    description: 'Despacho, retorno y servicios especiales',
+    description: 'Despachos, retornos, servicios especiales y maquinarias',
   },
   {
     id: 'transport',
-    label: 'Transporte y Maps',
+    label: 'Transporte y Google Maps',
     shortLabel: 'Transporte',
     icon: Truck,
     group: 'Almacén, Inventario y Logística',
-    description: 'Viajes, paradas multi-punto, mapa interactivo y GPS',
+    description: 'Choferes, vehículos, rutas en mapa y navegación GPS',
   },
   {
     id: 'group_loans',
-    label: 'Préstamos y Grupo',
+    label: 'Préstamos e Inter-Empresas',
     shortLabel: 'Grupo',
     icon: ArrowLeftRight,
     group: 'Almacén, Inventario y Logística',
-    description: 'Préstamo de personal y stock interempresa',
+    description: 'Préstamo de personal entre empresas y traslado de insumos',
   },
   {
     id: 'mrp',
-    label: 'Planificación MRP',
+    label: 'Proyección MRP',
     shortLabel: 'MRP',
     icon: BarChart3,
     group: 'Almacén, Inventario y Logística',
-    description: 'Dotación mensual de clientes y explosión de compra',
+    description: 'Demanda mensual por dotación de clientes',
   },
   {
     id: 'kardex',
-    label: 'Kardex de Stock',
+    label: 'Kardex Almacén',
     shortLabel: 'Kardex',
     icon: History,
     group: 'Almacén, Inventario y Logística',
-    description: 'Trazabilidad histórica y saldo de movimientos',
+    description: 'Trazabilidad de entradas, salidas y ajustes',
   },
-  // Departamento 2: Compras, Administración y Contabilidad
+  // Departamento 2: Compras, Administración y Contabilidad (3 módulos)
   {
     id: 'purchases',
     label: 'Compras y Cotizador',
     shortLabel: 'Compras',
     icon: ShoppingCart,
     group: 'Compras, Administración y Contabilidad',
-    description: 'Solicitudes OC, comparador de proveedores y recepción',
+    description: 'Lotes, solicitudes desde Ventas, pagos y aprobaciones',
   },
   {
     id: 'market',
-    label: 'Market B2B y RFQ',
+    label: 'Kalpe Market B2B',
     shortLabel: 'Market',
     icon: Store,
     group: 'Compras, Administración y Contabilidad',
-    description: 'Proveedores verificados, licitaciones RFQ y pedidos B2B',
+    description: 'Explora proveedores verificados, sincroniza precios y gestiona tu Portal',
   },
   {
     id: 'finance',
-    label: 'Finanzas y Contabilidad',
+    label: 'Administración y Contabilidad',
     shortLabel: 'Finanzas',
     icon: Landmark,
     group: 'Compras, Administración y Contabilidad',
-    description: 'CxP, CxC, SENIAT TXT/CSV, libro contable y activos fijos',
+    description: 'Cuentas por Pagar, Facturación Clientes, SENIAT, Contabilidad y Mobiliario',
   },
-  // Departamento 3: Operaciones, EPP y Flota
+  // Departamento 3: Operaciones, EPP y Flota (3 módulos)
   {
     id: 'operations',
-    label: 'Operaciones y Rutas',
+    label: 'Operaciones, Asistencia y Limpieza',
     shortLabel: 'Operaciones',
     icon: ClipboardCheck,
     group: 'Operaciones, EPP y Flota',
-    description: 'Supervisión, asistencia/backups y cronogramas',
+    description: 'Líderes contratados, entradas y salidas, y cronograma de limpieza',
   },
   {
     id: 'epp',
-    label: 'EPP y Uniformes',
+    label: 'Equipos de Protección Personal y Uniformes',
     shortLabel: 'EPP',
     icon: HardHat,
     group: 'Operaciones, EPP y Flota',
-    description: 'Actas LOPCYMAT, matriz de tallas e inventario EPP',
+    description: 'Actas LOPCYMAT, filtros anuales y mensuales, y personal',
   },
   {
     id: 'machinery',
-    label: 'Maquinaria y Manto.',
+    label: 'Maquinarias y Cronograma',
     shortLabel: 'Maquinaria',
     icon: Wrench,
     group: 'Operaciones, EPP y Flota',
-    description: 'Flota QR, técnicos, calendario, sedes y notas TR/RT',
+    description: 'Flota completa, técnicos editables, calendario, traslados y retiros',
   },
-  // Departamento 4: Talento Humano, Recepción y Comercial
+  // Departamento 4: Talento Humano, Recepción y Comercial (3 módulos)
   {
     id: 'hr',
-    label: 'RRHH y Nómina',
-    shortLabel: 'RRHH',
+    label: 'Nómina y Selección',
+    shortLabel: 'Nómina',
     icon: Users,
     group: 'Talento Humano, Recepción y Comercial',
-    description: 'Directorio, nómina, liquidaciones y selección',
+    description: 'Nómina por cliente y archivo de entrevistas',
   },
   {
     id: 'reception',
-    label: 'Recepción y Accesos',
+    label: 'Recepción y Vigilancia',
     shortLabel: 'Recepción',
     icon: PhoneIncoming,
     group: 'Talento Humano, Recepción y Comercial',
-    description: 'Visitantes, paquetería, citas y validación documental',
+    description: 'Visitas, paquetes y validación de salidas internas',
   },
   {
     id: 'sales',
@@ -187,65 +193,30 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     shortLabel: 'Ventas',
     icon: TrendingUp,
     group: 'Talento Humano, Recepción y Comercial',
-    description: 'CRM de clientes, propuestas de presupuesto y embudo',
+    description: 'Cotización con inventario, solicitudes a Compras y propuestas PDF',
   },
-  // Departamento 5: Formatos PDF, Seguridad y Auditoría
+  // Departamento 5: Formatos PDF, Seguridad y Auditoría (2 módulos)
   {
     id: 'note_editor',
-    label: 'Editor Plantillas PDF',
+    label: 'Centro de Notas y Plantillas PDF',
     shortLabel: 'Plantillas',
     icon: FileEdit,
     group: 'Formatos PDF, Seguridad y Auditoría',
-    description: 'Estudio visual para los 12 formatos corporativos PDF',
+    description: 'Edita textos y encabezados de todos los documentos exportables',
   },
   {
     id: 'team',
-    label: 'Equipo y Auditoría',
+    label: 'Equipo, Roles y Auditoría',
     shortLabel: 'Equipo',
     icon: ShieldCheck,
     group: 'Formatos PDF, Seguridad y Auditoría',
-    description: 'Códigos QR, credenciales, roles personalizados y bitácora',
+    description: 'Códigos de acceso, permisos, bloqueos y bitácora',
   },
 ];
 
-const BUILTIN_ROLE_MODULES: Record<string, ErpModuleId[]> = {
-  GERENCIA: ERP_NAV_ITEMS.map((i) => i.id),
-  ADMINISTRACION: [
-    'dashboard',
-    'finance',
-    'purchases',
-    'market',
-    'deliveries',
-    'catalogs',
-    'hr',
-    'sales',
-    'note_editor',
-    'team',
-  ],
-  COMPRAS: ['dashboard', 'purchases', 'market', 'catalogs', 'mrp', 'kardex', 'finance'],
-  ALMACEN: ['dashboard', 'catalogs', 'deliveries', 'transport', 'group_loans', 'mrp', 'kardex', 'purchases'],
-  OPERACIONES: ['dashboard', 'operations', 'epp', 'machinery', 'deliveries', 'transport', 'reception'],
-  MANTENIMIENTO: ['dashboard', 'machinery', 'operations', 'epp', 'kardex'],
-  TRANSPORTE: ['dashboard', 'transport', 'deliveries', 'machinery'],
-  RRHH: ['dashboard', 'hr', 'epp', 'group_loans', 'reception'],
-  VENTAS: ['dashboard', 'sales', 'deliveries', 'catalogs', 'market', 'note_editor'],
-};
-
 export function getAllowedNavItems(snapshot: ErpSnapshot, userRole: ErpRole): ErpNavItem[] {
-  if (userRole === 'GERENCIA') return ERP_NAV_ITEMS;
-  const custom = snapshot.workspace?.customRoles?.find((r) => r.code === userRole);
-  if (custom) {
-    const allowedCodes = new Set(custom.allowedModules || []);
-    return ERP_NAV_ITEMS.filter(
-      (item) => item.id === 'dashboard' || allowedCodes.has(MODULE_CODE_MAP[item.id])
-    );
-  }
-  const list = BUILTIN_ROLE_MODULES[userRole];
-  if (list) {
-    const set = new Set(list);
-    return ERP_NAV_ITEMS.filter((item) => set.has(item.id));
-  }
-  return ERP_NAV_ITEMS;
+  const allowedCodes = getAllowedModuleCodesForRole(snapshot.workspace, userRole);
+  return ERP_NAV_ITEMS.filter((item) => isModuleIdAllowed(item.id, allowedCodes));
 }
 
 interface AppShellProps {
@@ -298,6 +269,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const activeCompany = snapshot.activeCompany;
   const bcvRate = snapshot.settings?.bcvRate || 45;
+  const roleLabel = resolveRoleLabel(snapshot.workspace, userRole);
 
   const allowedItems = useMemo(() => getAllowedNavItems(snapshot, userRole), [snapshot, userRole]);
   const groupedNav = useMemo(() => {
@@ -308,7 +280,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   }, [allowedItems]);
 
   const mobileQuickIds = useMemo(() => {
-    const preferred: ErpModuleId[] = ['dashboard', 'deliveries', 'purchases', 'operations', 'team'];
+    const preferred: ErpModuleId[] = ['dashboard', 'deliveries', 'purchases', 'catalogs', 'team'];
     const allowedSet = new Set(allowedItems.map((i) => i.id));
     const result = preferred.filter((id) => allowedSet.has(id));
     for (const item of allowedItems) {
@@ -421,15 +393,17 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Desktop Sidebar organized by exact 5 APK Departments */}
       <aside className="no-print hidden w-72 shrink-0 flex-col border-r border-kalpe-border bg-kalpe-surface lg:flex">
         <div className="flex items-center gap-3 border-b border-kalpe-border px-4 py-4">
-          <img
-            src="/kalpe-logo-192.png"
-            alt="Kalpe"
-            className="h-10 w-10 rounded-xl bg-white object-contain p-1 shadow-sm"
+          <CompanyLogoBadge
+            company={activeCompany}
+            fallbackName={snapshot.workspace?.name || 'Kalpe ERP'}
+            size={40}
           />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-extrabold">{snapshot.workspace?.name || 'Kalpe ERP'}</div>
+            <div className="truncate text-sm font-extrabold">
+              {activeCompany?.shortName || snapshot.workspace?.name || 'Kalpe ERP'}
+            </div>
             <div className="truncate font-mono text-[10px] font-semibold text-kalpe-primary">
-              {userRole} · {userName}
+              {roleLabel} · {userName}
             </div>
           </div>
         </div>
@@ -475,11 +449,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 type="button"
                 onClick={() => setCompanyDropdownOpen((v) => !v)}
-                className="flex items-center gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2 text-left transition hover:border-kalpe-primary"
+                className="flex items-center gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-1.5 text-left transition hover:border-kalpe-primary"
               >
-                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-kalpe-primary text-[10px] font-extrabold text-kalpe-primaryInk">
-                  {(activeCompany?.shortName || 'KP').slice(0, 2)}
-                </span>
+                <CompanyLogoBadge company={activeCompany} fallbackName="KP" size={28} />
                 <div className="max-w-[130px] sm:max-w-[210px]">
                   <div className="truncate text-xs font-bold leading-tight">
                     {activeCompany?.shortName || 'Sin empresa'}
@@ -492,36 +464,47 @@ export const AppShell: React.FC<AppShellProps> = ({
               </button>
 
               {companyDropdownOpen && (
-                <div className="absolute left-0 top-full z-40 mt-2 w-72 rounded-2xl border border-kalpe-border bg-kalpe-surface p-2 shadow-2xl">
-                  <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-kalpe-inkMuted">
-                    Empresas aisladas ({snapshot.companies.length})
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setCompanyDropdownOpen(false)}
+                  />
+                  <div className="absolute left-0 top-full z-40 mt-2 w-80 rounded-2xl border border-kalpe-border bg-kalpe-surface p-2 shadow-2xl">
+                    <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-kalpe-inkMuted">
+                      Empresas aisladas ({snapshot.companies.length})
+                    </div>
+                    <div className="max-h-72 space-y-1 overflow-y-auto">
+                      {snapshot.companies.map((c) => {
+                        const isCurrent = c.id === activeCompany?.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => handleRequestSwitch(c)}
+                            className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition ${
+                              isCurrent
+                                ? 'bg-kalpe-primary-soft font-bold text-kalpe-primary'
+                                : 'hover:bg-kalpe-surfaceAlt'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <CompanyLogoBadge company={c} size={30} />
+                              <div className="min-w-0">
+                                <div className="truncate font-semibold">{c.name}</div>
+                                <div className="font-mono text-[10px] text-kalpe-inkMuted">{c.rif}</div>
+                              </div>
+                            </div>
+                            {isCurrent && (
+                              <span className="shrink-0 rounded-full bg-kalpe-primary px-2 py-0.5 text-[10px] font-bold text-kalpe-primaryInk">
+                                Activa
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  {snapshot.companies.map((c) => {
-                    const isCurrent = c.id === activeCompany?.id;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => handleRequestSwitch(c)}
-                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs transition ${
-                          isCurrent
-                            ? 'bg-kalpe-primary-soft font-bold text-kalpe-primary'
-                            : 'hover:bg-kalpe-surfaceAlt'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate font-semibold">{c.name}</div>
-                          <div className="font-mono text-[10px] text-kalpe-inkMuted">{c.rif}</div>
-                        </div>
-                        {isCurrent && (
-                          <span className="rounded-full bg-kalpe-primary px-2 py-0.5 text-[10px] font-bold text-kalpe-primaryInk">
-                            Activa
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                </>
               )}
             </div>
           </div>
@@ -662,16 +645,25 @@ export const AppShell: React.FC<AppShellProps> = ({
         <div className="fixed inset-0 z-50 flex bg-black/70 lg:hidden">
           <div className="flex h-full w-80 flex-col bg-kalpe-surface p-4 shadow-2xl">
             <div className="mb-3 flex items-center justify-between border-b border-kalpe-border pb-3">
-              <div>
-                <div className="text-sm font-bold">{snapshot.workspace?.name || 'Kalpe ERP'}</div>
-                <div className="font-mono text-[10px] text-kalpe-primary">
-                  {userRole} · {userName}
+              <div className="flex min-w-0 items-center gap-2.5">
+                <CompanyLogoBadge
+                  company={activeCompany}
+                  fallbackName={snapshot.workspace?.name || 'Kalpe ERP'}
+                  size={36}
+                />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold">
+                    {activeCompany?.shortName || snapshot.workspace?.name || 'Kalpe ERP'}
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-kalpe-primary">
+                    {roleLabel} · {userName}
+                  </div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-kalpe-inkMuted"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-kalpe-inkMuted"
                 aria-label="Cerrar menú"
               >
                 <X className="h-5 w-5" />

@@ -2,17 +2,24 @@ import React, { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
+  AlertTriangle,
+  CheckCircle2,
   Edit3,
+  Globe2,
+  MapPin,
   Plus,
   Printer,
   Send,
   Sparkles,
   Trash2,
+  Zap,
 } from 'lucide-react';
-import type { ErpRole, ErpSnapshot, Product, SalesOpportunity } from '../../lib/types';
+import type { DirectoryContact, ErpRole, ErpSnapshot, Product, SalesOpportunity } from '../../lib/types';
 import {
   createGenericWorkspaceRecord,
+  createMarketRfq,
   deleteGenericWorkspaceRecord,
+  executeSalesWonWorkflow,
   saveQuoteDraft,
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
@@ -33,6 +40,7 @@ import {
   StatusBadge,
   inputCls,
 } from '../UiPrimitives';
+import { LocationPinPickerModal } from '../tools/InteractiveMapComponents';
 
 interface Props {
   db: Firestore;
@@ -53,12 +61,22 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('TODOS');
   const [modalOpen, setModalOpen] = useState(false);
+  const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [editing, setEditing] = useState<SalesOpportunity | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SalesOpportunity | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Opportunity core & SalesClientDirectoryInput fields
   const [code, setCode] = useState('');
+  const [clientId, setClientId] = useState('');
   const [client, setClient] = useState('');
+  const [clientRif, setClientRif] = useState('');
+  const [clientLegalName, setClientLegalName] = useState('');
+  const [clientAddress, setClientAddress] = useState('');
+  const [clientMapsUrl, setClientMapsUrl] = useState('');
+  const [paymentTerms, setPaymentTerms] = useState('CONTADO');
+  const [corporateEmailsText, setCorporateEmailsText] = useState('');
+  const [contacts, setContacts] = useState<DirectoryContact[]>([]);
   const [contact, setContact] = useState('');
   const [phone, setPhone] = useState('');
   const [type, setType] = useState<SalesOpportunity['opportunityType']>('SERVICIO_FIJO');
@@ -74,12 +92,22 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
   const [quotedItems, setQuotedItems] = useState<QuotedLine[]>([]);
   const [skuSearch, setSkuSearch] = useState('');
 
+  const companyClients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
   const companyProducts = useMemo(() => snapshot.products.filter((p) => p.companyId === cid), [snapshot.products, cid]);
   const opps = useMemo(() => snapshot.salesOpportunities.filter((o) => o.companyId === cid), [snapshot.salesOpportunities, cid]);
   const filteredOpps = useMemo(() => {
     const q = normalizeSearch(search);
-    return opps.filter((o) => (stageFilter === 'TODOS' || o.stage === stageFilter) && (!q || normalizeSearch(`${o.proposalCode} ${o.clientName} ${o.contactName} ${o.scopeDescription}`).includes(q)));
+    return opps.filter((o) => (stageFilter === 'TODOS' || o.stage === stageFilter) && (!q || normalizeSearch(`${o.proposalCode} ${o.clientName} ${o.clientRif || ''} ${o.contactName} ${o.scopeDescription}`).includes(q)));
   }, [opps, search, stageFilter]);
+
+  const countShortageSkus = (o: SalesOpportunity): number => {
+    const items = o.quotedItems || [];
+    if (items.length === 0) return 0;
+    return items.filter((it) => {
+      const p = companyProducts.find((prod) => prod.sku.toUpperCase() === it.sku.toUpperCase());
+      return !p || p.currentStock < it.quantity;
+    }).length;
+  };
 
   const costBase = useMemo(
     () => Number(quotedItems.reduce((s, i) => s + i.quantity * i.unitCostUsd, 0).toFixed(2)),
@@ -100,7 +128,15 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
   const openForm = (o?: SalesOpportunity) => {
     setEditing(o || null);
     setCode(o?.proposalCode || `PROP-${String(opps.length + 1).padStart(3, '0')}`);
+    setClientId(o?.clientId || '');
     setClient(o?.clientName || '');
+    setClientRif(o?.clientRif || '');
+    setClientLegalName(o?.clientLegalName || '');
+    setClientAddress(o?.clientAddress || '');
+    setClientMapsUrl(o?.clientMapsUrl || '');
+    setPaymentTerms(o?.paymentTerms || 'CONTADO');
+    setCorporateEmailsText((o?.corporateEmails || []).join(', '));
+    setContacts(o?.contacts || []);
     setContact(o?.contactName || '');
     setPhone(o?.contactPhone || '');
     setType(o?.opportunityType || 'SERVICIO_FIJO');
@@ -115,6 +151,22 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
     setNotes(o?.notes || '');
     setQuotedItems(o?.quotedItems || []);
     setModalOpen(true);
+  };
+
+  const applyRegisteredClient = (cidSel: string) => {
+    setClientId(cidSel);
+    const cl = companyClients.find((x) => x.id === cidSel);
+    if (!cl) return;
+    setClient(cl.name);
+    setClientRif(cl.rif || '');
+    setClientLegalName(cl.legalName || cl.name);
+    setClientAddress(cl.fiscalAddress || cl.address || '');
+    setClientMapsUrl(cl.mapsUrl || '');
+    setPaymentTerms(cl.paymentTerms || 'CONTADO');
+    setCorporateEmailsText((cl.corporateEmails || []).join(', '));
+    setContacts(cl.contacts || []);
+    setContact(cl.contactName || cl.contacts?.[0]?.name || '');
+    setPhone(cl.contactPhone || cl.contacts?.[0]?.phone || '');
   };
 
   const addItem = (p: Product) => {
@@ -137,13 +189,26 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
     e.preventDefault();
     if (!wsId || !cid) return;
     setBusy(true);
+    const corporateEmails = corporateEmailsText
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const cleanContacts = contacts.filter((c) => c.name.trim() || c.phone.trim() || c.email.trim());
     const payload = {
       userId: user.uid,
       companyId: cid,
       proposalCode: code.toUpperCase(),
+      clientId,
       clientName: client.trim(),
-      contactName: contact.trim(),
-      contactPhone: phone.trim(),
+      clientRif: clientRif.trim().toUpperCase(),
+      clientLegalName: clientLegalName.trim(),
+      clientAddress: clientAddress.trim(),
+      clientMapsUrl: clientMapsUrl.trim(),
+      paymentTerms: paymentTerms.trim(),
+      corporateEmails,
+      contacts: cleanContacts,
+      contactName: contact.trim() || cleanContacts[0]?.name || '',
+      contactPhone: phone.trim() || cleanContacts[0]?.phone || '',
       opportunityType: type,
       stage,
       estimatedAmountUsd: computedEstimatedUsd,
@@ -202,6 +267,55 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
     }
   };
 
+  const requestMarketRfqForOpp = async (o: SalesOpportunity) => {
+    if (!wsId || !company) return;
+    const shortageItems = (o.quotedItems || []).filter((it) => {
+      const p = companyProducts.find((prod) => prod.sku.toUpperCase() === it.sku.toUpperCase());
+      return !p || p.currentStock < it.quantity;
+    });
+    const rfqItems = (shortageItems.length > 0 ? shortageItems : o.quotedItems || []).map((i) => ({
+      sku: i.sku,
+      description: i.description,
+      uom: i.uom,
+      quantity: i.quantity,
+    }));
+    if (rfqItems.length === 0) {
+      onNotify('Agrega al menos 1 ítem a la propuesta para solicitar cotización RFQ en Market.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const rfqCode = await createMarketRfq(db, user, wsId, company.name, {
+        title: `Licitación / Requerimiento ${o.proposalCode} (${o.clientName})`,
+        category: 'INSUMOS Y LIMPIEZA',
+        deliveryZone: o.clientAddress || company.fiscalAddress || 'Venezuela',
+        requiredDate: o.expectedCloseDate || todayIso(),
+        notes: `Solicitado desde Ventas (${o.proposalCode}): ${o.scopeDescription}`,
+        sourceModule: 'VENTAS',
+        items: rfqItems,
+      });
+      await updateGenericWorkspaceRecord(db, wsId, 'sales_opportunities', o.id, { linkedRfqCode: rfqCode });
+      onNotify(`RFQ ${rfqCode} publicado en Kalpe Market B2B para recibir ofertas.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error creando RFQ', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runWonWorkflow = async (o: SalesOpportunity) => {
+    if (!wsId || !company) return;
+    setBusy(true);
+    try {
+      await executeSalesWonWorkflow(db, wsId, user, role, company, o, bcvRate);
+      onNotify(`Flujo Post-Cierre ejecutado: Administración, Almacén, Transporte y RRHH notificados para ${o.proposalCode}.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error ejecutando flujo post-cierre', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sendToSpecialService = async (o: SalesOpportunity) => {
     if (!wsId || !cid) return;
     setBusy(true);
@@ -212,7 +326,8 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
         companyId: cid,
         serviceCode: srvCode,
         clientName: o.clientName,
-        siteLocation: 'Por definir con cliente',
+        siteLocation: o.clientAddress || 'Por definir con cliente',
+        siteMapsUrl: o.clientMapsUrl || '',
         serviceDescription: o.scopeDescription || `Servicio derivado de ${o.proposalCode}`,
         scheduledDate: o.expectedCloseDate || todayIso(),
         durationDays: 1,
@@ -224,7 +339,7 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
         status: 'PROGRAMADO',
         notes: `Generado desde Ventas ${o.proposalCode}`,
       });
-      onNotify(`Servicio Especial ${srvCode} creado en Notas / Operaciones.`);
+      onNotify(`Servicio Especial ${srvCode} creado en Operaciones / Notas.`);
     } finally {
       setBusy(false);
     }
@@ -234,7 +349,7 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
     <div className="space-y-4">
       <SectionHeader
         title="Ventas, Cotizaciones Comerciales y Licitaciones"
-        subtitle={`Propuestas con cálculo de costo/margen, contratos recurrentes y coordinación operativa para ${company?.name || ''}`}
+        subtitle={`Propuestas con directorio B2B, alertas de faltante de stock, RFQ a Market y coordinación post-cierre en 4 áreas para ${company?.name || ''}`}
         actions={
           <button type="button" onClick={() => openForm()} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk">
             <Plus className="h-3.5 w-3.5" /> Nueva Propuesta Comercial
@@ -249,46 +364,84 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
         <StatTile label="Propuestas Activas" value={String(opps.length)} />
       </div>
 
-      <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar cliente, código, alcance...">
+      <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar cliente, RIF, código, alcance...">
         <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
           <option value="TODOS">Etapa: Todas</option><option value="PROSPECTO">Prospecto</option><option value="COTIZADO">Cotizado</option><option value="NEGOCIACION">Negociación</option><option value="GANADO">Ganado</option><option value="PERDIDO">Perdido</option>
         </select>
       </SearchFilterBar>
 
       {filteredOpps.length === 0 ? (
-        <EmptyState title="Sin propuestas comerciales" subtitle="Registra propuestas, calcula márgenes por ítem y emite PDFs corporativos." />
+        <EmptyState title="Sin propuestas comerciales" subtitle="Registra propuestas con directorio completo, verifica stock en almacén y ejecuta cierres GANADO en 4 departamentos." />
       ) : (
         <div className="space-y-2.5">
-          {filteredOpps.map((o) => (
-            <div key={o.id} className="flex flex-col justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs lg:flex-row lg:items-center">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono font-bold text-kalpe-primary">{o.proposalCode}</span>
-                  <StatusBadge label={o.stage} tone={o.stage === 'GANADO' ? 'emerald' : o.stage === 'PERDIDO' ? 'crimson' : 'primary'} />
-                  <StatusBadge label={o.opportunityType} tone="neutral" />
+          {filteredOpps.map((o) => {
+            const missingSkus = countShortageSkus(o);
+            return (
+              <div key={o.id} className="flex flex-col justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs lg:flex-row lg:items-center">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-kalpe-primary">{o.proposalCode}</span>
+                    <StatusBadge label={o.stage} tone={o.stage === 'GANADO' ? 'emerald' : o.stage === 'PERDIDO' ? 'crimson' : 'primary'} />
+                    <StatusBadge label={o.opportunityType} tone="neutral" />
+                    {missingSkus > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-kalpe-amber-soft px-2 py-0.5 font-mono text-[10px] font-bold text-kalpe-amber">
+                        <AlertTriangle className="h-3 w-3" /> {missingSkus} SKUs sin stock
+                      </span>
+                    )}
+                    {o.linkedRfqCode && <StatusBadge label={`RFQ ${o.linkedRfqCode}`} tone="primary" />}
+                  </div>
+                  <div className="text-sm font-bold">
+                    {o.clientName} {o.clientRif ? <span className="font-mono text-[11px] font-normal text-kalpe-inkMuted">({o.clientRif})</span> : ''}
+                  </div>
+                  <div className="text-[11px] text-kalpe-inkMuted">
+                    {o.scopeDescription || '—'} · Cierre: {o.expectedCloseDate} · Prob: {o.probabilityPercent}% {o.marginPercent ? `· Margen ${o.marginPercent}%` : ''} {o.paymentTerms ? `· ${o.paymentTerms}` : ''}
+                  </div>
+                  {(o.billingNotified || o.warehouseNotified || o.transportNotified || o.recruitmentNotified || o.stage === 'GANADO') && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {[
+                        { label: 'Administración', ok: Boolean(o.billingNotified) },
+                        { label: 'Almacén', ok: Boolean(o.warehouseNotified) },
+                        { label: 'Transporte', ok: Boolean(o.transportNotified) },
+                        { label: 'RRHH', ok: Boolean(o.recruitmentNotified) },
+                      ].map((pill) => (
+                        <span
+                          key={pill.label}
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            pill.ok ? 'bg-kalpe-emerald-soft text-kalpe-emerald' : 'bg-kalpe-surfaceAlt text-kalpe-inkMuted'
+                          }`}
+                        >
+                          <CheckCircle2 className="h-2.5 w-2.5" /> {pill.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <div className="mt-1 text-sm font-bold">{o.clientName}</div>
-                <div className="text-[11px] text-kalpe-inkMuted">
-                  {o.scopeDescription || '—'} · Cierre: {o.expectedCloseDate} · Prob: {o.probabilityPercent}% {o.marginPercent ? `· Margen ${o.marginPercent}%` : ''}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="mr-2 text-right font-mono">
+                    <div className="text-sm font-bold">{formatUsd(o.estimatedAmountUsd)}</div>
+                    {o.monthlyRecurringUsd > 0 && <div className="text-[10px] text-kalpe-emerald">MRR {formatUsd(o.monthlyRecurringUsd)}</div>}
+                  </div>
+                  <button type="button" onClick={() => printSalesProposalDocument(o, company, bcvRate, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border p-1.5" title="PDF Propuesta"><Printer className="h-3.5 w-3.5" /></button>
+                  {(o.quotedItems?.length || 0) > 0 && (
+                    <>
+                      <button type="button" disabled={busy} onClick={() => void sendToPurchases(o)} className="flex items-center gap-1 rounded-lg border border-kalpe-primary px-2 py-1.5 text-[11px] font-bold text-kalpe-primary" title="Enviar a Compras"><Send className="h-3 w-3" /> Compras</button>
+                      <button type="button" disabled={busy} onClick={() => void requestMarketRfqForOpp(o)} className="flex items-center gap-1 rounded-lg border border-kalpe-amber/60 px-2 py-1.5 text-[11px] font-bold text-kalpe-amber" title="Solicitar Cotización RFQ a Market"><Globe2 className="h-3 w-3" /> RFQ Market</button>
+                    </>
+                  )}
+                  {(o.stage === 'GANADO' || o.stage === 'NEGOCIACION') && !(o.billingNotified && o.warehouseNotified && o.transportNotified && o.recruitmentNotified) && (
+                    <button type="button" disabled={busy} onClick={() => void runWonWorkflow(o)} className="flex items-center gap-1 rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk" title="Notificar 4 Departamentos y Pre-Facturar">
+                      <Zap className="h-3 w-3" /> Ejecutar Cierre (4 Áreas)
+                    </button>
+                  )}
+                  {o.stage === 'GANADO' && (
+                    <button type="button" disabled={busy} onClick={() => void sendToSpecialService(o)} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2 py-1.5 text-[11px] font-bold text-white" title="Crear Servicio Especial"><Sparkles className="h-3 w-3" /> Serv. Especial</button>
+                  )}
+                  <button type="button" onClick={() => openForm(o)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => setDeleteTarget(o)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="mr-2 text-right font-mono">
-                  <div className="text-sm font-bold">{formatUsd(o.estimatedAmountUsd)}</div>
-                  {o.monthlyRecurringUsd > 0 && <div className="text-[10px] text-kalpe-emerald">MRR {formatUsd(o.monthlyRecurringUsd)}</div>}
-                </div>
-                <button type="button" onClick={() => printSalesProposalDocument(o, company, bcvRate, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border p-1.5" title="PDF Propuesta"><Printer className="h-3.5 w-3.5" /></button>
-                {(o.quotedItems?.length || 0) > 0 && (
-                  <button type="button" disabled={busy} onClick={() => void sendToPurchases(o)} className="flex items-center gap-1 rounded-lg border border-kalpe-primary px-2 py-1.5 text-[11px] font-bold text-kalpe-primary" title="Enviar a Compras"><Send className="h-3 w-3" /> Compras</button>
-                )}
-                {o.stage === 'GANADO' && (
-                  <button type="button" disabled={busy} onClick={() => void sendToSpecialService(o)} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2 py-1.5 text-[11px] font-bold text-white" title="Crear Servicio Especial"><Sparkles className="h-3 w-3" /> Serv. Especial</button>
-                )}
-                <button type="button" onClick={() => openForm(o)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                <button type="button" onClick={() => setDeleteTarget(o)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -296,9 +449,57 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
         <form onSubmit={save} className="space-y-3 text-xs">
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Código *"><input required value={code} onChange={(e) => setCode(e.target.value)} className={inputCls} /></Field>
-            <Field label="Cliente *"><input required value={client} onChange={(e) => setClient(e.target.value)} className={inputCls} /></Field>
-            <Field label="Contacto"><input value={contact} onChange={(e) => setContact(e.target.value)} className={inputCls} /></Field>
+            <Field label="Sede registrada (autocompleta)">
+              <select value={clientId} onChange={(e) => applyRegisteredClient(e.target.value)} className={inputCls}>
+                <option value="">-- Prospecto / Cliente manual --</option>
+                {companyClients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Cliente / Prospecto *"><input required value={client} onChange={(e) => setClient(e.target.value)} className={inputCls} /></Field>
+            <Field label="RIF Cliente"><input value={clientRif} onChange={(e) => setClientRif(e.target.value)} placeholder="J-12345678-9" className={inputCls} /></Field>
+            <Field label="Razón Social"><input value={clientLegalName} onChange={(e) => setClientLegalName(e.target.value)} className={inputCls} /></Field>
+            <Field label="Condiciones de Pago"><input value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} placeholder="Contado / Crédito 15 días" className={inputCls} /></Field>
+            <Field label="Contacto Principal"><input value={contact} onChange={(e) => setContact(e.target.value)} className={inputCls} /></Field>
             <Field label="Teléfono"><input value={phone} onChange={(e) => setPhone(e.target.value)} className={inputCls} /></Field>
+            <Field label="Correos Corporativos (sep. coma)"><input value={corporateEmailsText} onChange={(e) => setCorporateEmailsText(e.target.value)} placeholder="compras@cliente.com, admin@..." className={inputCls} /></Field>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Dirección Fiscal / Sede"><input value={clientAddress} onChange={(e) => setClientAddress(e.target.value)} className={inputCls} /></Field>
+            <Field label="Pin Google Maps">
+              <div className="flex gap-1.5">
+                <input value={clientMapsUrl} onChange={(e) => setClientMapsUrl(e.target.value)} placeholder="https://maps.google.com/..." className={inputCls} />
+                <button type="button" onClick={() => setMapPickerOpen(true)} className="shrink-0 rounded-xl border border-kalpe-border px-2.5 py-2 font-bold hover:border-kalpe-primary" title="Ubicar en Mapa">
+                  <MapPin className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </Field>
+          </div>
+
+          {/* Multi-contact Directory Editor */}
+          <div className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold">Directorio de Contactos del Cliente ({contacts.length})</span>
+              <button
+                type="button"
+                onClick={() => setContacts((prev) => [...prev, { name: '', role: '', phone: '', email: '' }])}
+                className="rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1 text-[11px] font-bold"
+              >
+                + Agregar Contacto
+              </button>
+            </div>
+            {contacts.map((ct, idx) => (
+              <div key={idx} className="grid gap-1.5 sm:grid-cols-5 items-center">
+                <input value={ct.name} onChange={(e) => setContacts((prev) => prev.map((x, i) => i === idx ? { ...x, name: e.target.value } : x))} placeholder="Nombre" className={inputCls} />
+                <input value={ct.role} onChange={(e) => setContacts((prev) => prev.map((x, i) => i === idx ? { ...x, role: e.target.value } : x))} placeholder="Cargo" className={inputCls} />
+                <input value={ct.phone} onChange={(e) => setContacts((prev) => prev.map((x, i) => i === idx ? { ...x, phone: e.target.value } : x))} placeholder="Teléfono" className={inputCls} />
+                <input value={ct.email} onChange={(e) => setContacts((prev) => prev.map((x, i) => i === idx ? { ...x, email: e.target.value } : x))} placeholder="Email" className={inputCls} />
+                <button type="button" onClick={() => setContacts((prev) => prev.filter((_, i) => i !== idx))} className="justify-self-end text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Tipo"><select value={type} onChange={(e) => setType(e.target.value as SalesOpportunity['opportunityType'])} className={inputCls}><option value="SERVICIO_FIJO">Servicio fijo</option><option value="SERVICIO_ESPECIAL">Servicio especial</option><option value="LICITACION">Licitación</option><option value="VENTA_PRODUCTOS">Venta productos</option></select></Field>
             <Field label="Etapa"><select value={stage} onChange={(e) => setStage(e.target.value as SalesOpportunity['stage'])} className={inputCls}><option value="PROSPECTO">Prospecto</option><option value="COTIZADO">Cotizado</option><option value="NEGOCIACION">Negociación</option><option value="GANADO">Ganado</option><option value="PERDIDO">Perdido</option></select></Field>
             <Field label="Margen objetivo %"><input type="number" step="1" value={marginPct} onChange={(e) => applyMarginToItems(e.target.value)} className={inputCls} /></Field>
@@ -315,7 +516,7 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
               <div className="max-h-40 space-y-1 overflow-y-auto">
                 {companyProducts.filter((p) => !skuSearch || normalizeSearch(`${p.sku} ${p.description}`).includes(normalizeSearch(skuSearch))).slice(0, 20).map((p) => (
                   <button key={p.id} type="button" onClick={() => addItem(p)} className="flex w-full justify-between rounded-lg border border-kalpe-border px-2 py-1 text-left hover:border-kalpe-primary">
-                    <span className="truncate">{p.sku} — {p.description}</span>
+                    <span className="truncate">{p.sku} — {p.description} <span className="text-[10px] text-kalpe-inkMuted">(Stock: {p.currentStock})</span></span>
                     <span className="font-mono font-bold text-kalpe-primary">+</span>
                   </button>
                 ))}
@@ -347,6 +548,19 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
           </div>
         </form>
       </ModalDialog>
+
+      <LocationPinPickerModal
+        open={mapPickerOpen}
+        title="Ubicación del Cliente / Sede"
+        initialAddress={clientAddress}
+        initialMapsUrl={clientMapsUrl}
+        onClose={() => setMapPickerOpen(false)}
+        onConfirm={(picked) => {
+          if (picked.address) setClientAddress(picked.address);
+          setClientMapsUrl(picked.mapsUrl);
+          setMapPickerOpen(false);
+        }}
+      />
 
       <ConfirmDialog open={Boolean(deleteTarget)} title="Eliminar propuesta" message={`¿Eliminar ${deleteTarget?.proposalCode || ''}?`} danger busy={busy} onCancel={() => setDeleteTarget(null)} onConfirm={() => { if (!deleteTarget) return; setBusy(true); void deleteGenericWorkspaceRecord(db, wsId, 'sales_opportunities', deleteTarget.id).then(() => { onNotify('Eliminada.'); setDeleteTarget(null); }).finally(() => setBusy(false)); }} />
     </div>

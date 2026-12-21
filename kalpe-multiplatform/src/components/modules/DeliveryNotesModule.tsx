@@ -10,10 +10,11 @@ import {
   Plus,
   Printer,
   QrCode,
+  RotateCcw,
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { DeliveryNote, ErpRole, ErpSnapshot, Product, SpecialService } from '../../lib/types';
+import type { AssignedWorkerRef, DeliveryNote, ErpRole, ErpSnapshot, Product, SpecialService } from '../../lib/types';
 import {
   createGenericWorkspaceRecord,
   deleteGenericWorkspaceRecord,
@@ -29,6 +30,7 @@ import {
   formatQty,
   formatTimestamp,
   formatUsd,
+  getCompanyScopedWorkers,
   normalizeSearch,
   printDeliveryNoteDocument,
   todayIso,
@@ -90,6 +92,8 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const [notesText, setNotesText] = useState('');
   const [skuSearch, setSkuSearch] = useState('');
   const [cart, setCart] = useState<Array<{ product: Product; quantity: number }>>([]);
+  const [selectedWorkers, setSelectedWorkers] = useState<AssignedWorkerRef[]>([]);
+  const [workerSearch, setWorkerSearch] = useState('');
 
   // Dispatch edit (strictly allowed keys by firestore.rules)
   const [editDispatch, setEditDispatch] = useState<DeliveryNote['dispatchStatus']>('SIN_DESPACHO');
@@ -116,6 +120,14 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const companyClients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
   const companyNotes = useMemo(() => snapshot.deliveryNotes.filter((n) => n.companyId === cid), [snapshot.deliveryNotes, cid]);
   const companyServices = useMemo(() => snapshot.specialServices.filter((s) => s.companyId === cid), [snapshot.specialServices, cid]);
+  const scopedWorkers = useMemo(
+    () => getCompanyScopedWorkers(snapshot.workers, snapshot.workerLoans, cid).filter((w) => w.status === 'ACTIVO'),
+    [snapshot.workers, snapshot.workerLoans, cid]
+  );
+  const companyReturnables = useMemo(
+    () => snapshot.specialServiceInventory.filter((r) => r.companyId === cid),
+    [snapshot.specialServiceInventory, cid]
+  );
 
   const filteredNotes = useMemo(() => {
     const q = normalizeSearch(search);
@@ -163,6 +175,42 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     });
   };
 
+  const openReturnFromNote = (n: DeliveryNote) => {
+    setNoteType('RETORNO');
+    setNoteScope(n.noteScope || 'MATERIALES');
+    setServiceType(n.serviceType || 'FIJO');
+    setSpecialServiceId(n.specialServiceId || '');
+    setClientId(n.clientId && companyClients.some((c) => c.id === n.clientId) ? n.clientId : '');
+    setCustomClientName(n.clientName);
+    setReceiverName(n.receiverName || '');
+    setCarrierName(n.carrierName || '');
+    setReferenceNoteCode(n.controlNumber);
+    setReturnReason(`Retorno de entrega ${n.controlNumber}`);
+    setSelectedWorkers(n.assignedWorkers || []);
+    const matchedCart: Array<{ product: Product; quantity: number }> = [];
+    for (const item of n.items) {
+      const prod =
+        companyProducts.find((p) => p.id === item.productId || p.sku === item.sku) ||
+        ({
+          id: item.productId,
+          userId: user.uid,
+          companyId: cid,
+          sku: item.sku,
+          category: 'GENERAL',
+          description: item.description,
+          uom: item.uom,
+          ivaPercent: 16,
+          averageCostUsd: item.unitCostUsd,
+          minStock: 0,
+          currentStock: 0,
+          specs: '',
+        } as Product);
+      matchedCart.push({ product: prod, quantity: item.quantity });
+    }
+    setCart(matchedCart);
+    setCreateOpen(true);
+  };
+
   const handleIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!company || !wsId) return;
@@ -193,11 +241,13 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
         specialServiceId: linkedSs?.id,
         specialServiceCode: linkedSs?.serviceCode,
         specialServiceName: linkedSs?.serviceDescription,
+        assignedWorkers: noteScope !== 'MATERIALES' ? selectedWorkers : undefined,
         items: cart,
       });
       onNotify(`Nota ${code} emitida correctamente.`);
       setCreateOpen(false);
       setCart([]);
+      setSelectedWorkers([]);
       setReceiverName('');
       setCarrierName('');
       setNotesText('');
@@ -435,6 +485,9 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
                         <button type="button" onClick={() => setDetailNote(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="Ver detalle"><Eye className="h-3.5 w-3.5" /></button>
+                        {n.status === 'EMITIDA' && (n.noteType || 'ENTREGA') === 'ENTREGA' && (
+                          <button type="button" onClick={() => openReturnFromNote(n)} className="rounded-lg border border-kalpe-primary/40 p-1.5 text-kalpe-primary hover:bg-kalpe-primary/10" title="Crear Retorno 1-Click"><RotateCcw className="h-3.5 w-3.5" /></button>
+                        )}
                         <button type="button" onClick={() => openEditDispatch(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="Estado despacho"><Edit3 className="h-3.5 w-3.5" /></button>
                         <button type="button" onClick={() => setQrNote(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="QR"><QrCode className="h-3.5 w-3.5" /></button>
                         <button type="button" onClick={() => printDeliveryNoteDocument(n, company, bcvRate, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border px-2 py-1.5 text-[11px] font-bold hover:border-kalpe-primary" title="Imprimir PDF"><Printer className="inline h-3.5 w-3.5" /></button>
@@ -453,7 +506,24 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
 
       {/* TAB 2: SPECIAL SERVICES */}
       {tab === 'special_services' && (
-        filteredServices.length === 0 ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-4 text-xs">
+            <div>
+              <div className="font-bold">Conciliación de Equipos Retornables de Servicios Especiales</div>
+              <div className="text-[11px] text-kalpe-inkMuted">
+                {companyReturnables.length} equipos registrados · Disponibles:{' '}
+                <strong className="text-kalpe-emerald">{companyReturnables.reduce((s, r) => s + r.availableQuantity, 0)}</strong> / Total:{' '}
+                <strong>{companyReturnables.reduce((s, r) => s + r.totalQuantity, 0)}</strong>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {companyReturnables.filter((r) => r.availableQuantity < r.totalQuantity).slice(0, 5).map((r) => (
+                <StatusBadge key={r.id} label={`${r.name}: ${r.totalQuantity - r.availableQuantity} en campo`} tone="amber" />
+              ))}
+            </div>
+          </div>
+
+        {filteredServices.length === 0 ? (
           <EmptyState title="Sin servicios especiales" subtitle="Registra operativos especiales y emite sus notas de materiales o maquinaria." />
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
@@ -499,7 +569,8 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
               </div>
             ))}
           </div>
-        )
+        )}
+        </div>
       )}
 
       {/* Detail Modal */}
@@ -654,6 +725,48 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
             <Field label="Persona que recibe *"><input required minLength={2} value={receiverName} onChange={(e) => setReceiverName(e.target.value)} className={inputCls} /></Field>
             <Field label="Transporte / Chofer"><input value={carrierName} onChange={(e) => setCarrierName(e.target.value)} placeholder="Opcional" className={inputCls} /></Field>
           </div>
+
+          {noteScope !== 'MATERIALES' && (
+            <div className="space-y-2 rounded-xl border border-kalpe-primary/30 bg-kalpe-primary/5 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+                <span>Trabajadores Asignados (Dotación EPP / Uniformes — {selectedWorkers.length})</span>
+                <input
+                  value={workerSearch}
+                  onChange={(e) => setWorkerSearch(e.target.value)}
+                  placeholder="Filtrar trabajador por nombre o cédula..."
+                  className="w-64 rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1 text-[11px] font-normal"
+                />
+              </div>
+              <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                {scopedWorkers
+                  .filter((w) => !workerSearch || normalizeSearch(`${w.fullName} ${w.cedula} ${w.workCenter}`).includes(normalizeSearch(workerSearch)))
+                  .slice(0, 40)
+                  .map((w) => {
+                    const active = selectedWorkers.some((x) => x.workerId === w.id);
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedWorkers((prev) =>
+                            active
+                              ? prev.filter((x) => x.workerId !== w.id)
+                              : [...prev, { workerId: w.id, workerName: w.fullName, workerCedula: w.cedula }]
+                          )
+                        }
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                          active
+                            ? 'bg-kalpe-primary text-kalpe-primaryInk'
+                            : 'border border-kalpe-border bg-kalpe-surface text-kalpe-ink'
+                        }`}
+                      >
+                        {w.fullName} ({w.cedula})
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="space-y-2 rounded-xl border border-kalpe-border p-3">

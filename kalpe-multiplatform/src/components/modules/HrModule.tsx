@@ -2,17 +2,15 @@ import React, { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
+  Ban,
   CheckCircle2,
   Download,
   Edit3,
-  FileSpreadsheet,
+  PackageCheck,
   Plus,
   Printer,
   Trash2,
-  UserCheck,
-  UserMinus,
   UserPlus,
-  Users,
   Wallet,
 } from 'lucide-react';
 import type {
@@ -21,10 +19,10 @@ import type {
   ImportEntityType,
   PayrollRecord,
   RecruitmentCandidate,
-  Worker,
 } from '../../lib/types';
 import {
   createGenericWorkspaceRecord,
+  createPurchaseRequest,
   deleteGenericWorkspaceRecord,
   hireCandidateToWorker,
   updateGenericWorkspaceRecord,
@@ -72,40 +70,26 @@ const CANDIDATE_STAGES: RecruitmentCandidate['stage'][] = [
   'DESCARTADO',
 ];
 
-export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, onOpenImport }) => {
+export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
   const bcvRate = snapshot.settings?.bcvRate || 45;
 
-  const [tab, setTab] = useState<'payroll' | 'recruitment' | 'workers'>('payroll');
+  // 1:1 APK Parity: RRHH owns ONLY 2 tabs (Nómina y Selección). Personal belongs strictly to EPPModule.
+  const [tab, setTab] = useState<'payroll' | 'recruitment'>('payroll');
   const [search, setSearch] = useState('');
-  const [workerStatusFilter, setWorkerStatusFilter] = useState<'ACTIVO' | 'RETIRADO' | 'PRESTAMO' | 'TODOS'>('ACTIVO');
   const [subFilter, setSubFilter] = useState('TODOS');
   const [busy, setBusy] = useState(false);
 
   // Modals
-  const [workerModal, setWorkerModal] = useState(false);
-  const [editWorker, setEditWorker] = useState<Worker | null>(null);
   const [payModal, setPayModal] = useState(false);
   const [editPay, setEditPay] = useState<PayrollRecord | null>(null);
+  const [voidTarget, setVoidTarget] = useState<PayrollRecord | null>(null);
+  const [voidReason, setVoidReason] = useState('');
   const [candModal, setCandModal] = useState(false);
   const [editCand, setEditCand] = useState<RecruitmentCandidate | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ col: string; id: string; label: string } | null>(null);
-
-  // Worker form
-  const [wCed, setWCed] = useState('');
-  const [wName, setWName] = useState('');
-  const [wRole, setWRole] = useState('');
-  const [wCenter, setWCenter] = useState('');
-  const [wHire, setWHire] = useState(todayIso());
-  const [wShirt, setWShirt] = useState('');
-  const [wPants, setWPants] = useState('');
-  const [wBoot, setWBoot] = useState('');
-  const [wStart, setWStart] = useState('08:00');
-  const [wEnd, setWEnd] = useState('17:00');
-  const [wDays, setWDays] = useState('LUN-VIE');
-  const [wInter, setWInter] = useState(false);
 
   // Payroll form (aligned 1:1 with firestore.rules)
   const [prWorkerId, setPrWorkerId] = useState('');
@@ -125,7 +109,7 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
   const [prRef, setPrRef] = useState('');
   const [prNotes, setPrNotes] = useState('');
 
-  // Candidate form
+  // Candidate form (with technicalTestNotes, medicalExamNotes, fitted sizes)
   const [caName, setCaName] = useState('');
   const [caCed, setCaCed] = useState('');
   const [caPhone, setCaPhone] = useState('');
@@ -134,13 +118,19 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
   const [caRole, setCaRole] = useState('');
   const [caCenter, setCaCenter] = useState('');
   const [caStage, setCaStage] = useState<RecruitmentCandidate['stage']>('POSTULADO');
+  const [caDecisionReason, setCaDecisionReason] = useState('');
   const [caSalary, setCaSalary] = useState('0');
   const [caIntDate, setCaIntDate] = useState(todayIso());
   const [caScore, setCaScore] = useState('80');
+  const [caTechNotes, setCaTechNotes] = useState('');
   const [caMed, setCaMed] = useState('PENDIENTE');
+  const [caMedNotes, setCaMedNotes] = useState('');
   const [caShirt, setCaShirt] = useState('M');
   const [caPants, setCaPants] = useState('32');
   const [caBoot, setCaBoot] = useState('42');
+  const [caFitShirt, setCaFitShirt] = useState('');
+  const [caFitPants, setCaFitPants] = useState('');
+  const [caFitBoot, setCaFitBoot] = useState('');
   const [caUnifCond, setCaUnifCond] = useState<'NUEVO' | 'USADO' | 'UN24' | 'UM24'>('NUEVO');
   const [caNotes, setCaNotes] = useState('');
 
@@ -151,91 +141,40 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
   const companyPayroll = useMemo(() => snapshot.payrollRecords.filter((p) => p.companyId === cid), [snapshot.payrollRecords, cid]);
   const companyCands = useMemo(() => snapshot.candidates.filter((c) => c.companyId === cid), [snapshot.candidates, cid]);
 
-  const filteredWorkers = useMemo(() => {
-    const q = normalizeSearch(search);
-    return scopedWorkers.filter((w) => {
-      if (workerStatusFilter === 'ACTIVO' && w.status !== 'ACTIVO') return false;
-      if (workerStatusFilter === 'RETIRADO' && w.status !== 'RETIRADO') return false;
-      if (workerStatusFilter === 'PRESTAMO' && !w.isLoanedIn) return false;
-      if (!q) return true;
-      return normalizeSearch(`${w.fullName} ${w.cedula} ${w.role} ${w.workCenter}`).includes(q);
-    });
-  }, [scopedWorkers, search, workerStatusFilter]);
-
   const filteredPayroll = useMemo(() => {
     const q = normalizeSearch(search);
-    return companyPayroll.filter((p) => (subFilter === 'TODOS' || p.status === subFilter) && (!q || normalizeSearch(`${p.workerName} ${p.workerCedula} ${p.periodLabel} ${p.workCenter} ${p.settlementReason || ''}`).includes(q)));
+    return companyPayroll.filter(
+      (p) =>
+        (subFilter === 'TODOS' || p.status === subFilter) &&
+        (!q || normalizeSearch(`${p.workerName} ${p.workerCedula} ${p.periodLabel} ${p.workCenter} ${p.settlementReason || ''}`).includes(q))
+    );
   }, [companyPayroll, search, subFilter]);
+
+  const payrollGroupedBySede = useMemo(() => {
+    const groups = new Map<string, { sede: string; totalUsd: number; items: PayrollRecord[] }>();
+    for (const p of filteredPayroll) {
+      const sede = (p.workCenter || company?.shortName || 'SIN SEDE').trim().toUpperCase();
+      const prev = groups.get(sede) || { sede, totalUsd: 0, items: [] };
+      if (p.status !== 'ANULADA') prev.totalUsd += p.netPayUsd;
+      prev.items.push(p);
+      groups.set(sede, prev);
+    }
+    return Array.from(groups.values()).sort((a, b) => a.sede.localeCompare(b.sede));
+  }, [filteredPayroll, company?.shortName]);
 
   const filteredCands = useMemo(() => {
     const q = normalizeSearch(search);
-    return companyCands.filter((c) => (subFilter === 'TODOS' || c.stage === subFilter) && (!q || normalizeSearch(`${c.fullName} ${c.cedula} ${c.targetRole} ${c.phone}`).includes(q)));
+    return companyCands.filter(
+      (c) =>
+        (subFilter === 'TODOS' || c.stage === subFilter) &&
+        (!q || normalizeSearch(`${c.fullName} ${c.cedula} ${c.targetRole} ${c.phone} ${c.targetWorkCenter}`).includes(q))
+    );
   }, [companyCands, search, subFilter]);
 
-  const activeCount = scopedWorkers.filter((w) => w.status === 'ACTIVO').length;
-  const retiredCount = scopedWorkers.filter((w) => w.status === 'RETIRADO').length;
-  const loanedCount = scopedWorkers.filter((w) => w.isLoanedIn).length;
   const totalPayrollUsd = companyPayroll.filter((p) => p.status !== 'ANULADA').reduce((s, p) => s + p.netPayUsd, 0);
-
-  const openWorkerForm = (w?: Worker) => {
-    setEditWorker(w || null);
-    setWCed(w?.cedula || '');
-    setWName(w?.fullName || '');
-    setWRole(w?.role || '');
-    setWCenter(w?.workCenter || '');
-    setWHire(w?.hireDate || todayIso());
-    setWShirt(w?.shirtSize || '');
-    setWPants(w?.pantsSize || '');
-    setWBoot(w?.bootSize || '');
-    setWStart(w?.workStartTime || '08:00');
-    setWEnd(w?.workEndTime || '17:00');
-    setWDays(w?.workDaysPattern || 'LUN-VIE');
-    setWInter(Boolean(w?.isInterdiario));
-    setWorkerModal(true);
-  };
-
-  const saveWorker = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!company || !wsId) return;
-    setBusy(true);
-    const payload = {
-      companyId: editWorker?.companyId || company.id,
-      companyName: editWorker?.companyName || company.name,
-      cedula: wCed.trim().toUpperCase(),
-      fullName: wName.trim().toUpperCase(),
-      role: wRole.trim().toUpperCase(),
-      workCenter: wCenter.trim(),
-      status: editWorker?.status || 'ACTIVO',
-      hireDate: wHire,
-      exitDate: editWorker?.exitDate || '',
-      shirtSize: wShirt.trim().toUpperCase(),
-      pantsSize: wPants.trim().toUpperCase(),
-      bootSize: wBoot.trim().toUpperCase(),
-      workStartTime: wStart.trim(),
-      workEndTime: wEnd.trim(),
-      workDaysPattern: wDays.trim(),
-      isInterdiario: wInter,
-    };
-    try {
-      if (editWorker) await updateGenericWorkspaceRecord(db, wsId, 'workers', editWorker.id, payload);
-      else await createGenericWorkspaceRecord(db, wsId, 'workers', 'wrk', { ...payload, userId: user.uid });
-      onNotify('Trabajador guardado.');
-      setWorkerModal(false);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error guardando trabajador', 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const toggleWorkerStatus = async (w: Worker) => {
-    const next = w.status === 'ACTIVO' ? 'RETIRADO' : 'ACTIVO';
-    await updateGenericWorkspaceRecord(db, wsId, 'workers', w.id, {
-      status: next,
-      exitDate: next === 'RETIRADO' ? todayIso() : '',
-    });
-    onNotify(`${w.fullName} marcado como ${next}.`);
-  };
+  const paidPayrollUsd = companyPayroll.filter((p) => p.status === 'PAGADA').reduce((s, p) => s + p.netPayUsd, 0);
+  const readyToHireCount = companyCands.filter((c) => c.stage === 'SELECCIONADO').length;
+  const hiredCount = companyCands.filter((c) => c.stage === 'CONTRATADO').length;
 
   const openPayForm = (r?: PayrollRecord) => {
     setEditPay(r || null);
@@ -312,6 +251,23 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
     }
   };
 
+  const confirmVoidPayroll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidTarget || !wsId) return;
+    setBusy(true);
+    try {
+      await updateGenericWorkspaceRecord(db, wsId, 'payroll_records', voidTarget.id, {
+        status: 'ANULADA',
+        voidReason: voidReason.trim() || 'Anulado por RRHH',
+      });
+      onNotify(`Recibo de ${voidTarget.workerName} anulado.`);
+      setVoidTarget(null);
+      setVoidReason('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const openCandForm = (c?: RecruitmentCandidate) => {
     setEditCand(c || null);
     setCaName(c?.fullName || '');
@@ -322,14 +278,20 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
     setCaRole(c?.targetRole || '');
     setCaCenter(c?.targetWorkCenter || '');
     setCaStage(c?.stage || 'POSTULADO');
+    setCaDecisionReason(c?.decisionReason || '');
     setCaSalary(String(c?.salaryExpectationUsd ?? 0));
     setCaIntDate(c?.interviewDate || todayIso());
     setCaScore(String(c?.technicalTestScore ?? 80));
+    setCaTechNotes(c?.technicalTestNotes || '');
     setCaMed(c?.medicalExamStatus || 'PENDIENTE');
+    setCaMedNotes(c?.medicalExamNotes || '');
     setCaShirt(c?.declaredShirtSize || 'M');
     setCaPants(c?.declaredPantsSize || '32');
     setCaBoot(c?.declaredBootSize || '42');
-    setCaUnifCond('NUEVO');
+    setCaFitShirt(c?.fittedShirtSize || '');
+    setCaFitPants(c?.fittedPantsSize || '');
+    setCaFitBoot(c?.fittedBootSize || '');
+    setCaUnifCond((c?.uniformCondition as typeof caUnifCond) || 'NUEVO');
     setCaNotes(c?.interviewNotes || '');
     setCandModal(true);
   };
@@ -348,13 +310,19 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
       targetRole: caRole.trim().toUpperCase(),
       targetWorkCenter: caCenter.trim(),
       stage: caStage,
+      decisionReason: caDecisionReason.trim(),
       salaryExpectationUsd: Math.max(0, parseFloat(caSalary) || 0),
       interviewDate: caIntDate,
       technicalTestScore: Math.max(0, Math.min(100, parseInt(caScore, 10) || 0)),
-      medicalExamStatus: caMed,
+      technicalTestNotes: caTechNotes.trim(),
+      medicalExamStatus: caMed.trim(),
+      medicalExamNotes: caMedNotes.trim(),
       declaredShirtSize: caShirt.trim().toUpperCase(),
       declaredPantsSize: caPants.trim().toUpperCase(),
       declaredBootSize: caBoot.trim().toUpperCase(),
+      fittedShirtSize: caFitShirt.trim().toUpperCase(),
+      fittedPantsSize: caFitPants.trim().toUpperCase(),
+      fittedBootSize: caFitBoot.trim().toUpperCase(),
       uniformCondition: caUnifCond,
       interviewNotes: caNotes.trim(),
     };
@@ -370,27 +338,107 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
     }
   };
 
+  const requestUniformForCandidate = async (c: RecruitmentCandidate) => {
+    if (!wsId || !company) return;
+    setBusy(true);
+    try {
+      const shirt = c.fittedShirtSize || c.declaredShirtSize || 'M';
+      const pants = c.fittedPantsSize || c.declaredPantsSize || '32';
+      const boot = c.fittedBootSize || c.declaredBootSize || '42';
+      const code = await createPurchaseRequest(db, wsId, user, role, company, {
+        title: `Dotación Inicial RRHH — ${c.fullName}`,
+        supplierId: '',
+        supplierName: 'Almacén / Dotación Interna EPP',
+        urgency: 'ALTA',
+        justification: `Solicitud automática desde Selección RRHH para ${c.fullName} (${c.cedula}) · Sede: ${c.targetWorkCenter || company.shortName} · Condición: ${c.uniformCondition || 'NUEVO'}`,
+        items: [
+          {
+            productId: '',
+            sku: `EPP-CAM-${shirt}`,
+            description: `Camisa / Chemise Uniforme Talla ${shirt} (${c.uniformCondition || 'NUEVO'})`,
+            uom: 'UND',
+            quantity: 2,
+            unitCostUsd: 0,
+            ivaPercent: 0,
+            rubro: 'UNIFORMES_EPP',
+          },
+          {
+            productId: '',
+            sku: `EPP-PAN-${pants}`,
+            description: `Pantalón Operativo Talla ${pants} (${c.uniformCondition || 'NUEVO'})`,
+            uom: 'UND',
+            quantity: 2,
+            unitCostUsd: 0,
+            ivaPercent: 0,
+            rubro: 'UNIFORMES_EPP',
+          },
+          {
+            productId: '',
+            sku: `EPP-BOT-${boot}`,
+            description: `Botas de Seguridad Talla ${boot}`,
+            uom: 'PAR',
+            quantity: 1,
+            unitCostUsd: 0,
+            ivaPercent: 0,
+            rubro: 'UNIFORMES_EPP',
+          },
+        ],
+      });
+      await updateGenericWorkspaceRecord(db, wsId, 'recruitment_candidates', c.id, {
+        uniformRequestedToWarehouse: true,
+      });
+      onNotify(`Solicitud de uniforme ${code} enviada a Almacén/Compras para ${c.fullName}.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error solicitando uniforme', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <SectionHeader
-        title="Talento Humano, Nómina y Reclutamiento"
-        subtitle={`Gestión de nómina integral, prestaciones, liquidaciones y selección para ${company?.name || ''}`}
+        title="RRHH, Nómina y Selección"
+        subtitle={`Gestión de nómina integral por sede, prestaciones, liquidaciones y reclutamiento de ${company?.name || ''}`}
         actions={
           <>
-            {onOpenImport && (
-              <button type="button" onClick={() => onOpenImport('WORKERS')} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
-                <FileSpreadsheet className="h-3.5 w-3.5" /> Importar Personal
-              </button>
-            )}
             <button
               type="button"
               onClick={() => {
-                if (tab === 'workers') {
-                  exportRowsToCsv(`personal_${company?.shortName}.csv`, ['Cédula', 'Nombre', 'Cargo', 'Sede', 'Estado', 'Horario', 'Camisa', 'Pantalón', 'Bota'], filteredWorkers.map((w) => [w.cedula, w.fullName, w.role, w.workCenter, w.isLoanedIn ? 'PRESTAMO' : w.status, `${w.workStartTime || ''}-${w.workEndTime || ''}`, w.shirtSize, w.pantsSize, w.bootSize]));
-                } else if (tab === 'payroll') {
-                  exportRowsToCsv(`nomina_${company?.shortName}.csv`, ['Periodo', 'Trabajador', 'Cédula', 'Motivo', 'Base', 'Cestaticket', 'Bonos/Vac/Prest', 'Deducciones', 'Neto USD', 'Estado'], filteredPayroll.map((p) => [p.periodLabel, p.workerName, p.workerCedula, p.settlementReason || 'REGULAR', p.baseSalaryUsd, p.cestaticketUsd || 0, p.bonusesUsd + (p.nonSalaryBonusesUsd || 0) + (p.weekendHolidayBonusUsd || 0) + (p.vacationPayUsd || 0) + (p.prestacionesUsd || 0) + (p.liquidationUsd || 0), p.deductionsUsd, p.netPayUsd, p.status]));
+                if (tab === 'payroll') {
+                  exportRowsToCsv(
+                    `nomina_${company?.shortName}.csv`,
+                    ['Periodo', 'Sede', 'Trabajador', 'Cédula', 'Motivo', 'Base', 'Cestaticket', 'Bonos/Vac/Prest', 'Deducciones', 'Neto USD', 'Estado'],
+                    filteredPayroll.map((p) => [
+                      p.periodLabel,
+                      p.workCenter,
+                      p.workerName,
+                      p.workerCedula,
+                      p.settlementReason || 'REGULAR',
+                      p.baseSalaryUsd,
+                      p.cestaticketUsd || 0,
+                      p.bonusesUsd + (p.nonSalaryBonusesUsd || 0) + (p.weekendHolidayBonusUsd || 0) + (p.vacationPayUsd || 0) + (p.prestacionesUsd || 0) + (p.liquidationUsd || 0),
+                      p.deductionsUsd,
+                      p.netPayUsd,
+                      p.status,
+                    ])
+                  );
                 } else {
-                  exportRowsToCsv(`candidatos_${company?.shortName}.csv`, ['Nombre', 'Cédula', 'Cargo', 'Etapa', 'Puntaje', 'Médico', 'Teléfono'], filteredCands.map((c) => [c.fullName, c.cedula, c.targetRole, c.stage, c.technicalTestScore || 0, c.medicalExamStatus || '', c.phone]));
+                  exportRowsToCsv(
+                    `candidatos_${company?.shortName}.csv`,
+                    ['Nombre', 'Cédula', 'Cargo', 'Sede', 'Etapa', 'Puntaje', 'Médico', 'Tallas Probadas', 'Teléfono'],
+                    filteredCands.map((c) => [
+                      c.fullName,
+                      c.cedula,
+                      c.targetRole,
+                      c.targetWorkCenter,
+                      c.stage,
+                      c.technicalTestScore || 0,
+                      c.medicalExamStatus || '',
+                      `${c.fittedShirtSize || c.declaredShirtSize || '-'}/${c.fittedPantsSize || c.declaredPantsSize || '-'}/${c.fittedBootSize || c.declaredBootSize || '-'}`,
+                      c.phone,
+                    ])
+                  );
                 }
               }}
               className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
@@ -399,24 +447,20 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (tab === 'workers') openWorkerForm();
-                else if (tab === 'payroll') openPayForm();
-                else openCandForm();
-              }}
+              onClick={() => (tab === 'payroll' ? openPayForm() : openCandForm())}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
-              <Plus className="h-3.5 w-3.5" /> {tab === 'payroll' ? 'Nuevo Recibo' : tab === 'recruitment' ? 'Nuevo Candidato' : 'Nuevo Trabajador'}
+              <Plus className="h-3.5 w-3.5" /> {tab === 'payroll' ? 'Nuevo Recibo' : 'Nuevo Candidato'}
             </button>
           </>
         }
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile label="Nómina Acumulada" value={formatUsd(totalPayrollUsd)} helper={`${companyPayroll.length} recibos · ${formatBs(totalPayrollUsd, bcvRate)}`} tone="primary" onClick={() => setTab('payroll')} />
-        <StatTile label="Personal Activo" value={String(activeCount)} tone="emerald" helper={`${loanedCount} en préstamo entrante`} onClick={() => setTab('workers')} />
-        <StatTile label="Candidatos Selección" value={String(companyCands.length)} helper={`${companyCands.filter((c) => c.stage === 'SELECCIONADO').length} listos para contratar`} onClick={() => setTab('recruitment')} />
-        <StatTile label="Personal Retirado" value={String(retiredCount)} helper="Histórico disponible" onClick={() => { setTab('workers'); setWorkerStatusFilter('RETIRADO'); }} />
+        <StatTile label="Nómina Activa" value={formatUsd(totalPayrollUsd)} helper={`${companyPayroll.filter((p) => p.status !== 'ANULADA').length} recibos · ${formatBs(totalPayrollUsd, bcvRate)}`} tone="primary" onClick={() => setTab('payroll')} />
+        <StatTile label="Nómina Pagada" value={formatUsd(paidPayrollUsd)} helper={formatBs(paidPayrollUsd, bcvRate)} tone="emerald" onClick={() => setTab('payroll')} />
+        <StatTile label="En Selección" value={String(companyCands.length)} helper={`${readyToHireCount} seleccionados listos`} onClick={() => setTab('recruitment')} />
+        <StatTile label="Contratados" value={String(hiredCount)} helper="Incorporados a Personal y EPP" onClick={() => setTab('recruitment')} />
       </div>
 
       <TabPills
@@ -429,25 +473,16 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
         tabs={[
           { id: 'payroll', label: 'Nómina y Liquidaciones', count: companyPayroll.length, icon: <Wallet className="h-3.5 w-3.5" /> },
           { id: 'recruitment', label: 'Selección y Reclutamiento', count: companyCands.length, icon: <UserPlus className="h-3.5 w-3.5" /> },
-          { id: 'workers', label: 'Directorio Personal', count: activeCount, icon: <Users className="h-3.5 w-3.5" /> },
         ]}
       />
 
       <SearchFilterBar
         search={search}
         onSearchChange={setSearch}
-        placeholder="Buscar trabajador, cédula, cargo, periodo..."
-        resultCount={tab === 'workers' ? filteredWorkers.length : tab === 'payroll' ? filteredPayroll.length : filteredCands.length}
+        placeholder={tab === 'payroll' ? 'Buscar trabajador, cédula, sede, periodo...' : 'Buscar candidato, cédula, cargo, sede...'}
+        resultCount={tab === 'payroll' ? filteredPayroll.length : filteredCands.length}
       >
-        {tab === 'workers' && (
-          <select value={workerStatusFilter} onChange={(e) => setWorkerStatusFilter(e.target.value as typeof workerStatusFilter)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs font-semibold">
-            <option value="ACTIVO">Activos ({activeCount})</option>
-            <option value="PRESTAMO">Préstamo entrante ({loanedCount})</option>
-            <option value="RETIRADO">Retirados ({retiredCount})</option>
-            <option value="TODOS">Todos ({scopedWorkers.length})</option>
-          </select>
-        )}
-        {tab === 'payroll' && (
+        {tab === 'payroll' ? (
           <select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
             <option value="TODOS">Estado: Todos</option>
             <option value="BORRADOR">Borrador</option>
@@ -455,8 +490,7 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
             <option value="PAGADA">Pagada</option>
             <option value="ANULADA">Anulada</option>
           </select>
-        )}
-        {tab === 'recruitment' && (
+        ) : (
           <select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
             <option value="TODOS">Todas las etapas</option>
             {CANDIDATE_STAGES.map((st) => <option key={st} value={st}>{st}</option>)}
@@ -466,30 +500,50 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
 
       {tab === 'payroll' && (
         filteredPayroll.length === 0 ? (
-          <EmptyState title="Sin recibos de nómina" subtitle="Emite recibos quincenales, vacaciones, prestaciones o liquidaciones con cálculo BCV." />
+          <EmptyState title="Sin recibos de nómina" subtitle="Emite recibos quincenales, vacaciones, prestaciones o liquidaciones agrupados por sede con cálculo BCV." />
         ) : (
-          <div className="space-y-2.5">
-            {filteredPayroll.map((p) => (
-              <div key={p.id} className="flex flex-col justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs sm:flex-row sm:items-center">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold">{p.workerName}</span>
-                    <StatusBadge label={p.settlementReason || 'REGULAR'} tone="neutral" />
-                    <StatusBadge label={p.status} tone={p.status === 'PAGADA' ? 'emerald' : p.status === 'APROBADA' ? 'primary' : p.status === 'ANULADA' ? 'crimson' : 'amber'} />
+          <div className="space-y-4">
+            {payrollGroupedBySede.map((grp) => (
+              <div key={grp.sede} className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/60 px-4 py-2 text-xs">
+                  <div className="font-extrabold uppercase tracking-wide text-kalpe-primary">
+                    Sede: {grp.sede} <span className="ml-1 font-mono text-[11px] font-semibold text-kalpe-inkMuted">({grp.items.length} recibos)</span>
                   </div>
-                  <div className="text-[11px] text-kalpe-inkMuted">{p.periodLabel} · {p.workerCedula} · {p.role} · {p.workCenter || '—'}</div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="mr-2 text-right font-mono">
-                    <div className="text-sm font-bold">{formatUsd(p.netPayUsd)}</div>
-                    <div className="text-[10px] text-kalpe-inkMuted">{formatBs(p.netPayUsd, p.bcvRate || bcvRate)}</div>
+                  <div className="font-mono font-bold">
+                    Subtotal: {formatUsd(grp.totalUsd)} <span className="text-[11px] text-kalpe-inkMuted">· {formatBs(grp.totalUsd, bcvRate)}</span>
                   </div>
-                  <button type="button" onClick={() => printPayrollReceiptDocument(p, company, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border p-1.5" title="Imprimir recibo"><Printer className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => openPayForm(p)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                  {p.status === 'BORRADOR' && <button type="button" onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'payroll_records', p.id, { status: 'APROBADA' }).then(() => onNotify('Nómina aprobada.'))} className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk">Aprobar</button>}
-                  {p.status === 'APROBADA' && <button type="button" onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'payroll_records', p.id, { status: 'PAGADA' }).then(() => onNotify('Nómina marcada pagada.'))} className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"><CheckCircle2 className="inline h-3 w-3" /> Pagar</button>}
-                  <button type="button" onClick={() => setDeleteTarget({ col: 'payroll_records', id: p.id, label: p.workerName })} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
+                {grp.items.map((p) => (
+                  <div key={p.id} className="flex flex-col justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs sm:flex-row sm:items-center">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold">{p.workerName}</span>
+                        <StatusBadge label={p.settlementReason || 'REGULAR'} tone="neutral" />
+                        <StatusBadge label={p.status} tone={p.status === 'PAGADA' ? 'emerald' : p.status === 'APROBADA' ? 'primary' : p.status === 'ANULADA' ? 'crimson' : 'amber'} />
+                      </div>
+                      <div className="text-[11px] text-kalpe-inkMuted">{p.periodLabel} · {p.workerCedula} · {p.role}</div>
+                      {p.status === 'ANULADA' && p.voidReason && (
+                        <div className="mt-1 text-[11px] text-kalpe-crimson">Motivo anulación: {p.voidReason}</div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="mr-2 text-right font-mono">
+                        <div className="text-sm font-bold">{formatUsd(p.netPayUsd)}</div>
+                        <div className="text-[10px] text-kalpe-inkMuted">{formatBs(p.netPayUsd, p.bcvRate || bcvRate)}</div>
+                      </div>
+                      <button type="button" onClick={() => printPayrollReceiptDocument(p, company, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border p-1.5" title="Imprimir recibo"><Printer className="h-3.5 w-3.5" /></button>
+                      <button type="button" onClick={() => openPayForm(p)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar"><Edit3 className="h-3.5 w-3.5" /></button>
+                      {p.status === 'BORRADOR' && <button type="button" onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'payroll_records', p.id, { status: 'APROBADA' }).then(() => onNotify('Nómina aprobada.'))} className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk">Aprobar</button>}
+                      {p.status === 'APROBADA' && <button type="button" onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'payroll_records', p.id, { status: 'PAGADA' }).then(() => onNotify('Nómina marcada pagada.'))} className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"><CheckCircle2 className="inline h-3 w-3" /> Pagar</button>}
+                      {p.status !== 'ANULADA' && (
+                        <button type="button" onClick={() => { setVoidTarget(p); setVoidReason(''); }} className="rounded-lg border border-kalpe-amber/50 p-1.5 text-kalpe-amber" title="Anular recibo">
+                          <Ban className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <button type="button" onClick={() => setDeleteTarget({ col: 'payroll_records', id: p.id, label: p.workerName })} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
+                  </div>
+                ))}
               </div>
             ))}
           </div>
@@ -498,32 +552,64 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
 
       {tab === 'recruitment' && (
         filteredCands.length === 0 ? (
-          <EmptyState title="Sin candidatos en selección" subtitle="Registra postulantes con puntaje técnico, examen médico y tallas para incorporarlos en un clic." />
+          <EmptyState title="Sin candidatos en selección" subtitle="Registra postulantes con evaluación técnica, examen médico, tallas declaradas/probadas y solicitud de uniforme." />
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {filteredCands.map((c) => (
-              <div key={c.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-bold">{c.fullName}</div>
-                    <div className="font-mono text-[10px] text-kalpe-inkMuted">{c.cedula} · {c.phone}</div>
+              <div key={c.id} className="flex flex-col justify-between rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-bold">{c.fullName}</div>
+                      <div className="font-mono text-[10px] text-kalpe-inkMuted">{c.cedula} · {c.phone}</div>
+                    </div>
+                    <StatusBadge label={c.stage} tone={c.stage === 'CONTRATADO' ? 'emerald' : c.stage === 'DESCARTADO' || c.stage === 'NO_CALIFICO' ? 'crimson' : 'primary'} />
                   </div>
-                  <StatusBadge label={c.stage} tone={c.stage === 'CONTRATADO' ? 'emerald' : c.stage === 'DESCARTADO' || c.stage === 'NO_CALIFICO' ? 'crimson' : 'primary'} />
+                  <div className="mt-2 text-[11px] text-kalpe-inkMuted">
+                    Cargo: <strong>{c.targetRole}</strong> {c.targetWorkCenter ? `· Sede ${c.targetWorkCenter}` : ''} · Asp. {formatUsd(c.salaryExpectationUsd)}
+                  </div>
+                  <div className="text-[10px] text-kalpe-inkMuted">
+                    Prueba: <strong>{c.technicalTestScore ?? '—'} pts</strong> {c.technicalTestNotes ? `(${c.technicalTestNotes})` : ''}
+                  </div>
+                  <div className="text-[10px] text-kalpe-inkMuted">
+                    Médico: <strong>{c.medicalExamStatus || 'PENDIENTE'}</strong> {c.medicalExamNotes ? `· ${c.medicalExamNotes}` : ''}
+                  </div>
+                  <div className="mt-1 font-mono text-[10px] text-kalpe-inkMuted">
+                    Tallas Decl: {c.declaredShirtSize || '-'}/{c.declaredPantsSize || '-'}/{c.declaredBootSize || '-'}
+                    {(c.fittedShirtSize || c.fittedPantsSize || c.fittedBootSize) && (
+                      <> · Probadas: <strong>{c.fittedShirtSize || '-'}/{c.fittedPantsSize || '-'}/{c.fittedBootSize || '-'}</strong></>
+                    )}
+                  </div>
+                  {c.uniformRequestedToWarehouse && (
+                    <div className="mt-1.5">
+                      <StatusBadge label="Uniforme Solicitado a Almacén" tone="emerald" />
+                    </div>
+                  )}
                 </div>
-                <div className="mt-2 text-[11px] text-kalpe-inkMuted">Cargo: <strong>{c.targetRole}</strong> · Asp. {formatUsd(c.salaryExpectationUsd)}</div>
-                <div className="text-[10px] text-kalpe-inkMuted">Prueba: {c.technicalTestScore ?? '—'} pts · Médico: {c.medicalExamStatus || 'PENDIENTE'}</div>
                 <div className="mt-3 flex flex-wrap justify-end gap-1.5">
+                  {!c.uniformRequestedToWarehouse && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void requestUniformForCandidate(c)}
+                      className="flex items-center gap-1 rounded-lg border border-kalpe-primary/60 px-2 py-1.5 text-[11px] font-bold text-kalpe-primary hover:bg-kalpe-primary/10"
+                      title="Solicitar Uniforme a Almacén"
+                    >
+                      <PackageCheck className="h-3 w-3" /> Solicitar Uniforme
+                    </button>
+                  )}
                   {c.stage !== 'CONTRATADO' && company && (
                     <button
                       type="button"
-                      onClick={() => void hireCandidateToWorker(db, wsId, user, role, company, c).then(() => onNotify(`${c.fullName} contratado e incorporado a personal activo.`))}
+                      disabled={busy}
+                      onClick={() => void hireCandidateToWorker(db, wsId, user, role, company, c).then(() => onNotify(`${c.fullName} contratado e incorporado al módulo Personal y EPP.`))}
                       className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
                     >
                       <UserPlus className="h-3 w-3" /> Contratar
                     </button>
                   )}
-                  <button type="button" onClick={() => openCandForm(c)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => setDeleteTarget({ col: 'recruitment_candidates', id: c.id, label: c.fullName })} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => openCandForm(c)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar"><Edit3 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => setDeleteTarget({ col: 'recruitment_candidates', id: c.id, label: c.fullName })} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
               </div>
             ))}
@@ -531,84 +617,13 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
         )
       )}
 
-      {tab === 'workers' && (
-        filteredWorkers.length === 0 ? (
-          <EmptyState title="Sin trabajadores en este filtro" subtitle="Por defecto solo se muestra personal ACTIVO." />
-        ) : (
-          <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
-                <tr>
-                  <th className="px-4 py-3">Trabajador</th>
-                  <th className="px-4 py-3">Cargo / Horario</th>
-                  <th className="px-4 py-3">Sede / Centro</th>
-                  <th className="px-4 py-3">Estado</th>
-                  <th className="px-4 py-3 text-right">Acciones</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-kalpe-border">
-                {filteredWorkers.map((w) => (
-                  <tr key={w.id} className="hover:bg-kalpe-surfaceAlt/40">
-                    <td className="px-4 py-3"><div className="font-bold">{w.fullName}</div><div className="font-mono text-[10px] text-kalpe-inkMuted">{w.cedula}</div></td>
-                    <td className="px-4 py-3">
-                      <div>{w.role}</div>
-                      {w.workDaysPattern && <div className="text-[10px] text-kalpe-inkMuted">{w.workDaysPattern} ({w.workStartTime || '08:00'}-{w.workEndTime || '17:00'})</div>}
-                    </td>
-                    <td className="px-4 py-3">{w.workCenter || '—'}{w.isLoanedIn && <div className="text-[10px] text-kalpe-primary">Desde {w.loanOriginCompany}</div>}</td>
-                    <td className="px-4 py-3"><StatusBadge label={w.isLoanedIn ? 'PRÉSTAMO' : w.status} tone={w.isLoanedIn ? 'primary' : w.status === 'ACTIVO' ? 'emerald' : 'neutral'} /></td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="flex justify-end gap-1">
-                        <button type="button" onClick={() => openWorkerForm(w)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar"><Edit3 className="h-3.5 w-3.5" /></button>
-                        {!w.isLoanedIn && (
-                          <button type="button" onClick={() => void toggleWorkerStatus(w)} className="rounded-lg border border-kalpe-border p-1.5" title={w.status === 'ACTIVO' ? 'Retirar' : 'Reingresar'}>
-                            {w.status === 'ACTIVO' ? <UserMinus className="h-3.5 w-3.5 text-kalpe-crimson" /> : <UserCheck className="h-3.5 w-3.5 text-kalpe-emerald" />}
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
-      )}
-
-      {/* Worker Modal */}
-      <ModalDialog open={workerModal} title={editWorker ? 'Editar Trabajador' : 'Nuevo Trabajador'} size="md" onClose={() => setWorkerModal(false)}>
-        <form onSubmit={saveWorker} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Cédula *"><input required minLength={4} value={wCed} onChange={(e) => setWCed(e.target.value)} className={inputCls} /></Field>
-            <Field label="Fecha ingreso"><input type="date" value={wHire} onChange={(e) => setWHire(e.target.value)} className={inputCls} /></Field>
-          </div>
-          <Field label="Nombre completo *"><input required minLength={2} value={wName} onChange={(e) => setWName(e.target.value)} className={inputCls} /></Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Cargo *"><input required value={wRole} onChange={(e) => setWRole(e.target.value)} className={inputCls} /></Field>
-            <Field label="Centro / Sede"><input value={wCenter} onChange={(e) => setWCenter(e.target.value)} className={inputCls} /></Field>
-            <Field label="Hora entrada"><input type="time" value={wStart} onChange={(e) => setWStart(e.target.value)} className={inputCls} /></Field>
-            <Field label="Hora salida"><input type="time" value={wEnd} onChange={(e) => setWEnd(e.target.value)} className={inputCls} /></Field>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-4">
-            <Field label="Días Laborales"><input value={wDays} onChange={(e) => setWDays(e.target.value)} className={inputCls} /></Field>
-            <Field label="Camisa"><input value={wShirt} onChange={(e) => setWShirt(e.target.value)} className={inputCls} /></Field>
-            <Field label="Pantalón"><input value={wPants} onChange={(e) => setWPants(e.target.value)} className={inputCls} /></Field>
-            <Field label="Bota"><input value={wBoot} onChange={(e) => setWBoot(e.target.value)} className={inputCls} /></Field>
-          </div>
-          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={wInter} onChange={(e) => setWInter(e.target.checked)} /> Régimen Interdiario</label>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setWorkerModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
-          </div>
-        </form>
-      </ModalDialog>
-
       {/* Payroll Modal */}
       <ModalDialog open={payModal} title={editPay ? 'Editar Recibo Nómina' : 'Nuevo Recibo de Nómina / Liquidación'} size="lg" onClose={() => setPayModal(false)}>
         <form onSubmit={savePayroll} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Trabajador *">
               <select required value={prWorkerId} onChange={(e) => setPrWorkerId(e.target.value)} className={inputCls}>
-                {scopedWorkers.map((w) => <option key={w.id} value={w.id}>{w.fullName} ({w.cedula})</option>)}
+                {scopedWorkers.map((w) => <option key={w.id} value={w.id}>{w.fullName} ({w.cedula}) · {w.workCenter || 'Sin sede'}</option>)}
               </select>
             </Field>
             <Field label="Motivo de Pago">
@@ -647,6 +662,19 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
         </form>
       </ModalDialog>
 
+      {/* Void Payroll Modal */}
+      <ModalDialog open={Boolean(voidTarget)} title={`Anular Recibo — ${voidTarget?.workerName || ''}`} size="sm" onClose={() => setVoidTarget(null)}>
+        <form onSubmit={confirmVoidPayroll} className="space-y-3">
+          <Field label="Motivo de anulación *">
+            <input required minLength={3} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} placeholder="Ej: Error en cálculo de cestaticket" className={inputCls} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setVoidTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-amber px-4 py-2 text-xs font-bold text-white">Confirmar Anulación</button>
+          </div>
+        </form>
+      </ModalDialog>
+
       {/* Candidate Modal */}
       <ModalDialog open={candModal} title={editCand ? 'Editar Candidato' : 'Nuevo Candidato'} size="lg" onClose={() => setCandModal(false)}>
         <form onSubmit={saveCand} className="space-y-3">
@@ -667,10 +695,19 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Fecha entrevista"><input type="date" value={caIntDate} onChange={(e) => setCaIntDate(e.target.value)} className={inputCls} /></Field>
             <Field label="Puntaje prueba (0-100)"><input type="number" min="0" max="100" value={caScore} onChange={(e) => setCaScore(e.target.value)} className={inputCls} /></Field>
-            <Field label="Examen médico"><input value={caMed} onChange={(e) => setCaMed(e.target.value)} className={inputCls} /></Field>
-            <Field label="Camisa"><input value={caShirt} onChange={(e) => setCaShirt(e.target.value)} className={inputCls} /></Field>
-            <Field label="Pantalón"><input value={caPants} onChange={(e) => setCaPants(e.target.value)} className={inputCls} /></Field>
-            <Field label="Bota"><input value={caBoot} onChange={(e) => setCaBoot(e.target.value)} className={inputCls} /></Field>
+            <Field label="Examen médico"><input value={caMed} onChange={(e) => setCaMed(e.target.value)} placeholder="APTO / PENDIENTE" className={inputCls} /></Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Notas de prueba técnica"><input value={caTechNotes} onChange={(e) => setCaTechNotes(e.target.value)} placeholder="Dominio equipos, química, puntualidad" className={inputCls} /></Field>
+            <Field label="Observaciones examen médico"><input value={caMedNotes} onChange={(e) => setCaMedNotes(e.target.value)} placeholder="Pre-empleo LOPCYMAT" className={inputCls} /></Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Camisa Declarada"><input value={caShirt} onChange={(e) => setCaShirt(e.target.value)} className={inputCls} /></Field>
+            <Field label="Pantalón Declarado"><input value={caPants} onChange={(e) => setCaPants(e.target.value)} className={inputCls} /></Field>
+            <Field label="Bota Declarada"><input value={caBoot} onChange={(e) => setCaBoot(e.target.value)} className={inputCls} /></Field>
+            <Field label="Camisa Probada (Fitting)"><input value={caFitShirt} onChange={(e) => setCaFitShirt(e.target.value)} placeholder="Igual o ajustada" className={inputCls} /></Field>
+            <Field label="Pantalón Probado (Fitting)"><input value={caFitPants} onChange={(e) => setCaFitPants(e.target.value)} placeholder="Igual o ajustada" className={inputCls} /></Field>
+            <Field label="Bota Probada (Fitting)"><input value={caFitBoot} onChange={(e) => setCaFitBoot(e.target.value)} placeholder="Igual o ajustada" className={inputCls} /></Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Dirección"><input value={caAddress} onChange={(e) => setCaAddress(e.target.value)} className={inputCls} /></Field>
@@ -683,6 +720,7 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
               </select>
             </Field>
           </div>
+          <Field label="Motivo de decisión / etapa"><input value={caDecisionReason} onChange={(e) => setCaDecisionReason(e.target.value)} className={inputCls} /></Field>
           <Field label="Notas de entrevista"><textarea rows={2} value={caNotes} onChange={(e) => setCaNotes(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setCandModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>

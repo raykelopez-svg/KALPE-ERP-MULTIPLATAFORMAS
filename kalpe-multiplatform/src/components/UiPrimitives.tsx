@@ -1,5 +1,53 @@
 import React from 'react';
 import { X, Search } from 'lucide-react';
+import type { Company } from '../lib/types';
+import {
+  getCompanyBrandColor,
+  getCompanyInitials,
+  resolveCompanyLogoSrc,
+} from '../lib/formatters';
+
+export const CompanyLogoBadge: React.FC<{
+  company?: Pick<Company, 'id' | 'name' | 'shortName' | 'customLogoBase64'> | null;
+  fallbackName?: string;
+  size?: number;
+  className?: string;
+}> = ({ company, fallbackName, size = 40, className = '' }) => {
+  const effectiveCompany: Pick<Company, 'id' | 'name' | 'shortName' | 'customLogoBase64'> | null =
+    company || (fallbackName ? { id: '', name: fallbackName, shortName: fallbackName, customLogoBase64: '' } : null);
+  const logoSrc = resolveCompanyLogoSrc(effectiveCompany);
+  const initials = getCompanyInitials(effectiveCompany);
+  const bg = getCompanyBrandColor(effectiveCompany);
+  const fontSize = Math.max(9, Math.min(20, Math.round(size * (initials.length >= 3 ? 0.33 : 0.4))));
+
+  return (
+    <div
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        backgroundColor: logoSrc ? '#FFFFFF' : bg,
+      }}
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-xl border ${
+        logoSrc ? 'border-kalpe-border bg-white p-0.5' : 'border-white/30'
+      } shadow-sm ${className}`}
+    >
+      {logoSrc ? (
+        <img
+          src={logoSrc}
+          alt={`Logo ${effectiveCompany?.shortName || effectiveCompany?.name || 'Empresa'}`}
+          className="h-full w-full object-contain"
+        />
+      ) : (
+        <span
+          style={{ fontSize: `${fontSize}px` }}
+          className="select-none font-extrabold tracking-tight text-white"
+        >
+          {initials}
+        </span>
+      )}
+    </div>
+  );
+};
 
 export const SectionHeader: React.FC<{
   title: string;

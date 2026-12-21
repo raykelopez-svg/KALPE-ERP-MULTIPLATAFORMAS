@@ -12,7 +12,7 @@ import {
 } from '../../lib/types';
 import { saveNoteTemplateConfig } from '../../lib/erpService';
 import { previewNoteTemplateSample } from '../../lib/formatters';
-import { Field, SectionHeader, inputCls } from '../UiPrimitives';
+import { CompanyLogoBadge, Field, SectionHeader, inputCls } from '../UiPrimitives';
 
 interface Props {
   db: Firestore;
@@ -21,6 +21,13 @@ interface Props {
   snapshot: ErpSnapshot;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
 }
+
+const PDF_COLOR_PRESETS = [
+  { label: 'Marina / Esmeralda', primary: '#1B365D', accent: '#0F766E' },
+  { label: 'Grafito / Ámbar', primary: '#1F2937', accent: '#D97706' },
+  { label: 'Vino / Azul', primary: '#7F1D1D', accent: '#1D4ED8' },
+  { label: 'Bosque / Teal', primary: '#14532D', accent: '#0D9488' },
+];
 
 function buildDefaultTemplate(
   company: Company | null,
@@ -181,6 +188,24 @@ export const NoteTemplateStudioModule: React.FC<Props> = ({ db, user, role, snap
             <Field label="Firma Derecha"><input value={form.signatureRightLabel} onChange={(e) => setForm({ ...form, signatureRightLabel: e.target.value })} className={inputCls} /></Field>
           </div>
 
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-semibold text-kalpe-inkMuted">Paletas Corporativas Rápidas</span>
+            <div className="flex flex-wrap gap-2">
+              {PDF_COLOR_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setForm({ ...form, primaryColorHex: preset.primary, accentColorHex: preset.accent })}
+                  className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 px-2.5 py-1.5 text-[11px] font-semibold hover:border-kalpe-primary"
+                >
+                  <span className="h-3 w-3 rounded-full" style={{ backgroundColor: preset.primary }} />
+                  <span className="h-3 w-3 rounded-full" style={{ backgroundColor: preset.accent }} />
+                  <span>{preset.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-5">
             <Field label="Posición Logo">
               <select value={form.logoPosition} onChange={(e) => setForm({ ...form, logoPosition: e.target.value as NoteTemplateConfig['logoPosition'] })} className={inputCls}>
@@ -215,15 +240,25 @@ export const NoteTemplateStudioModule: React.FC<Props> = ({ db, user, role, snap
             <label className="flex items-center gap-2"><input type="checkbox" checked={form.showSignatures} onChange={(e) => setForm({ ...form, showSignatures: e.target.checked })} /> Mostrar Caja de 3 Firmas</label>
           </div>
 
-          {/* Vista previa visual rápida */}
+          {/* Vista previa visual rápida con Logo Corporativo real */}
           <div className="rounded-xl border border-kalpe-border bg-white p-4 text-[11px] text-slate-900 shadow-sm">
-            <div className="flex items-start justify-between pb-2" style={{ borderBottom: `3px solid ${form.primaryColorHex}`, flexDirection: form.logoPosition === 'RIGHT' ? 'row-reverse' : 'row' }}>
-              <div>
-                <div className="text-sm font-extrabold" style={{ color: form.primaryColorHex }}>{company?.name || 'Kalpe ERP'}</div>
-                <div className="text-[10px] text-slate-500">RIF: {company?.rif || 'J-00000000-0'}</div>
-                {form.headerNote && <div className="text-[10px] font-bold" style={{ color: form.accentColorHex }}>{form.headerNote}</div>}
+            <div
+              className="flex items-start justify-between gap-3 pb-2"
+              style={{
+                borderBottom: `3px solid ${form.primaryColorHex}`,
+                flexDirection: form.logoPosition === 'RIGHT' ? 'row-reverse' : form.logoPosition === 'CENTER' ? 'column' : 'row',
+                alignItems: form.logoPosition === 'CENTER' ? 'center' : 'flex-start',
+              }}
+            >
+              <div className={`flex items-center gap-2.5 ${form.logoPosition === 'CENTER' ? 'flex-col text-center' : ''}`}>
+                <CompanyLogoBadge company={company} size={Math.max(24, Math.min(64, Math.round(36 * form.logoScale)))} />
+                <div>
+                  <div className="text-sm font-extrabold" style={{ color: form.primaryColorHex }}>{company?.name || 'Kalpe ERP'}</div>
+                  <div className="text-[10px] text-slate-500">RIF: {company?.rif || 'J-00000000-0'}</div>
+                  {form.headerNote && <div className="text-[10px] font-bold" style={{ color: form.accentColorHex }}>{form.headerNote}</div>}
+                </div>
               </div>
-              <div className="text-right">
+              <div className={form.logoPosition === 'CENTER' ? 'text-center' : form.logoPosition === 'RIGHT' ? 'text-left' : 'text-right'}>
                 <div className="font-extrabold uppercase" style={{ color: form.primaryColorHex }}>{form.customTitle}</div>
                 {form.customSubtitle && <div className="text-[10px] text-slate-500">{form.customSubtitle}</div>}
                 {form.showCodes && <div className="font-mono text-xs font-bold">DOC-00001</div>}

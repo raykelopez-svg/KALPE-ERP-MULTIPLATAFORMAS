@@ -4,10 +4,13 @@ import type { Firestore } from 'firebase/firestore';
 import QRCode from 'qrcode';
 import {
   ArrowLeftRight,
+  ChevronDown,
+  ChevronUp,
   Download,
   Edit3,
   ExternalLink,
   History,
+  ImagePlus,
   MapPin,
   Plus,
   QrCode,
@@ -18,6 +21,7 @@ import {
 import type {
   ClientSite,
   Company,
+  DirectoryContact,
   ErpRole,
   ErpSnapshot,
   ImportEntityType,
@@ -49,12 +53,14 @@ import {
 import {
   belongsToCompanyInviteCode,
   classifyProductRubro,
+  encodeImageFileToLogoBase64,
   exportRowsToCsv,
   formatQty,
   formatUsd,
   normalizeSearch,
 } from '../../lib/formatters';
 import {
+  CompanyLogoBadge,
   ConfirmDialog,
   EmptyState,
   Field,
@@ -187,7 +193,12 @@ export const CatalogsModule: React.FC<Props> = ({
   const [cWhPct, setCWhPct] = useState<0 | 75 | 100>(75);
   const [cPreNe, setCPreNe] = useState('NE');
   const [cPreOc, setCPreOc] = useState('OC');
+  const [cCustomLogo, setCCustomLogo] = useState('');
+  const [cLogoBusy, setCLogoBusy] = useState(false);
+  const [cPdfExpanded, setCPdfExpanded] = useState(false);
   const [cHeader, setCHeader] = useState('');
+  const [cDeliveryIntro, setCDeliveryIntro] = useState('');
+  const [cMachineryIntro, setCMachineryIntro] = useState('');
   const [cFooter, setCFooter] = useState('');
 
   // Client form (full APK fields)
@@ -204,12 +215,18 @@ export const CatalogsModule: React.FC<Props> = ({
   const [clVac, setClVac] = useState('0');
   const [clUniform, setClUniform] = useState('');
   const [clEppFreq, setClEppFreq] = useState('MENSUAL');
+  const [clEppProfile, setClEppProfile] = useState('');
   const [clStart, setClStart] = useState('07:00');
   const [clEnd, setClEnd] = useState('16:00');
   const [clPattern, setClPattern] = useState('LUN-VIE');
+  const [clInterdiario, setClInterdiario] = useState(false);
+  const [clVisitMins, setClVisitMins] = useState('60');
   const [clDot, setClDot] = useState('');
   const [clRif, setClRif] = useState('');
   const [clLegal, setClLegal] = useState('');
+  const [clFiscalAddr, setClFiscalAddr] = useState('');
+  const [clEmails, setClEmails] = useState('');
+  const [clContacts, setClContacts] = useState<DirectoryContact[]>([]);
   const [clTerms, setClTerms] = useState('CONTADO');
   const [clNotes, setClNotes] = useState('');
   const [clActive, setClActive] = useState(true);
@@ -227,6 +244,8 @@ export const CatalogsModule: React.FC<Props> = ({
   const [sMins, setSMins] = useState('0');
   const [sPhone, setSPhone] = useState('');
   const [sWa, setSWa] = useState('');
+  const [sEmails, setSEmails] = useState('');
+  const [sContacts, setSContacts] = useState<DirectoryContact[]>([]);
   const [sContact, setSContact] = useState('');
   const [sCat, setSCat] = useState('');
   const [sAddr, setSAddr] = useState('');
@@ -314,6 +333,51 @@ export const CatalogsModule: React.FC<Props> = ({
     await updateWorkspaceSettings(db, wsId, user, { customStockCategories: [...current, clean] });
     setNewCategoryName('');
     onNotify(`Categoría "${clean}" agregada.`);
+  };
+
+  const removeCustomCategory = async (cat: string) => {
+    if (!wsId) return;
+    const current = snapshot.settings?.customStockCategories || [];
+    await updateWorkspaceSettings(db, wsId, user, {
+      customStockCategories: current.filter((c) => c !== cat),
+    });
+    onNotify(`Categoría "${cat}" eliminada.`);
+  };
+
+  const exportInventorySheetsCsv = () => {
+    const sheets: Array<{ key: string; label: string }> = [
+      { key: 'PRODUCTOS_LIMPIEZA', label: 'Limpieza_Quimicos' },
+      { key: 'MATERIALES_LIMPIEZA', label: 'Materiales_Limpieza' },
+      { key: 'UNIFORMES_EPP', label: 'Uniformes_EPP' },
+      { key: 'MAQUINARIA', label: 'Maquinaria' },
+    ];
+    let exportedCount = 0;
+    sheets.forEach((sh) => {
+      const items = companyProducts.filter((p) => classifyProductRubro(p).key === sh.key);
+      if (items.length > 0) {
+        exportedCount++;
+        exportRowsToCsv(
+          `inventario_${company?.shortName || 'kalpe'}_${sh.label}.csv`,
+          ['SKU', 'Categoría', 'Descripción', 'UOM', 'Stock', 'Mínimo', 'Costo USD', 'Valor Total'],
+          items.map((p) => [
+            p.sku,
+            p.category,
+            p.description,
+            p.uom,
+            p.currentStock,
+            p.minStock,
+            p.averageCostUsd.toFixed(2),
+            (p.currentStock * p.averageCostUsd).toFixed(2),
+          ])
+        );
+      }
+    });
+    onNotify(
+      exportedCount > 0
+        ? `Exportadas ${exportedCount} hojas CSV separadas por rubro.`
+        : 'No hay productos para exportar por rubro.',
+      exportedCount > 0 ? 'success' : 'error'
+    );
   };
 
   const openProductForm = (p?: Product) => {
@@ -492,9 +556,29 @@ export const CatalogsModule: React.FC<Props> = ({
     setCWhPct(c?.withholdingPercent ?? 75);
     setCPreNe(c?.prefixNe || 'NE');
     setCPreOc(c?.prefixOc || 'OC');
+    setCCustomLogo(c?.customLogoBase64 || '');
+    setCPdfExpanded(false);
     setCHeader(c?.pdfHeaderNote || '');
+    setCDeliveryIntro(c?.pdfDeliveryIntro || '');
+    setCMachineryIntro(c?.pdfMachineryIntro || '');
     setCFooter(c?.pdfFooterNote || '');
     setCmpModal(true);
+  };
+
+  const handleCompanyLogoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setCLogoBusy(true);
+    try {
+      const b64 = await encodeImageFileToLogoBase64(file);
+      setCCustomLogo(b64);
+      onNotify('Logo optimizado y listo (1:1). Guarda los cambios para aplicar en toda la empresa.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo procesar la imagen', 'error');
+    } finally {
+      setCLogoBusy(false);
+    }
   };
 
   const saveCompany = async (e: React.FormEvent) => {
@@ -514,12 +598,15 @@ export const CatalogsModule: React.FC<Props> = ({
         withholdingPercent: cWhPct,
         prefixNe: cPreNe.toUpperCase(),
         prefixOc: cPreOc.toUpperCase(),
+        customLogoBase64: cCustomLogo,
         pdfHeaderNote: cHeader,
+        pdfDeliveryIntro: cDeliveryIntro,
+        pdfMachineryIntro: cMachineryIntro,
         pdfFooterNote: cFooter,
       };
       if (editCmp) {
         await updateCompany(db, wsId, user, role, editCmp.id, payload);
-        onNotify('Datos fiscales de la empresa actualizados.');
+        onNotify('Empresa y logo corporativo actualizados.');
       } else {
         await createCompany(db, wsId, user, role, payload);
         onNotify('Nueva empresa creada.');
@@ -547,12 +634,18 @@ export const CatalogsModule: React.FC<Props> = ({
     setClVac(String(cl?.vacationerCount ?? 0));
     setClUniform(cl?.uniformType || '');
     setClEppFreq(cl?.eppFrequency || 'MENSUAL');
+    setClEppProfile(cl?.eppProfileNotes || '');
     setClStart(cl?.workStartTime || '07:00');
     setClEnd(cl?.workEndTime || '16:00');
     setClPattern(cl?.workDaysPattern || 'LUN-VIE');
+    setClInterdiario(Boolean(cl?.isInterdiario));
+    setClVisitMins(String(cl?.visitDurationMinutes ?? 60));
     setClDot(cl?.dotationSummary || '');
     setClRif(cl?.rif || '');
     setClLegal(cl?.legalName || '');
+    setClFiscalAddr(cl?.fiscalAddress || '');
+    setClEmails((cl?.corporateEmails || []).join(', '));
+    setClContacts(cl?.contacts || []);
     setClTerms(cl?.paymentTerms || 'CONTADO');
     setClNotes(cl?.commercialNotes || '');
     setClActive(cl?.active !== false);
@@ -564,26 +657,37 @@ export const CatalogsModule: React.FC<Props> = ({
     if (!wsId || !cid) return;
     setBusy(true);
     try {
+      const parsedEmails = clEmails
+        .split(/[,;\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const cleanContacts = clContacts.filter((c) => c.name.trim() || c.phone.trim() || c.email.trim());
       const payload: Partial<ClientSite> & { name: string } = {
         name: clName,
         address: clAddr,
         mapsUrl: clMaps,
         ...(typeof clLat === 'number' ? { latitude: clLat } : {}),
         ...(typeof clLng === 'number' ? { longitude: clLng } : {}),
-        contactName: clContact,
-        contactPhone: clPhone,
+        contactName: clContact || cleanContacts[0]?.name || '',
+        contactPhone: clPhone || cleanContacts[0]?.phone || '',
         assignedLeaderName: clLeader,
         operatorCount: parseInt(clOps, 10) || 0,
         utilityCount: parseInt(clUtil, 10) || 0,
         vacationerCount: parseInt(clVac, 10) || 0,
         uniformType: clUniform,
         eppFrequency: clEppFreq,
+        eppProfileNotes: clEppProfile,
         workStartTime: clStart,
         workEndTime: clEnd,
         workDaysPattern: clPattern,
+        isInterdiario: clInterdiario,
+        visitDurationMinutes: parseInt(clVisitMins, 10) || 0,
         dotationSummary: clDot,
         rif: clRif,
         legalName: clLegal,
+        fiscalAddress: clFiscalAddr,
+        corporateEmails: parsedEmails,
+        contacts: cleanContacts,
         paymentTerms: clTerms,
         commercialNotes: clNotes,
         active: clActive,
@@ -617,6 +721,8 @@ export const CatalogsModule: React.FC<Props> = ({
     setSMins(String(s?.travelMinutes ?? 0));
     setSPhone(s?.phone || '');
     setSWa(s?.whatsapp || '');
+    setSEmails((s?.emails || []).join(', '));
+    setSContacts(s?.contacts || []);
     setSContact(s?.contactName || '');
     setSCat(s?.category || '');
     setSAddr(s?.address || '');
@@ -633,6 +739,11 @@ export const CatalogsModule: React.FC<Props> = ({
     if (!wsId) return;
     setBusy(true);
     try {
+      const parsedEmails = sEmails
+        .split(/[,;\s]+/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+      const cleanContacts = sContacts.filter((c) => c.name.trim() || c.phone.trim() || c.email.trim());
       const payload: Partial<Supplier> & { name: string } = {
         name: sName,
         rif: sRif,
@@ -644,9 +755,11 @@ export const CatalogsModule: React.FC<Props> = ({
         corridor: sCorr,
         distanceKm: parseFloat(sDist) || 0,
         travelMinutes: parseInt(sMins, 10) || 0,
-        phone: sPhone,
+        phone: sPhone || cleanContacts[0]?.phone || '',
         whatsapp: sWa,
-        contactName: sContact,
+        emails: parsedEmails,
+        contacts: cleanContacts,
+        contactName: sContact || cleanContacts[0]?.name || '',
         category: sCat,
         address: sAddr,
         mapsUrl: sMaps,
@@ -701,9 +814,14 @@ export const CatalogsModule: React.FC<Props> = ({
               </button>
             )}
             {tab === 'inventory' && (
-              <button type="button" onClick={() => setCatManagerOpen(true)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
-                <Tag className="h-3.5 w-3.5" /> Categorías
-              </button>
+              <>
+                <button type="button" onClick={() => setCatManagerOpen(true)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
+                  <Tag className="h-3.5 w-3.5" /> Categorías
+                </button>
+                <button type="button" onClick={exportInventorySheetsCsv} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
+                  <Download className="h-3.5 w-3.5" /> Excel por Hojas
+                </button>
+              </>
             )}
             {tab !== 'companies' && (
               <button type="button" onClick={exportCurrentCsv} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
@@ -761,20 +879,6 @@ export const CatalogsModule: React.FC<Props> = ({
               : filteredClients.length
           }
         >
-          {tab === 'inventory' && (
-            <>
-              <select value={rubroFilter} onChange={(e) => setRubroFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-                <option value="TODOS">Rubro: Todos</option>
-                <option value="UNIFORMES_EPP">Uniformes y EPP</option>
-                <option value="PRODUCTOS_LIMPIEZA">Productos Limpieza</option>
-                <option value="MATERIALES_LIMPIEZA">Materiales Limpieza</option>
-                <option value="MAQUINARIA">Maquinaria</option>
-              </select>
-              <label className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-                <input type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} /> Solo bajo mínimo
-              </label>
-            </>
-          )}
           {tab === 'clients' && (
             <select value={clientActiveFilter} onChange={(e) => setClientActiveFilter(e.target.value as typeof clientActiveFilter)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
               <option value="TODOS">Todos</option>
@@ -783,6 +887,45 @@ export const CatalogsModule: React.FC<Props> = ({
             </select>
           )}
         </SearchFilterBar>
+      )}
+
+      {tab === 'inventory' && (
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { id: 'TODOS', label: 'Todos', low: false },
+            { id: 'PRODUCTOS_LIMPIEZA', label: 'Limpieza Quím.', low: false },
+            { id: 'MATERIALES_LIMPIEZA', label: 'Materiales Limp.', low: false },
+            { id: 'UNIFORMES_EPP', label: 'Uniformes y EPP', low: false },
+            { id: 'MAQUINARIA', label: 'Maquinaria', low: false },
+            { id: 'BAJO_MINIMO', label: 'Bajo Mínimo', low: true },
+          ].map((chip) => {
+            const active = chip.low ? lowOnly : !lowOnly && rubroFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => {
+                  if (chip.low) {
+                    setLowOnly(true);
+                    setRubroFilter('TODOS');
+                  } else {
+                    setLowOnly(false);
+                    setRubroFilter(chip.id);
+                  }
+                }}
+                className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+                  active
+                    ? chip.low
+                      ? 'bg-kalpe-crimson text-white'
+                      : 'bg-kalpe-primary text-kalpe-primaryInk'
+                    : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:text-kalpe-ink'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
       )}
 
       {/* 1. INVENTORY */}
@@ -925,6 +1068,9 @@ export const CatalogsModule: React.FC<Props> = ({
                   <div>Condiciones: {s.paymentTerms} · {s.pricesIncludeIva ? 'Incl. IVA' : '+ IVA'} · Mín: {formatUsd(s.minOrderUsd)}</div>
                   <div>Corredor: {s.corridor || '—'} ({s.distanceKm || 0} km · {s.travelMinutes || 0} min)</div>
                   <div>Tel: {s.phone || '—'} {s.fixedFreightUsd > 0 ? `· Flete: ${formatUsd(s.fixedFreightUsd)}` : ''}</div>
+                  {(s.emails?.length || s.contacts?.length) ? (
+                    <div className="truncate">{s.contacts?.length || 0} contacto(s) · {s.emails?.[0] || ''}</div>
+                  ) : null}
                 </div>
                 <div className="mt-3 flex items-center justify-end gap-1.5">
                   {s.mapsUrl && (
@@ -957,8 +1103,9 @@ export const CatalogsModule: React.FC<Props> = ({
                 <div className="mt-2 space-y-0.5 text-[11px] text-kalpe-inkMuted">
                   <div>Contacto: <strong className="text-kalpe-ink">{c.contactName || '—'}</strong> {c.contactPhone}</div>
                   <div>Líder: {c.assignedLeaderName || '—'} · Op: {c.operatorCount || 0} / Util: {c.utilityCount || 0} / Vac: {c.vacationerCount || 0}</div>
-                  <div>Horario: {c.workStartTime || '07:00'}-{c.workEndTime || '16:00'} ({c.workDaysPattern || 'LUN-VIE'})</div>
+                  <div>Horario: {c.workStartTime || '07:00'}-{c.workEndTime || '16:00'} ({c.workDaysPattern || 'LUN-VIE'}) {c.isInterdiario ? '· Interdiario' : ''}</div>
                   {c.dotationSummary && <div className="truncate">Dotación: {c.dotationSummary}</div>}
+                  {c.eppProfileNotes && <div className="truncate text-kalpe-primary">EPP: {c.eppProfileNotes}</div>}
                 </div>
                 <div className="mt-3 flex items-center justify-end gap-1.5">
                   {c.mapsUrl && (
@@ -979,26 +1126,29 @@ export const CatalogsModule: React.FC<Props> = ({
           {company && (
             <div className="rounded-2xl border border-kalpe-primary/60 bg-kalpe-surface p-5">
               <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-                <div className="space-y-1">
-                  <StatusBadge label="EMPRESA ACTIVA" tone="primary" />
-                  <h3 className="text-lg font-extrabold">{company.name}</h3>
-                  <div className="text-xs text-kalpe-inkMuted">
-                    RIF {company.rif} · {company.warehouseName} · Retención IVA: {company.withholdingPercent}% · Prefijos: {company.prefixNe}/{company.prefixOc}
-                  </div>
-                  <div className="text-xs">
-                    Códigos exclusivos activos:{' '}
-                    {activeCompanyCodes(company).length > 0 ? (
-                      <span className="font-mono font-bold text-kalpe-emerald">
-                        {activeCompanyCodes(company).map((c) => c.code).join(', ')}
-                      </span>
-                    ) : (
-                      <span className="font-semibold text-kalpe-amber">Sin código activo (créalo en Equipo)</span>
-                    )}
+                <div className="flex items-start gap-3.5">
+                  <CompanyLogoBadge company={company} size={52} />
+                  <div className="space-y-1">
+                    <StatusBadge label="EMPRESA ACTIVA" tone="primary" />
+                    <h3 className="text-lg font-extrabold">{company.name}</h3>
+                    <div className="text-xs text-kalpe-inkMuted">
+                      RIF {company.rif} · {company.warehouseName} · Retención IVA: {company.withholdingPercent}% · Prefijos: {company.prefixNe}/{company.prefixOc}
+                    </div>
+                    <div className="text-xs">
+                      Códigos exclusivos activos:{' '}
+                      {activeCompanyCodes(company).length > 0 ? (
+                        <span className="font-mono font-bold text-kalpe-emerald">
+                          {activeCompanyCodes(company).map((c) => c.code).join(', ')}
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-kalpe-amber">Sin código activo (créalo en Equipo)</span>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => openCompanyForm(company)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border px-3 py-2 text-xs font-bold hover:border-kalpe-primary">
-                    <Edit3 className="h-3.5 w-3.5" /> Editar datos fiscales
+                    <Edit3 className="h-3.5 w-3.5" /> Editar datos y logo
                   </button>
                   <button type="button" onClick={() => setQrCmp(company)} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primaryInk">
                     <QrCode className="h-3.5 w-3.5" /> Código y QR
@@ -1011,12 +1161,15 @@ export const CatalogsModule: React.FC<Props> = ({
           <div className="grid gap-3 sm:grid-cols-2">
             {snapshot.companies.filter((c) => c.id !== company?.id).map((c) => (
               <div key={c.id} className="flex items-center justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-bold">{c.name}</div>
-                  <div className="font-mono text-[11px] text-kalpe-inkMuted">{c.rif} · {activeCompanyCodes(c).length} código(s)</div>
+                <div className="flex min-w-0 items-center gap-3">
+                  <CompanyLogoBadge company={c} size={42} />
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-bold">{c.name}</div>
+                    <div className="font-mono text-[11px] text-kalpe-inkMuted">{c.rif} · {activeCompanyCodes(c).length} código(s)</div>
+                  </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  <button type="button" onClick={() => openCompanyForm(c)} className="rounded-xl border border-kalpe-border p-2" title="Editar"><Edit3 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => openCompanyForm(c)} className="rounded-xl border border-kalpe-border p-2" title="Editar datos y logo"><Edit3 className="h-3.5 w-3.5" /></button>
                   <button type="button" onClick={() => setQrCmp(c)} className="rounded-xl border border-kalpe-border p-2" title="QR"><QrCode className="h-3.5 w-3.5" /></button>
                   {onRequestSwitchCompany && (
                     <button type="button" onClick={() => void onRequestSwitchCompany(c)} className="rounded-xl border border-kalpe-border px-3 py-2 text-xs font-bold hover:border-kalpe-primary">
@@ -1037,9 +1190,25 @@ export const CatalogsModule: React.FC<Props> = ({
             <input value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} placeholder="Ej: EQUIPOS DE ALTURA" className={inputCls} />
             <button type="submit" className="shrink-0 rounded-xl bg-kalpe-primary px-3 py-2 font-bold text-kalpe-primaryInk">Agregar</button>
           </form>
-          <div className="flex flex-wrap gap-1.5">
-            {stockCategories.map((c) => <StatusBadge key={c} label={c} tone="neutral" />)}
+          <div className="space-y-1.5">
+            <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Categorías Base</div>
+            <div className="flex flex-wrap gap-1.5">
+              {DEFAULT_STOCK_CATEGORIES.map((c) => <StatusBadge key={c} label={c} tone="neutral" />)}
+            </div>
           </div>
+          {(snapshot.settings?.customStockCategories || []).length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Personalizadas</div>
+              <div className="flex flex-wrap gap-1.5">
+                {(snapshot.settings?.customStockCategories || []).map((c) => (
+                  <span key={c} className="inline-flex items-center gap-1.5 rounded-full border border-kalpe-primary/30 bg-kalpe-primary/10 px-2.5 py-1 text-[11px] font-bold text-kalpe-primary">
+                    {c}
+                    <button type="button" onClick={() => void removeCustomCategory(c)} className="text-kalpe-crimson hover:opacity-80" title="Eliminar categoría">×</button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </ModalDialog>
 
@@ -1166,8 +1335,41 @@ export const CatalogsModule: React.FC<Props> = ({
       </ModalDialog>
 
       {/* Company Modal */}
-      <ModalDialog open={cmpModal} title={editCmp ? `Editar ${editCmp.shortName}` : 'Nueva Empresa'} size="md" onClose={() => setCmpModal(false)}>
+      <ModalDialog open={cmpModal} title={editCmp ? `Editar ${editCmp.shortName}` : 'Nueva Empresa'} size="lg" onClose={() => setCmpModal(false)}>
         <form onSubmit={saveCompany} className="space-y-3">
+          {/* Logo Corporativo 1:1 (exacto APK) */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3.5">
+            <div className="flex items-center gap-3">
+              <CompanyLogoBadge
+                company={{
+                  id: editCmp?.id || '',
+                  shortName: cShort || editCmp?.shortName || 'EMP',
+                  name: cName || editCmp?.name || 'Empresa',
+                  customLogoBase64: cCustomLogo,
+                }}
+                size={56}
+              />
+              <div>
+                <div className="text-xs font-bold">Logo Corporativo (1:1)</div>
+                <div className="text-[11px] text-kalpe-inkMuted">
+                  {cCustomLogo ? 'Logo personalizado cargado · Aparece en barra lateral y PDFs.' : 'Opcional. Recorta márgenes blancos automáticamente a 512×512.'}
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primaryInk">
+                <ImagePlus className="h-3.5 w-3.5" />
+                {cLogoBusy ? 'Procesando...' : cCustomLogo ? 'Cambiar Logo' : 'Insertar Logo'}
+                <input type="file" accept="image/*" className="hidden" onChange={handleCompanyLogoPick} disabled={cLogoBusy} />
+              </label>
+              {cCustomLogo && (
+                <button type="button" onClick={() => setCCustomLogo('')} className="rounded-xl border border-kalpe-crimson/40 px-3 py-2 text-xs font-bold text-kalpe-crimson">
+                  Quitar logo
+                </button>
+              )}
+            </div>
+          </div>
+
           <Field label="Razón Social *"><input required value={cName} onChange={(e) => setCName(e.target.value)} className={inputCls} /></Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Nombre corto *"><input required value={cShort} onChange={(e) => setCShort(e.target.value)} className={inputCls} /></Field>
@@ -1185,11 +1387,29 @@ export const CatalogsModule: React.FC<Props> = ({
             <div className="flex-1"><Field label="Dirección Fiscal / Base de Salida"><input value={cAddr} onChange={(e) => setCAddr(e.target.value)} className={inputCls} /></Field></div>
             <button type="button" onClick={() => setPinTarget('COMPANY')} className="mt-5 flex items-center gap-1 rounded-xl border border-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primary"><MapPin className="h-3.5 w-3.5" /> Mapa</button>
           </div>
-          <Field label="Nota encabezado PDF"><input value={cHeader} onChange={(e) => setCHeader(e.target.value)} className={inputCls} /></Field>
-          <Field label="Pie de página PDF"><input value={cFooter} onChange={(e) => setCFooter(e.target.value)} className={inputCls} /></Field>
+
+          <div className="rounded-xl border border-kalpe-border p-3">
+            <button
+              type="button"
+              onClick={() => setCPdfExpanded((v) => !v)}
+              className="flex w-full items-center justify-between text-xs font-bold"
+            >
+              <span>Plantillas de Texto para PDFs (Encabezado, Entregas, Maquinaria, Pie)</span>
+              {cPdfExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+            {cPdfExpanded && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <Field label="Nota encabezado PDF"><input value={cHeader} onChange={(e) => setCHeader(e.target.value)} className={inputCls} /></Field>
+                <Field label="Intro Notas de Entrega PDF"><input value={cDeliveryIntro} onChange={(e) => setCDeliveryIntro(e.target.value)} className={inputCls} /></Field>
+                <Field label="Intro Actas Maquinaria PDF"><input value={cMachineryIntro} onChange={(e) => setCMachineryIntro(e.target.value)} className={inputCls} /></Field>
+                <Field label="Pie de página PDF"><input value={cFooter} onChange={(e) => setCFooter(e.target.value)} className={inputCls} /></Field>
+              </div>
+            )}
+          </div>
+
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setCmpModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
+            <button type="submit" disabled={busy || cLogoBusy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
           </div>
         </form>
       </ModalDialog>
@@ -1217,19 +1437,21 @@ export const CatalogsModule: React.FC<Props> = ({
         )}
       </ModalDialog>
 
-      {/* Client Modal (Full APK fields + Pin) */}
+      {/* Client Modal (Full APK fields + Pin + Multi-Contacts) */}
       <ModalDialog open={cliModal} title={editCli ? 'Editar Estructura de Cliente' : 'Nueva Estructura de Cliente'} size="lg" onClose={() => setCliModal(false)}>
         <form onSubmit={saveClient} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Nombre de sede / cliente *"><input required value={clName} onChange={(e) => setClName(e.target.value)} className={inputCls} /></Field>
             <Field label="RIF Cliente"><input value={clRif} onChange={(e) => setClRif(e.target.value)} className={inputCls} /></Field>
+            <Field label="Razón Social"><input value={clLegal} onChange={(e) => setClLegal(e.target.value)} className={inputCls} /></Field>
+            <Field label="Dirección Fiscal"><input value={clFiscalAddr} onChange={(e) => setClFiscalAddr(e.target.value)} className={inputCls} /></Field>
           </div>
           <div className="flex gap-2">
-            <div className="flex-1"><Field label="Dirección"><input value={clAddr} onChange={(e) => setClAddr(e.target.value)} className={inputCls} /></Field></div>
+            <div className="flex-1"><Field label="Dirección Operativa / Sede"><input value={clAddr} onChange={(e) => setClAddr(e.target.value)} className={inputCls} /></Field></div>
             <button type="button" onClick={() => setPinTarget('CLIENT')} className="mt-5 flex items-center gap-1 rounded-xl border border-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primary"><MapPin className="h-3.5 w-3.5" /> Fijar en Mapa</button>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Contacto"><input value={clContact} onChange={(e) => setClContact(e.target.value)} className={inputCls} /></Field>
+            <Field label="Contacto principal"><input value={clContact} onChange={(e) => setClContact(e.target.value)} className={inputCls} /></Field>
             <Field label="Teléfono"><input value={clPhone} onChange={(e) => setClPhone(e.target.value)} className={inputCls} /></Field>
             <Field label="Líder asignado"><input value={clLeader} onChange={(e) => setClLeader(e.target.value)} className={inputCls} /></Field>
             <Field label="Operarios"><input type="number" value={clOps} onChange={(e) => setClOps(e.target.value)} className={inputCls} /></Field>
@@ -1238,14 +1460,35 @@ export const CatalogsModule: React.FC<Props> = ({
             <Field label="Entrada"><input value={clStart} onChange={(e) => setClStart(e.target.value)} className={inputCls} /></Field>
             <Field label="Salida"><input value={clEnd} onChange={(e) => setClEnd(e.target.value)} className={inputCls} /></Field>
             <Field label="Patrón días"><input value={clPattern} onChange={(e) => setClPattern(e.target.value)} className={inputCls} /></Field>
+            <Field label="Duración visita (min)"><input type="number" value={clVisitMins} onChange={(e) => setClVisitMins(e.target.value)} className={inputCls} /></Field>
             <Field label="Tipo Uniforme"><input value={clUniform} onChange={(e) => setClUniform(e.target.value)} className={inputCls} /></Field>
             <Field label="Frec. EPP"><input value={clEppFreq} onChange={(e) => setClEppFreq(e.target.value)} className={inputCls} /></Field>
             <Field label="Condiciones pago"><input value={clTerms} onChange={(e) => setClTerms(e.target.value)} className={inputCls} /></Field>
+            <Field label="Correos corporativos"><input value={clEmails} onChange={(e) => setClEmails(e.target.value)} placeholder="correo1@empresa.com, ..." className={inputCls} /></Field>
           </div>
+          <Field label="Notas de perfil EPP / Uniformes"><input value={clEppProfile} onChange={(e) => setClEppProfile(e.target.value)} placeholder="Ej: Bota punta acero, franela azul marina..." className={inputCls} /></Field>
           <Field label="Link Google Maps"><input value={clMaps} onChange={(e) => setClMaps(e.target.value)} className={inputCls} /></Field>
           <Field label="Resumen dotación"><input value={clDot} onChange={(e) => setClDot(e.target.value)} className={inputCls} /></Field>
           <Field label="Notas comerciales / fiscales"><input value={clNotes} onChange={(e) => setClNotes(e.target.value)} className={inputCls} /></Field>
-          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={clActive} onChange={(e) => setClActive(e.target.checked)} /> Sede activa</label>
+          <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold">Contactos de la Sede ({clContacts.length})</span>
+              <button type="button" onClick={() => setClContacts((p) => [...p, { name: '', role: '', phone: '', email: '' }])} className="rounded-lg border border-kalpe-border px-2.5 py-1 text-[11px] font-bold">+ Contacto</button>
+            </div>
+            {clContacts.map((ct, idx) => (
+              <div key={idx} className="grid gap-2 sm:grid-cols-5">
+                <input placeholder="Nombre" value={ct.name} onChange={(e) => setClContacts((p) => p.map((x, i) => i === idx ? { ...x, name: e.target.value } : x))} className={inputCls} />
+                <input placeholder="Cargo" value={ct.role} onChange={(e) => setClContacts((p) => p.map((x, i) => i === idx ? { ...x, role: e.target.value } : x))} className={inputCls} />
+                <input placeholder="Teléfono" value={ct.phone} onChange={(e) => setClContacts((p) => p.map((x, i) => i === idx ? { ...x, phone: e.target.value } : x))} className={inputCls} />
+                <input placeholder="Email" value={ct.email} onChange={(e) => setClContacts((p) => p.map((x, i) => i === idx ? { ...x, email: e.target.value } : x))} className={inputCls} />
+                <button type="button" onClick={() => setClContacts((p) => p.filter((_, i) => i !== idx))} className="rounded-lg border border-kalpe-crimson/40 px-2 py-1 text-xs font-bold text-kalpe-crimson">Quitar</button>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-4 text-xs">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={clActive} onChange={(e) => setClActive(e.target.checked)} /> Sede activa</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={clInterdiario} onChange={(e) => setClInterdiario(e.target.checked)} /> Servicio Interdiario</label>
+          </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setCliModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
             <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
@@ -1271,6 +1514,7 @@ export const CatalogsModule: React.FC<Props> = ({
             <Field label="Contacto"><input value={sContact} onChange={(e) => setSContact(e.target.value)} className={inputCls} /></Field>
             <Field label="Teléfono"><input value={sPhone} onChange={(e) => setSPhone(e.target.value)} className={inputCls} /></Field>
             <Field label="WhatsApp"><input value={sWa} onChange={(e) => setSWa(e.target.value)} className={inputCls} /></Field>
+            <Field label="Correos"><input value={sEmails} onChange={(e) => setSEmails(e.target.value)} placeholder="ventas@prov.com, ..." className={inputCls} /></Field>
             <Field label="Corredor / Zona"><input value={sCorr} onChange={(e) => setSCorr(e.target.value)} className={inputCls} /></Field>
             <Field label="Dist. (km) / Minutos">
               <div className="flex gap-1"><input type="number" step="0.1" value={sDist} onChange={(e) => setSDist(e.target.value)} className={inputCls} /><input type="number" value={sMins} onChange={(e) => setSMins(e.target.value)} className={inputCls} /></div>
@@ -1279,6 +1523,21 @@ export const CatalogsModule: React.FC<Props> = ({
           <div className="flex gap-2">
             <div className="flex-1"><Field label="Dirección"><input value={sAddr} onChange={(e) => setSAddr(e.target.value)} className={inputCls} /></Field></div>
             <button type="button" onClick={() => setPinTarget('SUPPLIER')} className="mt-5 flex items-center gap-1 rounded-xl border border-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primary"><MapPin className="h-3.5 w-3.5" /> Mapa</button>
+          </div>
+          <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold">Contactos del Proveedor ({sContacts.length})</span>
+              <button type="button" onClick={() => setSContacts((p) => [...p, { name: '', role: '', phone: '', email: '' }])} className="rounded-lg border border-kalpe-border px-2.5 py-1 text-[11px] font-bold">+ Contacto</button>
+            </div>
+            {sContacts.map((ct, idx) => (
+              <div key={idx} className="grid gap-2 sm:grid-cols-5">
+                <input placeholder="Nombre" value={ct.name} onChange={(e) => setSContacts((p) => p.map((x, i) => i === idx ? { ...x, name: e.target.value } : x))} className={inputCls} />
+                <input placeholder="Cargo" value={ct.role} onChange={(e) => setSContacts((p) => p.map((x, i) => i === idx ? { ...x, role: e.target.value } : x))} className={inputCls} />
+                <input placeholder="Teléfono" value={ct.phone} onChange={(e) => setSContacts((p) => p.map((x, i) => i === idx ? { ...x, phone: e.target.value } : x))} className={inputCls} />
+                <input placeholder="Email" value={ct.email} onChange={(e) => setSContacts((p) => p.map((x, i) => i === idx ? { ...x, email: e.target.value } : x))} className={inputCls} />
+                <button type="button" onClick={() => setSContacts((p) => p.filter((_, i) => i !== idx))} className="rounded-lg border border-kalpe-crimson/40 px-2 py-1 text-xs font-bold text-kalpe-crimson">Quitar</button>
+              </div>
+            ))}
           </div>
           <Field label="Datos Bancarios"><input value={sBank} onChange={(e) => setSBank(e.target.value)} className={inputCls} /></Field>
           <Field label="Notas"><input value={sNotes} onChange={(e) => setSNotes(e.target.value)} className={inputCls} /></Field>

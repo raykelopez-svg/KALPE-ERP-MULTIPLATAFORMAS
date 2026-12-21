@@ -3,6 +3,9 @@ import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
   CalendarClock,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Download,
   Edit3,
@@ -10,6 +13,7 @@ import {
   Printer,
   Trash2,
   UserCheck,
+  Wand2,
 } from 'lucide-react';
 import type {
   CleaningScheduleItem,
@@ -19,8 +23,10 @@ import type {
   WorkerAttendanceEntry,
 } from '../../lib/types';
 import {
+  clearCleaningSchedulesForMonth,
   createGenericWorkspaceRecord,
   deleteGenericWorkspaceRecord,
+  generateLeaderMonthlyCleaningBatch,
   recordWorkerAttendance,
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
@@ -29,6 +35,7 @@ import {
   getCompanyScopedWorkers,
   normalizeSearch,
   nowTimeHm,
+  printCleaningScheduleDocument,
   printOperationsScheduleDocument,
   todayIso,
 } from '../../lib/formatters';
@@ -63,6 +70,23 @@ const WEEKDAYS = [
   { id: 7, label: 'Dom' },
 ];
 
+const MONTH_NAMES_ES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+];
+
+function shiftYearMonth(ym: string, delta: number): string {
+  const [yStr, mStr] = ym.split('-');
+  const d = new Date(Number(yStr) || new Date().getFullYear(), ((Number(mStr) || 1) - 1) + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatYearMonthLabel(ym: string): string {
+  const [yStr, mStr] = ym.split('-');
+  const mIdx = Math.max(0, Math.min(11, (Number(mStr) || 1) - 1));
+  return `${MONTH_NAMES_ES[mIdx]} ${yStr}`;
+}
+
 export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
@@ -73,6 +97,13 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
   const [statusFilter, setStatusFilter] = useState('TODOS');
   const [dateFilter, setDateFilter] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Visual Calendar State (Cleaning tab 1:1 APK)
+  const [calendarMonth, setCalendarMonth] = useState(todayIso().slice(0, 7));
+  const [selectedCalDay, setSelectedCalDay] = useState(todayIso());
+  const [filterBySelectedDay, setFilterBySelectedDay] = useState(false);
+  const [clearMonthOpen, setClearMonthOpen] = useState(false);
+  const [batchModal, setBatchModal] = useState(false);
 
   // Modals
   const [supModal, setSupModal] = useState(false);
@@ -137,6 +168,23 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
   const [clStatus, setClStatus] = useState<CleaningScheduleItem['status']>('PENDIENTE');
   const [clNotes, setClNotes] = useState('');
 
+  // Batch generator form (1:1 APK Leader Monthly Generator)
+  const [bgYearMonth, setBgYearMonth] = useState(todayIso().slice(0, 7));
+  const [bgLeaderName, setBgLeaderName] = useState(user.displayName || 'Líder de Operaciones');
+  const [bgClientIds, setBgClientIds] = useState<string[]>([]);
+  const [bgActivities, setBgActivities] = useState<string[]>(['INSPECCION', 'SEGUIMIENTO', 'ENTREGA_PRODUCTOS']);
+  const [bgWeekdays, setBgWeekdays] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [bgFrequency, setBgFrequency] = useState<CleaningScheduleItem['frequency']>('SEMANAL');
+  const [bgVisitsPerWeek, setBgVisitsPerWeek] = useState('2');
+  const [bgVisitsPerMonth, setBgVisitsPerMonth] = useState('4');
+  const [bgIncludeAdmin, setBgIncludeAdmin] = useState(true);
+  const [bgAdminWeekdays, setBgAdminWeekdays] = useState<number[]>([5]);
+  const [bgTransportMode, setBgTransportMode] = useState<'TRANSPORTE_PUBLICO' | 'CHOFER_ASIGNADO'>('TRANSPORTE_PUBLICO');
+  const [bgDriverName, setBgDriverName] = useState('');
+  const [bgWorkWeekends, setBgWorkWeekends] = useState(false);
+  const [bgShiftStart, setBgShiftStart] = useState('07:00');
+  const [bgShiftEnd, setBgShiftEnd] = useState('16:00');
+
   const clients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
   const scopedWorkers = useMemo(
     () => getCompanyScopedWorkers(snapshot.workers, snapshot.workerLoans, cid).filter((w) => w.status === 'ACTIVO'),
@@ -166,15 +214,49 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
     );
   }, [attendance, search, statusFilter, dateFilter]);
 
+  const monthSchedules = useMemo(
+    () => schedules.filter((s) => !calendarMonth || (s.scheduledVisitDate || '').startsWith(calendarMonth) || !s.scheduledVisitDate),
+    [schedules, calendarMonth]
+  );
+
   const filteredCln = useMemo(() => {
     const q = normalizeSearch(search);
     return schedules.filter(
       (s) =>
         (statusFilter === 'TODOS' || s.status === statusFilter) &&
         (!dateFilter || s.scheduledVisitDate === dateFilter) &&
+        (!filterBySelectedDay || s.scheduledVisitDate === selectedCalDay) &&
         (!q || normalizeSearch(`${s.clientName} ${s.areaName} ${s.taskDescription} ${s.assignedOperatorNames} ${s.leaderName}`).includes(q))
     );
-  }, [schedules, search, statusFilter, dateFilter]);
+  }, [schedules, search, statusFilter, dateFilter, filterBySelectedDay, selectedCalDay]);
+
+  const calendarCells = useMemo(() => {
+    const [yStr, mStr] = calendarMonth.split('-');
+    const year = Number(yStr) || new Date().getFullYear();
+    const monthIdx = Math.max(0, Math.min(11, (Number(mStr) || 1) - 1));
+    const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+    const firstJsDow = new Date(year, monthIdx, 1).getDay(); // 0=Sun..6=Sat
+    const leadingBlanks = (firstJsDow + 6) % 7; // Mon=0..Sun=6
+    const byDay = new Map<string, CleaningScheduleItem[]>();
+    for (const s of monthSchedules) {
+      if (!s.scheduledVisitDate) continue;
+      const arr = byDay.get(s.scheduledVisitDate) || [];
+      arr.push(s);
+      byDay.set(s.scheduledVisitDate, arr);
+    }
+    const cells: Array<{ dayNum: number | null; iso: string; items: CleaningScheduleItem[] }> = [];
+    for (let i = 0; i < leadingBlanks; i++) cells.push({ dayNum: null, iso: `blank-${i}`, items: [] });
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${calendarMonth}-${String(d).padStart(2, '0')}`;
+      cells.push({ dayNum: d, iso, items: byDay.get(iso) || [] });
+    }
+    return cells;
+  }, [calendarMonth, monthSchedules]);
+
+  const selectedDayItems = useMemo(
+    () => schedules.filter((s) => s.scheduledVisitDate === selectedCalDay),
+    [schedules, selectedCalDay]
+  );
 
   const avgAttendance = useMemo(() => {
     const totalA = supervisions.reduce((s, r) => s + (r.assignedOperators || 0), 0);
@@ -239,12 +321,19 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
     setClWorkHolidays(Boolean(r?.workHolidays));
     setClVisitMode((r?.leaderVisitMode as typeof clVisitMode) || 'TRANSPORTE_PUBLICO');
     setClDriverName(r?.leaderDriverName || '');
-    setClVisitDate(r?.scheduledVisitDate || todayIso());
+    setClVisitDate(r?.scheduledVisitDate || selectedCalDay || todayIso());
     setClTimeRange(r?.scheduledTimeRange || '08:00 - 10:00');
     setClTransitMin(String(r?.estimatedTransitMinutes ?? 30));
     setClStatus(r?.status || 'PENDIENTE');
     setClNotes(r?.notes || '');
     setClnModal(true);
+  };
+
+  const openBatchModal = () => {
+    setBgYearMonth(calendarMonth);
+    setBgLeaderName(clients.find((c) => c.assignedLeaderName)?.assignedLeaderName || user.displayName || 'Líder de Operaciones');
+    setBgClientIds(clients.filter((c) => c.active !== false).map((c) => c.id));
+    setBatchModal(true);
   };
 
   const saveSup = async (e: React.FormEvent) => {
@@ -354,6 +443,43 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
     }
   };
 
+  const runBatchGenerator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wsId || !company) return;
+    const chosenClients = clients.filter((c) => bgClientIds.includes(c.id));
+    if (chosenClients.length === 0 && !bgIncludeAdmin) {
+      onNotify('Selecciona al menos un cliente o habilita días administrativos.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await generateLeaderMonthlyCleaningBatch(db, wsId, user, company, {
+        yearMonth: bgYearMonth,
+        leaderName: bgLeaderName.trim() || 'Líder',
+        selectedClients: chosenClients,
+        activities: bgActivities.length ? bgActivities : ['INSPECCION'],
+        selectedWeekdays: bgWeekdays.length ? bgWeekdays : [1, 2, 3, 4, 5],
+        frequency: bgFrequency,
+        visitsPerWeek: Math.max(1, parseInt(bgVisitsPerWeek, 10) || 1),
+        visitsPerMonth: Math.max(1, parseInt(bgVisitsPerMonth, 10) || 2),
+        includeAdminDays: bgIncludeAdmin,
+        adminWeekdays: bgAdminWeekdays.length ? bgAdminWeekdays : [5],
+        transportMode: bgTransportMode,
+        driverName: bgDriverName.trim(),
+        workWeekends: bgWorkWeekends,
+        shiftStart: bgShiftStart,
+        shiftEnd: bgShiftEnd,
+      });
+      setCalendarMonth(bgYearMonth);
+      onNotify(`Cronograma generado: ${created} actividades programadas para ${formatYearMonthLabel(bgYearMonth)}.`);
+      setBatchModal(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error generando cronograma mensual', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <SectionHeader
@@ -361,13 +487,26 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
         subtitle={`Supervisión de líderes, pase de asistencia (incluye préstamos interempresa) y cronogramas de ${company?.name || ''}`}
         actions={
           <>
-            {tab === 'supervision' && (
+            {(tab === 'supervision' || tab === 'cleaning') && (
               <button
                 type="button"
-                onClick={() => printOperationsScheduleDocument(filteredSup, company, snapshot.noteTemplates)}
+                onClick={() =>
+                  tab === 'supervision'
+                    ? printOperationsScheduleDocument(filteredSup, company, snapshot.noteTemplates)
+                    : printCleaningScheduleDocument(filteredCln, formatYearMonthLabel(calendarMonth), company, snapshot.noteTemplates)
+                }
                 className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
               >
                 <Printer className="h-3.5 w-3.5" /> PDF Cronograma
+              </button>
+            )}
+            {tab === 'cleaning' && (
+              <button
+                type="button"
+                onClick={openBatchModal}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+              >
+                <Wand2 className="h-3.5 w-3.5" /> Generar Cronograma Mensual
               </button>
             )}
             <button
@@ -388,8 +527,8 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
                 } else {
                   exportRowsToCsv(
                     `cronograma_limpieza_${company?.shortName}.csv`,
-                    ['Cliente', 'Área', 'Actividad', 'Frecuencia', 'Días', 'Líder', 'Cobertura', 'Estado'],
-                    filteredCln.map((c) => [c.clientName, c.areaName, c.taskDescription, c.frequency, c.dayOfWeek, c.leaderName, c.coverageStatus, c.status])
+                    ['Fecha', 'Cliente', 'Área', 'Actividad', 'Frecuencia', 'Días', 'Líder', 'Cobertura', 'Estado'],
+                    filteredCln.map((c) => [c.scheduledVisitDate || '', c.clientName, c.areaName, c.taskDescription, c.frequency, c.dayOfWeek, c.leaderName, c.coverageStatus, c.status])
                   );
                 }
               }}
@@ -570,50 +709,308 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
       )}
 
       {tab === 'cleaning' && (
-        filteredCln.length === 0 ? (
-          <EmptyState title="Sin cronograma de limpieza" subtitle="Programa rutinas, frecuencias semanales/mensuales, cobertura de backup y visitas de líderes." />
-        ) : (
-          <div className="space-y-2.5">
-            {filteredCln.map((c) => (
-              <div key={c.id} className="flex flex-col justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs sm:flex-row sm:items-center">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge label={c.frequency} tone="primary" />
-                    {c.activityType && <StatusBadge label={c.activityType} tone="neutral" />}
-                    <StatusBadge label={c.status} tone={c.status === 'EJECUTADO' ? 'emerald' : c.status === 'EN_PROCESO' ? 'amber' : 'neutral'} />
-                    <StatusBadge label={c.coverageStatus} tone={c.coverageStatus === 'ASIGNADO' ? 'emerald' : 'amber'} />
-                  </div>
-                  <div className="mt-1 text-sm font-bold">{c.clientName} — {c.areaName}</div>
-                  <div className="text-[11px] text-kalpe-inkMuted">
-                    {c.taskDescription} · Días: {c.dayOfWeek} ({c.shift}) {c.scheduledTimeRange ? `· ${c.scheduledTimeRange}` : ''}
-                  </div>
-                  <div className="text-[11px] text-kalpe-inkMuted">
-                    Líder: {c.leaderName || '—'} · Visita: {c.leaderVisitMode || 'TRANSPORTE_PUBLICO'} {c.leaderDriverName ? `(${c.leaderDriverName})` : ''} · Operarios: {c.assignedOperatorNames || '—'}
-                    {c.backupWorkerName ? ` · Backup: ${c.backupWorkerName}` : ''}
-                  </div>
+        <div className="space-y-4">
+          {/* 7-column Visual Monthly Cleaning Calendar Grid (1:1 APK) */}
+          <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 text-kalpe-primary" />
+                <span className="text-sm font-extrabold">Calendario Mensual de Operaciones y Visitas</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCalendarMonth(shiftYearMonth(calendarMonth, -1))}
+                  className="rounded-lg border border-kalpe-border p-1.5 hover:bg-kalpe-surfaceAlt"
+                  title="Mes anterior"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span className="min-w-[130px] text-center font-bold">{formatYearMonthLabel(calendarMonth)}</span>
+                <button
+                  type="button"
+                  onClick={() => setCalendarMonth(shiftYearMonth(calendarMonth, 1))}
+                  className="rounded-lg border border-kalpe-border p-1.5 hover:bg-kalpe-surfaceAlt"
+                  title="Mes siguiente"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClearMonthOpen(true)}
+                  className="rounded-lg border border-kalpe-crimson/40 px-2.5 py-1.5 text-[11px] font-bold text-kalpe-crimson hover:bg-kalpe-crimson/10"
+                >
+                  Vaciar Mes
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase text-kalpe-inkMuted">
+              {WEEKDAYS.map((d) => <div key={d.id} className="py-1">{d.label}</div>)}
+            </div>
+            <div className="mt-1 grid grid-cols-7 gap-1">
+              {calendarCells.map((cell) => {
+                if (cell.dayNum === null) return <div key={cell.iso} className="h-14 rounded-xl bg-kalpe-surfaceAlt/20" />;
+                const isSelected = cell.iso === selectedCalDay;
+                const doneCount = cell.items.filter((x) => x.status === 'EJECUTADO').length;
+                return (
+                  <button
+                    key={cell.iso}
+                    type="button"
+                    onClick={() => setSelectedCalDay(cell.iso)}
+                    className={`flex h-14 flex-col justify-between rounded-xl border p-1.5 text-left transition ${
+                      isSelected
+                        ? 'border-kalpe-primary bg-kalpe-primary/10 ring-1 ring-kalpe-primary'
+                        : 'border-kalpe-border bg-kalpe-surfaceAlt/30 hover:border-kalpe-primary/50'
+                    }`}
+                  >
+                    <span className={`font-mono text-[11px] font-bold ${isSelected ? 'text-kalpe-primary' : ''}`}>{cell.dayNum}</span>
+                    {cell.items.length > 0 && (
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="rounded bg-kalpe-primary/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-kalpe-primary">
+                          {cell.items.length}
+                        </span>
+                        {doneCount > 0 && (
+                          <span className="font-mono text-[9px] font-bold text-kalpe-emerald">✓{doneCount}</span>
+                        )}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected Day Detail Bar */}
+            <div className="mt-3 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold">
+                  Día seleccionado: <span className="font-mono text-kalpe-primary">{selectedCalDay}</span> ({selectedDayItems.length} actividades)
                 </div>
-                <div className="flex items-center gap-1.5">
-                  {c.status !== 'EJECUTADO' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void updateGenericWorkspaceRecord(db, wsId, 'cleaning_schedules', c.id, {
-                          status: c.status === 'PENDIENTE' ? 'EN_PROCESO' : 'EJECUTADO',
-                        }).then(() => onNotify('Estado actualizado.'))
-                      }
-                      className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
-                    >
-                      Avanzar
-                    </button>
-                  )}
-                  <button type="button" onClick={() => openClnForm(c)} className="rounded-lg border border-kalpe-border p-2"><Edit3 className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => setDeleteTarget({ col: 'cleaning_schedules', id: c.id, label: c.areaName })} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFilterBySelectedDay((v) => !v)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                      filterBySelectedDay ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk' : 'border-kalpe-border bg-kalpe-surface'
+                    }`}
+                  >
+                    {filterBySelectedDay ? 'Mostrando solo este día' : 'Filtrar lista a este día'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openClnForm();
+                      setClVisitDate(selectedCalDay);
+                    }}
+                    className="rounded-lg bg-kalpe-primary px-2.5 py-1 text-[11px] font-bold text-kalpe-primaryInk"
+                  >
+                    + Visita el {selectedCalDay.slice(8)}
+                  </button>
                 </div>
               </div>
-            ))}
+              {selectedDayItems.length > 0 && (
+                <div className="mt-2 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {selectedDayItems.map((it) => (
+                    <div key={it.id} className="flex items-center justify-between rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1.5 text-[11px]">
+                      <div className="min-w-0 truncate">
+                        <span className="font-bold">{it.clientName}</span>
+                        <span className="text-kalpe-inkMuted"> · {it.activityType || it.areaName}</span>
+                      </div>
+                      <StatusBadge label={it.status} tone={it.status === 'EJECUTADO' ? 'emerald' : 'amber'} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        )
+
+          {filteredCln.length === 0 ? (
+            <EmptyState title="Sin cronograma de limpieza" subtitle="Usa 'Generar Cronograma Mensual' para programar visitas de líderes o crea actividades manualmente." />
+          ) : (
+            <div className="space-y-2.5">
+              {filteredCln.map((c) => (
+                <div key={c.id} className="flex flex-col justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs sm:flex-row sm:items-center">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {c.scheduledVisitDate && <span className="font-mono text-[11px] font-bold text-kalpe-inkMuted">{c.scheduledVisitDate}</span>}
+                      <StatusBadge label={c.frequency} tone="primary" />
+                      {c.activityType && <StatusBadge label={c.activityType} tone="neutral" />}
+                      <StatusBadge label={c.status} tone={c.status === 'EJECUTADO' ? 'emerald' : c.status === 'EN_PROCESO' ? 'amber' : 'neutral'} />
+                      <StatusBadge label={c.coverageStatus} tone={c.coverageStatus === 'ASIGNADO' ? 'emerald' : 'amber'} />
+                    </div>
+                    <div className="mt-1 text-sm font-bold">{c.clientName} — {c.areaName}</div>
+                    <div className="text-[11px] text-kalpe-inkMuted">
+                      {c.taskDescription} · Días: {c.dayOfWeek} ({c.shift}) {c.scheduledTimeRange ? `· ${c.scheduledTimeRange}` : ''}
+                    </div>
+                    <div className="text-[11px] text-kalpe-inkMuted">
+                      Líder: {c.leaderName || '—'} · Visita: {c.leaderVisitMode || 'TRANSPORTE_PUBLICO'} {c.leaderDriverName ? `(${c.leaderDriverName})` : ''} · Operarios: {c.assignedOperatorNames || '—'}
+                      {c.backupWorkerName ? ` · Backup: ${c.backupWorkerName}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {c.status !== 'EJECUTADO' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void updateGenericWorkspaceRecord(db, wsId, 'cleaning_schedules', c.id, {
+                            status: c.status === 'PENDIENTE' ? 'EN_PROCESO' : 'EJECUTADO',
+                          }).then(() => onNotify('Estado actualizado.'))
+                        }
+                        className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
+                      >
+                        Avanzar
+                      </button>
+                    )}
+                    <button type="button" onClick={() => openClnForm(c)} className="rounded-lg border border-kalpe-border p-2"><Edit3 className="h-3.5 w-3.5" /></button>
+                    <button type="button" onClick={() => setDeleteTarget({ col: 'cleaning_schedules', id: c.id, label: c.areaName })} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
+
+      {/* Batch Monthly Cleaning Generator Modal */}
+      <ModalDialog open={batchModal} title="Generador de Cronograma Mensual de Líderes" size="lg" onClose={() => setBatchModal(false)}>
+        <form onSubmit={runBatchGenerator} className="space-y-3 text-xs">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Mes a planificar *">
+              <input type="month" required value={bgYearMonth} onChange={(e) => setBgYearMonth(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Líder Responsable *">
+              <input required minLength={2} value={bgLeaderName} onChange={(e) => setBgLeaderName(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Frecuencia Visita">
+              <select value={bgFrequency} onChange={(e) => setBgFrequency(e.target.value as CleaningScheduleItem['frequency'])} className={inputCls}>
+                <option value="DIARIA">Diaria</option>
+                <option value="INTERDIARIA">Interdiaria</option>
+                <option value="SEMANAL">Semanal</option>
+                <option value="QUINCENAL">Quincenal</option>
+                <option value="MENSUAL">Mensual</option>
+              </select>
+            </Field>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field label="Visitas / Semana"><input type="number" min="1" max="7" value={bgVisitsPerWeek} onChange={(e) => setBgVisitsPerWeek(e.target.value)} className={inputCls} /></Field>
+            <Field label="Visitas / Mes"><input type="number" min="1" max="31" value={bgVisitsPerMonth} onChange={(e) => setBgVisitsPerMonth(e.target.value)} className={inputCls} /></Field>
+            <Field label="Inicio Turno"><input type="time" value={bgShiftStart} onChange={(e) => setBgShiftStart(e.target.value)} className={inputCls} /></Field>
+            <Field label="Fin Turno"><input type="time" value={bgShiftEnd} onChange={(e) => setBgShiftEnd(e.target.value)} className={inputCls} /></Field>
+          </div>
+
+          <Field label="Días habilitados de campo">
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAYS.map((d) => {
+                const active = bgWeekdays.includes(d.id);
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setBgWeekdays((prev) => (prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id].sort()))}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${active ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk' : 'border-kalpe-border'}`}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+
+          <Field label="Actividades a rotar">
+            <div className="flex flex-wrap gap-3">
+              {[
+                { id: 'INSPECCION', label: 'Inspección' },
+                { id: 'SEGUIMIENTO', label: 'Seguimiento' },
+                { id: 'ENTREGA_PRODUCTOS', label: 'Entrega de Productos' },
+              ].map((act) => (
+                <label key={act.id} className="flex items-center gap-1.5 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={bgActivities.includes(act.id)}
+                    onChange={(e) =>
+                      setBgActivities((prev) => (e.target.checked ? [...prev, act.id] : prev.filter((x) => x !== act.id)))
+                    }
+                  />
+                  {act.label}
+                </label>
+              ))}
+            </div>
+          </Field>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Traslado del Líder">
+              <select value={bgTransportMode} onChange={(e) => setBgTransportMode(e.target.value as typeof bgTransportMode)} className={inputCls}>
+                <option value="TRANSPORTE_PUBLICO">Transporte Público</option>
+                <option value="CHOFER_ASIGNADO">Chofer Asignado</option>
+              </select>
+            </Field>
+            {bgTransportMode === 'CHOFER_ASIGNADO' && (
+              <Field label="Nombre Chofer"><input value={bgDriverName} onChange={(e) => setBgDriverName(e.target.value)} className={inputCls} /></Field>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3 space-y-2">
+            <div className="flex flex-wrap gap-4">
+              <label className="flex items-center gap-1.5 font-semibold">
+                <input type="checkbox" checked={bgIncludeAdmin} onChange={(e) => setBgIncludeAdmin(e.target.checked)} />
+                Incluir días Administrativos en oficina principal
+              </label>
+              <label className="flex items-center gap-1.5 font-semibold">
+                <input type="checkbox" checked={bgWorkWeekends} onChange={(e) => setBgWorkWeekends(e.target.checked)} />
+                Incluir fines de semana
+              </label>
+            </div>
+            {bgIncludeAdmin && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-kalpe-inkMuted">Días admin:</span>
+                {WEEKDAYS.map((d) => {
+                  const active = bgAdminWeekdays.includes(d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => setBgAdminWeekdays((prev) => (prev.includes(d.id) ? prev.filter((x) => x !== d.id) : [...prev, d.id].sort()))}
+                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-bold ${active ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk' : 'border-kalpe-border'}`}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-kalpe-inkMuted">Sedes / Clientes a incluir ({bgClientIds.length}/{clients.length})</span>
+              <div className="flex gap-2 text-[11px]">
+                <button type="button" onClick={() => setBgClientIds(clients.map((c) => c.id))} className="font-bold text-kalpe-primary hover:underline">Todas</button>
+                <button type="button" onClick={() => setBgClientIds([])} className="text-kalpe-inkMuted hover:underline">Ninguna</button>
+              </div>
+            </div>
+            <div className="max-h-36 grid gap-1.5 overflow-y-auto rounded-xl border border-kalpe-border p-2.5 sm:grid-cols-2">
+              {clients.map((c) => (
+                <label key={c.id} className="flex items-center gap-2 text-[11px]">
+                  <input
+                    type="checkbox"
+                    checked={bgClientIds.includes(c.id)}
+                    onChange={(e) => setBgClientIds((prev) => (e.target.checked ? [...prev, c.id] : prev.filter((x) => x !== c.id)))}
+                  />
+                  <span className="truncate">{c.name}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setBatchModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">
+              {busy ? 'Generando...' : 'Generar Cronograma'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* Supervision Modal */}
       <ModalDialog open={supModal} title={editSup ? 'Editar Supervisión' : 'Nueva Supervisión Diaria'} size="lg" onClose={() => setSupModal(false)}>
@@ -854,6 +1251,24 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
           </div>
         </form>
       </ModalDialog>
+
+      <ConfirmDialog
+        open={clearMonthOpen}
+        title={`Vaciar ${formatYearMonthLabel(calendarMonth)}`}
+        message={`¿Eliminar todas las actividades programadas en el calendario para ${formatYearMonthLabel(calendarMonth)}?`}
+        danger
+        busy={busy}
+        onCancel={() => setClearMonthOpen(false)}
+        onConfirm={() => {
+          setBusy(true);
+          void clearCleaningSchedulesForMonth(db, wsId, schedules, cid, calendarMonth)
+            .then((n) => {
+              onNotify(`Se vaciaron ${n} actividades de ${formatYearMonthLabel(calendarMonth)}.`);
+              setClearMonthOpen(false);
+            })
+            .finally(() => setBusy(false));
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

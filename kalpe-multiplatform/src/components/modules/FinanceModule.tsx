@@ -8,6 +8,7 @@ import {
   Edit3,
   FileText,
   Plus,
+  Printer,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -37,6 +38,7 @@ import {
   formatBs,
   formatUsd,
   normalizeSearch,
+  printSeniatWithholdingVoucherPdf,
   todayIso,
 } from '../../lib/formatters';
 import {
@@ -485,6 +487,16 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
                         <button type="button" onClick={() => { setVoidApTarget(inv); setVoidReason(''); }} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Anular"><Ban className="h-3.5 w-3.5" /></button>
                       </>
                     )}
+                    {inv.withholdingUsd > 0 && inv.status !== 'ANULADA' && (
+                      <button
+                        type="button"
+                        onClick={() => printSeniatWithholdingVoucherPdf(inv, company, bcvRate)}
+                        className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1.5 text-[11px] font-bold hover:border-kalpe-primary"
+                        title="Comprobante Retención IVA SENIAT PDF"
+                      >
+                        <Printer className="h-3.5 w-3.5" /> Comprobante Ret. PDF
+                      </button>
+                    )}
                     {inv.status === 'PAGADA' && inv.workflowStage !== 'RETENCION_ENVIADA' && (
                       <button type="button" onClick={() => void updateVendorInvoice(db, wsId, inv.id, { workflowStage: 'RETENCION_ENVIADA', retencionSentAt: todayIso() }).then(() => onNotify('Comprobante de retención marcado como enviado.'))} className="rounded-lg border border-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-kalpe-emerald">Marcar Retención Enviada</button>
                     )}
@@ -534,10 +546,21 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
             <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
               <h3 className="mb-2 font-bold">Libro de Compras del Período ({seniatAp.length})</h3>
               <div className="space-y-1.5">
-                {seniatAp.slice(0, 20).map((i) => (
-                  <div key={i.id} className="flex justify-between border-b border-kalpe-border py-1.5">
-                    <span>{i.issueDate} · {i.invoiceNumber} ({i.supplierName})</span>
-                    <span className="font-mono">Ret: {formatUsd(i.withholdingUsd)}</span>
+                {seniatAp.slice(0, 30).map((i) => (
+                  <div key={i.id} className="flex items-center justify-between gap-2 border-b border-kalpe-border py-1.5">
+                    <span className="truncate">{i.issueDate} · {i.invoiceNumber} ({i.supplierName})</span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="font-mono">Ret: {formatUsd(i.withholdingUsd)}</span>
+                      {i.withholdingUsd > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => printSeniatWithholdingVoucherPdf(i, company, bcvRate)}
+                          className="rounded-lg border border-kalpe-border px-2 py-1 text-[10px] font-bold hover:border-kalpe-primary"
+                        >
+                          Comprobante PDF
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

@@ -1,29 +1,40 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   Building2,
+  CheckCircle2,
   ClipboardList,
-  FilePlus2,
+  Download,
+  FileText,
   FileSpreadsheet,
+  HardHat,
+  Landmark,
+  Printer,
   QrCode,
   ShoppingCart,
   Truck,
   Users,
   Wrench,
 } from 'lucide-react';
-import type { Company, ErpModuleId, ErpRole, ErpSnapshot, ImportEntityType } from '../../lib/types';
+import type { Company, DocumentLineItem, ErpModuleId, ErpRole, ErpSnapshot, ImportEntityType } from '../../lib/types';
+import { createPurchaseRequest } from '../../lib/erpService';
 import {
   belongsToCompanyAccessRequest,
   classifyProductRubro,
+  exportRowsToCsv,
   formatBs,
+  formatQty,
   formatUsd,
   getCompanyScopedWorkers,
+  printExecutiveSummaryPdf,
+  todayIso,
 } from '../../lib/formatters';
 import { APK_DEPARTMENT_ORDER, getAllowedNavItems } from '../AppShell';
-import { InlineBarChart, SectionHeader, StatTile, StatusBadge } from '../UiPrimitives';
+import { CompanyLogoBadge, InlineBarChart, StatTile, StatusBadge } from '../UiPrimitives';
 
 interface Props {
   db: Firestore;
@@ -38,15 +49,20 @@ interface Props {
 }
 
 export const DashboardModule: React.FC<Props> = ({
+  db,
+  user,
   role,
   snapshot,
+  onNotify,
   onNavigate,
   onOpenQrScanner,
   onOpenImport,
 }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
+  const wid = snapshot.workspace?.id || '';
   const bcvRate = snapshot.settings?.bcvRate || 45;
+  const [creatingCriticalOc, setCreatingCriticalOc] = useState(false);
 
   const data = useMemo(() => {
     const products = snapshot.products.filter((p) => p.companyId === cid);
@@ -61,6 +77,7 @@ export const DashboardModule: React.FC<Props> = ({
 
     const vInvoices = snapshot.vendorInvoices.filter((i) => i.companyId === cid && i.status !== 'ANULADA');
     const apTotal = vInvoices.reduce((s, i) => s + Math.max(0, i.netPayableUsd - i.paidUsd), 0);
+    const seniatRetainedUsd = vInvoices.reduce((s, i) => s + (i.withholdingUsd || 0), 0);
 
     const cInvoices = snapshot.clientInvoices.filter((i) => i.companyId === cid && i.status !== 'ANULADA');
     const arTotal = cInvoices.reduce((s, i) => s + Math.max(0, i.totalUsd - i.collectedUsd), 0);
@@ -72,12 +89,13 @@ export const DashboardModule: React.FC<Props> = ({
     const workers = getCompanyScopedWorkers(snapshot.workers, snapshot.workerLoans, cid);
     const activeWorkers = workers.filter((w) => w.status === 'ACTIVO');
     const retiredWorkers = workers.filter((w) => w.status === 'RETIRADO');
-    const loanedIn = activeWorkers.filter((w) => w.isLoanedIn);
 
     const machinery = snapshot.machineryAssets.filter((m) => m.companyId === cid);
     const machOk = machinery.filter((m) => m.status === 'OPERATIVA').length;
     const machRepair = machinery.filter((m) => m.status === 'POR_REPARAR').length;
-    const machDown = machinery.filter((m) => m.status === 'SIN_REPARACION').length;
+    const pendingMaint = snapshot.maintenanceTasks.filter(
+      (t) => t.companyId === cid && t.status === 'PENDIENTE'
+    ).length;
 
     const trips = snapshot.transportTrips.filter((t) => t.companyId === cid);
     const activeTrips = trips.filter((t) =>
@@ -104,7 +122,10 @@ export const DashboardModule: React.FC<Props> = ({
       (r) => r.companyId === cid && r.status === 'EN_ESPERA'
     ).length;
     const supervisionsCount = snapshot.supervisions.filter((s) => s.companyId === cid).length;
-    const salesCount = snapshot.salesOpportunities.filter((s) => s.companyId === cid).length;
+    const salesOps = snapshot.salesOpportunities.filter((s) => s.companyId === cid);
+    const pipelineUsd = salesOps
+      .filter((s) => s.stage !== 'PERDIDO')
+      .reduce((s, o) => s + (o.estimatedAmountUsd || o.monthlyRecurringUsd || 0), 0);
     const templatesCount = snapshot.noteTemplates.filter((t) => t.companyId === cid).length;
     const marketCount = snapshot.marketListings.length + snapshot.marketOrders.length;
 
@@ -134,7 +155,7 @@ export const DashboardModule: React.FC<Props> = ({
       machinery: `${machinery.length} eq.`,
       hr: `${activeWorkers.length} act.`,
       reception: `${receptionOpen} esp.`,
-      sales: `${salesCount} op.`,
+      sales: `${salesOps.length} op.`,
       note_editor: `${templatesCount || 12} fmt.`,
       team: `${pendingAccess.length} sol.`,
     };
@@ -149,27 +170,30 @@ export const DashboardModule: React.FC<Props> = ({
       pendingPurchases,
       apTotal,
       arTotal,
+      seniatRetainedUsd,
       income,
       expense,
       activeWorkers,
       retiredWorkers,
-      loanedIn,
       machinery,
       machOk,
       machRepair,
-      machDown,
+      pendingMaint,
       activeTrips,
       pendingLoans,
       activeLoans,
       pendingInter,
       pendingAccess,
       eppRecords,
+      dotationsCount,
+      pipelineUsd,
       rubroBuckets,
       moduleBadges,
     };
   }, [snapshot, cid, company]);
 
   const allowedNav = useMemo(() => getAllowedNavItems(snapshot, role), [snapshot, role]);
+  const allowedIds = useMemo(() => new Set(allowedNav.map((n) => n.id)), [allowedNav]);
   const departmentSections = useMemo(
     () =>
       APK_DEPARTMENT_ORDER.filter((g) => g !== 'Principal')
@@ -181,7 +205,6 @@ export const DashboardModule: React.FC<Props> = ({
     [allowedNav]
   );
 
-  const netBalance = data.income - data.expense;
   const totalAlertCount =
     data.lowStock.length +
     data.pendingPurchases.length +
@@ -190,57 +213,225 @@ export const DashboardModule: React.FC<Props> = ({
     data.pendingInter.length +
     data.pendingAccess.length;
 
+  const handleExportInventoryCsv = () => {
+    exportRowsToCsv(
+      `Inventario_${company?.shortName || 'Kalpe'}_${todayIso()}.csv`,
+      ['SKU', 'Descripción', 'Categoría', 'UOM', 'Stock Actual', 'Stock Mínimo', 'Costo Prom USD', 'Valor USD', 'Especificaciones'],
+      data.products.map((p) => [
+        p.sku,
+        p.description,
+        p.category,
+        p.uom,
+        p.currentStock,
+        p.minStock,
+        p.averageCostUsd.toFixed(2),
+        (p.currentStock * p.averageCostUsd).toFixed(2),
+        p.specs || '',
+      ])
+    );
+    onNotify(`Inventario CSV exportado (${data.products.length} SKUs).`);
+  };
+
+  const handleGenerateCriticalPurchase = async () => {
+    if (!company || !wid || data.lowStock.length === 0) return;
+    setCreatingCriticalOc(true);
+    try {
+      const lines: DocumentLineItem[] = data.lowStock.slice(0, 35).map((p) => {
+        const needed = Math.max(1, Math.ceil(Math.max(p.minStock * 2 - p.currentStock, 1)));
+        const price = p.averageCostUsd > 0 ? p.averageCostUsd : 1;
+        return {
+          productId: p.id,
+          sku: p.sku,
+          description: p.description,
+          uom: p.uom,
+          quantity: needed,
+          unitCostUsd: price,
+          ivaPercent: p.ivaPercent,
+        };
+      });
+      await createPurchaseRequest(db, wid, user, role, company, {
+        title: `Reposición Stock Crítico (${todayIso()})`,
+        supplierId: '',
+        supplierName: 'Por Cotizar (Reposición Stock Crítico)',
+        urgency: 'CRITICA',
+        justification: `Generada automáticamente desde Centro de Alertas (${lines.length} SKUs bajo mínimo).`,
+        items: lines,
+      });
+      onNotify(`Solicitud de reposición generada (${lines.length} SKUs críticos).`);
+      onNavigate('purchases');
+    } catch (err) {
+      onNotify(`Error generando solicitud: ${(err as Error).message}`, 'error');
+    } finally {
+      setCreatingCriticalOc(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      <SectionHeader
-        title={`Panel Ejecutivo — ${company?.name || 'Sin empresa'}`}
-        subtitle={`RIF ${company?.rif || '—'} · ${company?.warehouseName || 'Almacén'} · Tasa BCV Bs. ${bcvRate.toFixed(2)} · Sincronización en vivo`}
-        actions={
-          <>
-            {onOpenQrScanner && (
-              <button
-                type="button"
-                onClick={onOpenQrScanner}
-                className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3.5 py-2 text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
-              >
-                <QrCode className="h-3.5 w-3.5 text-kalpe-primary" /> Escáner QR
-              </button>
+      {/* Executive Company Banner (1:1 Android DashboardScreen) */}
+      <div className="rounded-2xl bg-gradient-to-r from-[#0F2442] via-[#1B365D] to-[#1E4E79] p-5 text-white shadow-lg">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <CompanyLogoBadge
+              company={company}
+              fallbackName={company?.shortName || company?.name || 'Kalpe'}
+              size={54}
+            />
+            <div className="min-w-0">
+              <h2 className="truncate text-lg font-extrabold text-white">
+                {company?.name || 'Sin empresa activa'}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-200/90">
+                RIF {company?.rif || '—'} • {company?.warehouseName || 'Almacén Principal'} • Tasa BCV Bs. {bcvRate.toFixed(2)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {company && (
+              <span className="rounded-full bg-white/15 px-3 py-1 font-mono text-[11px] font-bold text-white">
+                {company.withholdingAgent
+                  ? `Retención IVA ${company.withholdingPercent}%`
+                  : 'No Retiene IVA'}
+              </span>
             )}
-            {onOpenImport && (
-              <button
-                type="button"
-                onClick={() => onOpenImport('PRODUCTS')}
-                className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3.5 py-2 text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5 text-kalpe-emerald" /> Importar Excel
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() =>
+                printExecutiveSummaryPdf(company, bcvRate, {
+                  inventoryValUsd: data.inventoryValue,
+                  lowStockCount: data.lowStock.length,
+                  activeWorkers: data.activeWorkers.length,
+                  pendingPurchases: data.pendingPurchases.length,
+                  openPayablesUsd: data.apTotal,
+                  openReceivablesUsd: data.arTotal,
+                  machineryOperative: data.machOk,
+                  machineryTotal: data.machinery.length,
+                  activeTrips: data.activeTrips.length,
+                  pipelineUsd: data.pipelineUsd,
+                })
+              }
+              className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-white/25"
+            >
+              <Printer className="h-3.5 w-3.5" /> Dossier Ejecutivo PDF
+            </button>
+          </div>
+        </div>
+
+        {/* Quick Actions Strip matching APK */}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {onOpenImport && (
+            <button
+              type="button"
+              onClick={() => onOpenImport('PRODUCTS')}
+              className="flex items-center gap-1.5 rounded-xl bg-[#0EA5E9] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" /> Importar Archivo
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleExportInventoryCsv}
+            className="flex items-center gap-1.5 rounded-xl bg-[#10B981] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95"
+          >
+            <Download className="h-3.5 w-3.5" /> Exportar
+          </button>
+          {allowedIds.has('mrp') && (
+            <button
+              type="button"
+              onClick={() => onNavigate('mrp')}
+              className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
+            >
+              <BarChart3 className="h-3.5 w-3.5" /> Proyección MRP
+            </button>
+          )}
+          {allowedIds.has('deliveries') && (
             <button
               type="button"
               onClick={() => onNavigate('deliveries')}
-              className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
+              className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
             >
-              <FilePlus2 className="h-3.5 w-3.5" /> Nueva Nota
+              <FileText className="h-3.5 w-3.5" /> Entregas
             </button>
+          )}
+          {allowedIds.has('epp') && (
             <button
               type="button"
-              onClick={() => onNavigate('purchases')}
-              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3.5 py-2 text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
+              onClick={() => onNavigate('epp')}
+              className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
             >
-              <ShoppingCart className="h-3.5 w-3.5" /> Nueva Compra
+              <HardHat className="h-3.5 w-3.5" /> EPP y Uniformes
             </button>
+          )}
+          {allowedIds.has('machinery') && (
             <button
               type="button"
-              onClick={() => onNavigate('transport')}
-              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3.5 py-2 text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
+              onClick={() => onNavigate('machinery')}
+              className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
             >
-              <Truck className="h-3.5 w-3.5" /> Despacho
+              <Wrench className="h-3.5 w-3.5" /> Maquinarias
             </button>
-          </>
-        }
-      />
+          )}
+          {allowedIds.has('finance') && (
+            <button
+              type="button"
+              onClick={() => onNavigate('finance')}
+              className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
+            >
+              <Landmark className="h-3.5 w-3.5" /> Administración y Contabilidad
+            </button>
+          )}
+          {onOpenQrScanner && (
+            <button
+              type="button"
+              onClick={onOpenQrScanner}
+              className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
+            >
+              <QrCode className="h-3.5 w-3.5" /> Escáner QR
+            </button>
+          )}
+        </div>
+      </div>
 
-      {/* 8 Clickable Executive KPI Tiles */}
+      {/* Daily Operational Alerts Banner */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${
+          totalAlertCount > 0
+            ? 'border-kalpe-amber/50 bg-kalpe-amber/10'
+            : 'border-kalpe-emerald/40 bg-kalpe-emerald-soft/40'
+        }`}
+      >
+        <div className="flex items-center gap-3">
+          {totalAlertCount > 0 ? (
+            <AlertTriangle className="h-5 w-5 shrink-0 text-kalpe-amber" />
+          ) : (
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-kalpe-emerald" />
+          )}
+          <div>
+            <div className="text-xs font-extrabold text-kalpe-ink">
+              {totalAlertCount > 0
+                ? `Centro de Alertas Diarias: ${totalAlertCount} pendientes en ${company?.shortName || 'Empresa'}`
+                : `Operación al día en ${company?.shortName || 'Empresa'}`}
+            </div>
+            <div className="text-[11px] text-kalpe-inkMuted">
+              {data.lowStock.length} stock crítico · {data.pendingPurchases.length} OC por aprobar · {data.machRepair} equipos por reparar · {data.pendingLoans.length + data.pendingInter.length} interempresa · {data.pendingAccess.length} ingresos equipo
+            </div>
+          </div>
+        </div>
+        {data.lowStock.length > 0 && allowedIds.has('purchases') && (
+          <button
+            type="button"
+            disabled={creatingCriticalOc}
+            onClick={handleGenerateCriticalPurchase}
+            className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk disabled:opacity-60"
+          >
+            <ShoppingCart className="h-3.5 w-3.5" />
+            {creatingCriticalOc ? 'Creando OC...' : 'Crear OC Stock Crítico'}
+          </button>
+        )}
+      </div>
+
+      {/* 8 Clickable Executive KPI Cards */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile
           label="Valor Inventario"
@@ -250,65 +441,63 @@ export const DashboardModule: React.FC<Props> = ({
           onClick={() => onNavigate('catalogs')}
         />
         <StatTile
-          label="Stock en Alerta"
-          value={String(data.lowStock.length)}
-          helper="Productos en o bajo mínimo"
+          label="Stock Crítico"
+          value={`${data.lowStock.length} ítems`}
+          helper={`De ${data.products.length} códigos SKU`}
           tone={data.lowStock.length > 0 ? 'crimson' : 'emerald'}
           onClick={() => onNavigate('catalogs')}
         />
         <StatTile
           label="Notas Emitidas"
           value={String(data.issuedNotes.length)}
-          helper={`${data.notes.length} totales (incl. anuladas)`}
+          helper={`${data.dotationsCount} dotaciones MRP · ${data.notes.length} totales`}
           onClick={() => onNavigate('deliveries')}
         />
         <StatTile
-          label="Compras Pendientes"
-          value={String(data.pendingPurchases.length)}
+          label="Por Aprobar"
+          value={`${data.pendingPurchases.length} órdenes`}
           helper={`${data.purchases.length} solicitudes OC`}
           tone={data.pendingPurchases.length > 0 ? 'amber' : 'emerald'}
           onClick={() => onNavigate('purchases')}
         />
         <StatTile
+          label="Personal EPP"
+          value={`${data.activeWorkers.length} activos`}
+          helper={`${data.eppRecords.length} actas LOPCYMAT`}
+          tone="emerald"
+          onClick={() => onNavigate('epp')}
+        />
+        <StatTile
+          label="Flota Equipos"
+          value={`${data.machOk} / ${data.machinery.length}`}
+          helper={`${data.pendingMaint} visitas pendientes · ${data.machRepair} por reparar`}
+          tone="primary"
+          onClick={() => onNavigate('machinery')}
+        />
+        <StatTile
           label="Cuentas por Pagar"
           value={formatUsd(data.apTotal)}
-          helper="Saldo proveedores abierto"
+          helper={`CxC ${formatUsd(data.arTotal)}`}
           tone={data.apTotal > 0 ? 'amber' : 'emerald'}
           onClick={() => onNavigate('finance')}
         />
         <StatTile
-          label="Cuentas por Cobrar"
-          value={formatUsd(data.arTotal)}
-          helper="Facturas clientes pendientes"
-          tone="primary"
+          label="Retenciones SENIAT"
+          value={formatUsd(data.seniatRetainedUsd)}
+          helper={formatBs(data.seniatRetainedUsd, bcvRate)}
           onClick={() => onNavigate('finance')}
-        />
-        <StatTile
-          label="Balance Neto Libro"
-          value={formatUsd(netBalance)}
-          helper={`Ing ${formatUsd(data.income)} · Egr ${formatUsd(data.expense)}`}
-          tone={netBalance >= 0 ? 'emerald' : 'crimson'}
-          onClick={() => onNavigate('finance')}
-        />
-        <StatTile
-          label="Personal / Flota / EPP"
-          value={`${data.activeWorkers.length} / ${data.machOk}`}
-          helper={`${data.eppRecords.length} actas EPP · ${data.machRepair} por reparar · ${data.activeTrips.length} viajes`}
-          onClick={() => onNavigate('epp')}
         />
       </div>
 
       {/* Exact 5 APK Departments Hub Grid */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-extrabold uppercase tracking-wide text-kalpe-ink">
-              Departamentos y Módulos Kalpe ({allowedNav.length})
-            </h3>
-            <p className="text-xs text-kalpe-inkMuted">
-              Organización 1:1 idéntica a la aplicación móvil Android
-            </p>
-          </div>
+        <div>
+          <h3 className="text-sm font-extrabold uppercase tracking-wide text-kalpe-ink">
+            Departamentos y Módulos Kalpe ({allowedNav.length})
+          </h3>
+          <p className="text-xs text-kalpe-inkMuted">
+            Estructura exacta de los 5 departamentos operativos de la aplicación
+          </p>
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
           {departmentSections.map((sec) => (
@@ -408,36 +597,34 @@ export const DashboardModule: React.FC<Props> = ({
             <h3 className="text-sm font-bold">Resumen Operativo y Financiero</h3>
             <span className="font-mono text-[11px] text-kalpe-inkMuted">{company?.shortName}</span>
           </div>
-          <div className="space-y-4">
-            <InlineBarChart
-              items={[
-                {
-                  label: 'Ingresos Libro Contable',
-                  value: data.income,
-                  displayValue: formatUsd(data.income),
-                  colorClass: 'bg-kalpe-emerald',
-                },
-                {
-                  label: 'Egresos Libro Contable',
-                  value: data.expense,
-                  displayValue: formatUsd(data.expense),
-                  colorClass: 'bg-kalpe-crimson',
-                },
-                {
-                  label: `Maquinaria Operativa (${data.machOk})`,
-                  value: data.machOk,
-                  displayValue: `${data.machOk} / ${data.machinery.length}`,
-                  colorClass: 'bg-kalpe-primary',
-                },
-                {
-                  label: `Personal Activo (${data.activeWorkers.length})`,
-                  value: data.activeWorkers.length,
-                  displayValue: `${data.activeWorkers.length} act. / ${data.retiredWorkers.length} ret.`,
-                  colorClass: 'bg-kalpe-emerald',
-                },
-              ]}
-            />
-          </div>
+          <InlineBarChart
+            items={[
+              {
+                label: 'Ingresos Libro Contable',
+                value: data.income,
+                displayValue: formatUsd(data.income),
+                colorClass: 'bg-kalpe-emerald',
+              },
+              {
+                label: 'Egresos Libro Contable',
+                value: data.expense,
+                displayValue: formatUsd(data.expense),
+                colorClass: 'bg-kalpe-crimson',
+              },
+              {
+                label: `Maquinaria Operativa (${data.machOk})`,
+                value: data.machOk,
+                displayValue: `${data.machOk} / ${data.machinery.length}`,
+                colorClass: 'bg-kalpe-primary',
+              },
+              {
+                label: `Personal Activo (${data.activeWorkers.length})`,
+                value: data.activeWorkers.length,
+                displayValue: `${data.activeWorkers.length} act. / ${data.retiredWorkers.length} ret.`,
+                colorClass: 'bg-kalpe-emerald',
+              },
+            ]}
+          />
         </div>
       </div>
 
@@ -447,36 +634,38 @@ export const DashboardModule: React.FC<Props> = ({
         <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-5">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="flex items-center gap-2 text-sm font-bold">
-              <AlertTriangle className="h-4 w-4 text-kalpe-amber" /> Centro de Alertas
+              <AlertTriangle className="h-4 w-4 text-kalpe-amber" /> Alertas de Stock Mínimo
             </h3>
             <StatusBadge
-              label={`${totalAlertCount}`}
-              tone={totalAlertCount > 0 ? 'amber' : 'emerald'}
+              label={`${data.lowStock.length}`}
+              tone={data.lowStock.length > 0 ? 'crimson' : 'emerald'}
             />
           </div>
-          <div className="space-y-2 text-xs">
-            {[
-              { label: 'SKUs en stock crítico', count: data.lowStock.length, target: 'catalogs' as ErpModuleId, tone: 'crimson' as const },
-              { label: 'OC pendientes por aprobar', count: data.pendingPurchases.length, target: 'purchases' as ErpModuleId, tone: 'amber' as const },
-              { label: 'Equipos por reparar', count: data.machRepair, target: 'machinery' as ErpModuleId, tone: 'amber' as const },
-              { label: 'Préstamos personal pend.', count: data.pendingLoans.length, target: 'group_loans' as ErpModuleId, tone: 'primary' as const },
-              { label: 'Stock interempresa pend.', count: data.pendingInter.length, target: 'group_loans' as ErpModuleId, tone: 'primary' as const },
-              { label: `Accesos equipo (${company?.shortName || ''})`, count: data.pendingAccess.length, target: 'team' as ErpModuleId, tone: 'primary' as const },
-            ].map((row) => (
-              <button
-                key={row.label}
-                type="button"
-                onClick={() => onNavigate(row.target)}
-                className="flex w-full items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-bg/50 px-3 py-2 text-left transition hover:border-kalpe-primary"
-              >
-                <span className="text-kalpe-ink">{row.label}</span>
-                <div className="flex items-center gap-1.5">
-                  <StatusBadge label={String(row.count)} tone={row.count > 0 ? row.tone : 'neutral'} />
-                  <ArrowRight className="h-3 w-3 text-kalpe-inkMuted" />
-                </div>
-              </button>
-            ))}
-          </div>
+          {data.lowStock.length === 0 ? (
+            <p className="text-xs text-kalpe-inkMuted">
+              Todos los productos de {company?.shortName} están sobre su stock mínimo.
+            </p>
+          ) : (
+            <div className="max-h-64 space-y-2 overflow-y-auto text-xs">
+              {data.lowStock.slice(0, 12).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => onNavigate('catalogs')}
+                  className="flex w-full items-center justify-between rounded-xl border border-kalpe-crimson/30 bg-kalpe-bg/50 px-3 py-2 text-left transition hover:border-kalpe-primary"
+                >
+                  <div className="min-w-0 pr-2">
+                    <div className="truncate font-bold text-kalpe-ink">{p.description}</div>
+                    <div className="font-mono text-[10px] text-kalpe-inkMuted">{p.sku} · {p.category}</div>
+                  </div>
+                  <StatusBadge
+                    label={`${formatQty(p.currentStock)} / ${formatQty(p.minStock)}`}
+                    tone="crimson"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Recent Delivery Notes */}
@@ -583,7 +772,7 @@ export const DashboardModule: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Quick Company Group Summary */}
+      {/* Quick Company Group Summary with CompanyLogoBadge */}
       <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-5">
         <div className="mb-3 flex items-center justify-between">
           <h3 className="flex items-center gap-2 text-sm font-bold">
@@ -594,7 +783,7 @@ export const DashboardModule: React.FC<Props> = ({
             onClick={() => onNavigate('catalogs')}
             className="text-[11px] font-semibold text-kalpe-primary hover:underline"
           >
-            Administrar empresas
+            Administrar empresas y logos
           </button>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -611,10 +800,13 @@ export const DashboardModule: React.FC<Props> = ({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="truncate text-xs font-bold">{c.shortName}</div>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <CompanyLogoBadge company={c} size={28} />
+                    <div className="truncate text-xs font-bold">{c.shortName}</div>
+                  </div>
                   {isAct && <StatusBadge label="ACTIVA" tone="primary" />}
                 </div>
-                <div className="mt-0.5 truncate font-mono text-[10px] text-kalpe-inkMuted">{c.rif}</div>
+                <div className="mt-1 truncate font-mono text-[10px] text-kalpe-inkMuted">{c.rif}</div>
                 <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-kalpe-inkMuted">
                   <span>{cProds} SKUs</span>
                   <span>{cWorkers} pers.</span>

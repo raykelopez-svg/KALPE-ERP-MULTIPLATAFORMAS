@@ -1,8 +1,10 @@
 import type {
   ClientInvoice,
   Company,
+  CustomRoleDefinition,
   DeliveryNote,
   EppRecord,
+  ErpModuleId,
   MachineryAsset,
   MachineryMovement,
   MachineryTechnician,
@@ -15,6 +17,7 @@ import type {
   PurchaseRequest,
   QuoteDraftDocument,
   SalesOpportunity,
+  SharedWorkspace,
   TransportTrip,
   VendorInvoice,
   Worker,
@@ -22,7 +25,7 @@ import type {
   WorkspaceAccessRequest,
   WorkspaceInviteCode,
 } from './types';
-import { NOTE_TEMPLATE_TYPES } from './types';
+import { MODULE_CODE_MAP, NOTE_TEMPLATE_TYPES } from './types';
 
 export function formatUsd(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -80,6 +83,238 @@ export function formatTimestamp(value: unknown): string {
     });
   }
   return String(value);
+}
+
+// ---------- CORPORATE BRANDING & LOGO ENCODER (1:1 ANDROID CompanyBrandHelper) ----------
+const BRAND_PALETTE = [
+  '#1B365D', // Deep Corporate Navy
+  '#0D7A72', // Executive Teal
+  '#1D4ED8', // Royal Cobalt
+  '#6D28D9', // Deep Indigo
+  '#B45309', // Warm Amber Bronze
+  '#0F766E', // Ocean Jade
+  '#9D174D', // Burgundy Wine
+  '#334155', // Slate Graphite
+];
+
+export function getCompanyInitials(
+  company?: Pick<Company, 'shortName' | 'name'> | null
+): string {
+  const raw = ((company?.shortName || '').trim() || (company?.name || '').trim())
+    .replace(/[^A-Za-z0-9ÁÉÍÓÚÑáéíóúñ\s]/g, ' ')
+    .trim();
+  if (!raw) return 'EM';
+  const stopWords = new Set(['CA', 'SA', 'SRL', 'DE', 'DEL', 'LA', 'EL', 'Y', 'LOS', 'LAS', 'COMPAÑIA', 'COMPANIA']);
+  const allTokens = raw.split(/\s+/).map((t) => t.trim().toUpperCase()).filter(Boolean);
+  const filtered = allTokens.filter((t) => !stopWords.has(t));
+  const tokens = filtered.length > 0 ? filtered : allTokens;
+  if (tokens.length >= 3) return `${tokens[0][0]}${tokens[1][0]}${tokens[2][0]}`;
+  if (tokens.length === 2) return `${tokens[0][0]}${tokens[1][0]}`;
+  const one = tokens[0] || 'EM';
+  return one.slice(0, 2).padEnd(2, one[0] || 'M');
+}
+
+function javaStringHash(str: string): number {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+export function getCompanyBrandColor(
+  company?: Pick<Company, 'id' | 'shortName' | 'name'> | null
+): string {
+  if (!company) return '#1B365D';
+  const seed = `${company.id || ''}|${company.shortName || ''}|${company.name || ''}`.toUpperCase();
+  return BRAND_PALETTE[javaStringHash(seed) % BRAND_PALETTE.length];
+}
+
+export function stripBase64Prefix(raw?: string | null): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  const commaIdx = clean.indexOf(',');
+  if (clean.startsWith('data:') && commaIdx !== -1) {
+    return clean.slice(commaIdx + 1).trim();
+  }
+  return clean;
+}
+
+export function resolveCompanyLogoSrc(
+  company?: Pick<Company, 'customLogoBase64'> | null
+): string | null {
+  const raw = (company?.customLogoBase64 || '').trim();
+  if (!raw) return null;
+  if (raw.startsWith('data:') || raw.startsWith('http://') || raw.startsWith('https://')) {
+    return raw;
+  }
+  // Support raw base64 written by Android CompanyBrandHelper (JPEG / PNG / WEBP)
+  if (raw.startsWith('iVBOR')) return `data:image/png;base64,${raw}`;
+  if (raw.startsWith('UklGR')) return `data:image/webp;base64,${raw}`;
+  return `data:image/jpeg;base64,${raw}`;
+}
+
+/**
+ * Mirrors Android CompanyBrandHelper.encodeUriToLogoBase64:
+ * trims excessive white margins, centers into a crisp 512x512 square white canvas,
+ * and returns a raw JPEG Base64 string (NO data: prefix) for 1:1 Android/Web Firestore sync.
+ */
+export async function encodeImageFileToLogoBase64(file: File, targetSize = 512): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo de imagen.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Formato de imagen inválido.'));
+    el.src = dataUrl;
+  });
+
+  const srcW = Math.max(1, img.naturalWidth || img.width);
+  const srcH = Math.max(1, img.naturalHeight || img.height);
+
+  // Sample onto temporary canvas to detect non-white bounding box
+  const maxSample = 1024;
+  const sampleScale = Math.min(1, maxSample / Math.max(srcW, srcH));
+  const tmpW = Math.max(1, Math.round(srcW * sampleScale));
+  const tmpH = Math.max(1, Math.round(srcH * sampleScale));
+  const tmpCanvas = document.createElement('canvas');
+  tmpCanvas.width = tmpW;
+  tmpCanvas.height = tmpH;
+  const tmpCtx = tmpCanvas.getContext('2d');
+  if (!tmpCtx) throw new Error('Canvas no disponible en este navegador.');
+  tmpCtx.fillStyle = '#FFFFFF';
+  tmpCtx.fillRect(0, 0, tmpW, tmpH);
+  tmpCtx.drawImage(img, 0, 0, tmpW, tmpH);
+
+  let cropLeft = 0;
+  let cropTop = 0;
+  let cropW = tmpW;
+  let cropH = tmpH;
+
+  if (tmpW > 4 && tmpH > 4) {
+    const pixels = tmpCtx.getImageData(0, 0, tmpW, tmpH).data;
+    let top = tmpH;
+    let bottom = -1;
+    let left = tmpW;
+    let right = -1;
+    for (let y = 0; y < tmpH; y++) {
+      for (let x = 0; x < tmpW; x++) {
+        const idx = (y * tmpW + x) * 4;
+        const r = pixels[idx];
+        const g = pixels[idx + 1];
+        const b = pixels[idx + 2];
+        const a = pixels[idx + 3];
+        if (a > 20 && (r < 245 || g < 245 || b < 245)) {
+          if (y < top) top = y;
+          if (y > bottom) bottom = y;
+          if (x < left) left = x;
+          if (x > right) right = x;
+        }
+      }
+    }
+    if (bottom > top && right > left) {
+      const pad = 4;
+      cropLeft = Math.max(0, left - pad);
+      cropTop = Math.max(0, top - pad);
+      cropW = Math.max(1, Math.min(tmpW - 1, right + pad) - cropLeft + 1);
+      cropH = Math.max(1, Math.min(tmpH - 1, bottom + pad) - cropTop + 1);
+    }
+  }
+
+  const outSize = Math.max(256, Math.min(512, targetSize));
+  const innerMax = Math.max(180, outSize - 32);
+  const scale = Math.min(innerMax / cropW, innerMax / cropH);
+  const drawW = Math.max(1, Math.round(cropW * scale));
+  const drawH = Math.max(1, Math.round(cropH * scale));
+  const drawLeft = Math.round((outSize - drawW) / 2);
+  const drawTop = Math.round((outSize - drawH) / 2);
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outSize;
+  outCanvas.height = outSize;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) throw new Error('Canvas no disponible.');
+  outCtx.fillStyle = '#FFFFFF';
+  outCtx.fillRect(0, 0, outSize, outSize);
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.drawImage(tmpCanvas, cropLeft, cropTop, cropW, cropH, drawLeft, drawTop, drawW, drawH);
+
+  const outUrl = outCanvas.toDataURL('image/jpeg', 0.86);
+  return stripBase64Prefix(outUrl);
+}
+
+// ---------- SHARED WORKSPACE ROLE & PERMISSIONS HELPERS (MAP OR ARRAY SAFE) ----------
+export function resolveCustomRolesList(ws?: SharedWorkspace | null): CustomRoleDefinition[] {
+  const raw = ws?.customRoles;
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.filter((r) => r && r.code && r.label);
+  }
+  if (typeof raw === 'object') {
+    return Object.values(raw).filter((r): r is CustomRoleDefinition => Boolean(r && r.code && r.label));
+  }
+  return [];
+}
+
+export function resolveRoleLabel(ws: SharedWorkspace | null | undefined, roleCode: string): string {
+  const clean = (roleCode || '').trim().toUpperCase();
+  const custom = resolveCustomRolesList(ws).find((r) => r.code.toUpperCase() === clean);
+  if (custom?.label) return custom.label;
+  const map: Record<string, string> = {
+    GERENCIA: 'Gerencia General',
+    ADMINISTRACION: 'Administración y Finanzas',
+    COMPRAS: 'Compras y Cotizaciones',
+    ALMACEN: 'Almacén e Inventario',
+    OPERACIONES: 'Operaciones y Líderes',
+    MANTENIMIENTO: 'Maquinaria y Mantenimiento',
+    TRANSPORTE: 'Transporte y Flota',
+    RRHH: 'RRHH, Nómina y Selección',
+    VENTAS: 'Ventas y Licitaciones',
+  };
+  return map[clean] || roleCode || 'Almacén';
+}
+
+export const BUILTIN_ROLE_DEFAULT_MODULE_CODES: Record<string, string[]> = {
+  GERENCIA: Object.values(MODULE_CODE_MAP),
+  ADMINISTRACION: ['DASHBOARD', 'FINANCE', 'PURCHASES', 'NOTES', 'CATALOGS', 'HR_PAYROLL', 'SALES', 'NOTE_EDITOR', 'TEAM_AUDIT'],
+  COMPRAS: ['DASHBOARD', 'PURCHASES', 'CATALOGS', 'INVENTORY', 'FINANCE'],
+  ALMACEN: ['DASHBOARD', 'CATALOGS', 'NOTES', 'TRANSPORT', 'GROUP_LOANS', 'INVENTORY', 'PURCHASES'],
+  OPERACIONES: ['DASHBOARD', 'OPERATIONS', 'EPP', 'MACHINERY', 'NOTES', 'TRANSPORT', 'RECEPTION'],
+  MANTENIMIENTO: ['DASHBOARD', 'MACHINERY', 'OPERATIONS', 'EPP', 'INVENTORY'],
+  TRANSPORTE: ['DASHBOARD', 'TRANSPORT', 'NOTES', 'MACHINERY'],
+  RRHH: ['DASHBOARD', 'HR_PAYROLL', 'EPP', 'GROUP_LOANS', 'RECEPTION'],
+  VENTAS: ['DASHBOARD', 'SALES', 'NOTES', 'CATALOGS', 'PURCHASES', 'NOTE_EDITOR'],
+};
+
+export function getAllowedModuleCodesForRole(
+  ws: SharedWorkspace | null | undefined,
+  roleCode: string
+): Set<string> {
+  const clean = (roleCode || 'GERENCIA').trim().toUpperCase();
+  if (clean === 'GERENCIA') return new Set([...Object.values(MODULE_CODE_MAP), 'DASHBOARD']);
+  const custom = resolveCustomRolesList(ws).find((r) => r.code.toUpperCase() === clean);
+  if (custom) {
+    return new Set([...(custom.allowedModules || []), 'DASHBOARD']);
+  }
+  const configured = ws?.rolePermissions?.[clean];
+  if (Array.isArray(configured) && configured.length > 0) {
+    return new Set([...configured, 'DASHBOARD']);
+  }
+  return new Set([...(BUILTIN_ROLE_DEFAULT_MODULE_CODES[clean] || Object.values(MODULE_CODE_MAP)), 'DASHBOARD']);
+}
+
+export function isModuleIdAllowed(
+  moduleId: ErpModuleId,
+  allowedCodes: Set<string>
+): boolean {
+  if (moduleId === 'dashboard') return true;
+  return allowedCodes.has(MODULE_CODE_MAP[moduleId]);
 }
 
 // ---------- SECURITY HELPERS (MATCHING ANDROID ProjectSecurityHelper) ----------
@@ -509,19 +744,24 @@ export function wrapDocumentHtml(
   const badgeColor = statusTone === 'red' ? '#B91C1C' : statusTone === 'blue' ? '#1D4ED8' : accent;
   const logoSize = Math.round(48 * (tpl.logoScale || 1));
   const fontSize = (13 * (tpl.fontScale || 1)).toFixed(1);
-  const logoSrc = company?.customLogoBase64?.startsWith('data:') ? company.customLogoBase64 : '/kalpe-logo-192.png';
+  const logoSrc = resolveCompanyLogoSrc(company);
+  const companyInitials = getCompanyInitials(company);
+  const companyBrandColor = getCompanyBrandColor(company);
 
   const metaHtml = metaPairs
     .map(([k, v]) => `<div><strong>${k}:</strong> ${v || '—'}</div>`)
     .join('');
 
   const flexDir = tpl.logoPosition === 'RIGHT' ? 'row-reverse' : 'row';
+  const logoBadgeHtml = logoSrc
+    ? `<img src="${logoSrc}" style="width:${logoSize}px;height:${logoSize}px;object-fit:contain;border-radius:8px;border:1px solid #E5E7EB;padding:2px;background:#fff;" alt="Logo" />`
+    : `<div style="width:${logoSize}px;height:${logoSize}px;border-radius:8px;background:${companyBrandColor};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:${Math.round(logoSize * 0.36)}px;flex-shrink:0;">${companyInitials}</div>`;
 
   return `
     <div style="font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:#111827;font-size:${fontSize}px;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid ${primary};padding-bottom:14px;margin-bottom:16px;flex-direction:${flexDir};">
         <div style="display:flex;align-items:center;gap:12px;">
-          <img src="${logoSrc}" style="width:${logoSize}px;height:${logoSize}px;object-fit:contain;border-radius:8px;border:1px solid #E5E7EB;padding:2px;" alt="Logo" />
+          ${logoBadgeHtml}
           <div>
             <h1 style="margin:0;color:${primary};font-size:1.45em;">${company?.name || 'Kalpe ERP'}</h1>
             <div style="font-size:0.85em;color:#4B5563;">RIF: ${company?.rif || '—'} · ${company?.fiscalAddress || ''}</div>
@@ -1015,6 +1255,49 @@ export function printOperationsScheduleDocument(
   openPrintWindow('Cronograma Operaciones', html);
 }
 
+export function printCleaningScheduleDocument(
+  schedules: import('./types').CleaningScheduleItem[],
+  monthLabel: string,
+  company: Company | null,
+  templates?: NoteTemplateConfig[]
+): void {
+  const tpl = resolveTemplate(templates, company, 'CRONOGRAMA_OPERACIONES');
+  tpl.customTitle = `CRONOGRAMA MENSUAL DE LIMPIEZA Y VISITAS (${monthLabel})`;
+  const rowsHtml = schedules
+    .map(
+      (c, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td>${c.scheduledVisitDate || '—'}</td>
+        <td>${c.clientName}</td>
+        <td>${c.leaderName || '—'}</td>
+        <td>${c.activityType || c.areaName}</td>
+        <td>${c.frequency} (${c.scheduledTimeRange || c.shift})</td>
+        <td>${c.coverageStatus}</td>
+        <td>${c.status}</td>
+      </tr>`
+    )
+    .join('');
+
+  const html = wrapDocumentHtml(
+    `Cronograma Mensual ${monthLabel}`,
+    tpl,
+    company,
+    monthLabel,
+    `${schedules.length} Visitas`,
+    'teal',
+    [
+      ['Empresa', company?.name || 'Kalpe ERP'],
+      ['Mes Planificado', monthLabel],
+    ],
+    `<table><thead><tr><th>#</th><th>Fecha</th><th>Cliente / Sede</th><th>Líder</th><th>Actividad / Área</th><th>Frecuencia / Horario</th><th>Cobertura</th><th>Estado</th></tr></thead><tbody>${rowsHtml}</tbody></table>`,
+    '',
+    ['Líder Operaciones', 'Coordinación', 'Gerencia']
+  );
+
+  openPrintWindow(`Cronograma Limpieza ${monthLabel}`, html);
+}
+
 export function printTransportSheetDocument(
   trip: TransportTrip,
   company: Company | null,
@@ -1090,4 +1373,126 @@ export function previewNoteTemplateSample(
     ['Usuario Emisor', 'Transporte / Supervisor', 'Receptor Final']
   );
   openPrintWindow(`Vista Previa ${tpl.templateType}`, sampleHtml);
+}
+
+export function printSeniatWithholdingVoucherPdf(
+  inv: VendorInvoice,
+  company: Company | null,
+  bcvRate: number
+): void {
+  const rate = inv.bcvRate > 0 ? inv.bcvRate : bcvRate;
+  const voucher = inv.withholdingVoucherNo || `RET-${(inv.issueDate || todayIso()).replace(/-/g, '').slice(0, 6)}-${inv.invoiceNumber}`;
+  const totalBs = (inv.subtotalUsd + inv.ivaUsd) * rate;
+  const baseBs = inv.subtotalUsd * rate;
+  const ivaBs = inv.ivaUsd * rate;
+  const retBs = inv.withholdingUsd * rate;
+  const tpl = resolveTemplate(undefined, company, 'ORDEN_COMPRA');
+  tpl.customTitle = 'COMPROBANTE DE RETENCIÓN DE IVA (SENIAT · ART. 11 PROVIDENCIA 0049)';
+  tpl.customSubtitle = `Agente de Retención: ${company?.name || ''} · RIF: ${company?.rif || ''}`;
+  const tableHtml = `
+    <table>
+      <thead>
+        <tr>
+          <th>Fecha Factura</th>
+          <th>N° Factura</th>
+          <th>N° Control</th>
+          <th class="right">Total Factura Bs.</th>
+          <th class="right">Base Imponible Bs.</th>
+          <th class="right">% Alíc.</th>
+          <th class="right">Impuesto IVA Bs.</th>
+          <th class="right">% Ret.</th>
+          <th class="right">IVA Retenido Bs.</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>${inv.issueDate}</td>
+          <td style="font-family:monospace;">${inv.invoiceNumber}</td>
+          <td style="font-family:monospace;">${inv.controlNumber || '00-0'}</td>
+          <td class="right">${totalBs.toFixed(2)}</td>
+          <td class="right">${baseBs.toFixed(2)}</td>
+          <td class="right">16.00%</td>
+          <td class="right">${ivaBs.toFixed(2)}</td>
+          <td class="right">${inv.withholdingPercent}%</td>
+          <td class="right"><strong>${retBs.toFixed(2)}</strong></td>
+        </tr>
+      </tbody>
+    </table>
+    <div style="margin-top:14px;text-align:right;font-size:0.95em;">
+      <div>Equivalente USD Retenido: <strong>${formatUsd(inv.withholdingUsd)}</strong> · Tasa BCV aplicada: <strong>Bs. ${rate.toFixed(2)}</strong></div>
+      <div>Neto Pagado al Proveedor: <strong>${formatUsd(inv.netPayableUsd)}</strong></div>
+    </div>`;
+
+  const html = wrapDocumentHtml(
+    `Comprobante Retención IVA ${voucher}`,
+    tpl,
+    company,
+    voucher,
+    `RETENCIÓN ${inv.withholdingPercent}%`,
+    'teal',
+    [
+      ['Agente de Retención', company?.name || '—'],
+      ['RIF Agente', company?.rif || '—'],
+      ['Sujeto Retenido (Proveedor)', inv.supplierName],
+      ['RIF Proveedor', inv.supplierRif],
+      ['Período Fiscal', (inv.issueDate || todayIso()).slice(0, 7)],
+      ['N° Comprobante', voucher],
+    ],
+    tableHtml,
+    '',
+    ['Agente de Retención (Sello y Firma)', 'Contabilidad / SENIAT', `Recibido por ${inv.supplierName}`]
+  );
+  openPrintWindow(`Comprobante Retención IVA ${voucher}`, html);
+}
+
+export function printExecutiveSummaryPdf(
+  company: Company | null,
+  bcvRate: number,
+  kpis: {
+    inventoryValUsd: number;
+    lowStockCount: number;
+    activeWorkers: number;
+    pendingPurchases: number;
+    openPayablesUsd: number;
+    openReceivablesUsd: number;
+    machineryOperative: number;
+    machineryTotal: number;
+    activeTrips: number;
+    pipelineUsd: number;
+  }
+): void {
+  const tpl = resolveTemplate(undefined, company, 'COTIZACION_COMPRA');
+  tpl.customTitle = 'RESUMEN EJECUTIVO GERENCIAL';
+  tpl.customSubtitle = `Corte al ${todayIso()} · Tasa BCV Bs. ${bcvRate.toFixed(2)}`;
+  const body = `
+    <table>
+      <thead><tr><th>Área / Indicador</th><th class="right">Valor Principal</th><th class="right">Detalle / Referencia</th></tr></thead>
+      <tbody>
+        <tr><td>Valorización de Inventario</td><td class="right">${formatUsd(kpis.inventoryValUsd)}</td><td class="right">${kpis.lowStockCount} productos en stock mínimo</td></tr>
+        <tr><td>Cuentas por Pagar (CxP Abiertas)</td><td class="right">${formatUsd(kpis.openPayablesUsd)}</td><td class="right">${formatBs(kpis.openPayablesUsd, bcvRate)}</td></tr>
+        <tr><td>Cuentas por Cobrar (CxC Abiertas)</td><td class="right">${formatUsd(kpis.openReceivablesUsd)}</td><td class="right">${formatBs(kpis.openReceivablesUsd, bcvRate)}</td></tr>
+        <tr><td>Embudo Comercial (Ventas)</td><td class="right">${formatUsd(kpis.pipelineUsd)}</td><td class="right">Pipeline ponderado</td></tr>
+        <tr><td>Talento Humano Activo</td><td class="right">${kpis.activeWorkers} trab.</td><td class="right">Nomina aislada por empresa</td></tr>
+        <tr><td>Flota de Maquinarias</td><td class="right">${kpis.machineryOperative}/${kpis.machineryTotal} operativas</td><td class="right">Disponibilidad de equipos</td></tr>
+        <tr><td>Compras Pendientes / Viajes Activos</td><td class="right">${kpis.pendingPurchases} OC · ${kpis.activeTrips} viajes</td><td class="right">Operación en curso</td></tr>
+      </tbody>
+    </table>`;
+  const html = wrapDocumentHtml(
+    `Resumen Ejecutivo — ${company?.shortName || 'Kalpe'}`,
+    tpl,
+    company,
+    `EXEC-${todayIso()}`,
+    'CORTE GERENCIAL',
+    'teal',
+    [
+      ['Empresa', company?.name || 'Kalpe ERP'],
+      ['RIF', company?.rif || '—'],
+      ['Fecha Corte', todayIso()],
+      ['Tasa BCV', `Bs. ${bcvRate.toFixed(2)}`],
+    ],
+    body,
+    '',
+    ['Gerencia General', 'Administración', 'Operaciones']
+  );
+  openPrintWindow(`Resumen Ejecutivo ${company?.shortName || ''}`, html);
 }

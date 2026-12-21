@@ -78,6 +78,32 @@ export interface CustomRoleDefinition {
   canExportData: boolean;
 }
 
+export interface DirectoryContact {
+  name: string;
+  role: string;
+  phone: string;
+  email: string;
+  isPrimary?: boolean;
+}
+
+export interface AssignedWorkerRef {
+  workerId: string;
+  workerName: string;
+  workerCedula: string;
+}
+
+export interface MachineryServiceConfig {
+  location: string;
+  included: boolean;
+  frequency: 'MENSUAL' | 'QUINCENAL' | 'CORRECTIVO' | string;
+  shiftV1: 'MAÑANA' | 'TARDE' | string;
+  techV1: string;
+  dayV1: number;
+  shiftV2?: 'MAÑANA' | 'TARDE' | string;
+  techV2?: string;
+  dayV2?: number;
+}
+
 export interface SharedWorkspace {
   id: string;
   ownerUid: string;
@@ -91,8 +117,8 @@ export interface SharedWorkspace {
   memberCompanyIds?: Record<string, string>;
   blockedUids?: string[];
   blockedEmails?: string[];
-  customRoles?: CustomRoleDefinition[];
-  rolePermissions?: Record<string, Record<string, unknown>>;
+  customRoles?: Record<string, CustomRoleDefinition> | CustomRoleDefinition[];
+  rolePermissions?: Record<string, string[] | Record<string, unknown>>;
   lastJoinCode: string;
   active: boolean;
   createdAt?: unknown;
@@ -110,6 +136,7 @@ export interface WorkspaceSettings {
   dataVersion?: string;
   customStockCategories?: string[];
   customMachineryCategories?: string[];
+  machineryServiceConfigs?: MachineryServiceConfig[];
 }
 
 export interface Company {
@@ -168,6 +195,7 @@ export interface Supplier {
   phone: string;
   whatsapp?: string;
   emails?: string[];
+  contacts?: DirectoryContact[];
   address?: string;
   mapsUrl?: string;
   latitude?: number;
@@ -208,6 +236,7 @@ export interface ClientSite {
   legalName?: string;
   fiscalAddress?: string;
   corporateEmails?: string[];
+  contacts?: DirectoryContact[];
   paymentTerms?: string;
   commercialNotes?: string;
 }
@@ -266,6 +295,7 @@ export interface DeliveryNote {
   linkedSourceNoteId?: string;
   workerName?: string;
   workerCedula?: string;
+  assignedWorkers?: AssignedWorkerRef[];
   clientId: string;
   clientName: string;
   receiverName: string;
@@ -624,10 +654,17 @@ export interface RecruitmentCandidate {
   interviewNotes: string;
   salaryExpectationUsd: number;
   technicalTestScore?: number;
+  technicalTestNotes?: string;
   medicalExamStatus?: string;
+  medicalExamNotes?: string;
   declaredShirtSize?: string;
   declaredPantsSize?: string;
   declaredBootSize?: string;
+  fittedShirtSize?: string;
+  fittedPantsSize?: string;
+  fittedBootSize?: string;
+  uniformCondition?: 'NUEVO' | 'USADO' | string;
+  uniformRequestedToWarehouse?: boolean;
   createdAt?: unknown;
 }
 
@@ -910,7 +947,25 @@ export interface SalesOpportunity {
   scopeDescription: string;
   costBaseUsd?: number;
   marginPercent?: number;
+  pricingMode?: string;
+  linkedQuoteTitle?: string;
+  selectedSupplierName?: string;
+  linkedRfqId?: string;
+  linkedRfqCode?: string;
+  clientId?: string;
+  clientRif?: string;
+  clientLegalName?: string;
+  clientAddress?: string;
+  clientMapsUrl?: string;
+  corporateEmails?: string[];
+  contacts?: DirectoryContact[];
+  paymentTerms?: string;
+  billingNotified?: boolean;
+  warehouseNotified?: boolean;
+  transportNotified?: boolean;
+  recruitmentNotified?: boolean;
   quotedItems?: Array<{ sku: string; description: string; uom: string; quantity: number; unitCostUsd: number; saleUnitUsd: number }>;
+  items?: Array<Record<string, unknown>>;
   notes: string;
   createdAt?: unknown;
 }
@@ -1030,6 +1085,12 @@ export interface AuditLogEntry {
   summary: string;
   actorName: string;
   actorRole: ErpRole;
+  snapshotCollection?: string;
+  snapshotDocId?: string;
+  snapshotJson?: string;
+  restorable?: boolean;
+  restoredAt?: string;
+  restoredBy?: string;
   createdAt?: unknown;
 }
 
