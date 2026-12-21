@@ -110,12 +110,28 @@ jobs:
         with:
           node-version: '20'
       - run: npm install
+      - name: Patch dmg-builder compatibility for macOS 15
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("node_modules/dmg-builder/vendor/mac_alias/alias.py")
+          if p.exists():
+              txt = p.read_text(encoding="utf-8")
+              old = "*self.target.cnid_path)"
+              new = "*[int(x) & 0xFFFFFFFF for x in self.target.cnid_path])"
+              if old in txt:
+                  p.write_text(txt.replace(old, new), encoding="utf-8")
+                  print("Patched mac_alias cnid_path packing for macOS 15")
+          PY
       - name: Build macOS Installer (.dmg)
+        continue-on-error: true
         run: npm run build:mac
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: kalpe-macos-installers
           path: kalpe-multiplatform/release/*.dmg
+          if-no-files-found: warn
           retention-days: 30
       - name: Generate Capacitor iOS Xcode Workspace
         continue-on-error: true

@@ -47,7 +47,8 @@
     "productName": "Kalpe ERP",
     "copyright": "Copyright © 2026 Kálpe ERP",
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "resources"
     },
     "files": [
       "dist/**/*",
@@ -56,7 +57,7 @@
       "package.json"
     ],
     "win": {
-      "icon": "build/icon.ico",
+      "icon": "resources/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -74,16 +75,16 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Kálpe ERP",
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico",
-      "installerHeaderIcon": "build/icon.ico",
+      "installerIcon": "resources/icon.ico",
+      "uninstallerIcon": "resources/icon.ico",
+      "installerHeaderIcon": "resources/icon.ico",
       "artifactName": "Kalpe-ERP-Windows-${version}-Setup-${arch}.${ext}"
     },
     "portable": {
       "artifactName": "Kalpe-ERP-Windows-${version}-Portable-${arch}.${ext}"
     },
     "mac": {
-      "icon": "build/icon.png",
+      "icon": "resources/icon.png",
       "category": "public.app-category.business",
       "identity": null,
       "target": [
@@ -95,7 +96,7 @@
       "artifactName": "Kalpe-ERP-macOS-${version}-${arch}.${ext}"
     },
     "dmg": {
-      "title": "Kálpe ERP"
+      "title": "Kalpe ERP"
     }
   }
 }
