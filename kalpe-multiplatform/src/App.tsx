@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, where, type Unsubscribe } from 'firebase/firestore';
 import { getKalpeFirebase, signOutKalpe } from './lib/firebase';
@@ -108,9 +108,29 @@ export function App() {
   const [snapshot, setSnapshot] = useState<ErpSnapshot>(EMPTY_SNAPSHOT);
   const [darkMode, setDarkMode] = useState<boolean>(() => localStorage.getItem('kalpe_theme') !== 'light');
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'error' } | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [syncFromCache, setSyncFromCache] = useState(false);
+  const [hasPendingWrites, setHasPendingWrites] = useState(false);
+
+  const lastLocalCompanySwitchRef = useRef<string | null>(null);
+  const prevKnownCompanyIdRef = useRef<string | null>(null);
+  const lastListenerErrorAtRef = useRef<number>(0);
 
   const notify = useCallback((msg: string, tone: 'success' | 'error' = 'success') => {
     setToast({ msg, tone });
+  }, []);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
   }, []);
 
   useEffect(() => {
@@ -165,10 +185,21 @@ export function App() {
   useEffect(() => {
     if (!fb || !user || !selectedWorkspaceId) {
       setSnapshot(EMPTY_SNAPSHOT);
+      setSyncFromCache(false);
+      setHasPendingWrites(false);
+      prevKnownCompanyIdRef.current = null;
+      lastLocalCompanySwitchRef.current = null;
       return;
     }
     const wsId = selectedWorkspaceId;
     const unsubs: Unsubscribe[] = [];
+    const reportListenerError = (label: string, err: { message?: string }) => {
+      const now = Date.now();
+      if (now - lastListenerErrorAtRef.current < 10000) return;
+      lastListenerErrorAtRef.current = now;
+      notify(`Aviso de sincronización (${label}): ${err?.message || 'sin acceso'}.`, 'error');
+    };
+
     const bindCol = <T extends { id: string }>(
       colName: string,
       key: keyof ErpSnapshot
@@ -179,31 +210,45 @@ export function App() {
           const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
           setSnapshot((prev) => ({ ...prev, [key]: items }));
         },
-        () => {}
+        (err) => reportListenerError(colName, err)
       );
       unsubs.push(u);
     };
 
     unsubs.push(
-      onSnapshot(doc(fb.db, 'workspaces', wsId), (d) => {
-        if (!d.exists()) {
-          setSelectedWorkspaceId(null);
-          localStorage.removeItem('kalpe_selected_ws');
-          return;
-        }
-        setSnapshot((prev) => ({
-          ...prev,
-          workspace: { id: d.id, ...(d.data() as Omit<SharedWorkspace, 'id'>) },
-        }));
-      })
+      onSnapshot(
+        doc(fb.db, 'workspaces', wsId),
+        { includeMetadataChanges: true },
+        (d) => {
+          setSyncFromCache(d.metadata.fromCache);
+          setHasPendingWrites(d.metadata.hasPendingWrites);
+          if (!d.exists()) {
+            setSelectedWorkspaceId(null);
+            localStorage.removeItem('kalpe_selected_ws');
+            return;
+          }
+          setSnapshot((prev) => ({
+            ...prev,
+            workspace: { id: d.id, ...(d.data() as Omit<SharedWorkspace, 'id'>) },
+          }));
+        },
+        (err) => reportListenerError('proyecto', err)
+      )
     );
 
     unsubs.push(
-      onSnapshot(collection(fb.db, 'workspaces', wsId, 'settings'), (snap) => {
-        const main = snap.docs.find((d) => d.id === 'main') || snap.docs[0];
-        const settings = main ? ({ id: main.id, ...main.data() } as WorkspaceSettings) : null;
-        setSnapshot((prev) => ({ ...prev, settings }));
-      })
+      onSnapshot(
+        collection(fb.db, 'workspaces', wsId, 'settings'),
+        { includeMetadataChanges: true },
+        (snap) => {
+          setSyncFromCache(snap.metadata.fromCache);
+          setHasPendingWrites(snap.metadata.hasPendingWrites);
+          const main = snap.docs.find((d) => d.id === 'main') || snap.docs[0];
+          const settings = main ? ({ id: main.id, ...main.data() } as WorkspaceSettings) : null;
+          setSnapshot((prev) => ({ ...prev, settings }));
+        },
+        (err) => reportListenerError('configuración', err)
+      )
     );
 
     bindCol<Company>('companies', 'companies');
@@ -283,6 +328,24 @@ export function App() {
     return { ...snapshot, activeCompany };
   }, [snapshot]);
 
+  // Notify when another connected device switches the shared active company
+  useEffect(() => {
+    const remoteCompany = resolvedSnapshot.activeCompany;
+    if (!remoteCompany) return;
+    if (prevKnownCompanyIdRef.current === null) {
+      prevKnownCompanyIdRef.current = remoteCompany.id;
+      return;
+    }
+    if (prevKnownCompanyIdRef.current !== remoteCompany.id) {
+      const wasLocal = lastLocalCompanySwitchRef.current === remoteCompany.id;
+      prevKnownCompanyIdRef.current = remoteCompany.id;
+      lastLocalCompanySwitchRef.current = null;
+      if (!wasLocal) {
+        notify(`Otro dispositivo cambió la empresa activa a ${remoteCompany.name}.`);
+      }
+    }
+  }, [resolvedSnapshot.activeCompany, notify]);
+
   const handleSelectWorkspace = (id: string) => {
     setSelectedWorkspaceId(id);
     localStorage.setItem('kalpe_selected_ws', id);
@@ -337,8 +400,9 @@ export function App() {
   const userRole = activeWorkspace.memberRoles?.[user.uid] || 'GERENCIA';
 
   const handleSwitchCompany = async (company: Company) => {
+    lastLocalCompanySwitchRef.current = company.id;
     await updateWorkspaceSettings(fb.db, activeWorkspace.id, user, { activeCompanyId: company.id });
-    notify(`Empresa activa cambiada a ${company.name}.`);
+    notify(`Empresa activa sincronizada a ${company.name}.`);
   };
 
   const handleUpdateBcv = async (rate: number) => {
@@ -362,6 +426,9 @@ export function App() {
         userRole={userRole}
         userName={user.displayName || user.email || 'Usuario'}
         darkMode={darkMode}
+        isOnline={isOnline}
+        syncFromCache={syncFromCache}
+        hasPendingWrites={hasPendingWrites}
         onToggleTheme={() => setDarkMode((d) => !d)}
         onSelectModule={setActiveModule}
         onConfirmSwitchCompany={handleSwitchCompany}

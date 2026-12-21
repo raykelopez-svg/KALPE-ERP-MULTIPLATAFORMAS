@@ -29,13 +29,28 @@ export interface KalpeFirebaseConfig {
 
 const RUNTIME_CONFIG_KEY = 'kalpe_firebase_web_config_v1';
 
+const autoCfg =
+  typeof __KALPE_AUTO_FIREBASE__ !== 'undefined' && __KALPE_AUTO_FIREBASE__
+    ? __KALPE_AUTO_FIREBASE__
+    : null;
+
 export const DEFAULT_PROJECT_METADATA = {
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'gen-lang-client-0897966859',
+  projectId:
+    import.meta.env.VITE_FIREBASE_PROJECT_ID ||
+    autoCfg?.projectId ||
+    'gen-lang-client-0897966859',
   authDomain:
-    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'gen-lang-client-0897966859.firebaseapp.com',
+    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ||
+    autoCfg?.authDomain ||
+    'gen-lang-client-0897966859.firebaseapp.com',
   storageBucket:
-    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'gen-lang-client-0897966859.firebasestorage.app',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '1037535174419',
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
+    autoCfg?.storageBucket ||
+    'gen-lang-client-0897966859.firebasestorage.app',
+  messagingSenderId:
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ||
+    autoCfg?.messagingSenderId ||
+    '1037535174419',
   databaseId:
     import.meta.env.VITE_FIREBASE_DATABASE_ID ||
     'ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777',
@@ -53,14 +68,14 @@ export function loadFirebaseConfig(): KalpeFirebaseConfig {
   }
 
   return {
-    apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || saved.apiKey || '').trim(),
+    apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || saved.apiKey || autoCfg?.apiKey || '').trim(),
     authDomain: (saved.authDomain || DEFAULT_PROJECT_METADATA.authDomain).trim(),
     projectId: (saved.projectId || DEFAULT_PROJECT_METADATA.projectId).trim(),
     storageBucket: (saved.storageBucket || DEFAULT_PROJECT_METADATA.storageBucket).trim(),
     messagingSenderId: (
       saved.messagingSenderId || DEFAULT_PROJECT_METADATA.messagingSenderId
     ).trim(),
-    appId: (import.meta.env.VITE_FIREBASE_APP_ID || saved.appId || '').trim(),
+    appId: (import.meta.env.VITE_FIREBASE_APP_ID || saved.appId || autoCfg?.appId || '').trim(),
     databaseId: (saved.databaseId || DEFAULT_PROJECT_METADATA.databaseId).trim(),
   };
 }
@@ -78,7 +93,8 @@ export function clearRuntimeFirebaseConfig(): void {
 }
 
 export function isFirebaseConfigured(cfg = loadFirebaseConfig()): boolean {
-  return Boolean(cfg.apiKey && cfg.projectId && cfg.appId && cfg.databaseId);
+  // Firebase Auth & Firestore Web SDK do NOT require a Web appId; only apiKey, projectId, and databaseId.
+  return Boolean(cfg.apiKey && cfg.projectId && cfg.databaseId);
 }
 
 let cachedApp: FirebaseApp | null = null;
@@ -97,17 +113,18 @@ export function getKalpeFirebase(): {
   }
 
   if (!cachedApp) {
-    cachedApp =
-      getApps().length > 0
-        ? getApps()[0]
-        : initializeApp({
-            apiKey: config.apiKey,
-            authDomain: config.authDomain,
-            projectId: config.projectId,
-            storageBucket: config.storageBucket,
-            messagingSenderId: config.messagingSenderId,
-            appId: config.appId,
-          });
+    const firebaseOptions: Record<string, string> = {
+      apiKey: config.apiKey,
+      authDomain: config.authDomain,
+      projectId: config.projectId,
+      storageBucket: config.storageBucket,
+      messagingSenderId: config.messagingSenderId,
+    };
+    // Only include appId if it is a Web appId (avoids rejecting Android mobilesdk_app_id)
+    if (config.appId && !config.appId.includes(':android:')) {
+      firebaseOptions.appId = config.appId;
+    }
+    cachedApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseOptions);
   }
 
   if (!cachedAuth) {
@@ -144,18 +161,52 @@ export function isIosStandalonePwa(): boolean {
   return isIos && isStandalone;
 }
 
+export function formatFirebaseAuthError(err: unknown): string {
+  const rawCode = (err as { code?: string })?.code || '';
+  const rawMsg = err instanceof Error ? err.message : String(err || '');
+
+  if (rawCode === 'auth/popup-closed-by-user' || rawCode === 'auth/cancelled-popup-request') {
+    return 'Se cerró la ventana de Google antes de terminar. Pulsa «Continuar con Google» para intentar de nuevo.';
+  }
+  if (rawCode === 'auth/network-request-failed') {
+    return 'Sin conexión a internet. Verifica tu red e intenta iniciar sesión nuevamente.';
+  }
+  if (rawCode === 'auth/unauthorized-domain') {
+    return 'Este dominio aún no está autorizado en Firebase Console → Authentication → Settings → Authorized domains.';
+  }
+  if (
+    rawCode === 'auth/api-key-not-valid' ||
+    rawMsg.includes('API_KEY_HTTP_REFERRER_BLOCKED') ||
+    rawMsg.includes('API_KEY_INVALID') ||
+    rawMsg.includes('Requests from referer')
+  ) {
+    return 'La clave de Firebase está restringida solo para Android. Agrega la clave Web (VITE_FIREBASE_API_KEY) en GitHub Secrets o en Configuración avanzada.';
+  }
+  if (rawCode === 'auth/operation-not-allowed') {
+    return 'El acceso con Google está desactivado en Firebase Console → Authentication → Sign-in method.';
+  }
+  if (rawCode === 'auth/user-disabled') {
+    return 'Esta cuenta de Google fue deshabilitada por el administrador.';
+  }
+  return rawMsg || 'No se pudo iniciar sesión con Google.';
+}
+
 export async function signInWithGoogleKalpe(): Promise<void> {
   const fb = getKalpeFirebase();
   if (!fb) {
-    throw new Error('Primero configura tu conexión Web de Firebase.');
+    throw new Error('Falta configurar la conexión de Firebase para este equipo.');
   }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
 
   // On iOS standalone PWA, redirect is more reliable than popups
   if (isIosStandalonePwa()) {
-    await signInWithRedirect(fb.auth, provider);
-    return;
+    try {
+      await signInWithRedirect(fb.auth, provider);
+      return;
+    } catch (err: unknown) {
+      throw new Error(formatFirebaseAuthError(err));
+    }
   }
 
   try {
@@ -166,10 +217,14 @@ export async function signInWithGoogleKalpe(): Promise<void> {
       code === 'auth/popup-blocked' ||
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
-      await signInWithRedirect(fb.auth, provider);
-      return;
+      try {
+        await signInWithRedirect(fb.auth, provider);
+        return;
+      } catch (redirectErr: unknown) {
+        throw new Error(formatFirebaseAuthError(redirectErr));
+      }
     }
-    throw err;
+    throw new Error(formatFirebaseAuthError(err));
   }
 }
 

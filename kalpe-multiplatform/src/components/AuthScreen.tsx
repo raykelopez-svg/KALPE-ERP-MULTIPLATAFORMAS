@@ -36,8 +36,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
 
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!apiKey.trim() || !appId.trim()) {
-      setError('Ingresa tanto la API Key Web como el App ID de Firebase.');
+    if (!apiKey.trim() || !projectId.trim()) {
+      setError('Ingresa al menos la API Key Web y el Project ID.');
       return;
     }
     saveRuntimeFirebaseConfig({
@@ -71,7 +71,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
     <div className="safe-top safe-bottom relative flex min-h-screen flex-col bg-kalpe-bg text-kalpe-ink">
       <header className="flex items-center justify-between border-b border-kalpe-border/60 px-6 py-4">
         <div className="flex items-center gap-3">
-          <img src="/kalpe-icon.svg" alt="Kálpe ERP" className="h-9 w-9 rounded-xl" />
+          <img
+            src="/kalpe-logo-192.png"
+            alt="Kálpe ERP"
+            className="h-10 w-10 rounded-xl bg-white object-contain p-1 shadow-sm"
+          />
           <div>
             <div className="text-sm font-bold tracking-tight">Kálpe ERP</div>
             <div className="font-mono text-[11px] text-kalpe-inkMuted">
@@ -80,13 +84,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowConfigForm((v) => !v)}
-            className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-semibold text-kalpe-inkMuted transition hover:text-kalpe-ink"
-          >
-            <Settings2 className="h-4 w-4" />
-            Conexión Firebase
-          </button>
           <button
             onClick={() => setHelpOpen(true)}
             className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/40 bg-kalpe-primary-soft px-3.5 py-2 text-xs font-semibold text-kalpe-primary transition hover:opacity-90"
@@ -179,7 +176,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-kalpe-inkMuted">
-                      Firebase Web App ID *
+                      Firebase Web App ID (opcional)
                     </label>
                     <input
                       value={appId}
@@ -256,6 +253,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
                     <strong className="text-kalpe-ink">Consejo rápido:</strong> Si estás en iPhone o
                     iPad, pulsa <em>Compartir → Agregar a pantalla de inicio</em> en Safari para
                     instalar Kálpe como aplicación independiente.
+                  </div>
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowConfigForm(true)}
+                      className="inline-flex items-center gap-1 text-[11px] text-kalpe-inkMuted underline-offset-2 hover:text-kalpe-ink hover:underline"
+                    >
+                      <Settings2 className="h-3 w-3" />
+                      Configuración avanzada (solo administradores)
+                    </button>
                   </div>
                 </div>
               )}

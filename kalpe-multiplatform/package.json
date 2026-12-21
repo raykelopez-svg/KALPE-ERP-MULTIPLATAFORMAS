@@ -52,10 +52,11 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "public/kalpe-icon.svg",
+      "public/*.png",
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -73,18 +74,22 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Kálpe ERP",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
       "artifactName": "Kalpe-ERP-Windows-${version}-Setup-${arch}.${ext}"
     },
     "portable": {
       "artifactName": "Kalpe-ERP-Windows-${version}-Portable-${arch}.${ext}"
     },
     "mac": {
+      "icon": "build/icon.png",
       "category": "public.app-category.business",
       "identity": null,
       "target": [
         {
           "target": "dmg",
-          "arch": ["arm64", "x64"]
+          "arch": ["x64"]
         }
       ],
       "artifactName": "Kalpe-ERP-macOS-${version}-${arch}.${ext}"

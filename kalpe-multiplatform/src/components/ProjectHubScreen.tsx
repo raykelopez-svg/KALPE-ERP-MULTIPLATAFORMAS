@@ -99,7 +99,11 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
       <header className="sticky top-0 z-20 border-b border-kalpe-border bg-kalpe-surface/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
           <div className="flex items-center gap-3">
-            <img src="/kalpe-icon.svg" alt="Kálpe" className="h-9 w-9 rounded-xl" />
+            <img
+              src="/kalpe-logo-192.png"
+              alt="Kálpe"
+              className="h-10 w-10 rounded-xl bg-white object-contain p-1 shadow-sm"
+            />
             <div>
               <h1 className="text-base font-bold">Hub de Proyectos Kálpe</h1>
               <p className="text-xs text-kalpe-inkMuted">{user.displayName || user.email}</p>

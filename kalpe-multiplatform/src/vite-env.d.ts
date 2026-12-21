@@ -21,3 +21,12 @@ interface Window {
     print: () => Promise<void>;
   };
 }
+
+declare const __KALPE_AUTO_FIREBASE__: {
+  apiKey: string;
+  projectId: string;
+  authDomain: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  appId: string;
+} | null;

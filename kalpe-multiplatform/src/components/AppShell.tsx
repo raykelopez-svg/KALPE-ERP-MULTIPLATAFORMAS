@@ -22,6 +22,9 @@ import {
   LogOut,
   Menu,
   X,
+  Wifi,
+  WifiOff,
+  RefreshCw,
 } from 'lucide-react';
 import type { Company, ErpModuleId, ErpRole, ErpSnapshot } from '../lib/types';
 import { belongsToCompanyInviteCode } from '../lib/formatters';
@@ -54,6 +57,9 @@ interface AppShellProps {
   userRole: ErpRole;
   userName: string;
   darkMode: boolean;
+  isOnline: boolean;
+  syncFromCache: boolean;
+  hasPendingWrites: boolean;
   onToggleTheme: () => void;
   onSelectModule: (id: ErpModuleId) => void;
   onConfirmSwitchCompany: (company: Company) => Promise<void>;
@@ -69,6 +75,9 @@ export const AppShell: React.FC<AppShellProps> = ({
   userRole,
   userName,
   darkMode,
+  isOnline,
+  syncFromCache,
+  hasPendingWrites,
   onToggleTheme,
   onSelectModule,
   onConfirmSwitchCompany,
@@ -136,7 +145,11 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Desktop Sidebar */}
       <aside className="no-print hidden w-64 shrink-0 flex-col border-r border-kalpe-border bg-kalpe-surface lg:flex">
         <div className="flex items-center gap-3 border-b border-kalpe-border px-4 py-4">
-          <img src="/kalpe-icon.svg" alt="Kálpe" className="h-9 w-9 rounded-xl" />
+          <img
+            src="/kalpe-logo-192.png"
+            alt="Kálpe"
+            className="h-10 w-10 rounded-xl bg-white object-contain p-1 shadow-sm"
+          />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-extrabold">{snapshot.workspace?.name || 'Kálpe ERP'}</div>
             <div className="truncate font-mono text-[10px] font-semibold text-kalpe-primary">
@@ -252,6 +265,41 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Live Sync Indicator */}
+            <div
+              title={
+                !isOnline || syncFromCache
+                  ? 'Trabajando con caché local. Los cambios se sincronizarán al recuperar conexión.'
+                  : hasPendingWrites
+                    ? 'Sincronizando cambios en tiempo real...'
+                    : 'Conectado y sincronizado con todos los dispositivos'
+              }
+              className={`hidden items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold sm:flex ${
+                !isOnline || syncFromCache
+                  ? 'border-kalpe-amber/40 bg-kalpe-amber/10 text-kalpe-amber'
+                  : hasPendingWrites
+                    ? 'border-kalpe-primary/40 bg-kalpe-primary-soft text-kalpe-primary'
+                    : 'border-kalpe-emerald/40 bg-kalpe-emerald-soft text-kalpe-emerald'
+              }`}
+            >
+              {!isOnline || syncFromCache ? (
+                <>
+                  <WifiOff className="h-3.5 w-3.5" />
+                  <span>Sin conexión</span>
+                </>
+              ) : hasPendingWrites ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  <span>Sincronizando</span>
+                </>
+              ) : (
+                <>
+                  <Wifi className="h-3.5 w-3.5" />
+                  <span>En línea</span>
+                </>
+              )}
+            </div>
+
             <button
               onClick={() => {
                 setBcvInput(bcvRate.toFixed(2));
