@@ -752,6 +752,8 @@ export interface TransportTrip {
   driverLng?: number;
   driverLocationAddress?: string;
   driverLocationUpdatedAt?: string;
+  driverUserId?: string;
+  driverWorkerId?: string;
   status: 'PROGRAMADO' | 'EN_RUTA' | 'LLEGO' | 'RETORNANDO' | 'COMPLETADO' | 'CANCELADO';
   cancelReason?: string;
   earlyReturnReason?: string;

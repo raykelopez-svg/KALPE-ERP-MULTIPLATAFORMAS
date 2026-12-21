@@ -73,6 +73,34 @@ function wsDoc(db: Firestore, workspaceId: string, col: string, id: string) {
   return doc(db, 'workspaces', workspaceId, col, id);
 }
 
+/**
+ * Recursively removes keys with `undefined` values from plain objects and arrays
+ * while preserving Firestore FieldValue sentinels (serverTimestamp, deleteField),
+ * Timestamp instances, and Date objects.
+ */
+export function stripUndefinedDeep<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  // Preserve non-plain objects (Date, Firestore Timestamp, FieldValue sentinels)
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v !== undefined) {
+      out[k] = stripUndefinedDeep(v);
+    }
+  }
+  return out as T;
+}
+
 export async function logAudit(
   db: Firestore,
   workspaceId: string,
@@ -478,27 +506,34 @@ export async function updateWorkspaceSettings(
 ): Promise<void> {
   const ref = wsDoc(db, workspaceId, 'settings', 'global');
   const existing = await getDoc(ref);
+  const safePatch = stripUndefinedDeep(patch);
   if (!existing.exists()) {
-    await setDoc(ref, {
-      userId: user.uid,
-      bcvRate: patch.bcvRate ?? 45,
-      bcvLastSyncDate: patch.bcvLastSyncDate ?? todayIso(),
-      bcvSource: patch.bcvSource ?? 'MANUAL',
-      activeCompanyId: patch.activeCompanyId ?? '',
-      seeded: true,
-      ...(patch.customStockCategories ? { customStockCategories: patch.customStockCategories } : {}),
-      ...(patch.customMachineryCategories ? { customMachineryCategories: patch.customMachineryCategories } : {}),
-      ...(patch.machineryServiceConfigs ? { machineryServiceConfigs: patch.machineryServiceConfigs } : {}),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(
+      ref,
+      stripUndefinedDeep({
+        userId: user.uid,
+        bcvRate: safePatch.bcvRate ?? 45,
+        bcvLastSyncDate: safePatch.bcvLastSyncDate ?? todayIso(),
+        bcvSource: safePatch.bcvSource ?? 'MANUAL',
+        activeCompanyId: safePatch.activeCompanyId ?? '',
+        seeded: true,
+        ...(safePatch.customStockCategories ? { customStockCategories: safePatch.customStockCategories } : {}),
+        ...(safePatch.customMachineryCategories ? { customMachineryCategories: safePatch.customMachineryCategories } : {}),
+        ...(safePatch.machineryServiceConfigs ? { machineryServiceConfigs: safePatch.machineryServiceConfigs } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
     return;
   }
-  await updateDoc(ref, {
-    ...(patch.bcvRate ? { bcvLastSyncDate: todayIso(), bcvSource: 'MANUAL' } : {}),
-    ...patch,
-    updatedAt: serverTimestamp(),
-  });
+  await updateDoc(
+    ref,
+    stripUndefinedDeep({
+      ...(safePatch.bcvRate ? { bcvLastSyncDate: todayIso(), bcvSource: 'MANUAL' } : {}),
+      ...safePatch,
+      updatedAt: serverTimestamp(),
+    })
+  );
 }
 
 // ---------- COMPANIES ----------
@@ -563,12 +598,23 @@ export async function updateCompany(
   companyId: string,
   patch: Partial<Company>
 ): Promise<void> {
-  const clean: Record<string, unknown> = { ...patch, updatedAt: serverTimestamp() };
+  const clean: Record<string, unknown> = stripUndefinedDeep({ ...patch, updatedAt: serverTimestamp() });
   delete clean.id;
   delete clean.userId;
+  delete clean.createdAt;
   if ('customLogoBase64' in clean) {
-    clean.customLogoBase64 = stripBase64Prefix(patch.customLogoBase64);
+    clean.customLogoBase64 = stripBase64Prefix(patch.customLogoBase64).slice(0, 250000);
   }
+  if (typeof clean.name === 'string') clean.name = clean.name.trim().slice(0, 120);
+  if (typeof clean.shortName === 'string') clean.shortName = clean.shortName.trim().toUpperCase().slice(0, 30);
+  if (typeof clean.rif === 'string') clean.rif = clean.rif.trim().toUpperCase().slice(0, 30);
+  if (typeof clean.fiscalAddress === 'string') clean.fiscalAddress = clean.fiscalAddress.trim().slice(0, 250);
+  if (typeof clean.mapsUrl === 'string') clean.mapsUrl = clean.mapsUrl.trim().slice(0, 350);
+  if (typeof clean.warehouseName === 'string') clean.warehouseName = (clean.warehouseName.trim() || 'Almacén Principal').slice(0, 80);
+  if (typeof clean.pdfHeaderNote === 'string') clean.pdfHeaderNote = clean.pdfHeaderNote.trim().slice(0, 300);
+  if (typeof clean.pdfFooterNote === 'string') clean.pdfFooterNote = clean.pdfFooterNote.trim().slice(0, 300);
+  if (typeof clean.pdfDeliveryIntro === 'string') clean.pdfDeliveryIntro = clean.pdfDeliveryIntro.trim().slice(0, 600);
+  if (typeof clean.pdfMachineryIntro === 'string') clean.pdfMachineryIntro = clean.pdfMachineryIntro.trim().slice(0, 600);
   if (typeof patch.withholdingPercent === 'number') {
     clean.withholdingAgent = patch.withholdingPercent > 0;
   }
@@ -690,41 +736,44 @@ export async function createClientSite(
   input: Partial<ClientSite> & { name: string }
 ): Promise<string> {
   const id = makeSafeId('cli');
-  await setDoc(wsDoc(db, workspaceId, 'clients', id), {
-    userId: user.uid,
-    companyId,
-    name: input.name.trim(),
-    address: (input.address || '').trim(),
-    mapsUrl: (input.mapsUrl || '').trim(),
-    ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
-    ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
-    active: input.active ?? true,
-    contactName: (input.contactName || '').trim(),
-    contactPhone: (input.contactPhone || '').trim(),
-    dotationSummary: (input.dotationSummary || '').trim(),
-    assignedLeaderWorkerId: (input.assignedLeaderWorkerId || '').trim(),
-    assignedLeaderName: (input.assignedLeaderName || '').trim(),
-    operatorCount: Number(input.operatorCount || 0),
-    utilityCount: Number(input.utilityCount || 0),
-    vacationerCount: Number(input.vacationerCount || 0),
-    uniformType: (input.uniformType || '').trim(),
-    eppFrequency: (input.eppFrequency || '').trim(),
-    eppProfileNotes: (input.eppProfileNotes || '').trim(),
-    workStartTime: (input.workStartTime || '').trim(),
-    workEndTime: (input.workEndTime || '').trim(),
-    workDaysPattern: (input.workDaysPattern || '').trim(),
-    isInterdiario: Boolean(input.isInterdiario),
-    visitDurationMinutes: Math.max(0, Number(input.visitDurationMinutes || 0)),
-    rif: (input.rif || '').trim().toUpperCase(),
-    legalName: (input.legalName || '').trim(),
-    fiscalAddress: (input.fiscalAddress || '').trim(),
-    corporateEmails: Array.isArray(input.corporateEmails) ? input.corporateEmails : [],
-    contacts: Array.isArray(input.contacts) ? input.contacts : [],
-    paymentTerms: (input.paymentTerms || '').trim(),
-    commercialNotes: (input.commercialNotes || '').trim(),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  await setDoc(
+    wsDoc(db, workspaceId, 'clients', id),
+    stripUndefinedDeep({
+      userId: user.uid,
+      companyId,
+      name: input.name.trim().slice(0, 120),
+      address: (input.address || '').trim().slice(0, 250),
+      mapsUrl: (input.mapsUrl || '').trim().slice(0, 350),
+      ...(typeof input.latitude === 'number' && !Number.isNaN(input.latitude) ? { latitude: input.latitude } : {}),
+      ...(typeof input.longitude === 'number' && !Number.isNaN(input.longitude) ? { longitude: input.longitude } : {}),
+      active: input.active ?? true,
+      contactName: (input.contactName || '').trim().slice(0, 100),
+      contactPhone: (input.contactPhone || '').trim().slice(0, 40),
+      dotationSummary: (input.dotationSummary || '').trim().slice(0, 300),
+      assignedLeaderWorkerId: (input.assignedLeaderWorkerId || '').trim().slice(0, 128),
+      assignedLeaderName: (input.assignedLeaderName || '').trim().slice(0, 120),
+      operatorCount: Math.max(0, Math.min(5000, Math.round(Number(input.operatorCount || 0)))),
+      utilityCount: Math.max(0, Math.min(5000, Math.round(Number(input.utilityCount || 0)))),
+      vacationerCount: Math.max(0, Math.min(5000, Math.round(Number(input.vacationerCount || 0)))),
+      uniformType: (input.uniformType || '').trim().slice(0, 120),
+      eppFrequency: (input.eppFrequency || '').trim().slice(0, 40),
+      eppProfileNotes: (input.eppProfileNotes || '').trim().slice(0, 300),
+      workStartTime: (input.workStartTime || '').trim().slice(0, 20),
+      workEndTime: (input.workEndTime || '').trim().slice(0, 20),
+      workDaysPattern: (input.workDaysPattern || '').trim().slice(0, 60),
+      isInterdiario: Boolean(input.isInterdiario),
+      visitDurationMinutes: Math.max(0, Math.round(Number(input.visitDurationMinutes || 0))),
+      rif: (input.rif || '').trim().toUpperCase().slice(0, 30),
+      legalName: (input.legalName || '').trim().slice(0, 160),
+      fiscalAddress: (input.fiscalAddress || '').trim().slice(0, 250),
+      corporateEmails: Array.isArray(input.corporateEmails) ? input.corporateEmails.slice(0, 10) : [],
+      contacts: Array.isArray(input.contacts) ? input.contacts.slice(0, 30) : [],
+      paymentTerms: (input.paymentTerms || '').trim().slice(0, 60),
+      commercialNotes: (input.commercialNotes || '').trim().slice(0, 500),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
   return id;
 }
 
@@ -734,9 +783,25 @@ export async function updateClientSite(
   clientId: string,
   patch: Partial<ClientSite>
 ): Promise<void> {
-  const clean: Record<string, unknown> = { ...patch, updatedAt: serverTimestamp() };
+  const clean: Record<string, unknown> = stripUndefinedDeep({ ...patch, updatedAt: serverTimestamp() });
   delete clean.id;
   delete clean.userId;
+  delete clean.createdAt;
+  if (typeof clean.name === 'string') clean.name = clean.name.trim().slice(0, 120);
+  if (typeof clean.address === 'string') clean.address = clean.address.trim().slice(0, 250);
+  if (typeof clean.mapsUrl === 'string') clean.mapsUrl = clean.mapsUrl.trim().slice(0, 350);
+  if (typeof clean.contactName === 'string') clean.contactName = clean.contactName.trim().slice(0, 100);
+  if (typeof clean.contactPhone === 'string') clean.contactPhone = clean.contactPhone.trim().slice(0, 40);
+  if (typeof clean.dotationSummary === 'string') clean.dotationSummary = clean.dotationSummary.trim().slice(0, 300);
+  if (typeof clean.assignedLeaderName === 'string') clean.assignedLeaderName = clean.assignedLeaderName.trim().slice(0, 120);
+  if (typeof clean.uniformType === 'string') clean.uniformType = clean.uniformType.trim().slice(0, 120);
+  if (typeof clean.eppFrequency === 'string') clean.eppFrequency = clean.eppFrequency.trim().slice(0, 40);
+  if (typeof clean.eppProfileNotes === 'string') clean.eppProfileNotes = clean.eppProfileNotes.trim().slice(0, 300);
+  if (typeof clean.commercialNotes === 'string') clean.commercialNotes = clean.commercialNotes.trim().slice(0, 500);
+  if (typeof clean.operatorCount === 'number') clean.operatorCount = Math.max(0, Math.min(5000, Math.round(clean.operatorCount)));
+  if (typeof clean.utilityCount === 'number') clean.utilityCount = Math.max(0, Math.min(5000, Math.round(clean.utilityCount)));
+  if (typeof clean.vacationerCount === 'number') clean.vacationerCount = Math.max(0, Math.min(5000, Math.round(clean.vacationerCount)));
+  if (typeof clean.visitDurationMinutes === 'number') clean.visitDurationMinutes = Math.max(0, Math.round(clean.visitDurationMinutes));
   await updateDoc(wsDoc(db, workspaceId, 'clients', clientId), clean);
 }
 
@@ -755,33 +820,37 @@ export async function createSupplier(
   user: User,
   input: Partial<Supplier> & { name: string }
 ): Promise<void> {
-  await setDoc(wsDoc(db, workspaceId, 'suppliers', makeSafeId('sup')), {
-    userId: user.uid,
-    name: input.name.trim(),
-    rif: (input.rif || 'J-00000000-0').trim().toUpperCase(),
-    paymentTerms: (input.paymentTerms || 'CONTADO').trim(),
-    pricesIncludeIva: Boolean(input.pricesIncludeIva),
-    minOrderUsd: Math.max(0, Number(input.minOrderUsd || 0)),
-    logisticsMode: input.logisticsMode || 'DELIVERY_GRATIS',
-    fixedFreightUsd: Math.max(0, Number(input.fixedFreightUsd || 0)),
-    corridor: (input.corridor || '').trim(),
-    distanceKm: Number(input.distanceKm || 0),
-    travelMinutes: Number(input.travelMinutes || 0),
-    phone: (input.phone || '').trim(),
-    whatsapp: (input.whatsapp || '').trim(),
-    emails: Array.isArray(input.emails) ? input.emails : [],
-    contacts: Array.isArray(input.contacts) ? input.contacts : [],
-    address: (input.address || '').trim(),
-    mapsUrl: (input.mapsUrl || '').trim(),
-    ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
-    ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
-    contactName: (input.contactName || '').trim(),
-    category: (input.category || '').trim(),
-    bankDetails: (input.bankDetails || '').trim(),
-    notes: (input.notes || '').trim(),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  const safeRif = (input.rif || '').trim().toUpperCase();
+  await setDoc(
+    wsDoc(db, workspaceId, 'suppliers', makeSafeId('sup')),
+    stripUndefinedDeep({
+      userId: user.uid,
+      name: input.name.trim().slice(0, 120),
+      rif: (safeRif.length >= 4 ? safeRif : 'J-00000000-0').slice(0, 30),
+      paymentTerms: ((input.paymentTerms || '').trim() || 'CONTADO').slice(0, 50),
+      pricesIncludeIva: Boolean(input.pricesIncludeIva),
+      minOrderUsd: Math.max(0, Number(input.minOrderUsd || 0)),
+      logisticsMode: input.logisticsMode || 'DELIVERY_GRATIS',
+      fixedFreightUsd: Math.max(0, Number(input.fixedFreightUsd || 0)),
+      corridor: (input.corridor || '').trim().slice(0, 80),
+      distanceKm: Math.max(0, Number(input.distanceKm || 0)),
+      travelMinutes: Math.max(0, Math.min(10000, Math.round(Number(input.travelMinutes || 0)))),
+      phone: (input.phone || '').trim().slice(0, 40),
+      whatsapp: (input.whatsapp || '').trim().slice(0, 40),
+      emails: Array.isArray(input.emails) ? input.emails.slice(0, 10) : [],
+      contacts: Array.isArray(input.contacts) ? input.contacts.slice(0, 30) : [],
+      address: (input.address || '').trim().slice(0, 250),
+      mapsUrl: (input.mapsUrl || '').trim().slice(0, 350),
+      ...(typeof input.latitude === 'number' && !Number.isNaN(input.latitude) ? { latitude: input.latitude } : {}),
+      ...(typeof input.longitude === 'number' && !Number.isNaN(input.longitude) ? { longitude: input.longitude } : {}),
+      contactName: (input.contactName || '').trim().slice(0, 120),
+      category: (input.category || '').trim().slice(0, 80),
+      bankDetails: (input.bankDetails || '').trim().slice(0, 300),
+      notes: (input.notes || '').trim().slice(0, 500),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
 }
 
 export async function updateSupplier(
@@ -790,9 +859,21 @@ export async function updateSupplier(
   supplierId: string,
   patch: Partial<Supplier>
 ): Promise<void> {
-  const clean: Record<string, unknown> = { ...patch, updatedAt: serverTimestamp() };
+  const clean: Record<string, unknown> = stripUndefinedDeep({ ...patch, updatedAt: serverTimestamp() });
   delete clean.id;
   delete clean.userId;
+  delete clean.createdAt;
+  if (typeof clean.name === 'string') clean.name = clean.name.trim().slice(0, 120);
+  if (typeof clean.rif === 'string') {
+    const r = clean.rif.trim().toUpperCase();
+    clean.rif = (r.length >= 4 ? r : 'J-00000000-0').slice(0, 30);
+  }
+  if (typeof clean.paymentTerms === 'string') clean.paymentTerms = (clean.paymentTerms.trim() || 'CONTADO').slice(0, 50);
+  if (typeof clean.travelMinutes === 'number') clean.travelMinutes = Math.max(0, Math.min(10000, Math.round(clean.travelMinutes)));
+  if (typeof clean.address === 'string') clean.address = clean.address.trim().slice(0, 250);
+  if (typeof clean.mapsUrl === 'string') clean.mapsUrl = clean.mapsUrl.trim().slice(0, 350);
+  if (typeof clean.bankDetails === 'string') clean.bankDetails = clean.bankDetails.trim().slice(0, 300);
+  if (typeof clean.notes === 'string') clean.notes = clean.notes.trim().slice(0, 500);
   await updateDoc(wsDoc(db, workspaceId, 'suppliers', supplierId), clean);
 }
 
@@ -1078,7 +1159,10 @@ export async function createTransportTripWithStops(
   role: ErpRole,
   company: Company,
   input: {
+    tripCode?: string;
     driverName: string;
+    driverUserId?: string;
+    driverWorkerId?: string;
     vehicleName: string;
     vehiclePlate: string;
     originName: string;
@@ -1091,13 +1175,16 @@ export async function createTransportTripWithStops(
     departureTime: string;
     distanceKm: number;
     estimatedMinutes: number;
+    odometerStartKm?: number;
+    odometerEndKm?: number;
     fuelCostUsd: number;
     tollCostUsd: number;
     notes: string;
   }
 ): Promise<string> {
   const tripId = makeSafeId('trp');
-  const tripCode = `VIAJE-${String(Date.now()).slice(-5)}`;
+  const rawCode = (input.tripCode || '').trim().toUpperCase().slice(0, 40);
+  const tripCode = rawCode.length >= 2 ? rawCode : `VIAJE-${String(Date.now()).slice(-5)}`;
   const primaryStop = input.stops[0];
   if (!primaryStop) throw new Error('Agrega al menos una parada de destino.');
 
@@ -1110,40 +1197,49 @@ export async function createTransportTripWithStops(
     .join(', ');
 
   const batch = writeBatch(db);
-  batch.set(wsDoc(db, workspaceId, 'transport_trips', tripId), {
-    userId: user.uid,
-    companyId: company.id,
-    tripCode,
-    driverName: input.driverName.trim(),
-    vehicleName: input.vehicleName.trim(),
-    vehiclePlate: input.vehiclePlate.trim().toUpperCase(),
-    originName: input.originName.trim() || company.warehouseName || 'Ubicación actual',
-    originAddress: input.originAddress.trim(),
-    originLat: Number.isFinite(Number(input.originLat)) ? Number(input.originLat) : 0,
-    originLng: Number.isFinite(Number(input.originLng)) ? Number(input.originLng) : 0,
-    destinationName: primaryStop.destinationName.trim(),
-    destinationAddress: primaryStop.address.trim(),
-    destinationMapsUrl: primaryStop.mapsUrl.trim(),
-    destinationLat: Number(primaryStop.latitude) || 0,
-    destinationLng: Number(primaryStop.longitude) || 0,
-    stops: input.stops.map((s, idx) => ({ ...s, order: idx + 1 })),
-    activeStopId: primaryStop.stopId,
-    linkedDeliveryNoteIds: linkedNoteIds,
-    linkedDocumentRef: linkedNoteCodes,
-    purpose: input.purpose.trim(),
-    tripDate: input.tripDate || todayIso(),
-    departureTime: input.departureTime.trim(),
-    arrivalTime: '',
-    returnTime: '',
-    distanceKm: Math.max(0, Number(input.distanceKm) || 0),
-    estimatedMinutes: Math.max(0, Math.round(Number(input.estimatedMinutes) || 0)),
-    fuelCostUsd: Math.max(0, Number(input.fuelCostUsd) || 0),
-    tollCostUsd: Math.max(0, Number(input.tollCostUsd) || 0),
-    status: 'PROGRAMADO',
-    notes: input.notes.trim(),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  batch.set(
+    wsDoc(db, workspaceId, 'transport_trips', tripId),
+    stripUndefinedDeep({
+      userId: user.uid,
+      companyId: company.id,
+      tripCode,
+      driverName: input.driverName.trim().slice(0, 100),
+      driverUserId: (input.driverUserId || '').trim().slice(0, 128),
+      driverWorkerId: (input.driverWorkerId || '').trim().slice(0, 128),
+      vehicleName: input.vehicleName.trim().slice(0, 100),
+      vehiclePlate: input.vehiclePlate.trim().toUpperCase().slice(0, 40),
+      originName: (input.originName.trim() || company.warehouseName || 'Ubicación actual').slice(0, 140),
+      originAddress: input.originAddress.trim().slice(0, 250),
+      originLat: Number.isFinite(Number(input.originLat)) ? Math.max(-90, Math.min(90, Number(input.originLat))) : 0,
+      originLng: Number.isFinite(Number(input.originLng)) ? Math.max(-180, Math.min(180, Number(input.originLng))) : 0,
+      destinationName: primaryStop.destinationName.trim().slice(0, 140),
+      destinationAddress: primaryStop.address.trim().slice(0, 250),
+      destinationMapsUrl: primaryStop.mapsUrl.trim(),
+      destinationLat: Number.isFinite(Number(primaryStop.latitude)) ? Math.max(-90, Math.min(90, Number(primaryStop.latitude))) : 0,
+      destinationLng: Number.isFinite(Number(primaryStop.longitude)) ? Math.max(-180, Math.min(180, Number(primaryStop.longitude))) : 0,
+      stops: input.stops.slice(0, 30).map((s, idx) => ({ ...s, order: idx + 1 })),
+      activeStopId: primaryStop.stopId,
+      linkedDeliveryNoteIds: linkedNoteIds.slice(0, 50),
+      linkedDocumentRef: linkedNoteCodes,
+      purpose: input.purpose.trim().slice(0, 200),
+      tripDate: input.tripDate || todayIso(),
+      departureTime: input.departureTime.trim(),
+      arrivalTime: '',
+      returnTime: '',
+      distanceKm: Math.max(0, Math.min(10000, Number(input.distanceKm) || 0)),
+      estimatedMinutes: Math.max(0, Math.round(Number(input.estimatedMinutes) || 0)),
+      odometerStartKm: Math.max(0, Math.min(10000000, Number(input.odometerStartKm) || 0)),
+      odometerEndKm: Math.max(0, Math.min(10000000, Number(input.odometerEndKm) || 0)),
+      fuelCostUsd: Math.max(0, Math.min(1000000, Number(input.fuelCostUsd) || 0)),
+      tollCostUsd: Math.max(0, Math.min(1000000, Number(input.tollCostUsd) || 0)),
+      status: 'PROGRAMADO',
+      cancelReason: '',
+      earlyReturnReason: '',
+      notes: input.notes.trim().slice(0, 300),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
 
   // Atomically lock linked delivery notes (only allowed fields in firestore.rules)
   for (const noteId of linkedNoteIds) {
@@ -1171,6 +1267,7 @@ export async function advanceTransportTripStatus(
   reason = ''
 ): Promise<void> {
   const batch = writeBatch(db);
+  const cleanReason = reason.trim().slice(0, 240);
   const patch: Record<string, unknown> = {
     status: nextStatus,
     updatedAt: serverTimestamp(),
@@ -1178,13 +1275,35 @@ export async function advanceTransportTripStatus(
   if (nextStatus === 'EN_RUTA') patch.departureTime = trip.departureTime || timeHm;
   if (nextStatus === 'LLEGO') patch.arrivalTime = timeHm;
   if (nextStatus === 'COMPLETADO') patch.returnTime = timeHm;
-  if (nextStatus === 'CANCELADO') patch.cancelReason = reason.trim();
+  if (nextStatus === 'CANCELADO') {
+    patch.cancelReason = cleanReason;
+    patch.activeStopId = '';
+  }
+  if (nextStatus === 'RETORNANDO' && cleanReason) {
+    patch.earlyReturnReason = cleanReason;
+    patch.activeStopId = '';
+  }
 
-  // Keep stops aligned if cancelling or completing
-  if (Array.isArray(trip.stops) && trip.stops.length > 0 && nextStatus === 'EN_RUTA') {
-    patch.stops = trip.stops.map((s, i) =>
-      i === 0 && s.status === 'PENDIENTE' ? { ...s, status: 'EN_CURSO' } : s
-    );
+  const releasedOmittedNoteIds = new Set<string>();
+
+  if (Array.isArray(trip.stops) && trip.stops.length > 0) {
+    if (nextStatus === 'EN_RUTA') {
+      patch.stops = trip.stops.map((s, i) =>
+        i === 0 && s.status === 'PENDIENTE' ? { ...s, status: 'EN_CURSO' } : s
+      );
+    } else if (nextStatus === 'CANCELADO') {
+      patch.stops = trip.stops.map((s) =>
+        s.status === 'LLEGADO' || s.status === 'OMITIDA'
+          ? s
+          : { ...s, status: 'OMITIDA', skipReason: cleanReason || 'Viaje cancelado' }
+      );
+    } else if (nextStatus === 'RETORNANDO' && cleanReason) {
+      patch.stops = trip.stops.map((s) => {
+        if (s.status === 'LLEGADO' || s.status === 'OMITIDA') return s;
+        if (s.linkedDeliveryNoteId) releasedOmittedNoteIds.add(s.linkedDeliveryNoteId);
+        return { ...s, status: 'OMITIDA', skipReason: `Retorno anticipado: ${cleanReason}` };
+      });
+    }
   }
 
   batch.update(wsDoc(db, workspaceId, 'transport_trips', trip.id), patch);
@@ -1203,16 +1322,27 @@ export async function advanceTransportTripStatus(
       : 'REPROGRAMAR';
 
   for (const nid of noteIds) {
+    const isReleased = nextStatus === 'CANCELADO' || releasedOmittedNoteIds.has(nid);
     batch.update(wsDoc(db, workspaceId, 'delivery_notes', nid), {
-      transportTripId: nextStatus === 'CANCELADO' ? '' : trip.id,
-      transportTripCode: nextStatus === 'CANCELADO' ? '' : trip.tripCode,
-      dispatchStatus: noteDispatchStatus,
+      transportTripId: isReleased ? '' : trip.id,
+      transportTripCode: isReleased ? '' : trip.tripCode,
+      dispatchStatus: isReleased ? 'REPROGRAMAR' : noteDispatchStatus,
       updatedAt: serverTimestamp(),
     });
   }
 
   await batch.commit();
-  await logAudit(db, workspaceId, user, trip.companyId, role, 'TRANSPORT', `ESTADO_${nextStatus}`, trip.tripCode, `Viaje ${trip.tripCode} → ${nextStatus}`);
+  await logAudit(
+    db,
+    workspaceId,
+    user,
+    trip.companyId,
+    role,
+    'TRANSPORT',
+    `ESTADO_${nextStatus}`,
+    trip.tripCode,
+    `Viaje ${trip.tripCode} → ${nextStatus}${cleanReason ? ` (${cleanReason})` : ''}`
+  );
 }
 
 export async function updateTransportStopStatus(
@@ -1235,7 +1365,7 @@ export async function updateTransportStopStatus(
           ...s,
           status: nextStopStatus,
           arrivalTime: nextStopStatus === 'LLEGADO' ? timeHm : s.arrivalTime,
-          skipReason: nextStopStatus === 'OMITIDA' ? skipReason.trim() : s.skipReason,
+          skipReason: nextStopStatus === 'OMITIDA' ? skipReason.trim().slice(0, 200) : s.skipReason,
         }
       : s
   );
@@ -1261,8 +1391,8 @@ export async function updateTransportStopStatus(
 
   if (targetStop?.linkedDeliveryNoteId) {
     batch.update(wsDoc(db, workspaceId, 'delivery_notes', targetStop.linkedDeliveryNoteId), {
-      transportTripId: trip.id,
-      transportTripCode: trip.tripCode,
+      transportTripId: nextStopStatus === 'OMITIDA' ? '' : trip.id,
+      transportTripCode: nextStopStatus === 'OMITIDA' ? '' : trip.tripCode,
       dispatchStatus:
         nextStopStatus === 'LLEGADO' ? 'ENTREGADA' : nextStopStatus === 'OMITIDA' ? 'REPROGRAMAR' : 'EN_RUTA',
       updatedAt: serverTimestamp(),
@@ -2629,8 +2759,10 @@ export async function createGenericWorkspaceRecord(
   immutable = false
 ): Promise<string> {
   const id = makeSafeId(prefix);
+  const clean = stripUndefinedDeep({ ...payload });
+  delete clean.id;
   await setDoc(wsDoc(db, workspaceId, collectionName, id), {
-    ...payload,
+    ...clean,
     createdAt: serverTimestamp(),
     ...(immutable ? {} : { updatedAt: serverTimestamp() }),
   });
@@ -2644,8 +2776,11 @@ export async function updateGenericWorkspaceRecord(
   docId: string,
   patch: Record<string, unknown>
 ): Promise<void> {
+  const clean = stripUndefinedDeep({ ...patch });
+  delete clean.id;
+  delete clean.createdAt;
   await updateDoc(wsDoc(db, workspaceId, collectionName, docId), {
-    ...patch,
+    ...clean,
     updatedAt: serverTimestamp(),
   });
 }
@@ -3151,7 +3286,41 @@ export async function executeSalesWonWorkflow(
   );
 }
 
-// ---------- MACHINERY MONTHLY SCHEDULE BATCH ENGINE ----------
+// ---------- MACHINERY MAINTENANCE OUTCOME & MONTHLY SCHEDULE BATCH ENGINE ----------
+export async function updateMaintenanceTaskOutcome(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  task: MaintenanceTask,
+  newStatus: MaintenanceTask['status'],
+  notes: string,
+  newScheduledDate?: string | null
+): Promise<void> {
+  const cleanNotes = notes.trim().slice(0, 300);
+  const cleanDate = newScheduledDate && newScheduledDate.trim().length >= 4 ? newScheduledDate.trim().slice(0, 30) : undefined;
+  const payload: Record<string, unknown> = {
+    status: newStatus,
+    notes: cleanNotes,
+    updatedAt: serverTimestamp(),
+  };
+  if (cleanDate) {
+    payload.scheduledDate = cleanDate;
+  }
+  await updateDoc(wsDoc(db, workspaceId, 'maintenance_tasks', task.id), payload);
+  await logAudit(
+    db,
+    workspaceId,
+    user,
+    task.companyId,
+    role,
+    'MACHINERY',
+    `MANTENIMIENTO_${newStatus}`,
+    task.assetCode,
+    `${task.assetCode} (${task.location}): ${newStatus}${cleanDate ? ` · Fecha ${cleanDate}` : ''}${cleanNotes ? ` — ${cleanNotes}` : ''}`
+  );
+}
+
 export async function clearMaintenanceTasksForMonth(
   db: Firestore,
   workspaceId: string,
@@ -3163,11 +3332,14 @@ export async function clearMaintenanceTasksForMonth(
     (t) => t.companyId === companyId && (t.scheduledDate || '').startsWith(`${yearMonth}-`)
   );
   if (targets.length === 0) return 0;
-  const batch = writeBatch(db);
-  for (const t of targets) {
-    batch.delete(wsDoc(db, workspaceId, 'maintenance_tasks', t.id));
+  for (let i = 0; i < targets.length; i += 400) {
+    const chunk = targets.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const t of chunk) {
+      batch.delete(wsDoc(db, workspaceId, 'maintenance_tasks', t.id));
+    }
+    await batch.commit();
   }
-  await batch.commit();
   return targets.length;
 }
 
@@ -3226,7 +3398,7 @@ export async function generateMachineryMonthlySchedule(
 
   const includedConfigs = configs.filter((c) => c.included);
   const assetsByLoc = new Map<string, MachineryAsset[]>();
-  for (const a of assets.filter((x) => x.companyId === companyId)) {
+  for (const a of assets.filter((x) => x.companyId === companyId && x.status === 'OPERATIVA')) {
     const key = (a.currentLocation || 'SIN SEDE').trim().toUpperCase();
     const arr = assetsByLoc.get(key) || [];
     arr.push(a);
@@ -3234,16 +3406,17 @@ export async function generateMachineryMonthlySchedule(
   }
 
   const fallbackTech = activeTechs[0]?.fullName || 'Técnico Asignado';
-  const batch = writeBatch(db);
-  let created = 0;
+  const toCreate: Array<{ id: string; data: Record<string, unknown> }> = [];
 
   for (const cfg of includedConfigs) {
     const locAssets = assetsByLoc.get(cfg.location.trim().toUpperCase()) || [];
     if (locAssets.length === 0) continue;
+    const freqValid: 'MENSUAL' | 'QUINCENAL' | 'CORRECTIVO' =
+      cfg.frequency === 'QUINCENAL' ? 'QUINCENAL' : cfg.frequency === 'CORRECTIVO' ? 'CORRECTIVO' : 'MENSUAL';
     const visits: Array<{ day: number; tech: string; shift: string }> = [
       { day: cfg.dayV1 || 10, tech: cfg.techV1 || fallbackTech, shift: cfg.shiftV1 || 'MAÑANA' },
     ];
-    if (cfg.frequency === 'QUINCENAL') {
+    if (freqValid === 'QUINCENAL') {
       visits.push({
         day: cfg.dayV2 && cfg.dayV2 > 0 ? cfg.dayV2 : Math.min(28, (cfg.dayV1 || 10) + 14),
         tech: cfg.techV2 || cfg.techV1 || fallbackTech,
@@ -3253,35 +3426,43 @@ export async function generateMachineryMonthlySchedule(
 
     for (const v of visits) {
       const dateIso = resolveAllowedDate(v.day, v.tech);
+      const safeTech = v.tech.trim().length >= 2 ? v.tech.trim().slice(0, 100) : 'Técnico Asignado';
       for (const asset of locAssets) {
         const key = `${asset.code.toUpperCase()}|${dateIso}`;
         if (existingKeys.has(key)) continue;
         existingKeys.add(key);
-        batch.set(wsDoc(db, workspaceId, 'maintenance_tasks', makeSafeId('mnt')), {
-          userId: user.uid,
-          companyId,
-          assetId: asset.id,
-          assetCode: asset.code,
-          assetDescription: asset.description,
-          location: asset.currentLocation,
-          technicianName: v.tech,
-          frequency: cfg.frequency || 'MENSUAL',
-          shift: v.shift === 'TARDE' ? 'TARDE' : 'MAÑANA',
-          scheduledDate: dateIso,
-          status: 'PENDIENTE',
-          notes: `Planificado ${yearMonth} (${cfg.frequency})`,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+        toCreate.push({
+          id: makeSafeId('mnt'),
+          data: {
+            userId: user.uid,
+            companyId,
+            assetId: asset.id,
+            assetCode: (asset.code || 'MAQ').trim().slice(0, 40),
+            assetDescription: (asset.description || asset.code || 'Equipo').trim().slice(0, 160),
+            location: (asset.currentLocation || cfg.location || 'Sede').trim().slice(0, 120),
+            technicianName: safeTech,
+            frequency: freqValid,
+            shift: v.shift === 'TARDE' ? 'TARDE' : 'MAÑANA',
+            scheduledDate: dateIso,
+            status: 'PENDIENTE',
+            notes: `Planificado ${yearMonth} (${freqValid})`.slice(0, 300),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
         });
-        created++;
       }
     }
   }
 
-  if (created > 0) {
+  for (let i = 0; i < toCreate.length; i += 400) {
+    const chunk = toCreate.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const item of chunk) {
+      batch.set(wsDoc(db, workspaceId, 'maintenance_tasks', item.id), item.data);
+    }
     await batch.commit();
   }
-  return created;
+  return toCreate.length;
 }
 
 // ---------- OPERATIONS LEADER MONTHLY CLEANING SCHEDULE BATCH ----------

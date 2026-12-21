@@ -4,7 +4,6 @@ import type { Firestore } from 'firebase/firestore';
 import {
   AlertTriangle,
   BarChart3,
-  Bot,
   Building2,
   CheckCircle2,
   ClipboardList,
@@ -13,26 +12,16 @@ import {
   FileText,
   HardHat,
   Landmark,
-  Paperclip,
   Printer,
   QrCode,
-  Send,
   ShoppingCart,
   Sparkles,
   Truck,
   Users,
   Wrench,
-  X,
 } from 'lucide-react';
 import type { Company, DocumentLineItem, ErpModuleId, ErpRole, ErpSnapshot, ImportEntityType } from '../../lib/types';
 import { createPurchaseRequest } from '../../lib/erpService';
-import {
-  type AttachedAiDocument,
-  type ExecutiveAiMode,
-  prepareAttachedAiDocument,
-  streamExecutiveBriefing,
-  type UserEnergyLevel,
-} from '../../lib/aiService';
 import {
   belongsToCompanyAccessRequest,
   buildInventoryPreviewSheets,
@@ -52,6 +41,7 @@ import { APK_DEPARTMENT_ORDER, getAllowedNavItems } from '../AppShell';
 import { CompanyLogoBadge, InlineBarChart, ModalDialog, StatTile, StatusBadge } from '../UiPrimitives';
 import { buildOperationalAlerts } from '../../lib/alertsEngine';
 import { UniversalExportModal, type UniversalExportDataset } from '../tools/UniversalExportModal';
+import { ExecutiveAiPanel } from '../tools/ExecutiveAiPanel';
 
 interface Props {
   db: Firestore;
@@ -87,15 +77,8 @@ export const DashboardModule: React.FC<Props> = ({
   const [exportGroup, setExportGroup] = useState<InventoryExportGroup>('ALL_SEPARATED');
   const [previewSheetIdx, setPreviewSheetIdx] = useState(0);
 
-  // Asesor Gerencial IA 3-en-1 modal state
+  // Asesor Gerencial IA 3-en-1 expanded modal state
   const [aiModalOpen, setAiModalOpen] = useState(false);
-  const [aiMode, setAiMode] = useState<ExecutiveAiMode>('INTEGRAL_3_EN_1');
-  const [aiEnergy, setAiEnergy] = useState<UserEnergyLevel>('ESTABLE');
-  const [aiQuestion, setAiQuestion] = useState('');
-  const [aiAttachment, setAiAttachment] = useState<AttachedAiDocument | null>(null);
-  const [aiOutput, setAiOutput] = useState('');
-  const [aiStreaming, setAiStreaming] = useState(false);
-  const [aiError, setAiError] = useState('');
 
   const data = useMemo(() => {
     const products = snapshot.products.filter((p) => p.companyId === cid);
@@ -373,68 +356,6 @@ export const DashboardModule: React.FC<Props> = ({
     );
     onNotify(`Archivo ${filename} exportado.`);
     setExportModalOpen(false);
-  };
-
-  const handleAttachAiFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const prepared = await prepareAttachedAiDocument(file);
-      setAiAttachment(prepared);
-      onNotify(`Documento adjunto: ${prepared.fileName}`);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'No se pudo adjuntar archivo', 'error');
-    }
-  };
-
-  const handleRunExecutiveAi = async (overrideQuestion?: string) => {
-    if (!company || aiStreaming) return;
-    setAiStreaming(true);
-    setAiError('');
-    setAiOutput('');
-    try {
-      await streamExecutiveBriefing({
-        company,
-        products: data.products,
-        pendingRequests: data.pendingPurchases,
-        suppliers: snapshot.suppliers,
-        vendorInvoices: snapshot.vendorInvoices.filter((i) => i.companyId === cid),
-        workers: data.activeWorkers,
-        machineryAssets: data.machinery,
-        maintenanceTasks: snapshot.maintenanceTasks.filter((t) => t.companyId === cid),
-        specialServices: companySpecialServices,
-        salesOpportunities: snapshot.salesOpportunities.filter((s) => s.companyId === cid),
-        bcvRate,
-        mode: aiMode,
-        energyLevel: aiEnergy,
-        customQuestion: overrideQuestion ?? aiQuestion,
-        attachedDocument: aiAttachment,
-        onChunk: (txt) => setAiOutput(txt),
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'No se pudo consultar al Asesor IA';
-      setAiError(msg);
-      onNotify(msg, 'error');
-    } finally {
-      setAiStreaming(false);
-    }
-  };
-
-  const printAiBriefWindow = () => {
-    if (!aiOutput.trim()) return;
-    const win = window.open('', '_blank', 'width=860,height=720');
-    if (!win) {
-      window.print();
-      return;
-    }
-    const escaped = aiOutput
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/\n/g, '<br/>');
-    win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>Briefing IA — ${company?.shortName || 'Kalpe'}</title><style>body{font-family:'Plus Jakarta Sans',system-ui,sans-serif;padding:28px 36px;color:#111827;line-height:1.55;}h1{color:#1B365D;border-bottom:2px solid #1B365D;padding-bottom:8px;font-size:18px;}</style></head><body><h1>Asesor Gerencial IA — ${company?.name || 'Kalpe'} (${todayIso()})</h1><p><strong>Modo:</strong> ${aiMode} · <strong>Energía:</strong> ${aiEnergy} · <strong>Tasa BCV:</strong> Bs. ${bcvRate.toFixed(2)}</p><div>${escaped}</div><script>window.onload=()=>window.print();</script></body></html>`);
-    win.document.close();
   };
 
   const handleGenerateCriticalPurchase = async () => {
@@ -732,6 +653,14 @@ export const DashboardModule: React.FC<Props> = ({
           onClick={() => onNavigate('finance')}
         />
       </div>
+
+      {/* Asesor Gerencial IA 3-en-1 Inline Card (1:1 APK DashboardScreen.kt) */}
+      <ExecutiveAiPanel
+        snapshot={snapshot}
+        onNotify={onNotify}
+        compact
+        onExpandModal={() => setAiModalOpen(true)}
+      />
 
       {/* Exact 5 APK Departments Hub Grid */}
       <div className="space-y-4">
@@ -1179,156 +1108,7 @@ export const DashboardModule: React.FC<Props> = ({
         size="xl"
         onClose={() => setAiModalOpen(false)}
       >
-        <div className="space-y-4 text-xs">
-          <div className="grid gap-3 md:grid-cols-2">
-            <div className="space-y-1.5 rounded-xl border border-kalpe-border bg-kalpe-bg/40 p-3">
-              <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Modo Estratégico</div>
-              <div className="flex flex-wrap gap-1.5">
-                {([
-                  { id: 'INTEGRAL_3_EN_1', label: '3-en-1 Integral' },
-                  { id: 'CEO_CRITICO', label: 'CEO Crítico' },
-                  { id: 'ENFOQUE_ENERGIA', label: 'Enfoque Energía' },
-                  { id: 'IDEAS_FRESCAS', label: '5 Ideas Frescas' },
-                ] as Array<{ id: ExecutiveAiMode; label: string }>).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setAiMode(m.id)}
-                    className={`rounded-full px-3 py-1 font-bold transition ${
-                      aiMode === m.id
-                        ? 'bg-kalpe-primary text-kalpe-primaryInk'
-                        : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5 rounded-xl border border-kalpe-border bg-kalpe-bg/40 p-3">
-              <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Nivel de Energía Directivo</div>
-              <div className="flex flex-wrap gap-1.5">
-                {([
-                  { id: 'AGUDO', label: '🔴 Agudo (Alta)' },
-                  { id: 'ESTABLE', label: '🟡 Estable (Media)' },
-                  { id: 'AGOTADO', label: '🟢 Agotado (Baja)' },
-                ] as Array<{ id: UserEnergyLevel; label: string }>).map((en) => (
-                  <button
-                    key={en.id}
-                    type="button"
-                    onClick={() => setAiEnergy(en.id)}
-                    className={`rounded-full px-3 py-1 font-bold transition ${
-                      aiEnergy === en.id
-                        ? 'bg-kalpe-emerald text-white'
-                        : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted'
-                    }`}
-                  >
-                    {en.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {[
-              'Auditar flujo de caja, CxP y retenciones SENIAT',
-              'Plan de reposición urgente para stock crítico',
-              'Prioridades operativas de flota y personal hoy',
-              'Ideas frescas para subir rentabilidad comercial',
-            ].map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => {
-                  setAiQuestion(preset);
-                  void handleRunExecutiveAi(preset);
-                }}
-                disabled={aiStreaming}
-                className="rounded-full border border-kalpe-primary/40 bg-kalpe-primary-soft/30 px-3 py-1 text-[11px] font-semibold text-kalpe-primary hover:bg-kalpe-primary-soft/60 disabled:opacity-50"
-              >
-                {preset}
-              </button>
-            ))}
-          </div>
-
-          <div className="space-y-2">
-            <textarea
-              rows={2}
-              value={aiQuestion}
-              onChange={(e) => setAiQuestion(e.target.value)}
-              placeholder="Pregunta o instrucción directa al Asesor IA (opcional — si la dejas vacía genera el briefing general en vivo)..."
-              className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt p-3 text-xs text-kalpe-ink focus:border-kalpe-primary focus:outline-none"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 font-bold hover:border-kalpe-primary">
-                  <Paperclip className="h-3.5 w-3.5 text-kalpe-primary" />
-                  Adjuntar PDF / Excel / Foto
-                  <input
-                    type="file"
-                    accept=".xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.webp,.txt"
-                    className="hidden"
-                    onChange={handleAttachAiFile}
-                  />
-                </label>
-                {aiAttachment && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-kalpe-primary-soft/50 px-2.5 py-1 text-[11px] font-bold text-kalpe-primary">
-                    {aiAttachment.fileName}
-                    <button type="button" onClick={() => setAiAttachment(null)} aria-label="Quitar adjunto">
-                      <X className="h-3 w-3 text-kalpe-crimson" />
-                    </button>
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {aiOutput && (
-                  <button
-                    type="button"
-                    onClick={printAiBriefWindow}
-                    className="flex items-center gap-1.5 rounded-xl border border-kalpe-border px-3 py-2 font-bold"
-                  >
-                    <Printer className="h-3.5 w-3.5" /> Imprimir Brief
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={aiStreaming}
-                  onClick={() => void handleRunExecutiveAi()}
-                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#2563EB] px-4 py-2 font-bold text-white disabled:opacity-60"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {aiStreaming ? 'Analizando ERP...' : 'Generar Análisis IA'}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {aiError && (
-            <div className="rounded-xl border border-kalpe-crimson/40 bg-kalpe-crimson/10 p-3 text-xs text-kalpe-crimson">
-              {aiError}
-            </div>
-          )}
-
-          <div className="min-h-[200px] max-h-[340px] overflow-y-auto rounded-2xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-4">
-            {!aiOutput && !aiStreaming ? (
-              <div className="flex flex-col items-center justify-center py-10 text-center text-kalpe-inkMuted">
-                <Bot className="mb-2 h-8 w-8 text-kalpe-primary" />
-                <div className="font-bold text-kalpe-ink">Listo para auditar {company?.name || 'tu empresa'}</div>
-                <p className="mt-1 max-w-md text-[11px]">
-                  Selecciona tu nivel de energía, elige un enfoque o adjunta un presupuesto/factura/Excel y presiona «Generar Análisis IA».
-                </p>
-              </div>
-            ) : (
-              <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-kalpe-ink">
-                {aiOutput}
-                {aiStreaming ? ' ▌' : ''}
-              </pre>
-            )}
-          </div>
-        </div>
+        <ExecutiveAiPanel snapshot={snapshot} onNotify={onNotify} />
       </ModalDialog>
     </div>
   );

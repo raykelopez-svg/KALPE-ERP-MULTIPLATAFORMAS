@@ -186,6 +186,7 @@ export function getKalpeFirebase(): {
       cachedDb = initializeFirestore(
         cachedApp,
         {
+          ignoreUndefinedProperties: true,
           localCache: persistentLocalCache({
             tabManager: persistentMultipleTabManager(),
           }),

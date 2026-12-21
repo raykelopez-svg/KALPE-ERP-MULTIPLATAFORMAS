@@ -3,25 +3,38 @@ import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Ban,
+  Building2,
   CheckCircle2,
   Crosshair,
   Edit3,
   ExternalLink,
+  Flag,
   LocateFixed,
+  Lock,
   MapPin,
   Navigation,
   Plus,
   Printer,
   Radio,
   Route,
+  Search,
   SkipForward,
+  Sparkles,
+  Trash2,
   Truck,
+  Undo2,
+  UserCheck,
+  Users,
+  Wrench,
 } from 'lucide-react';
 import type { DeliveryNote, ErpRole, ErpSnapshot, TransportRouteStop, TransportTrip } from '../../lib/types';
 import {
   advanceTransportTripStatus,
   createTransportTripWithStops,
+  deleteGenericWorkspaceRecord,
   updateGenericWorkspaceRecord,
   updateTransportStopStatus,
   updateTransportTripDriverLocation,
@@ -59,6 +72,17 @@ interface Props {
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
 }
 
+type DestinationSourceMode = 'CLIENTE' | 'PROVEEDOR' | 'SERVICIO_ESPECIAL' | 'OTRO';
+
+const STATUS_CHIPS: Array<{ id: TransportTrip['status']; label: string }> = [
+  { id: 'PROGRAMADO', label: 'Programado' },
+  { id: 'EN_RUTA', label: 'En Ruta' },
+  { id: 'LLEGO', label: 'En Destino' },
+  { id: 'RETORNANDO', label: 'Retornando' },
+  { id: 'COMPLETADO', label: 'Completado' },
+  { id: 'CANCELADO', label: 'Cancelado' },
+];
+
 const hasRealCoords = (lat?: number, lng?: number) =>
   typeof lat === 'number' &&
   typeof lng === 'number' &&
@@ -66,18 +90,68 @@ const hasRealCoords = (lat?: number, lng?: number) =>
   Number.isFinite(lng) &&
   (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001);
 
+const occupiesResources = (status: TransportTrip['status']) =>
+  status === 'EN_RUTA' || status === 'LLEGO' || status === 'RETORNANDO';
+
+function stopTypeLabel(type?: string): string {
+  switch ((type || '').toUpperCase()) {
+    case 'PROVEEDOR':
+      return 'Proveedor';
+    case 'SERVICIO_ESPECIAL':
+      return 'Servicio Especial';
+    case 'OTRO':
+    case 'MANUAL':
+      return 'Otro / Manual';
+    default:
+      return 'Cliente';
+  }
+}
+
+async function geocodeAddressNominatim(query: string): Promise<{ lat: number; lng: number; displayName: string } | null> {
+  const clean = query.trim();
+  if (!clean) return null;
+  const fullQuery = clean.toLowerCase().includes('venezuela') ? clean : `${clean}, Venezuela`;
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ve&q=${encodeURIComponent(fullQuery)}`
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{ lat?: string; lon?: string; display_name?: string }>;
+    const first = rows[0];
+    if (!first?.lat || !first?.lon) return null;
+    const lat = parseFloat(first.lat);
+    const lng = parseFloat(first.lon);
+    if (!hasRealCoords(lat, lng)) return null;
+    return { lat, lng, displayName: String(first.display_name || clean).slice(0, 220) };
+  } catch {
+    return null;
+  }
+}
+
 export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
 
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('TODOS');
+  const [statusFilter, setStatusFilter] = useState<string>('TODOS');
+  const [onlyMyTrips, setOnlyMyTrips] = useState(false);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [editTrip, setEditTrip] = useState<TransportTrip | null>(null);
+
+  // Reason / action modals (1:1 APK)
   const [cancelTarget, setCancelTarget] = useState<TransportTrip | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [skipTarget, setSkipTarget] = useState<{ trip: TransportTrip; stop: TransportRouteStop } | null>(null);
+  const [skipReason, setSkipReason] = useState('');
+  const [earlyReturnTarget, setEarlyReturnTarget] = useState<TransportTrip | null>(null);
+  const [earlyReturnReason, setEarlyReturnReason] = useState('');
+  const [chooseNextStopTrip, setChooseNextStopTrip] = useState<TransportTrip | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TransportTrip | null>(null);
+
   const [busy, setBusy] = useState(false);
+  const [geocodingBusy, setGeocodingBusy] = useState(false);
   const [liveTripId, setLiveTripId] = useState<string | null>(null);
   const [capturingGps, setCapturingGps] = useState(false);
   const [originGpsBusy, setOriginGpsBusy] = useState(false);
@@ -93,10 +167,16 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   });
 
   // Pin picker state
-  const [pinTarget, setPinTarget] = useState<{ kind: 'ORIGIN' } | { kind: 'STOP'; stopId: string } | null>(null);
+  const [pinTarget, setPinTarget] = useState<{ kind: 'ORIGIN' } | { kind: 'CUSTOM' } | { kind: 'STOP'; stopId: string } | null>(null);
 
   // Trip form state
+  const [tripCodeDraft, setTripCodeDraft] = useState('');
   const [driverName, setDriverName] = useState('');
+  const [driverUserId, setDriverUserId] = useState('');
+  const [driverWorkerId, setDriverWorkerId] = useState('');
+  const [showDriverPicker, setShowDriverPicker] = useState(false);
+  const [showAllWorkersInPicker, setShowAllWorkersInPicker] = useState(false);
+  const [driverSearch, setDriverSearch] = useState('');
   const [vehicleName, setVehicleName] = useState('');
   const [vehiclePlate, setVehiclePlate] = useState('');
   const [originName, setOriginName] = useState('Mi Ubicación GPS Actual');
@@ -105,6 +185,8 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [originLng, setOriginLng] = useState(0);
   const [tripDate, setTripDate] = useState(todayIso());
   const [depTime, setDepTime] = useState(nowTimeHm());
+  const [odoStart, setOdoStart] = useState('');
+  const [odoEnd, setOdoEnd] = useState('');
   const [fuelUsd, setFuelUsd] = useState('0');
   const [tollUsd, setTollUsd] = useState('0');
   const [purpose, setPurpose] = useState('Despacho de materiales y equipos');
@@ -112,7 +194,16 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [routeDistanceKm, setRouteDistanceKm] = useState(0);
   const [routeMinutes, setRouteMinutes] = useState(0);
 
+  // 1:1 APK Stop Composer state (Cliente / Proveedor / Servicio Especial / Otros-Mapa)
   const [stopsDraft, setStopsDraft] = useState<TransportRouteStop[]>([]);
+  const [destMode, setDestMode] = useState<DestinationSourceMode>('CLIENTE');
+  const [stopSearch, setStopSearch] = useState('');
+  const [selectedNoteIdForStop, setSelectedNoteIdForStop] = useState('');
+  const [customName, setCustomName] = useState('');
+  const [customAddr, setCustomAddr] = useState('');
+  const [customMapsUrl, setCustomMapsUrl] = useState('');
+  const [customLat, setCustomLat] = useState(0);
+  const [customLng, setCustomLng] = useState(0);
 
   const companyTrips = useMemo(() => snapshot.transportTrips.filter((t) => t.companyId === cid), [snapshot.transportTrips, cid]);
   const companyClients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
@@ -120,47 +211,162 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     () => snapshot.specialServices.filter((s) => s.companyId === cid && s.status !== 'CANCELADO'),
     [snapshot.specialServices, cid]
   );
+  const companyWorkers = useMemo(
+    () => snapshot.workers.filter((w) => w.companyId === cid && w.status === 'ACTIVO'),
+    [snapshot.workers, cid]
+  );
 
-  // Eligible Delivery Notes for 1:1 locking
-  const availableNotes: DeliveryNote[] = useMemo(() => {
-    const lockedIds = new Set<string>();
+  const companiesById = useMemo(
+    () => new Map(snapshot.companies.map((c) => [c.id, c])),
+    [snapshot.companies]
+  );
+
+  // Strict cross-company driver & plate busy locks (1:1 APK)
+  const busyLocks = useMemo(() => {
+    const drivers = new Map<string, string>();
+    const plates = new Map<string, string>();
+    for (const t of snapshot.transportTrips) {
+      if (editTrip && t.id === editTrip.id) continue;
+      if (!occupiesResources(t.status)) continue;
+      const compLbl = t.companyId === cid ? 'esta empresa' : (companiesById.get(t.companyId)?.shortName || 'otra empresa');
+      const dKey = normalizeSearch(t.driverName);
+      if (dKey) drivers.set(dKey, `${compLbl} (${t.tripCode})`);
+      const pKey = (t.vehiclePlate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (pKey.length >= 3 && pKey !== 'PORASIGNAR' && pKey !== 'SP') {
+        plates.set(pKey, `${compLbl} (${t.tripCode})`);
+      }
+    }
+    return { drivers, plates };
+  }, [snapshot.transportTrips, editTrip, cid, companiesById]);
+
+  const busyDriverMsg = driverName.trim().length > 1 ? busyLocks.drivers.get(normalizeSearch(driverName)) || '' : '';
+  const normPlate = vehiclePlate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const busyPlateMsg = normPlate.length >= 3 ? busyLocks.plates.get(normPlate) || '' : '';
+
+  // Available Choferes (native + loaned workers, 1:1 APK)
+  const availableDrivers = useMemo(() => {
+    const workersById = new Map(snapshot.workers.map((w) => [w.id, w]));
+    const native = companyWorkers
+      .filter((w) => showAllWorkersInPicker || normalizeSearch(w.role).includes('chofer') || normalizeSearch(w.role).includes('conductor') || normalizeSearch(w.role).includes('transporte'))
+      .map((w) => ({
+        name: w.fullName,
+        workerId: w.id,
+        label: `${w.fullName} · ${w.role || 'Chofer'} (${company?.shortName || 'Empresa'})`,
+      }));
+    const loaned = snapshot.workerLoans
+      .filter((l) => {
+        if (l.status !== 'ACTIVO' || l.borrowingCompanyId !== cid) return false;
+        const wk = workersById.get(l.workerId);
+        if (wk && wk.status !== 'ACTIVO') return false;
+        const roleTxt = normalizeSearch(l.workerRole || wk?.role || '');
+        return showAllWorkersInPicker || roleTxt.includes('chofer') || roleTxt.includes('conductor');
+      })
+      .map((l) => ({
+        name: l.workerName,
+        workerId: l.workerId,
+        label: `${l.workerName} · Prestado por ${l.hiringCompanyName}`,
+      }));
+
+    const seen = new Set<string>();
+    const combined: Array<{ name: string; workerId: string; label: string }> = [];
+    for (const item of [...native, ...loaned]) {
+      const key = normalizeSearch(item.name);
+      if (seen.has(key) || busyLocks.drivers.has(key)) continue;
+      seen.add(key);
+      combined.push(item);
+    }
+    const q = normalizeSearch(driverSearch);
+    return q ? combined.filter((x) => normalizeSearch(x.label).includes(q)) : combined;
+  }, [companyWorkers, snapshot.workers, snapshot.workerLoans, cid, company, showAllWorkersInPicker, busyLocks.drivers, driverSearch]);
+
+  const workspaceUsers = useMemo(() => {
+    const ws = snapshot.workspace;
+    if (ws && ws.memberUids?.length) {
+      return ws.memberUids.map((uid) => {
+        const name = (ws.memberNames?.[uid] || '').trim() || (ws.memberEmails?.[uid] || '').split('@')[0] || 'Usuario';
+        const r = ws.memberRoles?.[uid] || 'MIEMBRO';
+        return { uid, name, label: `${name} · ${r}` };
+      });
+    }
+    return [{ uid: user.uid, name: user.displayName || user.email || 'Mi usuario', label: `${user.displayName || 'Mi usuario'} · Tu cuenta` }];
+  }, [snapshot.workspace, user]);
+
+  // Outbound delivery notes for 1:1 locking (1:1 APK)
+  const outboundNotes = useMemo(() => {
+    const lockedByMap = new Map<string, string>();
     for (const t of companyTrips) {
-      if (t.status === 'PROGRAMADO' || t.status === 'EN_RUTA' || t.status === 'LLEGO' || t.status === 'RETORNANDO') {
-        (t.linkedDeliveryNoteIds || []).forEach((id) => lockedIds.add(id));
+      if (editTrip && t.id === editTrip.id) continue;
+      if (t.status === 'PROGRAMADO' || occupiesResources(t.status)) {
+        (t.linkedDeliveryNoteIds || []).forEach((id) => lockedByMap.set(id, t.tripCode));
         (t.stops || []).forEach((s) => {
-          if (s.linkedDeliveryNoteId) lockedIds.add(s.linkedDeliveryNoteId);
+          if (s.linkedDeliveryNoteId && s.status !== 'OMITIDA') lockedByMap.set(s.linkedDeliveryNoteId, t.tripCode);
         });
       }
     }
-    return snapshot.deliveryNotes.filter(
-      (n) =>
-        n.companyId === cid &&
-        n.status === 'EMITIDA' &&
-        !lockedIds.has(n.id) &&
-        (!n.dispatchStatus || n.dispatchStatus === 'SIN_DESPACHO' || n.dispatchStatus === 'REPROGRAMAR')
+    return snapshot.deliveryNotes
+      .filter((n) => n.companyId === cid && n.status === 'EMITIDA' && n.noteType !== 'RETORNO')
+      .map((n) => {
+        const externalLockCode =
+          lockedByMap.get(n.id) ||
+          (n.transportTripId && n.transportTripId !== editTrip?.id && (n.dispatchStatus === 'PROGRAMADA' || n.dispatchStatus === 'EN_RUTA')
+            ? n.transportTripCode || 'Otro viaje'
+            : '');
+        return { note: n, lockedByCode: externalLockCode };
+      });
+  }, [snapshot.deliveryNotes, companyTrips, cid, editTrip]);
+
+  const availableNotesCount = useMemo(
+    () =>
+      outboundNotes.filter(
+        ({ note, lockedByCode }) =>
+          !lockedByCode && (!note.dispatchStatus || note.dispatchStatus === 'SIN_DESPACHO' || note.dispatchStatus === 'REPROGRAMAR')
+      ).length,
+    [outboundNotes]
+  );
+
+  // Filtered destination lists for Stop Composer (1:1 APK)
+  const filteredClientsForStop = useMemo(() => {
+    const q = normalizeSearch(stopSearch);
+    if (!q) return companyClients;
+    return companyClients.filter((c) => normalizeSearch(`${c.name} ${c.address} ${c.contactName} ${c.rif}`).includes(q));
+  }, [companyClients, stopSearch]);
+
+  const filteredSuppliersForStop = useMemo(() => {
+    const q = normalizeSearch(stopSearch);
+    if (!q) return snapshot.suppliers;
+    return snapshot.suppliers.filter((s) => normalizeSearch(`${s.name} ${s.rif} ${s.address} ${s.corridor}`).includes(q));
+  }, [snapshot.suppliers, stopSearch]);
+
+  const filteredSpecialsForStop = useMemo(() => {
+    const q = normalizeSearch(stopSearch);
+    if (!q) return companySpecialServices;
+    return companySpecialServices.filter((s) =>
+      normalizeSearch(`${s.serviceCode} ${s.clientName} ${s.siteLocation} ${s.serviceDescription}`).includes(q)
     );
-  }, [snapshot.deliveryNotes, companyTrips, cid]);
+  }, [companySpecialServices, stopSearch]);
 
-  // Busy drivers/vehicles check
-  const busyResources = useMemo(() => {
-    const active = companyTrips.filter((t) => t.status === 'EN_RUTA' || t.status === 'LLEGO' || t.status === 'RETORNANDO');
-    return {
-      drivers: new Set(active.map((t) => normalizeSearch(t.driverName))),
-      plates: new Set(active.map((t) => t.vehiclePlate.toUpperCase().replace(/[^A-Z0-9]/g, ''))),
-    };
-  }, [companyTrips]);
+  const myTripsCount = useMemo(
+    () => companyTrips.filter((t) => t.driverUserId === user.uid).length,
+    [companyTrips, user.uid]
+  );
 
-  const driverBusy = driverName.trim().length > 1 && busyResources.drivers.has(normalizeSearch(driverName));
-  const plateBusy = vehiclePlate.trim().length > 2 && busyResources.plates.has(vehiclePlate.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+  const totalAccumulatedKm = useMemo(
+    () => companyTrips.reduce((acc, t) => acc + (Number(t.distanceKm) || 0), 0),
+    [companyTrips]
+  );
 
   const filteredTrips = useMemo(() => {
     const q = normalizeSearch(search);
-    return companyTrips.filter(
-      (t) =>
-        (statusFilter === 'TODOS' || t.status === statusFilter) &&
-        (!q || normalizeSearch(`${t.tripCode} ${t.driverName} ${t.vehiclePlate} ${t.destinationName} ${t.purpose}`).includes(q))
-    );
-  }, [companyTrips, search, statusFilter]);
+    return companyTrips.filter((t) => {
+      if (statusFilter !== 'TODOS' && t.status !== statusFilter) return false;
+      if (onlyMyTrips && t.driverUserId !== user.uid) return false;
+      if (!q) return true;
+      const stopsText = (t.stops || []).map((s) => `${s.destinationName} ${s.address} ${s.linkedDeliveryNoteCode} ${s.destinationType}`).join(' ');
+      return normalizeSearch(
+        `${t.tripCode} ${t.driverName} ${t.vehicleName} ${t.vehiclePlate} ${t.destinationName} ${t.destinationAddress} ${t.purpose} ${t.linkedDocumentRef || ''} ${stopsText}`
+      ).includes(q);
+    });
+  }, [companyTrips, search, statusFilter, onlyMyTrips, user.uid]);
 
   const focusedTrip: TransportTrip | null = useMemo(
     () => companyTrips.find((t) => t.id === selectedTripId) || filteredTrips[0] || null,
@@ -195,9 +401,7 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Permiso de ubicación GPS denegado o no disponible.';
       setGpsErrorBanner(msg);
-      if (!silent) {
-        onNotify(msg, 'error');
-      }
+      if (!silent) onNotify(msg, 'error');
     } finally {
       setOriginGpsBusy(false);
     }
@@ -205,12 +409,8 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
 
   const applyCompanyOrigin = () => {
     const parsedCompanyCoords = company?.mapsUrl ? resolveGoogleMapsCoordsFromText(company.mapsUrl) : null;
-    const compLat = hasRealCoords(company?.latitude, company?.longitude)
-      ? company!.latitude!
-      : parsedCompanyCoords?.lat || 0;
-    const compLng = hasRealCoords(company?.latitude, company?.longitude)
-      ? company!.longitude!
-      : parsedCompanyCoords?.lng || 0;
+    const compLat = hasRealCoords(company?.latitude, company?.longitude) ? company!.latitude! : parsedCompanyCoords?.lat || 0;
+    const compLng = hasRealCoords(company?.latitude, company?.longitude) ? company!.longitude! : parsedCompanyCoords?.lng || 0;
     setOriginMode('COMPANY');
     setOriginName(company?.warehouseName || company?.shortName || 'Sede de la Empresa');
     setOriginAddress(company?.fiscalAddress || '');
@@ -221,49 +421,50 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
 
   const openCreateModal = () => {
     setEditTrip(null);
+    setTripCodeDraft(`VIAJE-${String(companyTrips.length + 1).padStart(3, '0')}`);
     setOriginMode('GPS');
     setOriginName('Mi Ubicación GPS Actual');
     setOriginAddress('');
     setOriginLat(0);
     setOriginLng(0);
     setDriverName('');
+    setDriverUserId('');
+    setDriverWorkerId('');
+    setShowDriverPicker(false);
+    setDriverSearch('');
     setVehicleName('');
     setVehiclePlate('');
     setTripDate(todayIso());
     setDepTime(nowTimeHm());
+    setOdoStart('');
+    setOdoEnd('');
     setFuelUsd('0');
     setTollUsd('0');
-    setPurpose('Despacho de materiales y equipos');
+    setPurpose('Entrega de materiales');
     setNotes('');
     setRouteDistanceKm(0);
     setRouteMinutes(0);
-
-    setStopsDraft([
-      {
-        stopId: makeSafeId('stp'),
-        order: 1,
-        destinationType: 'CLIENTE',
-        destinationName: '',
-        address: '',
-        mapsUrl: '',
-        latitude: 0,
-        longitude: 0,
-        linkedDeliveryNoteId: '',
-        linkedDeliveryNoteCode: '',
-        status: 'PENDIENTE',
-        arrivalTime: '',
-        skipReason: '',
-        notes: '',
-      },
-    ]);
+    setStopsDraft([]);
+    setDestMode('CLIENTE');
+    setStopSearch('');
+    setSelectedNoteIdForStop('');
+    setCustomName('');
+    setCustomAddr('');
+    setCustomMapsUrl('');
+    setCustomLat(0);
+    setCustomLng(0);
     setCreateOpen(true);
-    // Always default to real live device GPS on open so it never starts from a wrong address
     void snapOriginToCurrentGps(true);
   };
 
   const openEditTripModal = (t: TransportTrip) => {
     setEditTrip(t);
+    setTripCodeDraft(t.tripCode);
     setDriverName(t.driverName);
+    setDriverUserId(t.driverUserId || '');
+    setDriverWorkerId(t.driverWorkerId || '');
+    setShowDriverPicker(false);
+    setDriverSearch('');
     setVehicleName(t.vehicleName);
     setVehiclePlate(t.vehiclePlate);
     setOriginName(t.originName);
@@ -273,12 +474,22 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     setOriginMode(t.originName.toLowerCase().includes('gps') ? 'GPS' : 'COMPANY');
     setTripDate(t.tripDate || todayIso());
     setDepTime(t.departureTime || nowTimeHm());
+    setOdoStart(t.odometerStartKm ? String(t.odometerStartKm) : '');
+    setOdoEnd(t.odometerEndKm ? String(t.odometerEndKm) : '');
     setFuelUsd(String(t.fuelCostUsd || 0));
     setTollUsd(String(t.tollCostUsd || 0));
     setPurpose(t.purpose || '');
     setNotes(t.notes || '');
     setRouteDistanceKm(t.distanceKm || 0);
     setRouteMinutes(t.estimatedMinutes || 0);
+    setDestMode('CLIENTE');
+    setStopSearch('');
+    setSelectedNoteIdForStop('');
+    setCustomName('');
+    setCustomAddr('');
+    setCustomMapsUrl('');
+    setCustomLat(0);
+    setCustomLng(0);
     setStopsDraft(
       t.stops && t.stops.length > 0
         ? t.stops
@@ -304,24 +515,187 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     setCreateOpen(true);
   };
 
-  const confirmCancelTrip = async () => {
-    if (!cancelTarget || !wsId) return;
+  const appendStopToDraft = (
+    type: DestinationSourceMode,
+    name: string,
+    address: string,
+    mapsUrl: string,
+    lat: number,
+    lng: number
+  ) => {
+    if (name.trim().length < 2) {
+      onNotify('Escribe al menos 2 caracteres para el nombre del destino.', 'error');
+      return;
+    }
+    const parsedFromUrl = !hasRealCoords(lat, lng) && mapsUrl ? resolveGoogleMapsCoordsFromText(mapsUrl) : null;
+    const effLat = hasRealCoords(lat, lng) ? lat : parsedFromUrl?.lat || 0;
+    const effLng = hasRealCoords(lat, lng) ? lng : parsedFromUrl?.lng || 0;
+
+    const noteEntry = outboundNotes.find((x) => x.note.id === selectedNoteIdForStop && !x.lockedByCode);
+    const alreadyUsed = noteEntry ? stopsDraft.some((s) => s.linkedDeliveryNoteId === noteEntry.note.id) : false;
+    const linkedNoteId = noteEntry && !alreadyUsed ? noteEntry.note.id : '';
+    const linkedNoteCode = noteEntry && !alreadyUsed ? noteEntry.note.controlNumber : '';
+
+    setStopsDraft((prev) => [
+      ...prev,
+      {
+        stopId: makeSafeId('stp'),
+        order: prev.length + 1,
+        destinationType: type,
+        destinationName: name.trim(),
+        address: address.trim(),
+        mapsUrl: mapsUrl.trim(),
+        latitude: effLat,
+        longitude: effLng,
+        linkedDeliveryNoteId: linkedNoteId,
+        linkedDeliveryNoteCode: linkedNoteCode,
+        status: 'PENDIENTE',
+        arrivalTime: '',
+        skipReason: '',
+        notes: '',
+      },
+    ]);
+    setSelectedNoteIdForStop('');
+    setCustomName('');
+    setCustomAddr('');
+    setCustomMapsUrl('');
+    setCustomLat(0);
+    setCustomLng(0);
+  };
+
+  const moveDraftStop = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= stopsDraft.length) return;
+    setStopsDraft((prev) => {
+      const copy = [...prev];
+      const tmp = copy[target];
+      copy[target] = copy[idx];
+      copy[idx] = tmp;
+      return copy.map((s, i) => ({ ...s, order: i + 1 }));
+    });
+  };
+
+  const updateDraftStop = (stopId: string, patch: Partial<TransportRouteStop>) => {
+    setStopsDraft((prev) => prev.map((s) => (s.stopId === stopId ? { ...s, ...patch } : s)));
+  };
+
+  const geocodeDraftMissingStops = async () => {
+    const missing = stopsDraft.filter((s) => !hasRealCoords(s.latitude, s.longitude));
+    if (missing.length === 0) {
+      onNotify('Todas las paradas del borrador ya tienen coordenadas exactas.');
+      return;
+    }
+    setGeocodingBusy(true);
+    let located = 0;
+    const updated = [...stopsDraft];
+    for (let i = 0; i < updated.length; i++) {
+      const s = updated[i];
+      if (!hasRealCoords(s.latitude, s.longitude)) {
+        const res = await geocodeAddressNominatim(s.address || s.destinationName);
+        if (res) {
+          located += 1;
+          updated[i] = {
+            ...s,
+            latitude: res.lat,
+            longitude: res.lng,
+            address: s.address || res.displayName,
+            mapsUrl: s.mapsUrl || `https://www.google.com/maps/search/?api=1&query=${res.lat},${res.lng}`,
+          };
+        }
+      }
+    }
+    setStopsDraft(updated);
+    setGeocodingBusy(false);
+    onNotify(
+      located > 0
+        ? `Se ubicaron ${located} parada(s) con coordenadas reales.`
+        : 'No se hallaron coordenadas automáticas; usa el botón "Pin" para fijarlas manualmente.',
+      located > 0 ? 'success' : 'error'
+    );
+  };
+
+  const geocodeTripMissingStops = async (trip: TransportTrip) => {
+    const stops = trip.stops || [];
+    const missingCount = stops.filter((s) => !hasRealCoords(s.latitude, s.longitude)).length;
+    if (missingCount === 0) {
+      onNotify(`Todas las paradas de ${trip.tripCode} ya tienen coordenadas exactas.`);
+      return;
+    }
+    setGeocodingBusy(true);
+    let located = 0;
+    const updated = [...stops];
+    for (let i = 0; i < updated.length; i++) {
+      const s = updated[i];
+      if (!hasRealCoords(s.latitude, s.longitude)) {
+        const res = await geocodeAddressNominatim(s.address || s.destinationName);
+        if (res) {
+          located += 1;
+          updated[i] = {
+            ...s,
+            latitude: res.lat,
+            longitude: res.lng,
+            address: s.address || res.displayName,
+            mapsUrl: s.mapsUrl || `https://www.google.com/maps/search/?api=1&query=${res.lat},${res.lng}`,
+          };
+        }
+      }
+    }
+    setGeocodingBusy(false);
+    if (located > 0) {
+      try {
+        const first = updated[0];
+        await updateGenericWorkspaceRecord(db, wsId, 'transport_trips', trip.id, {
+          stops: updated,
+          destinationLat: first?.latitude ?? trip.destinationLat,
+          destinationLng: first?.longitude ?? trip.destinationLng,
+          destinationAddress: first?.address ?? trip.destinationAddress,
+        });
+        onNotify(`Se ubicaron ${located} de ${missingCount} parada(s) de ${trip.tripCode}.`);
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Error guardando coordenadas', 'error');
+      }
+    } else {
+      onNotify('No se encontraron coordenadas automáticas. Edita el viaje y fija el pin manualmente.', 'error');
+    }
+  };
+
+  const handleChooseNextActiveStop = async (trip: TransportTrip, chosenStop: TransportRouteStop) => {
+    if (!wsId) return;
     setBusy(true);
     try {
-      await advanceTransportTripStatus(db, wsId, user, role, cancelTarget, 'CANCELADO', nowTimeHm());
-      const linkedIds = new Set<string>([
-        ...(cancelTarget.linkedDeliveryNoteIds || []),
-        ...(cancelTarget.stops || []).map((s) => s.linkedDeliveryNoteId).filter(Boolean),
-      ]);
-      for (const noteId of linkedIds) {
-        await updateGenericWorkspaceRecord(db, wsId, 'delivery_notes', noteId, {
-          dispatchStatus: 'SIN_DESPACHO',
-          transportTripId: '',
-          transportTripCode: '',
-        });
-      }
-      onNotify(`Viaje ${cancelTarget.tripCode} cancelado y ${linkedIds.size} nota(s) liberada(s).`);
+      const updatedStops = (trip.stops || []).map((s) => {
+        if (s.stopId === chosenStop.stopId) return { ...s, status: 'EN_CURSO' as const };
+        if (s.status === 'EN_CURSO') return { ...s, status: 'PENDIENTE' as const };
+        return s;
+      });
+      await updateGenericWorkspaceRecord(db, wsId, 'transport_trips', trip.id, {
+        stops: updatedStops,
+        activeStopId: chosenStop.stopId,
+        status: 'EN_RUTA',
+        destinationName: chosenStop.destinationName,
+        destinationAddress: chosenStop.address,
+        destinationMapsUrl: chosenStop.mapsUrl,
+        destinationLat: chosenStop.latitude,
+        destinationLng: chosenStop.longitude,
+      });
+      onNotify(`En ruta hacia Parada #${chosenStop.order}: ${chosenStop.destinationName}`);
+      setChooseNextStopTrip(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error cambiando parada activa', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmCancelTrip = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTarget || !wsId || cancelReason.trim().length < 3) return;
+    setBusy(true);
+    try {
+      await advanceTransportTripStatus(db, wsId, user, role, cancelTarget, 'CANCELADO', nowTimeHm(), cancelReason.trim());
+      onNotify(`Viaje ${cancelTarget.tripCode} cancelado y notas vinculadas liberadas a REPROGRAMAR.`);
       setCancelTarget(null);
+      setCancelReason('');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error cancelando viaje', 'error');
     } finally {
@@ -329,30 +703,55 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     }
   };
 
-  const addStop = () => {
-    setStopsDraft((prev) => [
-      ...prev,
-      {
-        stopId: makeSafeId('stp'),
-        order: prev.length + 1,
-        destinationType: 'CLIENTE',
-        destinationName: '',
-        address: '',
-        mapsUrl: '',
-        latitude: 0,
-        longitude: 0,
-        linkedDeliveryNoteId: '',
-        linkedDeliveryNoteCode: '',
-        status: 'PENDIENTE',
-        arrivalTime: '',
-        skipReason: '',
-        notes: '',
-      },
-    ]);
+  const confirmSkipStop = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!skipTarget || !wsId || skipReason.trim().length < 3) return;
+    setBusy(true);
+    try {
+      await updateTransportStopStatus(
+        db,
+        wsId,
+        user,
+        role,
+        skipTarget.trip,
+        skipTarget.stop.stopId,
+        'OMITIDA',
+        nowTimeHm(),
+        skipReason.trim()
+      );
+      onNotify(`Parada #${skipTarget.stop.order} omitida${skipTarget.stop.linkedDeliveryNoteCode ? ` y nota ${skipTarget.stop.linkedDeliveryNoteCode} liberada` : ''}.`);
+      setSkipTarget(null);
+      setSkipReason('');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error omitiendo parada', 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const updateStop = (stopId: string, patch: Partial<TransportRouteStop>) => {
-    setStopsDraft((prev) => prev.map((s) => (s.stopId === stopId ? { ...s, ...patch } : s)));
+  const confirmEarlyReturn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!earlyReturnTarget || !wsId || earlyReturnReason.trim().length < 3) return;
+    setBusy(true);
+    try {
+      await advanceTransportTripStatus(
+        db,
+        wsId,
+        user,
+        role,
+        earlyReturnTarget,
+        'RETORNANDO',
+        nowTimeHm(),
+        earlyReturnReason.trim()
+      );
+      onNotify(`Retorno anticipado iniciado para ${earlyReturnTarget.tripCode}. Paradas pendientes marcadas OMITIDAS.`);
+      setEarlyReturnTarget(null);
+      setEarlyReturnReason('');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error iniciando retorno anticipado', 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const draftMarkers: MapMarkerPoint[] = useMemo(
@@ -412,6 +811,59 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       }));
   }, [focusedTrip]);
 
+  const buildMapsUrlForTrip = (trip: TransportTrip, nextStopOnly = false): string => {
+    const originLatEff = hasRealCoords(trip.driverLat, trip.driverLng)
+      ? trip.driverLat!
+      : hasRealCoords(trip.originLat, trip.originLng)
+        ? trip.originLat
+        : 0;
+    const originLngEff = hasRealCoords(trip.driverLat, trip.driverLng)
+      ? trip.driverLng!
+      : hasRealCoords(trip.originLat, trip.originLng)
+        ? trip.originLng
+        : 0;
+    const rawStops =
+      trip.stops?.length
+        ? trip.stops.filter((s) => s.status !== 'OMITIDA')
+        : [
+            {
+              stopId: 'legacy',
+              order: 1,
+              destinationType: 'CLIENTE',
+              destinationName: trip.destinationName,
+              address: trip.destinationAddress,
+              mapsUrl: trip.destinationMapsUrl,
+              latitude: trip.destinationLat,
+              longitude: trip.destinationLng,
+              linkedDeliveryNoteId: '',
+              linkedDeliveryNoteCode: '',
+              status: 'PENDIENTE' as const,
+              arrivalTime: '',
+              skipReason: '',
+              notes: '',
+            },
+          ];
+
+    const targetList = nextStopOnly
+      ? [
+          rawStops.find((s) => s.stopId === trip.activeStopId && s.status !== 'LLEGADO' && s.status !== 'OMITIDA') ||
+            rawStops.find((s) => s.status !== 'LLEGADO' && s.status !== 'OMITIDA') ||
+            rawStops[0],
+        ].filter(Boolean)
+      : rawStops;
+
+    return buildGoogleMapsDirectionsUrl(
+      originLatEff,
+      originLngEff,
+      targetList.map((s) => {
+        const parsed = s.mapsUrl ? resolveGoogleMapsCoordsFromText(s.mapsUrl) : null;
+        const lat = hasRealCoords(s.latitude, s.longitude) ? s.latitude : parsed?.lat || 0;
+        const lng = hasRealCoords(s.latitude, s.longitude) ? s.longitude : parsed?.lng || 0;
+        return { lat, lng, address: s.address || s.destinationName, name: s.destinationName };
+      })
+    );
+  };
+
   const captureSingleGpsForTrip = async (trip: TransportTrip) => {
     setCapturingGps(true);
     try {
@@ -462,9 +914,7 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
           lastPushRef.current.syncAt > 0
             ? distanceKmHaversine(lastPushRef.current.lat, lastPushRef.current.lng, lat, lng)
             : 999;
-        if (nowMs - lastPushRef.current.syncAt < 6000 && movedKm < 0.015) {
-          return;
-        }
+        if (nowMs - lastPushRef.current.syncAt < 6000 && movedKm < 0.015) return;
         let addr = lastPushRef.current.address;
         if (!addr || movedKm >= 0.06 || nowMs - lastPushRef.current.geoAt >= 25000) {
           addr = await reverseGeocodeAddress(lat, lng);
@@ -480,7 +930,7 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         try {
           await updateTransportTripDriverLocation(db, wsId, liveTripId, lat, lng, addr, stamp);
         } catch {
-          // Next GPS tick will retry silently
+          // Retry on next GPS tick
         }
       },
       (err) => {
@@ -489,7 +939,7 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         setLiveGpsBanner('');
         onNotify(
           err.code === 1
-            ? 'Permiso de ubicación denegado. Autoriza la ubicación en tu navegador para transmitir en tiempo real.'
+            ? 'Permiso de ubicación denegado. Autoriza la ubicación en tu equipo para transmitir en tiempo real.'
             : 'Señal GPS interrumpida en tiempo real.',
           'error'
         );
@@ -514,48 +964,62 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const handleSaveTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!wsId || !company) return;
+    if (busyDriverMsg || busyPlateMsg) {
+      onNotify('Resuelve el conflicto de chofer o placa antes de guardar.', 'error');
+      return;
+    }
     const validStops = stopsDraft
       .filter((s) => s.destinationName.trim().length >= 2)
       .map((s, idx) => ({ ...s, order: idx + 1 }));
     if (validStops.length === 0) {
-      onNotify('Agrega al menos un destino válido.', 'error');
+      onNotify('Agrega al menos una parada (Cliente, Proveedor, Servicio Especial u Otro/Manual).', 'error');
       return;
     }
     setBusy(true);
+    const parsedOdoStart = Math.max(0, parseFloat(odoStart.replace(',', '.')) || 0);
+    const parsedOdoEnd = Math.max(0, parseFloat(odoEnd.replace(',', '.')) || 0);
     try {
       if (editTrip) {
         const firstStop = validStops[0];
-        const linkedIds = validStops.map((s) => s.linkedDeliveryNoteId).filter(Boolean);
+        const linkedIds = Array.from(new Set(validStops.map((s) => s.linkedDeliveryNoteId).filter(Boolean)));
         const linkedRefs = validStops.map((s) => s.linkedDeliveryNoteCode).filter(Boolean).join(', ');
         await updateGenericWorkspaceRecord(db, wsId, 'transport_trips', editTrip.id, {
-          driverName: driverName.trim(),
-          vehicleName: vehicleName.trim(),
-          vehiclePlate: vehiclePlate.trim().toUpperCase(),
-          originName: originName.trim() || 'Ubicación Actual',
-          originAddress,
+          tripCode: (tripCodeDraft.trim().toUpperCase() || editTrip.tripCode).slice(0, 40),
+          driverName: driverName.trim().slice(0, 100),
+          driverUserId: driverUserId.trim().slice(0, 128),
+          driverWorkerId: driverWorkerId.trim().slice(0, 128),
+          vehicleName: vehicleName.trim().slice(0, 100),
+          vehiclePlate: vehiclePlate.trim().toUpperCase().slice(0, 40),
+          originName: (originName.trim() || 'Ubicación Actual').slice(0, 140),
+          originAddress: originAddress.trim().slice(0, 250),
           originLat,
           originLng,
-          destinationName: firstStop.destinationName,
-          destinationAddress: firstStop.address,
+          destinationName: firstStop.destinationName.slice(0, 140),
+          destinationAddress: firstStop.address.slice(0, 250),
           destinationMapsUrl: firstStop.mapsUrl,
           destinationLat: firstStop.latitude,
           destinationLng: firstStop.longitude,
           stops: validStops,
           linkedDeliveryNoteIds: linkedIds,
           linkedDocumentRef: linkedRefs,
-          purpose,
+          purpose: purpose.trim().slice(0, 200),
           tripDate,
           departureTime: depTime,
           distanceKm: routeDistanceKm,
           estimatedMinutes: routeMinutes,
-          fuelCostUsd: parseFloat(fuelUsd) || 0,
-          tollCostUsd: parseFloat(tollUsd) || 0,
-          notes,
+          odometerStartKm: parsedOdoStart,
+          odometerEndKm: parsedOdoEnd,
+          fuelCostUsd: Math.max(0, parseFloat(fuelUsd) || 0),
+          tollCostUsd: Math.max(0, parseFloat(tollUsd) || 0),
+          notes: notes.trim().slice(0, 300),
         });
-        onNotify(`Viaje ${editTrip.tripCode} actualizado.`);
+        onNotify(`Viaje ${tripCodeDraft || editTrip.tripCode} actualizado.`);
       } else {
         const code = await createTransportTripWithStops(db, wsId, user, role, company, {
+          tripCode: tripCodeDraft,
           driverName,
+          driverUserId,
+          driverWorkerId,
           vehicleName,
           vehiclePlate,
           originName: originName.trim() || 'Ubicación Actual',
@@ -568,11 +1032,13 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
           departureTime: depTime,
           distanceKm: routeDistanceKm,
           estimatedMinutes: routeMinutes,
-          fuelCostUsd: parseFloat(fuelUsd) || 0,
-          tollCostUsd: parseFloat(tollUsd) || 0,
+          odometerStartKm: parsedOdoStart,
+          odometerEndKm: parsedOdoEnd,
+          fuelCostUsd: Math.max(0, parseFloat(fuelUsd) || 0),
+          tollCostUsd: Math.max(0, parseFloat(tollUsd) || 0),
           notes,
         });
-        onNotify(`Viaje multi-parada ${code} programado. Notas de Entrega vinculadas en estado PROGRAMADA.`);
+        onNotify(`Viaje multi-parada ${code} programado (${validStops.length} parada(s)).`);
       }
       setEditTrip(null);
       setCreateOpen(false);
@@ -583,11 +1049,14 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     }
   };
 
+  const focusedMissingCoords = (focusedTrip?.stops || []).filter((s) => !hasRealCoords(s.latitude, s.longitude)).length;
+  const draftMissingCoords = stopsDraft.filter((s) => !hasRealCoords(s.latitude, s.longitude)).length;
+
   return (
     <div className="space-y-4">
       <SectionHeader
-        title="Transporte, Rutas Multi-Parada y Mapas"
-        subtitle={`Despacho de flota con GPS real en tiempo real, trazado OSRM, candado 1:1 de Notas de Entrega y Google Maps (${company?.shortName || ''})`}
+        title="Transporte, Rutas Multi-Parada y Google Maps"
+        subtitle={`Despacho con destinos de Clientes, Proveedores, Servicios Especiales u Otros, GPS en tiempo real, candado 1:1 de Notas de Entrega y choferes exclusivos (${company?.shortName || ''})`}
         actions={
           <button
             type="button"
@@ -601,10 +1070,10 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile label="En Ruta / Activos" value={String(companyTrips.filter((t) => t.status === 'EN_RUTA' || t.status === 'RETORNANDO').length)} tone="amber" />
-        <StatTile label="Programados" value={String(companyTrips.filter((t) => t.status === 'PROGRAMADO').length)} tone="primary" />
-        <StatTile label="Completados" value={String(companyTrips.filter((t) => t.status === 'COMPLETADO').length)} tone="emerald" />
-        <StatTile label="Notas Listas p/ Despacho" value={String(availableNotes.length)} />
+        <StatTile label="En Ruta / Activos" value={String(companyTrips.filter((t) => occupiesResources(t.status)).length)} helper={`${companyTrips.filter((t) => t.status === 'PROGRAMADO').length} por salir`} tone="amber" />
+        <StatTile label="Distancia Acumulada" value={`${totalAccumulatedKm.toFixed(1)} km`} helper={`${companyTrips.length} viajes totales`} tone="emerald" />
+        <StatTile label="Completados" value={String(companyTrips.filter((t) => t.status === 'COMPLETADO').length)} tone="primary" />
+        <StatTile label="Notas Listas p/ Despacho" value={String(availableNotesCount)} />
       </div>
 
       {liveTripId && (
@@ -647,7 +1116,7 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 <div>
                   <span className="font-mono text-sm font-extrabold text-kalpe-primary">{focusedTrip.tripCode}</span>
                   <div className="font-bold">
-                    {focusedTrip.driverName} · {focusedTrip.vehicleName} ({focusedTrip.vehiclePlate})
+                    {focusedTrip.driverName} · {focusedTrip.vehicleName} ({focusedTrip.vehiclePlate || 'Sin placa'})
                   </div>
                 </div>
                 <StatusBadge
@@ -656,13 +1125,19 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 />
               </div>
 
-              <div className="rounded-xl bg-kalpe-surfaceAlt p-2.5 text-[11px]">
+              <div className="rounded-xl bg-kalpe-surfaceAlt p-2.5 text-[11px] space-y-0.5">
                 <div><strong>Origen:</strong> {focusedTrip.originName} {focusedTrip.originAddress ? `(${focusedTrip.originAddress})` : ''}</div>
-                <div><strong>Distancia / Tiempo:</strong> {focusedTrip.distanceKm || 0} km · {focusedTrip.estimatedMinutes || 0} min</div>
-                <div><strong>Costos:</strong> Combustible {formatUsd(focusedTrip.fuelCostUsd || 0)} · Peajes {formatUsd(focusedTrip.tollCostUsd || 0)}</div>
+                <div><strong>Distancia / Tiempo:</strong> {(focusedTrip.distanceKm || 0).toFixed(1)} km · {focusedTrip.estimatedMinutes || 0} min</div>
+                <div>
+                  <strong>Odómetro / Costos:</strong>{' '}
+                  {(focusedTrip.odometerStartKm || 0) > 0 || (focusedTrip.odometerEndKm || 0) > 0
+                    ? `${Math.round(focusedTrip.odometerStartKm || 0)}→${Math.round(focusedTrip.odometerEndKm || 0)} km · `
+                    : ''}
+                  Comb. {formatUsd(focusedTrip.fuelCostUsd || 0)} · Peajes {formatUsd(focusedTrip.tollCostUsd || 0)}
+                </div>
               </div>
 
-              {hasRealCoords(focusedTrip.driverLat, focusedTrip.driverLng) ? (
+              {hasRealCoords(focusedTrip.driverLat, focusedTrip.driverLng) && (
                 <div className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-50/70 px-2.5 py-2 text-[11px] text-emerald-950 dark:bg-emerald-950/35 dark:text-emerald-100">
                   <LocateFixed className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <div className="min-w-0">
@@ -675,7 +1150,19 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     </div>
                   </div>
                 </div>
-              ) : null}
+              )}
+
+              {focusedMissingCoords > 0 && (
+                <button
+                  type="button"
+                  disabled={geocodingBusy}
+                  onClick={() => void geocodeTripMissingStops(focusedTrip)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-kalpe-amber/60 bg-kalpe-amber/10 px-3 py-1.5 text-[11px] font-bold text-kalpe-amber"
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  {geocodingBusy ? 'Ubicando paradas...' : `Ubicar ${focusedMissingCoords} parada(s) sin coordenadas`}
+                </button>
+              )}
 
               {/* Stop timeline */}
               <div className="max-h-40 space-y-1.5 overflow-y-auto">
@@ -686,9 +1173,9 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                         #{st.order} {st.destinationName}
                       </div>
                       <div className="truncate text-[10px] text-kalpe-inkMuted">
-                        {st.destinationType ? `[${st.destinationType}] · ` : ''}
+                        [{stopTypeLabel(st.destinationType)}] ·{' '}
                         {st.linkedDeliveryNoteCode ? `Nota: ${st.linkedDeliveryNoteCode} · ` : ''}
-                        {st.address || 'Sin dirección'}
+                        {st.skipReason ? `Omitida: ${st.skipReason}` : st.address || 'Sin dirección'}
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
@@ -700,9 +1187,9 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                             <button
                               type="button"
                               onClick={() =>
-                                void updateTransportStopStatus(db, wsId, user, role, focusedTrip, st.stopId, 'LLEGADO', nowTimeHm()).then(() =>
-                                  onNotify(`Parada #${st.order} marcada LLEGADO.`)
-                                )
+                                void updateTransportStopStatus(db, wsId, user, role, focusedTrip, st.stopId, 'LLEGADO', nowTimeHm())
+                                  .then(() => onNotify(`Parada #${st.order} marcada LLEGADO.`))
+                                  .catch((err) => onNotify(err instanceof Error ? err.message : 'Error actualizando parada', 'error'))
                               }
                               className="rounded-lg bg-kalpe-emerald p-1 text-white"
                               title="Marcar Llegado"
@@ -711,21 +1198,12 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
-                                void updateTransportStopStatus(
-                                  db,
-                                  wsId,
-                                  user,
-                                  role,
-                                  focusedTrip,
-                                  st.stopId,
-                                  'OMITIDA',
-                                  nowTimeHm(),
-                                  'Reprogramado'
-                                ).then(() => onNotify(`Parada #${st.order} omitida/reprogramada.`))
-                              }
+                              onClick={() => {
+                                setSkipTarget({ trip: focusedTrip, stop: st });
+                                setSkipReason('');
+                              }}
                               className="rounded-lg bg-kalpe-amber p-1 text-white"
-                              title="Omitir / Reprogramar"
+                              title="Omitir / Reprogramar con motivo"
                             >
                               <SkipForward className="h-3.5 w-3.5" />
                             </button>
@@ -749,7 +1227,7 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                       }`}
                     >
                       <Radio className="h-3.5 w-3.5" />
-                      {liveTripId === focusedTrip.id ? 'Detener GPS en Vivo' : 'GPS en Vivo'}
+                      {liveTripId === focusedTrip.id ? 'Detener GPS' : 'GPS en Vivo'}
                     </button>
                     <button
                       type="button"
@@ -762,45 +1240,20 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   </>
                 )}
                 <a
-                  href={buildGoogleMapsDirectionsUrl(
-                    hasRealCoords(focusedTrip.driverLat, focusedTrip.driverLng)
-                      ? focusedTrip.driverLat!
-                      : hasRealCoords(focusedTrip.originLat, focusedTrip.originLng)
-                        ? focusedTrip.originLat
-                        : 0,
-                    hasRealCoords(focusedTrip.driverLat, focusedTrip.driverLng)
-                      ? focusedTrip.driverLng!
-                      : hasRealCoords(focusedTrip.originLat, focusedTrip.originLng)
-                        ? focusedTrip.originLng
-                        : 0,
-                    (focusedTrip.stops?.length
-                      ? focusedTrip.stops
-                      : [
-                          {
-                            latitude: focusedTrip.destinationLat,
-                            longitude: focusedTrip.destinationLng,
-                            address: focusedTrip.destinationAddress,
-                            mapsUrl: focusedTrip.destinationMapsUrl,
-                            destinationName: focusedTrip.destinationName,
-                          },
-                        ]
-                    ).map((s) => {
-                      const parsed = s.mapsUrl ? resolveGoogleMapsCoordsFromText(s.mapsUrl) : null;
-                      const lat = hasRealCoords(s.latitude, s.longitude) ? s.latitude : parsed?.lat || 0;
-                      const lng = hasRealCoords(s.latitude, s.longitude) ? s.longitude : parsed?.lng || 0;
-                      return {
-                        lat,
-                        lng,
-                        address: s.address || s.destinationName,
-                        name: s.destinationName,
-                      };
-                    })
-                  )}
+                  href={buildMapsUrlForTrip(focusedTrip, false)}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 rounded-xl border border-kalpe-border px-2.5 py-1.5 font-bold hover:border-kalpe-primary"
                 >
-                  <Navigation className="h-3.5 w-3.5 text-kalpe-teal" /> Navegar Google Maps <ExternalLink className="h-3 w-3" />
+                  <Navigation className="h-3.5 w-3.5 text-kalpe-teal" /> Ruta Maps <ExternalLink className="h-3 w-3" />
+                </a>
+                <a
+                  href={buildMapsUrlForTrip(focusedTrip, true)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-xl border border-kalpe-primary/50 px-2.5 py-1.5 font-bold text-kalpe-primary hover:bg-kalpe-primary/10"
+                >
+                  <Route className="h-3.5 w-3.5" /> Ir a Parada
                 </a>
                 <button
                   type="button"
@@ -819,30 +1272,70 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         </div>
       </div>
 
-      <div data-tour-id="transport_search_input">
-        <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar viaje, chofer, placa o destino...">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs"
+      {/* Search & 1:1 APK Filter Chips */}
+      <div className="space-y-2" data-tour-id="transport_search_input">
+        <SearchFilterBar
+          search={search}
+          onSearchChange={setSearch}
+          placeholder="Buscar viaje, Nota de Entrega, chofer, placa, parada, cliente o proveedor..."
+          resultCount={filteredTrips.length}
+        />
+        <div className="flex flex-wrap gap-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter('TODOS');
+              setOnlyMyTrips(false);
+            }}
+            className={`rounded-full border px-3 py-1.5 font-bold transition ${
+              statusFilter === 'TODOS' && !onlyMyTrips
+                ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk'
+                : 'border-kalpe-border bg-kalpe-surface hover:border-kalpe-primary/50'
+            }`}
           >
-            <option value="TODOS">Estado: Todos</option>
-            <option value="PROGRAMADO">Programado</option>
-            <option value="EN_RUTA">En Ruta</option>
-            <option value="LLEGO">En Destino</option>
-            <option value="RETORNANDO">Retornando</option>
-            <option value="COMPLETADO">Completado</option>
-            <option value="CANCELADO">Cancelado</option>
-          </select>
-        </SearchFilterBar>
+            Todos ({companyTrips.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setOnlyMyTrips((v) => !v)}
+            className={`rounded-full border px-3 py-1.5 font-bold transition ${
+              onlyMyTrips
+                ? 'border-kalpe-teal bg-kalpe-teal text-white'
+                : 'border-kalpe-border bg-kalpe-surface hover:border-kalpe-teal/60'
+            }`}
+          >
+            Mis viajes ({myTripsCount})
+          </button>
+          {STATUS_CHIPS.map((st) => {
+            const cnt = companyTrips.filter((t) => t.status === st.id).length;
+            const active = statusFilter === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setStatusFilter(active ? 'TODOS' : st.id)}
+                className={`rounded-full border px-3 py-1.5 font-bold transition ${
+                  active
+                    ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk'
+                    : 'border-kalpe-border bg-kalpe-surface hover:border-kalpe-primary/50'
+                }`}
+              >
+                {st.label} ({cnt})
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {filteredTrips.length === 0 ? (
-        <EmptyState title="Sin viajes de transporte" subtitle="Programa rutas con mapa interactivo, GPS real, paradas múltiples y notas de entrega vinculadas." />
+        <EmptyState title="Sin viajes de transporte" subtitle="Programa rutas con destinos de Clientes, Proveedores, Servicios Especiales u Otros, GPS real y Notas de Entrega." />
       ) : (
         <div className="space-y-2.5">
           {filteredTrips.map((t) => {
             const isSelected = focusedTrip?.id === t.id;
+            const stops = t.stops || [];
+            const pendingStops = stops.filter((s) => s.status !== 'LLEGADO' && s.status !== 'OMITIDA');
+            const activeStop = stops.find((s) => s.stopId === t.activeStopId && s.status !== 'LLEGADO' && s.status !== 'OMITIDA') || pendingStops[0];
             return (
               <div
                 key={t.id}
@@ -853,24 +1346,32 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     : 'border-kalpe-border bg-kalpe-surface hover:border-kalpe-primary/50'
                 }`}
               >
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <Truck className="h-3.5 w-3.5 text-kalpe-primary" />
                       <span className="font-mono font-bold text-kalpe-primary">{t.tripCode}</span>
                       <StatusBadge label={t.status} tone={t.status === 'COMPLETADO' ? 'emerald' : t.status === 'CANCELADO' ? 'crimson' : 'amber'} />
-                      {(t.stops?.length || 0) > 1 && <StatusBadge label={`${t.stops?.length} paradas`} tone="primary" />}
-                      {t.linkedDocumentRef && <span className="font-mono text-[10px] text-kalpe-teal">Notas: {t.linkedDocumentRef}</span>}
+                      {(t.distanceKm || 0) > 0 && <StatusBadge label={`${t.distanceKm.toFixed(1)} km`} tone="neutral" />}
+                      {stops.length > 1 && <StatusBadge label={`${stops.length} paradas`} tone="primary" />}
+                      {t.driverUserId === user.uid && <StatusBadge label="Tu ruta asignada" tone="emerald" />}
+                      {t.linkedDocumentRef && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-kalpe-emerald">
+                          <Lock className="h-2.5 w-2.5" /> {t.linkedDocumentRef}
+                        </span>
+                      )}
                     </div>
                     <div className="font-bold">
                       {t.originName} → {t.destinationName}
                     </div>
                     <div className="text-[11px] text-kalpe-inkMuted">
-                      Chofer: {t.driverName} · Vehículo: {t.vehicleName} ({t.vehiclePlate}) · {t.tripDate || '—'} · Salida {t.departureTime || '—'}
+                      Chofer: {t.driverName} · Vehículo: {t.vehicleName} ({t.vehiclePlate || 'Sin placa'}) · {t.tripDate || '—'} · Salida {t.departureTime || '--:--'} · Llegada {t.arrivalTime || '--:--'} · Retorno {t.returnTime || '--:--'}
                     </div>
+                    {t.cancelReason && <div className="text-[11px] font-semibold text-kalpe-crimson">Cancelado: {t.cancelReason}</div>}
+                    {t.earlyReturnReason && <div className="text-[11px] font-semibold text-kalpe-amber">Retorno anticipado: {t.earlyReturnReason}</div>}
                   </div>
                   <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
-                    {t.status !== 'COMPLETADO' && t.status !== 'CANCELADO' && (
+                    {occupiesResources(t.status) && (
                       <button
                         type="button"
                         onClick={() => toggleLiveGps(t)}
@@ -887,9 +1388,9 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                       <button
                         type="button"
                         onClick={() =>
-                          void advanceTransportTripStatus(db, wsId, user, role, t, 'EN_RUTA', nowTimeHm()).then(() =>
-                            onNotify('Viaje iniciado en ruta.')
-                          )
+                          void advanceTransportTripStatus(db, wsId, user, role, t, 'EN_RUTA', nowTimeHm())
+                            .then(() => onNotify('Viaje iniciado en ruta.'))
+                            .catch((err) => onNotify(err instanceof Error ? err.message : 'Error iniciando viaje', 'error'))
                         }
                         className="rounded-lg bg-kalpe-amber px-2.5 py-1.5 text-[11px] font-bold text-white"
                       >
@@ -897,42 +1398,104 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                       </button>
                     )}
                     {t.status === 'EN_RUTA' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void advanceTransportTripStatus(db, wsId, user, role, t, 'LLEGO', nowTimeHm()).then(() =>
-                            onNotify('Llegada registrada.')
-                          )
-                        }
-                        className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk"
-                      >
-                        Llegó a Destino
-                      </button>
+                      <>
+                        {activeStop ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateTransportStopStatus(db, wsId, user, role, t, activeStop.stopId, 'LLEGADO', nowTimeHm())
+                                .then(() => onNotify(`Llegada registrada en Parada #${activeStop.order}.`))
+                                .catch((err) => onNotify(err instanceof Error ? err.message : 'Error registrando llegada', 'error'))
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk"
+                          >
+                            <Flag className="h-3 w-3" /> Llegué Parada {activeStop.order}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void advanceTransportTripStatus(db, wsId, user, role, t, 'LLEGO', nowTimeHm())
+                                .then(() => onNotify('Llegada registrada.'))
+                                .catch((err) => onNotify(err instanceof Error ? err.message : 'Error', 'error'))
+                            }
+                            className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk"
+                          >
+                            Llegó a Destino
+                          </button>
+                        )}
+                        {pendingStops.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setChooseNextStopTrip(t)}
+                            className="rounded-lg border border-kalpe-primary/60 px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primary"
+                          >
+                            Otra Parada
+                          </button>
+                        )}
+                      </>
                     )}
                     {t.status === 'LLEGO' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void advanceTransportTripStatus(db, wsId, user, role, t, 'RETORNANDO', nowTimeHm()).then(() =>
-                            onNotify('Retornando a sede.')
-                          )
-                        }
-                        className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk"
-                      >
-                        Retornando
-                      </button>
+                      <>
+                        {pendingStops.length > 0 ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setChooseNextStopTrip(t)}
+                              className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk"
+                            >
+                              Siguiente ({pendingStops.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEarlyReturnTarget(t);
+                                setEarlyReturnReason('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-kalpe-amber px-2.5 py-1.5 text-[11px] font-bold text-kalpe-amber"
+                            >
+                              <Undo2 className="h-3 w-3" /> Retorno Anticipado
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void advanceTransportTripStatus(db, wsId, user, role, t, 'RETORNANDO', nowTimeHm())
+                                  .then(() => onNotify('En retorno a sede.'))
+                                  .catch((err) => onNotify(err instanceof Error ? err.message : 'Error', 'error'))
+                              }
+                              className="rounded-lg border border-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primary"
+                            >
+                              En Retorno
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void advanceTransportTripStatus(db, wsId, user, role, t, 'COMPLETADO', nowTimeHm())
+                                  .then(() => onNotify('Retorno registrado y viaje completado.'))
+                                  .catch((err) => onNotify(err instanceof Error ? err.message : 'Error', 'error'))
+                              }
+                              className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
+                            >
+                              Registrar Retorno
+                            </button>
+                          </>
+                        )}
+                      </>
                     )}
-                    {(t.status === 'LLEGO' || t.status === 'RETORNANDO') && (
+                    {t.status === 'RETORNANDO' && (
                       <button
                         type="button"
                         onClick={() =>
-                          void advanceTransportTripStatus(db, wsId, user, role, t, 'COMPLETADO', nowTimeHm()).then(() =>
-                            onNotify('Viaje completado.')
-                          )
+                          void advanceTransportTripStatus(db, wsId, user, role, t, 'COMPLETADO', nowTimeHm())
+                            .then(() => onNotify('Retorno en sede confirmado.'))
+                            .catch((err) => onNotify(err instanceof Error ? err.message : 'Error', 'error'))
                         }
                         className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
                       >
-                        Completar
+                        Confirmar Retorno en Sede
                       </button>
                     )}
                     {(t.status === 'PROGRAMADO' || t.status === 'EN_RUTA') && (
@@ -947,13 +1510,26 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                         </button>
                         <button
                           type="button"
-                          onClick={() => setCancelTarget(t)}
+                          onClick={() => {
+                            setCancelTarget(t);
+                            setCancelReason('');
+                          }}
                           className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
                           title="Cancelar viaje y liberar notas"
                         >
                           <Ban className="h-3.5 w-3.5" />
                         </button>
                       </>
+                    )}
+                    {(t.status === 'PROGRAMADO' || t.status === 'COMPLETADO' || t.status === 'CANCELADO') && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(t)}
+                        className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                        title="Eliminar viaje"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     )}
                     <button
                       type="button"
@@ -971,32 +1547,126 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         </div>
       )}
 
-      {/* Multi-stop trip builder modal */}
-      <ModalDialog open={createOpen} title="Programar Ruta Multi-Parada con GPS Real" size="xl" onClose={() => setCreateOpen(false)}>
-        <form onSubmit={handleSaveTrip} className="space-y-4">
+      {/* 1:1 APK Multi-Stop Trip Builder Modal */}
+      <ModalDialog
+        open={createOpen}
+        title={editTrip ? `Editar ${editTrip.tripCode}` : 'Programar Despacho Multi-Parada'}
+        subtitle="Agrega destinos de Clientes, Proveedores, Servicios Especiales u Otros / Mapa Manual"
+        size="xl"
+        onClose={() => setCreateOpen(false)}
+      >
+        <form onSubmit={handleSaveTrip} className="space-y-4 text-xs">
+          {/* Code, Date & Departure */}
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Chofer *">
-              <input required value={driverName} onChange={(e) => setDriverName(e.target.value)} className={inputCls} />
+            <Field label="Código de Viaje *">
+              <input required minLength={2} value={tripCodeDraft} onChange={(e) => setTripCodeDraft(e.target.value)} className={inputCls} />
             </Field>
-            <Field label="Vehículo *">
-              <input required value={vehicleName} onChange={(e) => setVehicleName(e.target.value)} placeholder="Ej: NPR / Van" className={inputCls} />
+            <Field label="Fecha">
+              <input type="date" value={tripDate} onChange={(e) => setTripDate(e.target.value)} className={inputCls} />
             </Field>
-            <Field label="Placa">
-              <input value={vehiclePlate} onChange={(e) => setVehiclePlate(e.target.value)} className={inputCls} />
+            <Field label="Hora Salida">
+              <input type="time" value={depTime} onChange={(e) => setDepTime(e.target.value)} className={inputCls} />
             </Field>
           </div>
 
-          {(driverBusy || plateBusy) && (
-            <div className="flex items-center gap-2 rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              {driverBusy ? `Aviso: ${driverName} ya tiene otro viaje activo EN RUTA. ` : ''}
-              {plateBusy ? `Aviso: La placa ${vehiclePlate} está asignada a una ruta activa.` : ''}
+          {/* Driver + Picker + Workspace User Link + Vehicle */}
+          <div className="space-y-2.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Chofer *">
+                <div className="flex gap-1.5">
+                  <input
+                    required
+                    minLength={2}
+                    value={driverName}
+                    onChange={(e) => setDriverName(e.target.value)}
+                    placeholder="Nombre del chofer"
+                    className={inputCls}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowDriverPicker((v) => !v)}
+                    className="shrink-0 rounded-xl border border-kalpe-primary/60 px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primary hover:bg-kalpe-primary/10"
+                    title="Elegir chofer disponible"
+                  >
+                    <Users className="inline h-3.5 w-3.5" /> ({availableDrivers.length})
+                  </button>
+                </div>
+              </Field>
+              <Field label="Vehículo *">
+                <input required minLength={2} value={vehicleName} onChange={(e) => setVehicleName(e.target.value)} placeholder="Ej: NPR / Van / Moto" className={inputCls} />
+              </Field>
+              <Field label="Placa">
+                <input value={vehiclePlate} onChange={(e) => setVehiclePlate(e.target.value.toUpperCase())} placeholder="Ej: A12BC3D" className={inputCls} />
+              </Field>
             </div>
-          )}
 
+            {showDriverPicker && (
+              <div className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surface p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <input
+                    value={driverSearch}
+                    onChange={(e) => setDriverSearch(e.target.value)}
+                    placeholder="Buscar chofer disponible (sin viaje activo en el grupo)..."
+                    className={`${inputCls} max-w-sm`}
+                  />
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={showAllWorkersInPicker}
+                      onChange={(e) => setShowAllWorkersInPicker(e.target.checked)}
+                    />
+                    Mostrar toda la nómina activa
+                  </label>
+                </div>
+                {availableDrivers.length === 0 ? (
+                  <div className="text-[11px] text-kalpe-inkMuted">No hay choferes libres con ese filtro. Activa "Mostrar toda la nómina activa" o escríbelo arriba.</div>
+                ) : (
+                  <div className="grid max-h-32 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                    {availableDrivers.map((d) => (
+                      <button
+                        key={d.workerId + d.name}
+                        type="button"
+                        onClick={() => {
+                          setDriverName(d.name);
+                          setDriverWorkerId(d.workerId);
+                          setShowDriverPicker(false);
+                        }}
+                        className="rounded-lg border border-kalpe-border px-2.5 py-1.5 text-left text-[11px] font-semibold hover:border-kalpe-primary hover:bg-kalpe-primary/10"
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <Field label="Cuenta de usuario del chofer (para filtro 'Mis viajes' y GPS)">
+              <select value={driverUserId} onChange={(e) => setDriverUserId(e.target.value)} className={inputCls}>
+                <option value="">-- Sin vincular a cuenta de usuario --</option>
+                {workspaceUsers.map((wu) => (
+                  <option key={wu.uid} value={wu.uid}>
+                    {wu.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            {(busyDriverMsg || busyPlateMsg) && (
+              <div className="flex items-center gap-2 rounded-xl bg-kalpe-crimson/10 p-2.5 font-bold text-kalpe-crimson">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>
+                  {busyDriverMsg ? `Candado chofer: ocupado actualmente en ${busyDriverMsg}. ` : ''}
+                  {busyPlateMsg ? `Candado vehículo: placa ocupada en ${busyPlateMsg}.` : ''}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Origin Selector (GPS Real vs Sede de la Empresa vs Pin en Mapa) */}
           <div className="space-y-2.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase text-kalpe-inkMuted">Modo de Punto de Salida</span>
+              <span className="text-[11px] font-extrabold uppercase text-kalpe-inkMuted">Punto de Salida (Origen)</span>
               <div className="inline-flex rounded-xl border border-kalpe-border bg-kalpe-surface p-0.5 text-[11px]">
                 <button
                   type="button"
@@ -1017,263 +1687,350 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             {gpsErrorBanner && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kalpe-amber/50 bg-kalpe-amber/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
                 <span>{gpsErrorBanner}</span>
-                <button
-                  type="button"
-                  onClick={() => void snapOriginToCurrentGps(false)}
-                  className="rounded-lg bg-kalpe-amber px-2.5 py-1 font-bold text-white"
-                >
-                  Permitir GPS / Reintentar
+                <button type="button" onClick={() => void snapOriginToCurrentGps(false)} className="rounded-lg bg-kalpe-amber px-2.5 py-1 font-bold text-white">
+                  Reintentar GPS
                 </button>
               </div>
             )}
-            <div className="grid gap-3 sm:grid-cols-4">
-              <div className="sm:col-span-2">
-                <Field label="Punto de Salida (Origen)">
-                  <input value={originName} onChange={(e) => setOriginName(e.target.value)} className={inputCls} />
-                </Field>
-              </div>
-              <Field label="Fecha / Hora Salida">
-                <div className="flex gap-1.5">
-                  <input type="date" value={tripDate} onChange={(e) => setTripDate(e.target.value)} className={inputCls} />
-                  <input type="time" value={depTime} onChange={(e) => setDepTime(e.target.value)} className={inputCls} />
-                </div>
+            <div className="grid gap-2.5 sm:grid-cols-3">
+              <Field label="Nombre de Salida">
+                <input value={originName} onChange={(e) => setOriginName(e.target.value)} className={inputCls} />
               </Field>
-              <div className="flex flex-col justify-end gap-1.5">
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    disabled={originGpsBusy}
-                    onClick={() => void snapOriginToCurrentGps(false)}
-                    className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-kalpe-teal px-2.5 py-2 text-[11px] font-bold text-white disabled:opacity-60"
-                  >
-                    <Crosshair className="h-3.5 w-3.5" /> {originGpsBusy ? 'GPS...' : 'Mi GPS'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPinTarget({ kind: 'ORIGIN' })}
-                    className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-kalpe-primary px-2.5 py-2 text-[11px] font-bold text-kalpe-primary"
-                  >
-                    <MapPin className="h-3.5 w-3.5" /> Mapa
-                  </button>
-                </div>
+              <Field label="Dirección de Salida">
+                <input value={originAddress} onChange={(e) => setOriginAddress(e.target.value)} placeholder="Dirección o GPS actual" className={inputCls} />
+              </Field>
+              <div className="flex items-end gap-1.5">
+                <button
+                  type="button"
+                  disabled={originGpsBusy}
+                  onClick={() => void snapOriginToCurrentGps(false)}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-kalpe-teal px-2.5 py-2 text-[11px] font-bold text-white disabled:opacity-60"
+                >
+                  <Crosshair className="h-3.5 w-3.5" /> {originGpsBusy ? 'GPS...' : 'Mi GPS'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPinTarget({ kind: 'ORIGIN' })}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-kalpe-primary px-2.5 py-2 text-[11px] font-bold text-kalpe-primary"
+                >
+                  <MapPin className="h-3.5 w-3.5" /> Pin Mapa
+                </button>
               </div>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-kalpe-inkMuted">
-              <span className="truncate">
-                <strong>Dirección de salida:</strong> {originAddress || 'Se usará tu ubicación GPS real al iniciar Google Maps'}
-              </span>
-              <span className="font-mono font-bold text-kalpe-teal">
-                {hasRealCoords(originLat, originLng)
-                  ? `GPS: ${originLat.toFixed(5)}, ${originLng.toFixed(5)}`
-                  : 'Origen dinámico: Mi Ubicación GPS'}
-              </span>
             </div>
           </div>
 
-          {/* Stops builder */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold uppercase text-kalpe-inkMuted">Paradas de la Ruta ({stopsDraft.length})</span>
-              <button
-                type="button"
-                onClick={addStop}
-                className="inline-flex items-center gap-1 rounded-xl border border-kalpe-primary px-3 py-1.5 text-xs font-bold text-kalpe-primary"
-              >
-                <Route className="h-3.5 w-3.5" /> + Agregar Parada
-              </button>
+          {/* 1:1 APK Stops Added List */}
+          <div className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surface p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-extrabold text-kalpe-primary">Paradas de la Ruta ({stopsDraft.length})</span>
+              {draftMissingCoords > 0 && (
+                <button
+                  type="button"
+                  disabled={geocodingBusy}
+                  onClick={() => void geocodeDraftMissingStops()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-kalpe-amber bg-kalpe-amber/10 px-2.5 py-1 text-[11px] font-bold text-kalpe-amber"
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  {geocodingBusy ? 'Ubicando...' : `Ubicar ${draftMissingCoords} sin coordenadas`}
+                </button>
+              )}
             </div>
 
-            {stopsDraft.map((stop, idx) => {
-              const stopHasGps = hasRealCoords(stop.latitude, stop.longitude);
-              return (
-                <div key={stop.stopId} className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surface p-3 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-extrabold text-kalpe-primary">Parada #{idx + 1}</span>
-                      <select
-                        value={stop.destinationType || 'CLIENTE'}
-                        onChange={(e) =>
-                          updateStop(stop.stopId, {
-                            destinationType: e.target.value as TransportRouteStop['destinationType'],
-                          })
-                        }
-                        className="rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-[11px] font-bold"
-                      >
-                        <option value="CLIENTE">Cliente / Sede</option>
-                        <option value="PROVEEDOR">Proveedor</option>
-                        <option value="SERVICIO_ESPECIAL">Servicio Especial</option>
-                        <option value="MANUAL">Destino Manual</option>
-                      </select>
+            {stopsDraft.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-kalpe-amber/60 bg-kalpe-amber/5 p-3 text-center text-[11px] font-semibold text-kalpe-amber">
+                Aún no has agregado paradas. Elige abajo entre <strong>Cliente</strong>, <strong>Proveedor</strong>, <strong>Servicio Especial</strong> u <strong>Otro / Mapa Manual</strong> para agregar tu primera parada.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {stopsDraft.map((stop, idx) => {
+                  const stopHasGps = hasRealCoords(stop.latitude, stop.longitude);
+                  return (
+                    <div key={stop.stopId} className="flex flex-col gap-2 rounded-xl border border-kalpe-primary/30 bg-kalpe-primary/5 p-2.5 sm:flex-row sm:items-center">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono font-extrabold text-kalpe-primary">#{idx + 1}</span>
+                          <span className="font-bold">{stop.destinationName}</span>
+                          <StatusBadge label={stopTypeLabel(stop.destinationType)} tone="primary" />
+                          {stop.linkedDeliveryNoteCode && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-kalpe-emerald">
+                              <Lock className="h-2.5 w-2.5" /> {stop.linkedDeliveryNoteCode}
+                            </span>
+                          )}
+                        </div>
+                        <input
+                          value={stop.address}
+                          onChange={(e) => updateDraftStop(stop.stopId, { address: e.target.value })}
+                          placeholder="Dirección exacta de parada..."
+                          className="w-full rounded-lg border border-kalpe-border bg-kalpe-surface px-2 py-1 text-[11px]"
+                        />
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setPinTarget({ kind: 'STOP', stopId: stop.stopId })}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold text-white ${stopHasGps ? 'bg-kalpe-teal' : 'bg-kalpe-amber'}`}
+                          title="Ubicar Pin en Mapa"
+                        >
+                          <MapPin className="h-3 w-3" /> {stopHasGps ? 'GPS OK' : 'Pin'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveDraftStop(idx, -1)}
+                          className="rounded-lg border border-kalpe-border p-1.5 disabled:opacity-30"
+                          title="Subir parada"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === stopsDraft.length - 1}
+                          onClick={() => moveDraftStop(idx, 1)}
+                          className="rounded-lg border border-kalpe-border p-1.5 disabled:opacity-30"
+                          title="Bajar parada"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStopsDraft((prev) => prev.filter((s) => s.stopId !== stop.stopId).map((s, i) => ({ ...s, order: i + 1 })))}
+                          className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                          title="Quitar parada"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    {stopsDraft.length > 1 && (
+                  );
+                })}
+              </div>
+            )}
+
+            {/* 1:1 APK Optional Delivery Note 1:1 Lock Chips before adding stop */}
+            {outboundNotes.length > 0 && (
+              <div className="space-y-1.5 border-t border-kalpe-border pt-2.5">
+                <div className="text-[11px] font-bold text-kalpe-inkMuted">
+                  Vincular Nota de Entrega a la siguiente parada (Candado 1:1 opcional)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {outboundNotes.slice(0, 14).map(({ note, lockedByCode }) => {
+                    const alreadyInDraft = stopsDraft.some((s) => s.linkedDeliveryNoteId === note.id);
+                    const disabled = Boolean(lockedByCode) || alreadyInDraft;
+                    const selected = selectedNoteIdForStop === note.id;
+                    return (
                       <button
+                        key={note.id}
                         type="button"
-                        onClick={() => setStopsDraft((prev) => prev.filter((s) => s.stopId !== stop.stopId))}
-                        className="text-[11px] font-bold text-kalpe-crimson hover:underline"
+                        disabled={disabled}
+                        onClick={() => setSelectedNoteIdForStop(selected ? '' : note.id)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold transition ${
+                          disabled
+                            ? 'cursor-not-allowed border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted opacity-60'
+                            : selected
+                              ? 'border-kalpe-emerald bg-kalpe-emerald text-white'
+                              : 'border-kalpe-border bg-kalpe-surface hover:border-kalpe-emerald'
+                        }`}
                       >
-                        Quitar parada
+                        {lockedByCode && <Lock className="h-3 w-3 text-kalpe-crimson" />}
+                        <span>
+                          {note.controlNumber}
+                          {lockedByCode ? ` (${lockedByCode})` : alreadyInDraft ? ' (En ruta)' : ` · ${note.clientName.slice(0, 18)}`}
+                        </span>
                       </button>
-                    )}
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 1:1 APK DestinationSourceMode 4-Tab Selector: Cliente | Proveedor | Servicio Especial | Otros / Mapa Manual */}
+            <div className="space-y-2.5 border-t border-kalpe-border pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold uppercase text-kalpe-inkMuted">Agregar Destino Desde:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {([
+                    { id: 'CLIENTE', label: `Cliente (${companyClients.length})`, icon: <Building2 className="h-3.5 w-3.5" /> },
+                    { id: 'PROVEEDOR', label: `Proveedor (${snapshot.suppliers.length})`, icon: <Truck className="h-3.5 w-3.5" /> },
+                    { id: 'SERVICIO_ESPECIAL', label: `Servicio Especial (${companySpecialServices.length})`, icon: <Sparkles className="h-3.5 w-3.5" /> },
+                    { id: 'OTRO', label: 'Otros / Mapa Manual', icon: <MapPin className="h-3.5 w-3.5" /> },
+                  ] as const).map((tabItem) => (
+                    <button
+                      key={tabItem.id}
+                      type="button"
+                      onClick={() => {
+                        setDestMode(tabItem.id);
+                        setStopSearch('');
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
+                        destMode === tabItem.id
+                          ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk'
+                          : 'border-kalpe-border bg-kalpe-surfaceAlt hover:border-kalpe-primary/60'
+                      }`}
+                    >
+                      {tabItem.icon} {tabItem.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {destMode !== 'OTRO' ? (
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-kalpe-inkMuted" />
+                    <input
+                      value={stopSearch}
+                      onChange={(e) => setStopSearch(e.target.value)}
+                      placeholder={
+                        destMode === 'CLIENTE'
+                          ? 'Buscar cliente o sede para agregar a la ruta...'
+                          : destMode === 'PROVEEDOR'
+                            ? 'Buscar proveedor por nombre, RIF o corredor...'
+                            : 'Buscar servicio especial por código, cliente o ubicación...'
+                      }
+                      className={`${inputCls} pl-8`}
+                    />
                   </div>
+                  <div className="grid max-h-44 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                    {destMode === 'CLIENTE' &&
+                      (filteredClientsForStop.length === 0 ? (
+                        <div className="col-span-2 py-3 text-center text-[11px] text-kalpe-inkMuted">No hay clientes con ese criterio.</div>
+                      ) : (
+                        filteredClientsForStop.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => appendStopToDraft('CLIENTE', c.name, c.address || '', c.mapsUrl || '', c.latitude || 0, c.longitude || 0)}
+                            className="flex items-start gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-2.5 text-left transition hover:border-kalpe-primary hover:bg-kalpe-primary/10"
+                          >
+                            <Plus className="mt-0.5 h-4 w-4 shrink-0 text-kalpe-primary" />
+                            <div className="min-w-0">
+                              <div className="truncate font-bold">{c.name}</div>
+                              <div className="truncate text-[10px] text-kalpe-inkMuted">{c.address || 'Sin dirección registrada'}</div>
+                            </div>
+                          </button>
+                        ))
+                      ))}
 
-                  <div className="grid gap-2.5 sm:grid-cols-3">
-                    {stop.destinationType !== 'MANUAL' && (
-                      <Field
-                        label={
-                          stop.destinationType === 'PROVEEDOR'
-                            ? 'Seleccionar Proveedor'
-                            : stop.destinationType === 'SERVICIO_ESPECIAL'
-                              ? 'Seleccionar Servicio Especial'
-                              : 'Seleccionar Cliente / Sede'
-                        }
-                      >
-                        {stop.destinationType === 'PROVEEDOR' ? (
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              const sup = snapshot.suppliers.find((x) => x.id === e.target.value);
-                              if (!sup) return;
-                              const parsed = sup.mapsUrl ? resolveGoogleMapsCoordsFromText(sup.mapsUrl) : null;
-                              updateStop(stop.stopId, {
-                                destinationName: sup.name,
-                                address: sup.address || '',
-                                mapsUrl: sup.mapsUrl || '',
-                                latitude: hasRealCoords(sup.latitude, sup.longitude) ? sup.latitude! : parsed?.lat || 0,
-                                longitude: hasRealCoords(sup.latitude, sup.longitude) ? sup.longitude! : parsed?.lng || 0,
-                              });
-                            }}
-                            className={inputCls}
+                    {destMode === 'PROVEEDOR' &&
+                      (filteredSuppliersForStop.length === 0 ? (
+                        <div className="col-span-2 py-3 text-center text-[11px] text-kalpe-inkMuted">No hay proveedores con ese criterio.</div>
+                      ) : (
+                        filteredSuppliersForStop.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => appendStopToDraft('PROVEEDOR', s.name, s.address || s.corridor || '', s.mapsUrl || '', s.latitude || 0, s.longitude || 0)}
+                            className="flex items-start gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-2.5 text-left transition hover:border-kalpe-primary hover:bg-kalpe-primary/10"
                           >
-                            <option value="">-- Cargar proveedor --</option>
-                            {snapshot.suppliers.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : stop.destinationType === 'SERVICIO_ESPECIAL' ? (
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              const sv = companySpecialServices.find((x) => x.id === e.target.value);
-                              if (!sv) return;
-                              const cli = companyClients.find((c) => normalizeSearch(c.name) === normalizeSearch(sv.clientName));
-                              const parsedSv = sv.siteMapsUrl ? resolveGoogleMapsCoordsFromText(sv.siteMapsUrl) : null;
-                              const parsedCli = cli?.mapsUrl ? resolveGoogleMapsCoordsFromText(cli.mapsUrl) : null;
-                              const lat = hasRealCoords(sv.siteLatitude, sv.siteLongitude)
-                                ? sv.siteLatitude!
-                                : parsedSv?.lat || (hasRealCoords(cli?.latitude, cli?.longitude) ? cli!.latitude! : parsedCli?.lat || 0);
-                              const lng = hasRealCoords(sv.siteLatitude, sv.siteLongitude)
-                                ? sv.siteLongitude!
-                                : parsedSv?.lng || (hasRealCoords(cli?.latitude, cli?.longitude) ? cli!.longitude! : parsedCli?.lng || 0);
-                              updateStop(stop.stopId, {
-                                destinationName: `${sv.clientName} — ${sv.serviceDescription}`,
-                                address: sv.siteLocation || cli?.address || '',
-                                mapsUrl: sv.siteMapsUrl || cli?.mapsUrl || '',
-                                latitude: lat,
-                                longitude: lng,
-                              });
-                            }}
-                            className={inputCls}
-                          >
-                            <option value="">-- Cargar servicio especial --</option>
-                            {companySpecialServices.map((sv) => (
-                              <option key={sv.id} value={sv.id}>
-                                {sv.serviceCode} · {sv.clientName} ({sv.serviceDescription})
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              const c = companyClients.find((x) => x.id === e.target.value);
-                              if (!c) return;
-                              const parsed = c.mapsUrl ? resolveGoogleMapsCoordsFromText(c.mapsUrl) : null;
-                              updateStop(stop.stopId, {
-                                destinationName: c.name,
-                                address: c.address,
-                                mapsUrl: c.mapsUrl || '',
-                                latitude: hasRealCoords(c.latitude, c.longitude) ? c.latitude! : parsed?.lat || 0,
-                                longitude: hasRealCoords(c.latitude, c.longitude) ? c.longitude! : parsed?.lng || 0,
-                              });
-                            }}
-                            className={inputCls}
-                          >
-                            <option value="">-- Cargar sede --</option>
-                            {companyClients.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </Field>
-                    )}
+                            <Plus className="mt-0.5 h-4 w-4 shrink-0 text-kalpe-primary" />
+                            <div className="min-w-0">
+                              <div className="truncate font-bold">{s.name}</div>
+                              <div className="truncate text-[10px] text-kalpe-inkMuted">
+                                {s.rif ? `${s.rif} · ` : ''}{s.address || s.corridor || 'Sin dirección registrada'}
+                              </div>
+                            </div>
+                          </button>
+                        ))
+                      ))}
 
-                    <Field label="Destino *">
+                    {destMode === 'SERVICIO_ESPECIAL' &&
+                      (filteredSpecialsForStop.length === 0 ? (
+                        <div className="col-span-2 py-3 text-center text-[11px] text-kalpe-inkMuted">No hay servicios especiales activos con ese criterio.</div>
+                      ) : (
+                        filteredSpecialsForStop.map((sp) => {
+                          const cli = companyClients.find((c) => normalizeSearch(c.name) === normalizeSearch(sp.clientName));
+                          const lat = hasRealCoords(sp.siteLatitude, sp.siteLongitude) ? sp.siteLatitude! : cli?.latitude || 0;
+                          const lng = hasRealCoords(sp.siteLatitude, sp.siteLongitude) ? sp.siteLongitude! : cli?.longitude || 0;
+                          return (
+                            <button
+                              key={sp.id}
+                              type="button"
+                              onClick={() =>
+                                appendStopToDraft(
+                                  'SERVICIO_ESPECIAL',
+                                  `${sp.serviceCode} • ${sp.clientName}`,
+                                  sp.siteLocation || cli?.address || sp.serviceDescription || '',
+                                  sp.siteMapsUrl || cli?.mapsUrl || '',
+                                  lat,
+                                  lng
+                                )
+                              }
+                              className="flex items-start gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-2.5 text-left transition hover:border-kalpe-primary hover:bg-kalpe-primary/10"
+                            >
+                              <Plus className="mt-0.5 h-4 w-4 shrink-0 text-kalpe-primary" />
+                              <div className="min-w-0">
+                                <div className="truncate font-bold">{sp.serviceCode} — {sp.clientName}</div>
+                                <div className="truncate text-[10px] text-kalpe-inkMuted">{sp.siteLocation || sp.serviceDescription}</div>
+                              </div>
+                            </button>
+                          );
+                        })
+                      ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <Field label="Nombre del destino (Otros / Manual) *">
                       <input
-                        required
-                        value={stop.destinationName}
-                        onChange={(e) => updateStop(stop.stopId, { destinationName: e.target.value })}
-                        placeholder="Nombre exacto del destino"
+                        value={customName}
+                        onChange={(e) => setCustomName(e.target.value)}
+                        placeholder="Ej: Banco, Taller Externo, Aduana, Oficina..."
                         className={inputCls}
                       />
                     </Field>
-
-                    <Field label="Vincular Nota de Entrega (Candado 1:1)">
-                      <select
-                        value={stop.linkedDeliveryNoteId}
-                        onChange={(e) => {
-                          const note = availableNotes.find((n) => n.id === e.target.value);
-                          const matchedClient = note
-                            ? companyClients.find((c) => normalizeSearch(c.name) === normalizeSearch(note.clientName))
-                            : undefined;
-                          updateStop(stop.stopId, {
-                            linkedDeliveryNoteId: note?.id || '',
-                            linkedDeliveryNoteCode: note?.controlNumber || '',
-                            ...(note && !stop.destinationName ? { destinationName: note.clientName } : {}),
-                            ...(matchedClient && !stop.address ? { address: matchedClient.address } : {}),
-                            ...(matchedClient && !stopHasGps && hasRealCoords(matchedClient.latitude, matchedClient.longitude)
-                              ? { latitude: matchedClient.latitude!, longitude: matchedClient.longitude!, mapsUrl: matchedClient.mapsUrl || '' }
-                              : {}),
-                          });
-                        }}
+                    <Field label="Dirección exacta">
+                      <input
+                        value={customAddr}
+                        onChange={(e) => setCustomAddr(e.target.value)}
+                        placeholder="Calle, avenida, sector, ciudad"
                         className={inputCls}
-                      >
-                        <option value="">-- Sin nota vinculada --</option>
-                        {availableNotes.map((n) => (
-                          <option key={n.id} value={n.id}>
-                            {n.controlNumber} — {n.clientName}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </Field>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      value={stop.address}
-                      onChange={(e) => updateStop(stop.stopId, { address: e.target.value })}
-                      placeholder="Dirección exacta de parada"
-                      className={`${inputCls} flex-1`}
-                    />
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="min-w-[200px] flex-1">
+                      <Field label="Enlace Google Maps o Coordenadas (opcional)">
+                        <input
+                          value={customMapsUrl}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomMapsUrl(val);
+                            const parsed = resolveGoogleMapsCoordsFromText(val);
+                            if (parsed) {
+                              setCustomLat(parsed.lat);
+                              setCustomLng(parsed.lng);
+                            }
+                          }}
+                          placeholder="https://maps.google.com/... o 10.4806,-66.9036"
+                          className={inputCls}
+                        />
+                      </Field>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setPinTarget({ kind: 'STOP', stopId: stop.stopId })}
+                      onClick={() => setPinTarget({ kind: 'CUSTOM' })}
                       className={`inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold text-white ${
-                        stopHasGps ? 'bg-kalpe-teal' : 'bg-kalpe-amber'
+                        hasRealCoords(customLat, customLng) ? 'bg-kalpe-teal' : 'bg-kalpe-amber'
                       }`}
                     >
                       <MapPin className="h-3.5 w-3.5" />
-                      {stopHasGps
-                        ? `GPS: ${stop.latitude.toFixed(4)}, ${stop.longitude.toFixed(4)}`
-                        : 'Ubicar Pin en Mapa'}
+                      {hasRealCoords(customLat, customLng)
+                        ? `GPS: ${customLat.toFixed(4)}, ${customLng.toFixed(4)}`
+                        : 'Fijar Pin en Mapa'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={customName.trim().length < 2}
+                      onClick={() => appendStopToDraft('OTRO', customName, customAddr, customMapsUrl, customLat, customLng)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk disabled:opacity-50"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Agregar Parada a la Ruta
                     </button>
                   </div>
                 </div>
-              );
-            })}
+              )}
+            </div>
           </div>
 
           <InteractiveRouteWebMap
@@ -1281,71 +2038,231 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             originLng={originLng}
             originLabel={originName}
             points={draftMarkers}
-            heightClass="h-56"
+            heightClass="h-52"
             onRouteComputed={(km, mins) => {
               setRouteDistanceKm(km);
               setRouteMinutes(mins);
             }}
           />
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Propósito">
-              <input value={purpose} onChange={(e) => setPurpose(e.target.value)} className={inputCls} />
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="sm:col-span-2 lg:col-span-1">
+              <Field label="Propósito / Carga">
+                <input value={purpose} onChange={(e) => setPurpose(e.target.value)} className={inputCls} />
+              </Field>
+            </div>
+            <Field label="Odómetro Inicial (km)">
+              <input type="number" step="0.1" min="0" value={odoStart} onChange={(e) => setOdoStart(e.target.value)} placeholder="0" className={inputCls} />
+            </Field>
+            <Field label="Odómetro Final (km)">
+              <input type="number" step="0.1" min="0" value={odoEnd} onChange={(e) => setOdoEnd(e.target.value)} placeholder="0" className={inputCls} />
             </Field>
             <Field label="Combustible USD">
-              <input type="number" step="0.01" value={fuelUsd} onChange={(e) => setFuelUsd(e.target.value)} className={inputCls} />
+              <input type="number" step="0.01" min="0" value={fuelUsd} onChange={(e) => setFuelUsd(e.target.value)} className={inputCls} />
             </Field>
             <Field label="Peajes / Viáticos USD">
-              <input type="number" step="0.01" value={tollUsd} onChange={(e) => setTollUsd(e.target.value)} className={inputCls} />
+              <input type="number" step="0.01" min="0" value={tollUsd} onChange={(e) => setTollUsd(e.target.value)} className={inputCls} />
             </Field>
           </div>
-          <Field label="Notas de ruta">
-            <input value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} />
+          <Field label="Observaciones de ruta">
+            <input maxLength={300} value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} />
           </Field>
 
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">
               Cancelar
             </button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-5 py-2 text-xs font-bold text-kalpe-primaryInk">
-              {busy ? 'Programando...' : 'Programar Viaje y Bloquear Notas'}
+            <button
+              type="submit"
+              disabled={busy || stopsDraft.length === 0 || Boolean(busyDriverMsg) || Boolean(busyPlateMsg)}
+              className="rounded-xl bg-kalpe-primary px-5 py-2 text-xs font-bold text-kalpe-primaryInk disabled:opacity-50"
+            >
+              {busy ? 'Guardando...' : editTrip ? 'Guardar Cambios' : 'Programar Viaje y Bloquear Notas'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Choose Next Stop Modal (1:1 APK) */}
+      <ModalDialog
+        open={Boolean(chooseNextStopTrip)}
+        title={`Elegir Siguiente Parada — ${chooseNextStopTrip?.tripCode || ''}`}
+        size="sm"
+        onClose={() => setChooseNextStopTrip(null)}
+      >
+        <div className="space-y-2 text-xs">
+          {(chooseNextStopTrip?.stops || [])
+            .filter((s) => s.status !== 'LLEGADO' && s.status !== 'OMITIDA')
+            .map((st) => (
+              <button
+                key={st.stopId}
+                type="button"
+                disabled={busy}
+                onClick={() => chooseNextStopTrip && void handleChooseNextActiveStop(chooseNextStopTrip, st)}
+                className="flex w-full items-center gap-2.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3 text-left transition hover:border-kalpe-primary hover:bg-kalpe-primary/10"
+              >
+                <Navigation className="h-4 w-4 shrink-0 text-kalpe-primary" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold">#{st.order} {st.destinationName}</div>
+                  <div className="truncate text-[10px] text-kalpe-inkMuted">
+                    [{stopTypeLabel(st.destinationType)}] {st.linkedDeliveryNoteCode ? `· Nota: ${st.linkedDeliveryNoteCode}` : ''} {st.address ? `· ${st.address}` : ''}
+                  </div>
+                </div>
+              </button>
+            ))}
+        </div>
+      </ModalDialog>
+
+      {/* Cancel Trip with Reason Modal (1:1 APK) */}
+      <ModalDialog
+        open={Boolean(cancelTarget)}
+        title={`Cancelar Viaje ${cancelTarget?.tripCode || ''}`}
+        size="sm"
+        onClose={() => setCancelTarget(null)}
+      >
+        <form onSubmit={confirmCancelTrip} className="space-y-3 text-xs">
+          <p className="text-kalpe-inkMuted">
+            Al cancelar se liberarán todas las Notas de Entrega vinculadas (estado <strong>REPROGRAMAR</strong>) y quedarán disponibles chofer y vehículo.
+          </p>
+          <Field label="Motivo de cancelación *">
+            <textarea
+              required
+              minLength={3}
+              rows={3}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="Ej: Falla mecánica, cliente reprogramó despacho..."
+              className={inputCls}
+            />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setCancelTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2">Volver</button>
+            <button type="submit" disabled={busy || cancelReason.trim().length < 3} className="rounded-xl bg-kalpe-crimson px-4 py-2 font-bold text-white disabled:opacity-50">
+              Confirmar Cancelación
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Skip Single Stop with Reason Modal (1:1 APK) */}
+      <ModalDialog
+        open={Boolean(skipTarget)}
+        title={`Omitir Parada #${skipTarget?.stop.order || ''}`}
+        size="sm"
+        onClose={() => setSkipTarget(null)}
+      >
+        <form onSubmit={confirmSkipStop} className="space-y-3 text-xs">
+          <p className="text-kalpe-inkMuted">
+            Omitir <strong>"{skipTarget?.stop.destinationName}"</strong>
+            {skipTarget?.stop.linkedDeliveryNoteCode ? ` liberará la nota ${skipTarget.stop.linkedDeliveryNoteCode} a REPROGRAMAR.` : '.'}
+          </p>
+          <Field label="Motivo de omisión *">
+            <textarea
+              required
+              minLength={3}
+              rows={3}
+              value={skipReason}
+              onChange={(e) => setSkipReason(e.target.value)}
+              placeholder="Ej: Sede cerrada, no había persona autorizada para recibir..."
+              className={inputCls}
+            />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setSkipTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2">Cancelar</button>
+            <button type="submit" disabled={busy || skipReason.trim().length < 3} className="rounded-xl bg-kalpe-amber px-4 py-2 font-bold text-white disabled:opacity-50">
+              Omitir y Liberar
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Early Return with Reason Modal (1:1 APK) */}
+      <ModalDialog
+        open={Boolean(earlyReturnTarget)}
+        title="Retorno Anticipado a Sede"
+        size="sm"
+        onClose={() => setEarlyReturnTarget(null)}
+      >
+        <form onSubmit={confirmEarlyReturn} className="space-y-3 text-xs">
+          <p className="font-semibold text-kalpe-amber">
+            Aún quedan {(earlyReturnTarget?.stops || []).filter((s) => s.status !== 'LLEGADO' && s.status !== 'OMITIDA').length} parada(s) pendiente(s). Si retornas ahora, se marcarán como OMITIDA y sus Notas de Entrega quedarán en REPROGRAMAR.
+          </p>
+          <Field label="Motivo del retorno anticipado *">
+            <textarea
+              required
+              minLength={3}
+              rows={3}
+              value={earlyReturnReason}
+              onChange={(e) => setEarlyReturnReason(e.target.value)}
+              placeholder="Ej: Horario de recepción cerrado, lluvia intensa, emergencia en planta..."
+              className={inputCls}
+            />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setEarlyReturnTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2">Cancelar</button>
+            <button type="submit" disabled={busy || earlyReturnReason.trim().length < 3} className="rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk disabled:opacity-50">
+              Iniciar Retorno
             </button>
           </div>
         </form>
       </ModalDialog>
 
       <ConfirmDialog
-        open={Boolean(cancelTarget)}
-        title={`Cancelar viaje ${cancelTarget?.tripCode || ''}`}
-        message="Al cancelar este viaje, todas las Notas de Entrega vinculadas volverán a quedar disponibles (SIN_DESPACHO) para otro despacho."
-        confirmLabel="Cancelar viaje y liberar notas"
+        open={Boolean(deleteTarget)}
+        title={`Eliminar viaje ${deleteTarget?.tripCode || ''}`}
+        message="¿Deseas eliminar este registro de viaje del historial?"
         danger
-        onCancel={() => setCancelTarget(null)}
-        onConfirm={() => void confirmCancelTrip()}
+        busy={busy}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (!deleteTarget || !wsId) return;
+          setBusy(true);
+          void deleteGenericWorkspaceRecord(db, wsId, 'transport_trips', deleteTarget.id)
+            .then(() => {
+              onNotify(`Viaje ${deleteTarget.tripCode} eliminado.`);
+              setDeleteTarget(null);
+            })
+            .catch((err) => onNotify(err instanceof Error ? err.message : 'Error eliminando viaje', 'error'))
+            .finally(() => setBusy(false));
+        }}
       />
 
       <LocationPinPickerModal
         open={Boolean(pinTarget)}
-        initialLabel={pinTarget?.kind === 'ORIGIN' ? 'Ubicación de Origen / Salida' : 'Ubicación Exacta de Parada'}
+        initialLabel={
+          pinTarget?.kind === 'ORIGIN'
+            ? 'Ubicación de Origen / Salida'
+            : pinTarget?.kind === 'CUSTOM'
+              ? customName || 'Destino Manual'
+              : 'Ubicación Exacta de Parada'
+        }
         initialAddress={
           pinTarget?.kind === 'ORIGIN'
             ? originAddress
-            : stopsDraft.find((s) => pinTarget?.kind === 'STOP' && s.stopId === pinTarget.stopId)?.address || ''
+            : pinTarget?.kind === 'CUSTOM'
+              ? customAddr
+              : stopsDraft.find((s) => pinTarget?.kind === 'STOP' && s.stopId === pinTarget.stopId)?.address || ''
         }
         initialMapsUrl={
           pinTarget?.kind === 'ORIGIN'
             ? ''
-            : stopsDraft.find((s) => pinTarget?.kind === 'STOP' && s.stopId === pinTarget.stopId)?.mapsUrl || ''
+            : pinTarget?.kind === 'CUSTOM'
+              ? customMapsUrl
+              : stopsDraft.find((s) => pinTarget?.kind === 'STOP' && s.stopId === pinTarget.stopId)?.mapsUrl || ''
         }
         initialLat={
           pinTarget?.kind === 'ORIGIN'
             ? originLat
-            : stopsDraft.find((s) => pinTarget?.kind === 'STOP' && s.stopId === pinTarget.stopId)?.latitude || 0
+            : pinTarget?.kind === 'CUSTOM'
+              ? customLat
+              : stopsDraft.find((s) => pinTarget?.kind === 'STOP' && s.stopId === pinTarget.stopId)?.latitude || 0
         }
         initialLng={
           pinTarget?.kind === 'ORIGIN'
             ? originLng
-            : stopsDraft.find((s) => pinTarget?.kind === 'STOP' && s.stopId === pinTarget.stopId)?.longitude || 0
+            : pinTarget?.kind === 'CUSTOM'
+              ? customLng
+              : stopsDraft.find((s) => pinTarget?.kind === 'STOP' && s.stopId === pinTarget.stopId)?.longitude || 0
         }
         onClose={() => setPinTarget(null)}
         onConfirm={(picked) => {
@@ -1353,8 +2270,13 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             setOriginAddress(picked.address);
             setOriginLat(picked.lat);
             setOriginLng(picked.lng);
+          } else if (pinTarget?.kind === 'CUSTOM') {
+            setCustomAddr(picked.address);
+            setCustomMapsUrl(picked.mapsUrl);
+            setCustomLat(picked.lat);
+            setCustomLng(picked.lng);
           } else if (pinTarget?.kind === 'STOP') {
-            updateStop(pinTarget.stopId, {
+            updateDraftStop(pinTarget.stopId, {
               address: picked.address,
               mapsUrl: picked.mapsUrl,
               latitude: picked.lat,

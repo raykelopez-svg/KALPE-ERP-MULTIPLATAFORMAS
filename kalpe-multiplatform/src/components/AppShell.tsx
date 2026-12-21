@@ -36,6 +36,7 @@ import {
   Plus,
   LayoutGrid,
   ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
 import type { Company, ErpModuleId, ErpRole, ErpSnapshot } from '../lib/types';
 import {
@@ -45,7 +46,8 @@ import {
 } from '../lib/formatters';
 import { buildOperationalAlerts } from '../lib/alertsEngine';
 import { SpotlightTourOverlay } from './tools/SpotlightTourOverlay';
-import { CompanyLogoBadge } from './UiPrimitives';
+import { ExecutiveAiPanel } from './tools/ExecutiveAiPanel';
+import { CompanyLogoBadge, ModalDialog } from './UiPrimitives';
 
 export interface ErpNavItem {
   id: ErpModuleId;
@@ -278,6 +280,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [syncingBcv, setSyncingBcv] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
 
   const activeCompany = snapshot.activeCompany;
   const bcvRate = snapshot.settings?.bcvRate || 45;
@@ -599,6 +602,17 @@ export const AppShell: React.FC<AppShellProps> = ({
 
             <button
               type="button"
+              data-tour-id="topbar_ai_advisor_button"
+              onClick={() => setAiModalOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#2563EB] px-3 py-2 text-xs font-extrabold text-white shadow-sm transition hover:opacity-95"
+              title="Abrir Asesor Gerencial IA Unificado (3-en-1)"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span className="hidden sm:inline">Asesor IA</span>
+            </button>
+
+            <button
+              type="button"
               data-tour-id="bcv_rate_button"
               onClick={() => {
                 setBcvInput(bcvRate.toFixed(2));
@@ -906,6 +920,16 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </div>
       )}
+
+      <ModalDialog
+        open={aiModalOpen}
+        title="Asesor Gerencial IA Unificado (3-en-1)"
+        subtitle={`CEO Crítico + Enfoque de Energía + Ideas Frescas con datos en vivo de ${activeCompany?.shortName || 'Empresa'}`}
+        size="xl"
+        onClose={() => setAiModalOpen(false)}
+      >
+        <ExecutiveAiPanel snapshot={snapshot} />
+      </ModalDialog>
 
       <SpotlightTourOverlay
         open={helpOpen}

@@ -449,11 +449,123 @@ export function App() {
   }, [fb, user, selectedWorkspaceId, notify]);
 
   const resolvedSnapshot: ErpSnapshot = useMemo(() => {
+    const nat = (a?: string, b?: string) =>
+      (a || '').localeCompare(b || '', 'es', { numeric: true, sensitivity: 'base' });
+    const tsSec = (v: unknown): number => {
+      if (!v) return 0;
+      if (typeof v === 'object' && v !== null) {
+        const o = v as { seconds?: number; toMillis?: () => number };
+        if (typeof o.seconds === 'number') return o.seconds;
+        if (typeof o.toMillis === 'function') return Math.floor(o.toMillis() / 1000);
+      }
+      if (typeof v === 'number') return v > 1e12 ? Math.floor(v / 1000) : v;
+      if (typeof v === 'string') {
+        const t = Date.parse(v);
+        return Number.isNaN(t) ? 0 : Math.floor(t / 1000);
+      }
+      return 0;
+    };
+    const byCreatedDesc = <T extends object>(
+      list: T[],
+      codeFallback?: (item: T) => string | undefined
+    ): T[] =>
+      [...list].sort((a, b) => {
+        const diff =
+          tsSec((b as { createdAt?: unknown }).createdAt) -
+          tsSec((a as { createdAt?: unknown }).createdAt);
+        if (diff !== 0) return diff;
+        return codeFallback ? nat(codeFallback(b), codeFallback(a)) : 0;
+      });
+
+    const sortedCompanies = [...snapshot.companies].sort((a, b) => nat(a.shortName || a.name, b.shortName || b.name));
     const activeCompany =
-      snapshot.companies.find((c) => c.id === snapshot.settings?.activeCompanyId) ||
-      snapshot.companies[0] ||
+      sortedCompanies.find((c) => c.id === snapshot.settings?.activeCompanyId) ||
+      sortedCompanies[0] ||
       null;
-    return { ...snapshot, activeCompany };
+
+    return {
+      ...snapshot,
+      companies: sortedCompanies,
+      activeCompany,
+      products: [...snapshot.products].sort((a, b) => nat(a.sku, b.sku) || nat(a.description, b.description)),
+      suppliers: [...snapshot.suppliers].sort((a, b) => nat(a.name, b.name)),
+      clients: [...snapshot.clients].sort((a, b) => nat(a.name, b.name)),
+      kardex: byCreatedDesc(snapshot.kardex, (x) => x.documentRef),
+      deliveryNotes: byCreatedDesc(snapshot.deliveryNotes, (x) => x.controlNumber),
+      purchaseRequests: byCreatedDesc(snapshot.purchaseRequests, (x) => x.requestCode),
+      quoteDrafts: [...snapshot.quoteDrafts].sort(
+        (a, b) => (tsSec(b.updatedAt) || tsSec(b.createdAt)) - (tsSec(a.updatedAt) || tsSec(a.createdAt))
+      ),
+      supplierPrices: [...snapshot.supplierPrices].sort(
+        (a, b) => nat(a.productSku, b.productSku) || (a.unitPriceUsd || 0) - (b.unitPriceUsd || 0)
+      ),
+      clientDotations: [...snapshot.clientDotations].sort(
+        (a, b) => nat(a.clientName, b.clientName) || nat(a.productSku, b.productSku)
+      ),
+      vendorInvoices: [...snapshot.vendorInvoices].sort((a, b) => {
+        const aPaid = a.status === 'PAGADA' ? 1 : 0;
+        const bPaid = b.status === 'PAGADA' ? 1 : 0;
+        if (aPaid !== bPaid) return aPaid - bPaid;
+        const tDiff = tsSec(b.createdAt) - tsSec(a.createdAt);
+        if (tDiff !== 0) return tDiff;
+        return nat(b.issueDate || b.invoiceNumber, a.issueDate || a.invoiceNumber);
+      }),
+      clientInvoices: [...snapshot.clientInvoices].sort((a, b) => {
+        const aDone = a.status === 'COBRADA' || a.status === 'ANULADA' ? 1 : 0;
+        const bDone = b.status === 'COBRADA' || b.status === 'ANULADA' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        const tDiff = tsSec(b.createdAt) - tsSec(a.createdAt);
+        if (tDiff !== 0) return tDiff;
+        return nat(b.issueDate || b.invoiceNumber, a.issueDate || a.invoiceNumber);
+      }),
+      accountingEntries: [...snapshot.accountingEntries].sort(
+        (a, b) => nat(b.entryDate, a.entryDate) || tsSec(b.createdAt) - tsSec(a.createdAt)
+      ),
+      fixedAssets: [...snapshot.fixedAssets].sort((a, b) => nat(a.assetCode, b.assetCode)),
+      workers: [...snapshot.workers].sort((a, b) => nat(a.fullName, b.fullName)),
+      workerLoans: byCreatedDesc(snapshot.workerLoans),
+      interCompanyRequests: byCreatedDesc(snapshot.interCompanyRequests),
+      eppRecords: [...snapshot.eppRecords].sort(
+        (a, b) =>
+          nat(b.recordDate, a.recordDate) ||
+          tsSec(b.createdAt) - tsSec(a.createdAt) ||
+          nat(b.controlNumber, a.controlNumber)
+      ),
+      payrollRecords: byCreatedDesc(snapshot.payrollRecords, (x) => `${x.periodMonth}-${x.workerName}`),
+      candidates: byCreatedDesc(snapshot.candidates),
+      receptionLogs: byCreatedDesc(snapshot.receptionLogs),
+      transportTrips: byCreatedDesc(snapshot.transportTrips, (x) => x.tripCode),
+      machineryAssets: [...snapshot.machineryAssets].sort((a, b) => nat(a.code, b.code)),
+      machineryMovements: byCreatedDesc(snapshot.machineryMovements, (x) => x.controlNumber),
+      maintenanceTasks: [...snapshot.maintenanceTasks].sort((a, b) => {
+        const aDone = a.status === 'EJECUTADA' ? 1 : 0;
+        const bDone = b.status === 'EJECUTADA' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+        return (
+          (a.scheduledDate || '').localeCompare(b.scheduledDate || '') ||
+          nat(a.location, b.location) ||
+          nat(a.assetCode, b.assetCode)
+        );
+      }),
+      machineryTechnicians: [...snapshot.machineryTechnicians].sort((a, b) => nat(a.fullName, b.fullName)),
+      supervisions: [...snapshot.supervisions].sort(
+        (a, b) => nat(b.reportDate, a.reportDate) || tsSec(b.createdAt) - tsSec(a.createdAt)
+      ),
+      workerAttendance: [...snapshot.workerAttendance].sort(
+        (a, b) => nat(b.attendanceDate, a.attendanceDate) || tsSec(b.createdAt) - tsSec(a.createdAt)
+      ),
+      cleaningSchedules: [...snapshot.cleaningSchedules].sort(
+        (a, b) => nat(a.scheduledVisitDate, b.scheduledVisitDate) || nat(a.clientName, b.clientName)
+      ),
+      specialServices: byCreatedDesc(snapshot.specialServices, (x) => x.serviceCode),
+      specialServiceInventory: [...snapshot.specialServiceInventory].sort((a, b) => nat(a.code, b.code)),
+      salesOpportunities: byCreatedDesc(snapshot.salesOpportunities, (x) => x.proposalCode),
+      auditLogs: byCreatedDesc(snapshot.auditLogs),
+      inviteCodes: byCreatedDesc(snapshot.inviteCodes, (x) => x.code),
+      accessRequests: byCreatedDesc(snapshot.accessRequests),
+      marketOrders: byCreatedDesc(snapshot.marketOrders, (x) => x.orderCode),
+      marketRfqs: byCreatedDesc(snapshot.marketRfqs, (x) => x.rfqCode),
+    };
   }, [snapshot]);
 
   useEffect(() => {
