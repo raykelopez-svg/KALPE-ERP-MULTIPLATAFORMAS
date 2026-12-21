@@ -121,15 +121,24 @@ jobs:
         with:
           path: release-bundle
           merge-multiple: true
+      - name: List downloaded installer files
+        run: find release-bundle -type f -print
       - name: Upload to GitHub Release
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view latest-multiplatform >/dev/null 2>&1; then
-            gh release upload latest-multiplatform release-bundle/* --clobber
+          mapfile -t FILES < <(find release-bundle -type f | sort)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "::error::No se encontraron instaladores en release-bundle."
+            exit 1
+          fi
+          if gh release view latest-multiplatform --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload latest-multiplatform "${FILES[@]}" --repo "$GH_REPO" --clobber
           else
-            gh release create latest-multiplatform release-bundle/* \
+            gh release create latest-multiplatform "${FILES[@]}" \
+              --repo "$GH_REPO" \
+              --target "${{ github.sha }}" \
               --title "Kálpe Multiplataforma (Windows, macOS, Web/iOS)" \
               --notes "Instaladores generados automáticamente por GitHub Actions para Windows (.exe), macOS (.dmg), Web/iOS PWA y proyecto Xcode iOS. Para Android (.apk), revisa el release latest-apk."
           fi
