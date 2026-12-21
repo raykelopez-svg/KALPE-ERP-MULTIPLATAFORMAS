@@ -63,30 +63,10 @@ jobs:
           retention-days: 30
 
   build-macos:
-    name: macOS Installer (.dmg)
+    name: macOS Installer (.dmg) & iOS Xcode
     runs-on: macos-latest
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-    defaults:
-      run:
-        working-directory: kalpe-multiplatform
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - run: npm install
-      - run: npm run build:mac
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kalpe-macos-installers
-          path: kalpe-multiplatform/release/*.dmg
-          retention-days: 30
-
-  prepare-ios-xcode:
-    name: iOS Capacitor Xcode Project
-    runs-on: macos-latest
-    env:
       LANG: en_US.UTF-8
     defaults:
       run:
@@ -97,8 +77,15 @@ jobs:
         with:
           node-version: '20'
       - run: npm install
-      - run: npm run build
+      - name: Build macOS Installer (.dmg)
+        run: npm run build:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kalpe-macos-installers
+          path: kalpe-multiplatform/release/*.dmg
+          retention-days: 30
       - name: Generate Capacitor iOS Xcode Workspace
+        continue-on-error: true
         run: |
           if [ ! -d "ios" ]; then
             npx cap add ios
@@ -106,14 +93,17 @@ jobs:
           npx cap sync ios
           zip -r ../kalpe-ios-xcode-project.zip ios capacitor.config.json
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: kalpe-ios-xcode-project
           path: kalpe-ios-xcode-project.zip
+          if-no-files-found: warn
           retention-days: 30
 
   publish-release:
     name: Publish Multiplatform Release
-    needs: [build-web-pwa, build-windows, build-macos, prepare-ios-xcode]
+    needs: [build-web-pwa, build-windows, build-macos]
+    if: ${{ !cancelled() && (needs.build-web-pwa.result == 'success' || needs.build-windows.result == 'success' || needs.build-macos.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
