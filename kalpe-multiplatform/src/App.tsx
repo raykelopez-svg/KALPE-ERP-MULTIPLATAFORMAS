@@ -54,6 +54,7 @@ import type {
 import { updateWorkspaceSettings } from './lib/erpService';
 import { AuthScreen } from './components/AuthScreen';
 import { ProjectHubScreen } from './components/ProjectHubScreen';
+import { VendorPortalScreen } from './components/VendorPortalScreen';
 import { AppShell } from './components/AppShell';
 import { QrScannerModal } from './components/tools/QrScannerModal';
 import { ImportCenterModal } from './components/tools/ImportCenterModal';
@@ -147,6 +148,7 @@ export function App() {
   const [qrOpen, setQrOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importEntity, setImportEntity] = useState<ImportEntityType>('PRODUCTS');
+  const [vendorPortalOpen, setVendorPortalOpen] = useState(false);
 
   const lastLocalCompanySwitchRef = useRef<string | null>(null);
   const prevKnownCompanyIdRef = useRef<string | null>(null);
@@ -484,6 +486,29 @@ export function App() {
     return <AuthScreen onConfigSaved={() => setConfigEpoch((e) => e + 1)} />;
   }
 
+  if (vendorPortalOpen) {
+    return (
+      <>
+        <VendorPortalScreen
+          db={fb.db}
+          user={user}
+          availableWorkspaces={workspaces}
+          onBack={() => setVendorPortalOpen(false)}
+          onNotify={notify}
+        />
+        {toast && (
+          <div
+            className={`fixed bottom-5 right-5 z-50 rounded-xl px-4 py-3 text-xs font-bold shadow-xl ${
+              toast.tone === 'error' ? 'bg-kalpe-crimson text-white' : 'bg-kalpe-emerald text-white'
+            }`}
+          >
+            {toast.msg}
+          </div>
+        )}
+      </>
+    );
+  }
+
   const activeWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId);
 
   if (!selectedWorkspaceId || !activeWorkspace) {
@@ -495,6 +520,7 @@ export function App() {
           workspaces={workspaces}
           loading={loadingWorkspaces}
           onSelectWorkspace={handleSelectWorkspace}
+          onOpenVendorPortal={() => setVendorPortalOpen(true)}
           onSignOut={() => void handleSignOut()}
           onNotify={notify}
         />
@@ -576,7 +602,7 @@ export function App() {
         {activeModule === 'group_loans' && <GroupLoansModule {...commonProps} />}
         {activeModule === 'mrp' && <MrpModule {...commonProps} onOpenImport={openImport} />}
         {activeModule === 'kardex' && <KardexModule {...commonProps} />}
-        {activeModule === 'purchases' && <PurchasesModule {...commonProps} onOpenImport={openImport} />}
+        {activeModule === 'purchases' && <PurchasesModule {...commonProps} />}
         {activeModule === 'market' && <MarketModule {...commonProps} />}
         {activeModule === 'finance' && <FinanceModule {...commonProps} />}
         {activeModule === 'operations' && <OperationsModule {...commonProps} />}

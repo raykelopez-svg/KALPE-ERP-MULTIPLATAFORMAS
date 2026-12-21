@@ -99,7 +99,7 @@ export const NoteTemplateStudioModule: React.FC<Props> = ({ db, user, role, snap
   };
 
   return (
-    <div className="space-y-4">
+    <div data-tour-id="note_template_studio_screen" className="space-y-4">
       <SectionHeader
         title="Editor de Plantillas y Formatos PDF"
         subtitle={`Personaliza los 12 documentos PDF oficiales de ${company?.name || ''}: títulos, logos, colores, cláusulas y firmas`}

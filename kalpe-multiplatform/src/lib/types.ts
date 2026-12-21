@@ -119,6 +119,8 @@ export interface SharedWorkspace {
   blockedEmails?: string[];
   customRoles?: Record<string, CustomRoleDefinition> | CustomRoleDefinition[];
   rolePermissions?: Record<string, string[] | Record<string, unknown>>;
+  hasSecurityPin?: boolean;
+  securityPinHash?: string;
   lastJoinCode: string;
   active: boolean;
   createdAt?: unknown;

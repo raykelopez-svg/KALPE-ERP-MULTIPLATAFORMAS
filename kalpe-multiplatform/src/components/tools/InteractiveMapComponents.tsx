@@ -2,7 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair, ExternalLink, Layers, MapPin, Navigation, Search, X } from 'lucide-react';
-import { distanceKmHaversine, resolveGoogleMapsCoordsFromText } from '../../lib/formatters';
+import {
+  distanceKmHaversine,
+  getCurrentBrowserPosition,
+  resolveGoogleMapsCoordsFromText,
+} from '../../lib/formatters';
 
 export interface MapMarkerPoint {
   id: string;
@@ -23,6 +27,19 @@ interface InteractiveRouteWebMapProps {
   driverLng?: number;
   heightClass?: string;
   onRouteComputed?: (km: number, minutes: number) => void;
+}
+
+const DEFAULT_VIEWPORT_CENTER: L.LatLngTuple = [8.0, -66.0];
+const DEFAULT_VIEWPORT_ZOOM = 6;
+
+function isValidCoord(lat?: number, lng?: number): boolean {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001)
+  );
 }
 
 function makePinIcon(tone: MapMarkerPoint['tone'], labelText: string): L.DivIcon {
@@ -59,16 +76,28 @@ export function InteractiveRouteWebMap({
   const [tileMode, setTileMode] = useState<'OSM' | 'SAT'>('OSM');
   const [routeSummary, setRouteSummary] = useState<{ km: number; mins: number; source: 'OSRM' | 'LINEA' } | null>(null);
 
+  const hasOrigin = isValidCoord(originLat, originLng);
+  const hasDriver = isValidCoord(driverLat, driverLng);
+
   const validStops = useMemo(
-    () => points.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng) && (p.lat !== 0 || p.lng !== 0)),
+    () => points.filter((p) => isValidCoord(p.lat, p.lng)),
     [points]
   );
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+    const initialCenter: L.LatLngTuple = hasOrigin
+      ? [originLat, originLng]
+      : hasDriver && driverLat !== undefined && driverLng !== undefined
+        ? [driverLat, driverLng]
+        : validStops[0]
+          ? [validStops[0].lat, validStops[0].lng]
+          : DEFAULT_VIEWPORT_CENTER;
+    const initialZoom = hasOrigin || hasDriver || validStops.length > 0 ? 12 : DEFAULT_VIEWPORT_ZOOM;
+
     const map = L.map(containerRef.current, {
-      center: [originLat || 10.4806, originLng || -66.9036],
-      zoom: 12,
+      center: initialCenter,
+      zoom: initialZoom,
       zoomControl: true,
     });
     const tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -106,24 +135,31 @@ export function InteractiveRouteWebMap({
 
     group.clearLayers();
     const boundsPts: L.LatLngTuple[] = [];
-    const safeOriginLat = originLat || 10.4806;
-    const safeOriginLng = originLng || -66.9036;
+    const routeWaypoints: L.LatLngTuple[] = [];
 
-    const originMarker = L.marker([safeOriginLat, safeOriginLng], {
-      icon: makePinIcon('origin', 'S'),
-    }).bindPopup(`<strong>Origen:</strong> ${originLabel}`);
-    originMarker.addTo(group);
-    boundsPts.push([safeOriginLat, safeOriginLng]);
+    if (hasOrigin) {
+      L.marker([originLat, originLng], {
+        icon: makePinIcon('origin', 'S'),
+      })
+        .bindPopup(`<strong>Origen:</strong> ${originLabel}`)
+        .addTo(group);
+      boundsPts.push([originLat, originLng]);
+      routeWaypoints.push([originLat, originLng]);
+    } else if (hasDriver && driverLat !== undefined && driverLng !== undefined) {
+      routeWaypoints.push([driverLat, driverLng]);
+    }
 
     validStops.forEach((pt, idx) => {
-      const m = L.marker([pt.lat, pt.lng], {
+      L.marker([pt.lat, pt.lng], {
         icon: makePinIcon(pt.tone, String(pt.orderNumber || idx + 1)),
-      }).bindPopup(`<strong>${pt.label}</strong>${pt.subLabel ? `<br/>${pt.subLabel}` : ''}`);
-      m.addTo(group);
+      })
+        .bindPopup(`<strong>${pt.label}</strong>${pt.subLabel ? `<br/>${pt.subLabel}` : ''}`)
+        .addTo(group);
       boundsPts.push([pt.lat, pt.lng]);
+      routeWaypoints.push([pt.lat, pt.lng]);
     });
 
-    if (driverLat && driverLng && (driverLat !== 0 || driverLng !== 0)) {
+    if (hasDriver && driverLat !== undefined && driverLng !== undefined) {
       L.marker([driverLat, driverLng], {
         icon: makePinIcon('driver', '🚚'),
       })
@@ -134,19 +170,19 @@ export function InteractiveRouteWebMap({
 
     if (boundsPts.length > 1) {
       map.fitBounds(L.latLngBounds(boundsPts), { padding: [36, 36], maxZoom: 15 });
+    } else if (boundsPts.length === 1) {
+      map.setView(boundsPts[0], 14);
     } else {
-      map.setView([safeOriginLat, safeOriginLng], 13);
+      map.setView(DEFAULT_VIEWPORT_CENTER, DEFAULT_VIEWPORT_ZOOM);
     }
 
-    if (validStops.length === 0) {
+    if (routeWaypoints.length < 2) {
       setRouteSummary(null);
       return;
     }
 
-    // Fetch real road route via OSRM with clean Haversine fallback
     let cancelled = false;
-    const allWaypoints = [[safeOriginLat, safeOriginLng], ...validStops.map((s) => [s.lat, s.lng])];
-    const coordStr = allWaypoints.map(([la, ln]) => `${ln},${la}`).join(';');
+    const coordStr = routeWaypoints.map(([la, ln]) => `${ln},${la}`).join(';');
 
     fetch(`https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('osrm'))))
@@ -165,15 +201,14 @@ export function InteractiveRouteWebMap({
       })
       .catch(() => {
         if (cancelled) return;
-        const lineLatLngs: L.LatLngTuple[] = allWaypoints.map(([la, ln]) => [la, ln]);
-        L.polyline(lineLatLngs, { color: '#1B365D', weight: 3, dashArray: '6 6', opacity: 0.8 }).addTo(group);
+        L.polyline(routeWaypoints, { color: '#1B365D', weight: 3, dashArray: '6 6', opacity: 0.8 }).addTo(group);
         let km = 0;
-        for (let i = 1; i < allWaypoints.length; i++) {
+        for (let i = 1; i < routeWaypoints.length; i++) {
           km += distanceKmHaversine(
-            allWaypoints[i - 1][0],
-            allWaypoints[i - 1][1],
-            allWaypoints[i][0],
-            allWaypoints[i][1]
+            routeWaypoints[i - 1][0],
+            routeWaypoints[i - 1][1],
+            routeWaypoints[i][0],
+            routeWaypoints[i][1]
           );
         }
         const roundedKm = Number(km.toFixed(2));
@@ -185,7 +220,9 @@ export function InteractiveRouteWebMap({
     return () => {
       cancelled = true;
     };
-  }, [originLat, originLng, originLabel, validStops, driverLat, driverLng, onRouteComputed]);
+  }, [originLat, originLng, originLabel, hasOrigin, hasDriver, validStops, driverLat, driverLng, onRouteComputed]);
+
+  const noCoordsYet = !hasOrigin && !hasDriver && validStops.length === 0;
 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-kalpe-border dark:border-slate-800">
@@ -194,6 +231,11 @@ export function InteractiveRouteWebMap({
         {routeSummary && (
           <div className="pointer-events-auto rounded-lg bg-slate-900/85 px-2.5 py-1 text-[11px] font-bold text-white shadow">
             Ruta ({routeSummary.source}): {routeSummary.km} km · ~{routeSummary.mins} min
+          </div>
+        )}
+        {noCoordsYet && (
+          <div className="pointer-events-auto rounded-lg bg-amber-600/95 px-2.5 py-1 text-[11px] font-bold text-white shadow">
+            Sin coordenadas GPS fijadas aún · Usa «Mi GPS» o marca un Pin en el mapa
           </div>
         )}
       </div>
@@ -241,8 +283,8 @@ export function LocationPinPickerModal({
   initialLabel = 'Seleccionar Ubicación en Mapa',
   initialAddress = '',
   initialMapsUrl = '',
-  initialLat = 10.4806,
-  initialLng = -66.9036,
+  initialLat = 0,
+  initialLng = 0,
   onClose,
   onConfirm,
   onSelect,
@@ -252,8 +294,9 @@ export function LocationPinPickerModal({
   const mapObjRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
 
-  const [lat, setLat] = useState(initialLat || 10.4806);
-  const [lng, setLng] = useState(initialLng || -66.9036);
+  const [lat, setLat] = useState(0);
+  const [lng, setLng] = useState(0);
+  const [hasPin, setHasPin] = useState(false);
   const [address, setAddress] = useState(initialAddress);
   const [mapsInput, setMapsInput] = useState(initialMapsUrl);
   const [searchQuery, setSearchQuery] = useState('');
@@ -262,93 +305,158 @@ export function LocationPinPickerModal({
   const [searching, setSearching] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<string>('');
 
-  useEffect(() => {
-    if (!open) return;
-    const parsed = resolveGoogleMapsCoordsFromText(initialMapsUrl || '');
-    const startLat = parsed?.lat ?? (initialLat || 10.4806);
-    const startLng = parsed?.lng ?? (initialLng || -66.9036);
-    setLat(startLat);
-    setLng(startLng);
-    setAddress(initialAddress || '');
-    setMapsInput(initialMapsUrl || '');
-    setResults([]);
-  }, [open, initialAddress, initialMapsUrl, initialLat, initialLng]);
+  const placeOrMoveMarker = (nextLat: number, nextLng: number, nextAddress?: string, zoom = 16) => {
+    const fLat = Number(nextLat.toFixed(6));
+    const fLng = Number(nextLng.toFixed(6));
+    setLat(fLat);
+    setLng(fLng);
+    setHasPin(true);
+    setMapsInput(`https://www.google.com/maps?q=${fLat},${fLng}`);
+    if (nextAddress) setAddress(nextAddress.slice(0, 220));
+    const map = mapObjRef.current;
+    if (map) {
+      if (!markerRef.current) {
+        const m = L.marker([fLat, fLng], {
+          draggable: true,
+          icon: makePinIcon('driver', '📍'),
+        }).addTo(map);
+        m.on('dragend', () => {
+          const pos = m.getLatLng();
+          void reverseUpdate(pos.lat, pos.lng);
+        });
+        markerRef.current = m;
+      } else {
+        markerRef.current.setLatLng([fLat, fLng]);
+      }
+      map.setView([fLat, fLng], zoom);
+    }
+  };
+
+  const reverseUpdate = async (nextLat: number, nextLng: number) => {
+    const fLat = Number(nextLat.toFixed(6));
+    const fLng = Number(nextLng.toFixed(6));
+    setLat(fLat);
+    setLng(fLng);
+    setHasPin(true);
+    setMapsInput(`https://www.google.com/maps?q=${fLat},${fLng}`);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${fLat}&lon=${fLng}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.display_name) setAddress(String(data.display_name).slice(0, 220));
+      }
+    } catch {
+      // Offline fallback keeps coords only
+    }
+  };
 
   useEffect(() => {
     if (!open || !mapElRef.current) return;
+    let cancelled = false;
+
+    const parsed = resolveGoogleMapsCoordsFromText(initialMapsUrl || '');
+    const initValid = parsed
+      ? { lat: parsed.lat, lng: parsed.lng }
+      : isValidCoord(initialLat, initialLng)
+        ? { lat: initialLat, lng: initialLng }
+        : null;
+
+    setAddress(initialAddress || '');
+    setMapsInput(initialMapsUrl || '');
+    setResults([]);
+    setGpsStatus('');
+
     const map = L.map(mapElRef.current, {
-      center: [lat, lng],
-      zoom: 14,
+      center: initValid ? [initValid.lat, initValid.lng] : DEFAULT_VIEWPORT_CENTER,
+      zoom: initValid ? 15 : DEFAULT_VIEWPORT_ZOOM,
     });
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
       maxZoom: 19,
     }).addTo(map);
 
-    const marker = L.marker([lat, lng], {
-      draggable: true,
-      icon: makePinIcon('driver', '📍'),
-    }).addTo(map);
-
-    const updateFromCoords = async (nextLat: number, nextLng: number) => {
-      const fLat = Number(nextLat.toFixed(6));
-      const fLng = Number(nextLng.toFixed(6));
-      setLat(fLat);
-      setLng(fLng);
-      setMapsInput(`https://www.google.com/maps?q=${fLat},${fLng}`);
-      try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${fLat}&lon=${fLng}`
-        );
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.display_name) setAddress(String(data.display_name).slice(0, 220));
-        }
-      } catch {
-        // Ignore reverse geocode failure offline
-      }
-    };
-
-    marker.on('dragend', () => {
-      const pos = marker.getLatLng();
-      void updateFromCoords(pos.lat, pos.lng);
-    });
-    map.on('click', (ev: L.LeafletMouseEvent) => {
-      marker.setLatLng(ev.latlng);
-      void updateFromCoords(ev.latlng.lat, ev.latlng.lng);
-    });
-
     mapObjRef.current = map;
-    markerRef.current = marker;
+    markerRef.current = null;
+
+    if (initValid) {
+      setLat(initValid.lat);
+      setLng(initValid.lng);
+      setHasPin(true);
+      const marker = L.marker([initValid.lat, initValid.lng], {
+        draggable: true,
+        icon: makePinIcon('driver', '📍'),
+      }).addTo(map);
+      marker.on('dragend', () => {
+        const pos = marker.getLatLng();
+        void reverseUpdate(pos.lat, pos.lng);
+      });
+      markerRef.current = marker;
+    } else {
+      setLat(0);
+      setLng(0);
+      setHasPin(false);
+      // Automatically try user's real device GPS when no initial coordinates exist
+      setGpsStatus('Obteniendo tu ubicación GPS actual...');
+      void getCurrentBrowserPosition()
+        .then(async (pos) => {
+          if (cancelled) return;
+          let resolvedAddr = '';
+          try {
+            const res = await fetch(
+              `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${pos.lat}&lon=${pos.lng}`
+            );
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.display_name) resolvedAddr = String(data.display_name).slice(0, 220);
+            }
+          } catch {
+            // Keep coords
+          }
+          if (cancelled) return;
+          placeOrMoveMarker(pos.lat, pos.lng, resolvedAddr || undefined, 16);
+          setGpsStatus('Ubicación GPS actual detectada automáticamente.');
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setGpsStatus('No se detectó GPS automático. Haz clic en el mapa, busca tu dirección o pulsa «Mi GPS».');
+        });
+    }
+
+    map.on('click', (ev: L.LeafletMouseEvent) => {
+      if (!markerRef.current) {
+        const m = L.marker(ev.latlng, {
+          draggable: true,
+          icon: makePinIcon('driver', '📍'),
+        }).addTo(map);
+        m.on('dragend', () => {
+          const pos = m.getLatLng();
+          void reverseUpdate(pos.lat, pos.lng);
+        });
+        markerRef.current = m;
+      } else {
+        markerRef.current.setLatLng(ev.latlng);
+      }
+      void reverseUpdate(ev.latlng.lat, ev.latlng.lng);
+    });
 
     setTimeout(() => map.invalidateSize(), 120);
 
     return () => {
+      cancelled = true;
       map.remove();
       mapObjRef.current = null;
       markerRef.current = null;
     };
   }, [open]);
 
-  const moveMarkerTo = (nextLat: number, nextLng: number, nextAddress?: string) => {
-    const fLat = Number(nextLat.toFixed(6));
-    const fLng = Number(nextLng.toFixed(6));
-    setLat(fLat);
-    setLng(fLng);
-    setMapsInput(`https://www.google.com/maps?q=${fLat},${fLng}`);
-    if (nextAddress) setAddress(nextAddress.slice(0, 220));
-    if (markerRef.current && mapObjRef.current) {
-      markerRef.current.setLatLng([fLat, fLng]);
-      mapObjRef.current.setView([fLat, fLng], 16);
-    }
-  };
-
   const handleSearch = async () => {
     const q = searchQuery.trim();
     if (!q) return;
     const directCoords = resolveGoogleMapsCoordsFromText(q);
     if (directCoords) {
-      moveMarkerTo(directCoords.lat, directCoords.lng, address || q);
+      placeOrMoveMarker(directCoords.lat, directCoords.lng, address || q);
       return;
     }
     setSearching(true);
@@ -378,11 +486,16 @@ export function LocationPinPickerModal({
         const pData = await pRes.json();
         const feats = Array.isArray(pData?.features) ? pData.features : [];
         setResults(
-          feats.map((f: { geometry: { coordinates: [number, number] }; properties: { name?: string; city?: string; country?: string } }) => ({
-            displayName: [f.properties?.name, f.properties?.city, f.properties?.country].filter(Boolean).join(', '),
-            lat: Number(f.geometry.coordinates[1]),
-            lng: Number(f.geometry.coordinates[0]),
-          }))
+          feats.map(
+            (f: {
+              geometry: { coordinates: [number, number] };
+              properties: { name?: string; city?: string; country?: string };
+            }) => ({
+              displayName: [f.properties?.name, f.properties?.city, f.properties?.country].filter(Boolean).join(', '),
+              lat: Number(f.geometry.coordinates[1]),
+              lng: Number(f.geometry.coordinates[0]),
+            })
+          )
         );
       }
     } finally {
@@ -392,41 +505,28 @@ export function LocationPinPickerModal({
 
   const handleParseUrl = () => {
     const coords = resolveGoogleMapsCoordsFromText(mapsInput);
-    if (coords) moveMarkerTo(coords.lat, coords.lng);
+    if (coords) placeOrMoveMarker(coords.lat, coords.lng);
   };
 
-  const handleUseMyLocation = () => {
-    if (!navigator.geolocation) {
-      setGpsStatus('Este dispositivo o navegador no soporta geolocalización GPS.');
-      return;
-    }
+  const handleUseMyLocation = async () => {
     setGpsStatus('Obteniendo ubicación GPS actual...');
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const fLat = Number(pos.coords.latitude.toFixed(6));
-        const fLng = Number(pos.coords.longitude.toFixed(6));
-        let resolvedAddr = '';
-        try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${fLat}&lon=${fLng}`);
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.display_name) resolvedAddr = String(data.display_name).slice(0, 220);
-          }
-        } catch {
-          // Offline fallback uses coords only
+    try {
+      const pos = await getCurrentBrowserPosition();
+      let resolvedAddr = '';
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${pos.lat}&lon=${pos.lng}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.display_name) resolvedAddr = String(data.display_name).slice(0, 220);
         }
-        moveMarkerTo(fLat, fLng, resolvedAddr || undefined);
-        setGpsStatus(resolvedAddr ? 'Ubicación GPS fijada.' : `GPS fijado (${fLat}, ${fLng}).`);
-      },
-      (err) => {
-        setGpsStatus(
-          err.code === 1
-            ? 'Permiso de ubicación denegado. Autoriza el acceso GPS en tu navegador o sistema.'
-            : 'No se pudo obtener la señal GPS. Verifica que la ubicación esté encendida.'
-        );
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
-    );
+      } catch {
+        // Offline fallback uses coords only
+      }
+      placeOrMoveMarker(pos.lat, pos.lng, resolvedAddr || undefined);
+      setGpsStatus(resolvedAddr ? 'Ubicación GPS fijada.' : `GPS fijado (${pos.lat}, ${pos.lng}).`);
+    } catch (err) {
+      setGpsStatus(err instanceof Error ? err.message : 'No se pudo obtener la señal GPS.');
+    }
   };
 
   if (!open) return null;
@@ -439,7 +539,7 @@ export function LocationPinPickerModal({
             <MapPin className="h-5 w-5 text-kalpe-teal" />
             <div>
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">{modalTitle}</h3>
-              <p className="text-[11px] text-kalpe-inkMuted">Haz clic en el mapa, arrastra el pin o busca una dirección exacta</p>
+              <p className="text-[11px] text-kalpe-inkMuted">Haz clic en el mapa, usa tu GPS actual o busca una dirección exacta</p>
             </div>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
@@ -477,10 +577,10 @@ export function LocationPinPickerModal({
             </button>
             <button
               type="button"
-              onClick={handleUseMyLocation}
+              onClick={() => void handleUseMyLocation()}
               className="inline-flex items-center gap-1 rounded-xl border border-kalpe-border px-2.5 py-1.5 text-xs font-bold dark:border-slate-700"
             >
-              <Crosshair className="h-3.5 w-3.5" /> GPS
+              <Crosshair className="h-3.5 w-3.5" /> Mi GPS
             </button>
           </div>
 
@@ -497,7 +597,7 @@ export function LocationPinPickerModal({
                   key={i}
                   type="button"
                   onClick={() => {
-                    moveMarkerTo(r.lat, r.lng, r.displayName);
+                    placeOrMoveMarker(r.lat, r.lng, r.displayName);
                     setResults([]);
                   }}
                   className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-white dark:hover:bg-slate-700"
@@ -516,7 +616,7 @@ export function LocationPinPickerModal({
               <input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                placeholder="Ej. Av. Francisco de Miranda, Torre X"
+                placeholder="Ej. Av. Principal, Edificio o Referencia"
                 className="mt-1 w-full rounded-xl border border-kalpe-border bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
@@ -526,7 +626,7 @@ export function LocationPinPickerModal({
                 <input
                   value={mapsInput}
                   onChange={(e) => setMapsInput(e.target.value)}
-                  placeholder="https://maps.google.com/?q=10.48,-66.90"
+                  placeholder="Pegar enlace de Google Maps o Lat, Lng"
                   className="w-full rounded-xl border border-kalpe-border bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                 />
                 <button
@@ -542,16 +642,18 @@ export function LocationPinPickerModal({
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-100 px-3 py-2 text-xs dark:bg-slate-800">
             <span className="font-mono font-bold">
-              Lat: {lat.toFixed(6)} · Lng: {lng.toFixed(6)}
+              {hasPin ? `Lat: ${lat.toFixed(6)} · Lng: ${lng.toFixed(6)}` : 'Sin pin seleccionado — toca el mapa o usa «Mi GPS»'}
             </span>
-            <a
-              href={mapsInput || `https://www.google.com/maps?q=${lat},${lng}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-bold text-kalpe-teal hover:underline"
-            >
-              <Navigation className="h-3.5 w-3.5" /> Abrir Google Maps <ExternalLink className="h-3 w-3" />
-            </a>
+            {hasPin && (
+              <a
+                href={mapsInput || `https://www.google.com/maps?q=${lat},${lng}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-bold text-kalpe-teal hover:underline"
+              >
+                <Navigation className="h-3.5 w-3.5" /> Abrir Google Maps <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
           </div>
         </div>
 
@@ -561,18 +663,19 @@ export function LocationPinPickerModal({
           </button>
           <button
             type="button"
+            disabled={!hasPin && !address.trim()}
             onClick={() => {
               const picked: PickedLocation = {
-                address: address.trim() || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
-                mapsUrl: mapsInput.trim() || `https://www.google.com/maps?q=${lat},${lng}`,
-                lat,
-                lng,
+                address: address.trim() || (hasPin ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : ''),
+                mapsUrl: mapsInput.trim() || (hasPin ? `https://www.google.com/maps?q=${lat},${lng}` : ''),
+                lat: hasPin ? lat : 0,
+                lng: hasPin ? lng : 0,
               };
               onConfirm?.(picked);
               onSelect?.(picked);
               onClose();
             }}
-            className="rounded-xl bg-kalpe-navy px-4 py-2 text-xs font-bold text-white"
+            className="rounded-xl bg-kalpe-navy px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
           >
             Confirmar Ubicación
           </button>

@@ -187,7 +187,7 @@ export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify 
             >
               <Download className="h-3.5 w-3.5" /> CSV
             </button>
-            <button type="button" onClick={() => openForm()} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk">
+            <button type="button" data-tour-id="reception_add_fab" onClick={() => openForm()} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk">
               <Plus className="h-3.5 w-3.5" /> Nuevo Registro
             </button>
           </>
@@ -201,29 +201,31 @@ export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify 
         <StatTile label="Cerrados Hoy" value={String(logs.filter((l) => l.status === 'CERRADO' && l.logDate === todayIso()).length)} />
       </div>
 
-      <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar visitante, empresa, asunto, código documento..." resultCount={filtered.length}>
-        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-          <option value="TODOS">Tipo: Todos</option>
-          <option value="VISITANTE">Visitante</option>
-          <option value="LLAMADA">Llamada</option>
-          <option value="CORRESPONDENCIA">Correspondencia</option>
-          <option value="PAQUETE">Paquete</option>
-          <option value="CITA">Cita</option>
-        </select>
-        <select value={dirFilter} onChange={(e) => setDirFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-          <option value="TODOS">Sentido: Todos</option>
-          <option value="ENTRADA">Entrada</option>
-          <option value="SALIDA">Salida</option>
-          <option value="SEDE">En Sede</option>
-        </select>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-          <option value="TODOS">Estado: Todos</option>
-          <option value="EN_ESPERA">En espera</option>
-          <option value="ATENDIDO">Atendido</option>
-          <option value="ENTREGADO">Entregado</option>
-          <option value="CERRADO">Cerrado</option>
-        </select>
-      </SearchFilterBar>
+      <div data-tour-id="reception_search_input">
+        <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar visitante, empresa, asunto, código documento..." resultCount={filtered.length}>
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+            <option value="TODOS">Tipo: Todos</option>
+            <option value="VISITANTE">Visitante</option>
+            <option value="LLAMADA">Llamada</option>
+            <option value="CORRESPONDENCIA">Correspondencia</option>
+            <option value="PAQUETE">Paquete</option>
+            <option value="CITA">Cita</option>
+          </select>
+          <select value={dirFilter} onChange={(e) => setDirFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+            <option value="TODOS">Sentido: Todos</option>
+            <option value="ENTRADA">Entrada</option>
+            <option value="SALIDA">Salida</option>
+            <option value="SEDE">En Sede</option>
+          </select>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+            <option value="TODOS">Estado: Todos</option>
+            <option value="EN_ESPERA">En espera</option>
+            <option value="ATENDIDO">Atendido</option>
+            <option value="ENTREGADO">Entregado</option>
+            <option value="CERRADO">Cerrado</option>
+          </select>
+        </SearchFilterBar>
+      </div>
 
       {filtered.length === 0 ? (
         <EmptyState title="Sin registros en bitácora" subtitle="Registra visitantes, llamadas, correspondencia o valida documentos entrantes/salientes." />

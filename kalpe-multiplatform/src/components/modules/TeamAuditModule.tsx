@@ -415,7 +415,7 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 <button type="button" onClick={() => openCredForm()} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
                   <KeyRound className="h-3.5 w-3.5" /> Asignar Credencial
                 </button>
-                <button type="button" onClick={() => setCodeModal(true)} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk">
+                <button type="button" data-tour-id="team_scan_qr_button" onClick={() => setCodeModal(true)} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk">
                   <Plus className="h-3.5 w-3.5" /> Nuevo Código {company?.shortName}
                 </button>
               </>
@@ -425,18 +425,20 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       />
 
       {/* Exact 3 APK Tabs: Equipo | Roles y Áreas | Auditoría */}
-      <TabPills
-        active={tab}
-        onChange={(id) => {
-          setTab(id as typeof tab);
-          setSearch('');
-        }}
-        tabs={[
-          { id: 'team', label: 'Equipo', count: membersList.length, icon: <Users className="h-3.5 w-3.5" /> },
-          { id: 'roles', label: 'Roles y Áreas', count: BUILTIN_ROLES.length + customRoles.length, icon: <Shield className="h-3.5 w-3.5" /> },
-          { id: 'audit', label: 'Auditoría', count: companyAudit.length, icon: <ShieldCheck className="h-3.5 w-3.5" /> },
-        ]}
-      />
+      <div data-tour-id="team_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => {
+            setTab(id as typeof tab);
+            setSearch('');
+          }}
+          tabs={[
+            { id: 'team', label: 'Equipo', count: membersList.length, icon: <Users className="h-3.5 w-3.5" /> },
+            { id: 'roles', label: 'Roles y Áreas', count: BUILTIN_ROLES.length + customRoles.length, icon: <Shield className="h-3.5 w-3.5" /> },
+            { id: 'audit', label: 'Auditoría', count: companyAudit.length, icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+          ]}
+        />
+      </div>
 
       {tab === 'team' && (
         <div className="space-y-5">
@@ -742,12 +744,14 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
 
       {tab === 'audit' && (
         <div className="space-y-3">
-          <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar acción, documento, usuario..." resultCount={filteredAudit.length}>
-            <select value={auditModuleFilter} onChange={(e) => setAuditModuleFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-              <option value="TODOS">Módulo: Todos</option>
-              {auditModules.map((mod) => <option key={mod} value={mod}>{mod}</option>)}
-            </select>
-          </SearchFilterBar>
+          <div data-tour-id="audit_search_input">
+            <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar acción, documento, usuario..." resultCount={filteredAudit.length}>
+              <select value={auditModuleFilter} onChange={(e) => setAuditModuleFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+                <option value="TODOS">Módulo: Todos</option>
+                {auditModules.map((mod) => <option key={mod} value={mod}>{mod}</option>)}
+              </select>
+            </SearchFilterBar>
+          </div>
           <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">

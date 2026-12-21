@@ -447,6 +447,7 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
             </button>
             <button
               type="button"
+              data-tour-id="hr_add_fab"
               onClick={() => (tab === 'payroll' ? openPayForm() : openCandForm())}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
@@ -463,18 +464,20 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
         <StatTile label="Contratados" value={String(hiredCount)} helper="Incorporados a Personal y EPP" onClick={() => setTab('recruitment')} />
       </div>
 
-      <TabPills
-        active={tab}
-        onChange={(id) => {
-          setTab(id as typeof tab);
-          setSearch('');
-          setSubFilter('TODOS');
-        }}
-        tabs={[
-          { id: 'payroll', label: 'Nómina y Liquidaciones', count: companyPayroll.length, icon: <Wallet className="h-3.5 w-3.5" /> },
-          { id: 'recruitment', label: 'Selección y Reclutamiento', count: companyCands.length, icon: <UserPlus className="h-3.5 w-3.5" /> },
-        ]}
-      />
+      <div data-tour-id="hr_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => {
+            setTab(id as typeof tab);
+            setSearch('');
+            setSubFilter('TODOS');
+          }}
+          tabs={[
+            { id: 'payroll', label: 'Nómina y Liquidaciones', count: companyPayroll.length, icon: <Wallet className="h-3.5 w-3.5" /> },
+            { id: 'recruitment', label: 'Selección y Reclutamiento', count: companyCands.length, icon: <UserPlus className="h-3.5 w-3.5" /> },
+          ]}
+        />
+      </div>
 
       <SearchFilterBar
         search={search}

@@ -654,9 +654,14 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
               </button>
             )}
             {tab === 'fleet' && (
-              <button type="button" onClick={() => setShowCatManager((v) => !v)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
-                <Settings2 className="h-3.5 w-3.5" /> Categorías
-              </button>
+              <>
+                <button type="button" onClick={() => setShowCatManager((v) => !v)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
+                  <Settings2 className="h-3.5 w-3.5" /> Categorías
+                </button>
+                <button type="button" onClick={() => printMachineryScheduleDocument(tasks, technicians, filteredFleet, monthFilter || 'General', company, snapshot.noteTemplates)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
+                  <Printer className="h-3.5 w-3.5" /> PDF Flota
+                </button>
+              </>
             )}
             {tab === 'schedule' && (
               <>
@@ -680,6 +685,7 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             </button>
             <button
               type="button"
+              data-tour-id="machinery_primary_action_button"
               onClick={() => (tab === 'schedule' ? openTaskForm() : openAssetForm())}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
@@ -696,20 +702,22 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         <StatTile label="Mant. Pendientes" value={String(stats.pendingTasks)} tone="primary" />
       </div>
 
-      <TabPills
-        active={tab}
-        onChange={(id) => {
-          setTab(id as typeof tab);
-          setSearch('');
-          setStatusFilter('TODOS');
-        }}
-        tabs={[
-          { id: 'fleet', label: 'Flota Equipos', count: fleet.length, icon: <Wrench className="h-3.5 w-3.5" /> },
-          { id: 'schedule', label: 'Calendario Mantenimiento', count: tasks.length, icon: <CalendarDays className="h-3.5 w-3.5" /> },
-          { id: 'locations', label: 'Por Sede / Ubicación', count: locationGroups.length, icon: <MapPin className="h-3.5 w-3.5" /> },
-          { id: 'movements', label: 'Notas TR / RT', count: movements.length, icon: <ArrowLeftRight className="h-3.5 w-3.5" /> },
-        ]}
-      />
+      <div data-tour-id="machinery_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => {
+            setTab(id as typeof tab);
+            setSearch('');
+            setStatusFilter('TODOS');
+          }}
+          tabs={[
+            { id: 'fleet', label: 'Flota Equipos', count: fleet.length, icon: <Wrench className="h-3.5 w-3.5" /> },
+            { id: 'schedule', label: 'Calendario Mantenimiento', count: tasks.length, icon: <CalendarDays className="h-3.5 w-3.5" /> },
+            { id: 'locations', label: 'Por Sede / Ubicación', count: locationGroups.length, icon: <MapPin className="h-3.5 w-3.5" /> },
+            { id: 'movements', label: 'Notas TR / RT', count: movements.length, icon: <ArrowLeftRight className="h-3.5 w-3.5" /> },
+          ]}
+        />
+      </div>
 
       {tab === 'fleet' && showCatManager && (
         <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs space-y-2.5">

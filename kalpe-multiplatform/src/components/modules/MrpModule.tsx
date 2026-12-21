@@ -246,6 +246,7 @@ export const MrpModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
             </button>
             <button
               type="button"
+              data-tour-id="add_dotation_fab"
               onClick={() => {
                 setClientId(companyClients[0]?.id || '');
                 setSku(companyProducts[0]?.sku || '');
@@ -266,17 +267,19 @@ export const MrpModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
         <StatTile label="Clientes Activos" value={String(companyClients.filter((c) => c.active !== false).length)} />
       </div>
 
-      <TabPills
-        active={tab}
-        onChange={(id) => {
-          setTab(id as typeof tab);
-          setSearch('');
-        }}
-        tabs={[
-          { id: 'projection', label: 'Proyección MRP (Déficit vs Stock)', count: mrpRows.length },
-          { id: 'dotations', label: 'Dotaciones por Cliente', count: companyDotations.length },
-        ]}
-      />
+      <div data-tour-id="mrp_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => {
+            setTab(id as typeof tab);
+            setSearch('');
+          }}
+          tabs={[
+            { id: 'projection', label: 'Proyección MRP (Déficit vs Stock)', count: mrpRows.length },
+            { id: 'dotations', label: 'Dotaciones por Cliente', count: companyDotations.length },
+          ]}
+        />
+      </div>
 
       <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar SKU, producto o cliente...">
         {tab === 'projection' && (

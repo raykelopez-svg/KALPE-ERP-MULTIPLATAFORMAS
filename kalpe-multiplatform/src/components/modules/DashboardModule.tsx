@@ -3,38 +3,53 @@ import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
   AlertTriangle,
-  ArrowRight,
   BarChart3,
+  Bot,
   Building2,
   CheckCircle2,
   ClipboardList,
   Download,
-  FileText,
   FileSpreadsheet,
+  FileText,
   HardHat,
   Landmark,
+  Paperclip,
   Printer,
   QrCode,
+  Send,
   ShoppingCart,
+  Sparkles,
   Truck,
   Users,
   Wrench,
+  X,
 } from 'lucide-react';
 import type { Company, DocumentLineItem, ErpModuleId, ErpRole, ErpSnapshot, ImportEntityType } from '../../lib/types';
 import { createPurchaseRequest } from '../../lib/erpService';
 import {
+  type AttachedAiDocument,
+  type ExecutiveAiMode,
+  prepareAttachedAiDocument,
+  streamExecutiveBriefing,
+  type UserEnergyLevel,
+} from '../../lib/aiService';
+import {
   belongsToCompanyAccessRequest,
+  buildInventoryPreviewSheets,
   classifyProductRubro,
+  exportInventoryXlsx,
   exportRowsToCsv,
   formatBs,
   formatQty,
   formatUsd,
   getCompanyScopedWorkers,
+  INVENTORY_EXPORT_GROUPS,
+  type InventoryExportGroup,
   printExecutiveSummaryPdf,
   todayIso,
 } from '../../lib/formatters';
 import { APK_DEPARTMENT_ORDER, getAllowedNavItems } from '../AppShell';
-import { CompanyLogoBadge, InlineBarChart, StatTile, StatusBadge } from '../UiPrimitives';
+import { CompanyLogoBadge, InlineBarChart, ModalDialog, StatTile, StatusBadge } from '../UiPrimitives';
 
 interface Props {
   db: Firestore;
@@ -63,6 +78,21 @@ export const DashboardModule: React.FC<Props> = ({
   const wid = snapshot.workspace?.id || '';
   const bcvRate = snapshot.settings?.bcvRate || 45;
   const [creatingCriticalOc, setCreatingCriticalOc] = useState(false);
+
+  // Multi-sheet Excel export modal state
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportGroup, setExportGroup] = useState<InventoryExportGroup>('ALL_SEPARATED');
+  const [previewSheetIdx, setPreviewSheetIdx] = useState(0);
+
+  // Asesor Gerencial IA 3-en-1 modal state
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [aiMode, setAiMode] = useState<ExecutiveAiMode>('INTEGRAL_3_EN_1');
+  const [aiEnergy, setAiEnergy] = useState<UserEnergyLevel>('ESTABLE');
+  const [aiQuestion, setAiQuestion] = useState('');
+  const [aiAttachment, setAiAttachment] = useState<AttachedAiDocument | null>(null);
+  const [aiOutput, setAiOutput] = useState('');
+  const [aiStreaming, setAiStreaming] = useState(false);
+  const [aiError, setAiError] = useState('');
 
   const data = useMemo(() => {
     const products = snapshot.products.filter((p) => p.companyId === cid);
@@ -232,6 +262,101 @@ export const DashboardModule: React.FC<Props> = ({
     onNotify(`Inventario CSV exportado (${data.products.length} SKUs).`);
   };
 
+  const companySpecialServices = useMemo(
+    () => snapshot.specialServices.filter((s) => s.companyId === cid),
+    [snapshot.specialServices, cid]
+  );
+
+  const exportPreviewSheets = useMemo(
+    () =>
+      exportModalOpen
+        ? buildInventoryPreviewSheets(
+            company,
+            bcvRate,
+            data.products,
+            data.machinery,
+            companySpecialServices,
+            exportGroup
+          )
+        : [],
+    [exportModalOpen, company, bcvRate, data.products, data.machinery, companySpecialServices, exportGroup]
+  );
+
+  const handleExportXlsx = () => {
+    const filename = exportInventoryXlsx(
+      company,
+      bcvRate,
+      data.products,
+      data.machinery,
+      companySpecialServices,
+      exportGroup
+    );
+    onNotify(`Archivo ${filename} exportado.`);
+    setExportModalOpen(false);
+  };
+
+  const handleAttachAiFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const prepared = await prepareAttachedAiDocument(file);
+      setAiAttachment(prepared);
+      onNotify(`Documento adjunto: ${prepared.fileName}`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo adjuntar archivo', 'error');
+    }
+  };
+
+  const handleRunExecutiveAi = async (overrideQuestion?: string) => {
+    if (!company || aiStreaming) return;
+    setAiStreaming(true);
+    setAiError('');
+    setAiOutput('');
+    try {
+      await streamExecutiveBriefing({
+        company,
+        products: data.products,
+        pendingRequests: data.pendingPurchases,
+        suppliers: snapshot.suppliers,
+        vendorInvoices: snapshot.vendorInvoices.filter((i) => i.companyId === cid),
+        workers: data.activeWorkers,
+        machineryAssets: data.machinery,
+        maintenanceTasks: snapshot.maintenanceTasks.filter((t) => t.companyId === cid),
+        specialServices: companySpecialServices,
+        salesOpportunities: snapshot.salesOpportunities.filter((s) => s.companyId === cid),
+        bcvRate,
+        mode: aiMode,
+        energyLevel: aiEnergy,
+        customQuestion: overrideQuestion ?? aiQuestion,
+        attachedDocument: aiAttachment,
+        onChunk: (txt) => setAiOutput(txt),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo consultar al Asesor IA';
+      setAiError(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setAiStreaming(false);
+    }
+  };
+
+  const printAiBriefWindow = () => {
+    if (!aiOutput.trim()) return;
+    const win = window.open('', '_blank', 'width=860,height=720');
+    if (!win) {
+      window.print();
+      return;
+    }
+    const escaped = aiOutput
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/\n/g, '<br/>');
+    win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>Briefing IA — ${company?.shortName || 'Kalpe'}</title><style>body{font-family:'Plus Jakarta Sans',system-ui,sans-serif;padding:28px 36px;color:#111827;line-height:1.55;}h1{color:#1B365D;border-bottom:2px solid #1B365D;padding-bottom:8px;font-size:18px;}</style></head><body><h1>Asesor Gerencial IA — ${company?.name || 'Kalpe'} (${todayIso()})</h1><p><strong>Modo:</strong> ${aiMode} · <strong>Energía:</strong> ${aiEnergy} · <strong>Tasa BCV:</strong> Bs. ${bcvRate.toFixed(2)}</p><div>${escaped}</div><script>window.onload=()=>window.print();</script></body></html>`);
+    win.document.close();
+  };
+
   const handleGenerateCriticalPurchase = async () => {
     if (!company || !wid || data.lowStock.length === 0) return;
     setCreatingCriticalOc(true);
@@ -319,7 +444,15 @@ export const DashboardModule: React.FC<Props> = ({
         </div>
 
         {/* Quick Actions Strip matching APK */}
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div data-tour-id="dashboard_quick_actions" className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            data-tour-id="dashboard_ai_advisor_btn"
+            onClick={() => setAiModalOpen(true)}
+            className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#2563EB] px-3.5 py-2 text-xs font-extrabold text-white shadow-sm hover:opacity-95"
+          >
+            <Sparkles className="h-3.5 w-3.5" /> Asesor Gerencial IA (3-en-1)
+          </button>
           {onOpenImport && (
             <button
               type="button"
@@ -331,10 +464,11 @@ export const DashboardModule: React.FC<Props> = ({
           )}
           <button
             type="button"
-            onClick={handleExportInventoryCsv}
+            data-tour-id="dashboard_export_xlsx_btn"
+            onClick={() => { setPreviewSheetIdx(0); setExportModalOpen(true); }}
             className="flex items-center gap-1.5 rounded-xl bg-[#10B981] px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95"
           >
-            <Download className="h-3.5 w-3.5" /> Exportar
+            <Download className="h-3.5 w-3.5" /> Exportar Excel / CSV
           </button>
           {allowedIds.has('mrp') && (
             <button
@@ -817,6 +951,264 @@ export const DashboardModule: React.FC<Props> = ({
           })}
         </div>
       </div>
+
+      {/* Multi-sheet Excel (.xlsx) Export Modal (1:1 APK InventoryExcelExporter) */}
+      <ModalDialog
+        open={exportModalOpen}
+        title="Exportador Multi-Hoja Excel (.xlsx) y CSV"
+        subtitle={`Selecciona el formato de libro Excel para ${company?.name || 'la empresa activa'}`}
+        size="xl"
+        onClose={() => setExportModalOpen(false)}
+      >
+        <div className="space-y-4 text-xs">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {INVENTORY_EXPORT_GROUPS.map((g) => (
+              <button
+                key={g.code}
+                type="button"
+                onClick={() => { setExportGroup(g.code); setPreviewSheetIdx(0); }}
+                className={`rounded-xl border p-3 text-left transition ${
+                  exportGroup === g.code
+                    ? 'border-kalpe-primary bg-kalpe-primary-soft/40'
+                    : 'border-kalpe-border bg-kalpe-bg/40 hover:border-kalpe-primary/60'
+                }`}
+              >
+                <div className="font-bold text-kalpe-ink">{g.label}</div>
+                <div className="mt-0.5 line-clamp-2 text-[11px] text-kalpe-inkMuted">{g.subtitle}</div>
+              </button>
+            ))}
+          </div>
+
+          {exportPreviewSheets.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-kalpe-border bg-kalpe-bg/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold">Vista Previa ({exportPreviewSheets.length} hoja(s))</span>
+                <div className="flex flex-wrap gap-1">
+                  {exportPreviewSheets.map((sh, idx) => (
+                    <button
+                      key={sh.sheetName}
+                      type="button"
+                      onClick={() => setPreviewSheetIdx(idx)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                        previewSheetIdx === idx
+                          ? 'bg-kalpe-primary text-kalpe-primaryInk'
+                          : 'border border-kalpe-border bg-kalpe-surface'
+                      }`}
+                    >
+                      {sh.sheetName} ({sh.rows.length})
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {(() => {
+                const activeSheet = exportPreviewSheets[previewSheetIdx] || exportPreviewSheets[0];
+                if (!activeSheet) return null;
+                return (
+                  <div className="max-h-56 overflow-auto rounded-xl border border-kalpe-border bg-kalpe-surface">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
+                        <tr>
+                          {activeSheet.headers.map((h) => (
+                            <th key={h} className="whitespace-nowrap px-2.5 py-1.5">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-kalpe-border">
+                        {activeSheet.rows.slice(0, 12).map((row, ri) => (
+                          <tr key={ri}>
+                            {row.map((cell, ci) => (
+                              <td key={ci} className="whitespace-nowrap px-2.5 py-1.5">{cell}</td>
+                            ))}
+                          </tr>
+                        ))}
+                        {activeSheet.rows.length === 0 && (
+                          <tr>
+                            <td colSpan={activeSheet.headers.length} className="py-6 text-center text-kalpe-inkMuted">
+                              Sin registros en esta hoja para el grupo elegido.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button type="button" onClick={() => setExportModalOpen(false)} className="rounded-xl border border-kalpe-border px-4 py-2 font-semibold">
+              Cerrar
+            </button>
+            <button type="button" onClick={handleExportInventoryCsv} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-4 py-2 font-bold">
+              <Download className="h-3.5 w-3.5" /> Descargar CSV Simple
+            </button>
+            <button type="button" onClick={handleExportXlsx} className="flex items-center gap-1.5 rounded-xl bg-kalpe-emerald px-4 py-2 font-bold text-white">
+              <FileSpreadsheet className="h-3.5 w-3.5" /> Descargar Excel (.xlsx)
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
+
+      {/* Asesor Gerencial IA 3-en-1 Modal (1:1 APK ExecutiveAiAdvisorSheet) */}
+      <ModalDialog
+        open={aiModalOpen}
+        title="Asesor Gerencial IA Unificado (3-en-1)"
+        subtitle={`CEO Crítico + Enfoque de Energía + Ideas Frescas con datos en vivo de ${company?.shortName || 'Empresa'}`}
+        size="xl"
+        onClose={() => setAiModalOpen(false)}
+      >
+        <div className="space-y-4 text-xs">
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="space-y-1.5 rounded-xl border border-kalpe-border bg-kalpe-bg/40 p-3">
+              <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Modo Estratégico</div>
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  { id: 'INTEGRAL_3_EN_1', label: '3-en-1 Integral' },
+                  { id: 'CEO_CRITICO', label: 'CEO Crítico' },
+                  { id: 'ENFOQUE_ENERGIA', label: 'Enfoque Energía' },
+                  { id: 'IDEAS_FRESCAS', label: '5 Ideas Frescas' },
+                ] as Array<{ id: ExecutiveAiMode; label: string }>).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setAiMode(m.id)}
+                    className={`rounded-full px-3 py-1 font-bold transition ${
+                      aiMode === m.id
+                        ? 'bg-kalpe-primary text-kalpe-primaryInk'
+                        : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 rounded-xl border border-kalpe-border bg-kalpe-bg/40 p-3">
+              <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Nivel de Energía Directivo</div>
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  { id: 'AGUDO', label: '🔴 Agudo (Alta)' },
+                  { id: 'ESTABLE', label: '🟡 Estable (Media)' },
+                  { id: 'AGOTADO', label: '🟢 Agotado (Baja)' },
+                ] as Array<{ id: UserEnergyLevel; label: string }>).map((en) => (
+                  <button
+                    key={en.id}
+                    type="button"
+                    onClick={() => setAiEnergy(en.id)}
+                    className={`rounded-full px-3 py-1 font-bold transition ${
+                      aiEnergy === en.id
+                        ? 'bg-kalpe-emerald text-white'
+                        : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted'
+                    }`}
+                  >
+                    {en.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              'Auditar flujo de caja, CxP y retenciones SENIAT',
+              'Plan de reposición urgente para stock crítico',
+              'Prioridades operativas de flota y personal hoy',
+              'Ideas frescas para subir rentabilidad comercial',
+            ].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => {
+                  setAiQuestion(preset);
+                  void handleRunExecutiveAi(preset);
+                }}
+                disabled={aiStreaming}
+                className="rounded-full border border-kalpe-primary/40 bg-kalpe-primary-soft/30 px-3 py-1 text-[11px] font-semibold text-kalpe-primary hover:bg-kalpe-primary-soft/60 disabled:opacity-50"
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-2">
+            <textarea
+              rows={2}
+              value={aiQuestion}
+              onChange={(e) => setAiQuestion(e.target.value)}
+              placeholder="Pregunta o instrucción directa al Asesor IA (opcional — si la dejas vacía genera el briefing general en vivo)..."
+              className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt p-3 text-xs text-kalpe-ink focus:border-kalpe-primary focus:outline-none"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 font-bold hover:border-kalpe-primary">
+                  <Paperclip className="h-3.5 w-3.5 text-kalpe-primary" />
+                  Adjuntar PDF / Excel / Foto
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.webp,.txt"
+                    className="hidden"
+                    onChange={handleAttachAiFile}
+                  />
+                </label>
+                {aiAttachment && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-kalpe-primary-soft/50 px-2.5 py-1 text-[11px] font-bold text-kalpe-primary">
+                    {aiAttachment.fileName}
+                    <button type="button" onClick={() => setAiAttachment(null)} aria-label="Quitar adjunto">
+                      <X className="h-3 w-3 text-kalpe-crimson" />
+                    </button>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {aiOutput && (
+                  <button
+                    type="button"
+                    onClick={printAiBriefWindow}
+                    className="flex items-center gap-1.5 rounded-xl border border-kalpe-border px-3 py-2 font-bold"
+                  >
+                    <Printer className="h-3.5 w-3.5" /> Imprimir Brief
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={aiStreaming}
+                  onClick={() => void handleRunExecutiveAi()}
+                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#2563EB] px-4 py-2 font-bold text-white disabled:opacity-60"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {aiStreaming ? 'Analizando ERP...' : 'Generar Análisis IA'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {aiError && (
+            <div className="rounded-xl border border-kalpe-crimson/40 bg-kalpe-crimson/10 p-3 text-xs text-kalpe-crimson">
+              {aiError}
+            </div>
+          )}
+
+          <div className="min-h-[200px] max-h-[340px] overflow-y-auto rounded-2xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-4">
+            {!aiOutput && !aiStreaming ? (
+              <div className="flex flex-col items-center justify-center py-10 text-center text-kalpe-inkMuted">
+                <Bot className="mb-2 h-8 w-8 text-kalpe-primary" />
+                <div className="font-bold text-kalpe-ink">Listo para auditar {company?.name || 'tu empresa'}</div>
+                <p className="mt-1 max-w-md text-[11px]">
+                  Selecciona tu nivel de energía, elige un enfoque o adjunta un presupuesto/factura/Excel y presiona «Generar Análisis IA».
+                </p>
+              </div>
+            ) : (
+              <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-kalpe-ink">
+                {aiOutput}
+                {aiStreaming ? ' ▌' : ''}
+              </pre>
+            )}
+          </div>
+        </div>
+      </ModalDialog>
     </div>
   );
 };

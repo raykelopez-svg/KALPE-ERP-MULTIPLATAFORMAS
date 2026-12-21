@@ -76,8 +76,8 @@ export const MarketModule: React.FC<Props> = ({ db, user, snapshot, onNotify }) 
   const [vZones, setVZones] = useState('Caracas, Valencia, Maracay');
   const [vAddr, setVAddr] = useState('');
   const [vMaps, setVMaps] = useState('');
-  const [vLat, setVLat] = useState(10.4806);
-  const [vLng, setVLng] = useState(-66.9036);
+  const [vLat, setVLat] = useState(0);
+  const [vLng, setVLng] = useState(0);
   const [vPinOpen, setVPinOpen] = useState(false);
 
   // Portal Publish Listing
@@ -239,17 +239,19 @@ export const MarketModule: React.FC<Props> = ({ db, user, snapshot, onNotify }) 
         <StatTile label="RFQs & Órdenes" value={`${snapshot.marketRfqs.length} / ${snapshot.marketOrders.length}`} tone="amber" />
       </div>
 
-      <TabPills
-        active={tab}
-        onChange={(id) => { setTab(id as typeof tab); setSearch(''); }}
-        tabs={[
-          { id: 'catalog', label: 'Explorar Catálogo B2B', count: snapshot.marketListings.length },
-          { id: 'vendors', label: 'Proveedores y VIP', count: snapshot.marketVendors.length },
-          { id: 'rfqs', label: 'Licitaciones (RFQ)', count: snapshot.marketRfqs.length },
-          { id: 'orders', label: 'Órdenes B2B', count: snapshot.marketOrders.length },
-          { id: 'portal', label: 'Mi Portal Proveedor' },
-        ]}
-      />
+      <div data-tour-id="market_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => { setTab(id as typeof tab); setSearch(''); }}
+          tabs={[
+            { id: 'catalog', label: 'Explorar Catálogo B2B', count: snapshot.marketListings.length },
+            { id: 'vendors', label: 'Proveedores y VIP', count: snapshot.marketVendors.length },
+            { id: 'rfqs', label: 'Licitaciones (RFQ)', count: snapshot.marketRfqs.length },
+            { id: 'orders', label: 'Órdenes B2B', count: snapshot.marketOrders.length },
+            { id: 'portal', label: 'Mi Portal Proveedor' },
+          ]}
+        />
+      </div>
 
       {tab !== 'portal' && (
         <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar producto, proveedor, SKU o zona..." />

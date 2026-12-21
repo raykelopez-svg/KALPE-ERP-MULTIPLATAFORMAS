@@ -4,6 +4,7 @@ import type { Firestore } from 'firebase/firestore';
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   Edit3,
   Globe2,
   MapPin,
@@ -24,6 +25,7 @@ import {
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
 import {
+  exportRowsToCsv,
   formatUsd,
   normalizeSearch,
   printSalesProposalDocument,
@@ -94,6 +96,34 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
 
   const companyClients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
   const companyProducts = useMemo(() => snapshot.products.filter((p) => p.companyId === cid), [snapshot.products, cid]);
+  const allQuotableProducts = useMemo(() => {
+    const bySku = new Map<string, Product>();
+    for (const p of companyProducts) bySku.set(p.sku.toUpperCase(), p);
+    for (const p of snapshot.products) {
+      const k = p.sku.toUpperCase();
+      if (!bySku.has(k)) bySku.set(k, { ...p, currentStock: 0 });
+    }
+    for (const sp of snapshot.supplierPrices) {
+      const k = sp.productSku.toUpperCase();
+      if (!bySku.has(k)) {
+        bySku.set(k, {
+          id: `sp_${k}`,
+          userId: sp.userId || user.uid,
+          companyId: cid,
+          sku: k,
+          category: 'PROVEEDORES',
+          description: sp.productDescription || k,
+          uom: 'UND',
+          ivaPercent: 16,
+          averageCostUsd: sp.includesIva ? Number((sp.unitPriceUsd / 1.16).toFixed(2)) : sp.unitPriceUsd,
+          minStock: 0,
+          currentStock: 0,
+          specs: sp.presentation || '',
+        });
+      }
+    }
+    return Array.from(bySku.values()).sort((a, b) => a.description.localeCompare(b.description));
+  }, [companyProducts, snapshot.products, snapshot.supplierPrices, cid, user.uid]);
   const opps = useMemo(() => snapshot.salesOpportunities.filter((o) => o.companyId === cid), [snapshot.salesOpportunities, cid]);
   const filteredOpps = useMemo(() => {
     const q = normalizeSearch(search);
@@ -351,9 +381,39 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
         title="Ventas, Cotizaciones Comerciales y Licitaciones"
         subtitle={`Propuestas con directorio B2B, alertas de faltante de stock, RFQ a Market y coordinación post-cierre en 4 áreas para ${company?.name || ''}`}
         actions={
-          <button type="button" onClick={() => openForm()} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk">
-            <Plus className="h-3.5 w-3.5" /> Nueva Propuesta Comercial
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                exportRowsToCsv(
+                  `ventas_${company?.shortName || 'kalpe'}.csv`,
+                  ['Código', 'Cliente', 'RIF', 'Tipo', 'Etapa', 'Monto USD', 'MRR USD', 'Margen %', 'Cierre Est.'],
+                  filteredOpps.map((o) => [
+                    o.proposalCode,
+                    o.clientName,
+                    o.clientRif || '',
+                    o.opportunityType,
+                    o.stage,
+                    o.estimatedAmountUsd.toFixed(2),
+                    (o.monthlyRecurringUsd || 0).toFixed(2),
+                    o.marginPercent ?? 0,
+                    o.expectedCloseDate || '',
+                  ])
+                )
+              }
+              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
+            >
+              <Download className="h-3.5 w-3.5" /> CSV
+            </button>
+            <button
+              type="button"
+              data-tour-id="sales_add_fab"
+              onClick={() => openForm()}
+              className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
+            >
+              <Plus className="h-3.5 w-3.5" /> Nueva Propuesta Comercial
+            </button>
+          </div>
         }
       />
 
@@ -364,11 +424,13 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
         <StatTile label="Propuestas Activas" value={String(opps.length)} />
       </div>
 
-      <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar cliente, RIF, código, alcance...">
-        <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-          <option value="TODOS">Etapa: Todas</option><option value="PROSPECTO">Prospecto</option><option value="COTIZADO">Cotizado</option><option value="NEGOCIACION">Negociación</option><option value="GANADO">Ganado</option><option value="PERDIDO">Perdido</option>
-        </select>
-      </SearchFilterBar>
+      <div data-tour-id="sales_search_input">
+        <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar cliente, RIF, código, alcance...">
+          <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+            <option value="TODOS">Etapa: Todas</option><option value="PROSPECTO">Prospecto</option><option value="COTIZADO">Cotizado</option><option value="NEGOCIACION">Negociación</option><option value="GANADO">Ganado</option><option value="PERDIDO">Perdido</option>
+          </select>
+        </SearchFilterBar>
+      </div>
 
       {filteredOpps.length === 0 ? (
         <EmptyState title="Sin propuestas comerciales" subtitle="Registra propuestas con directorio completo, verifica stock en almacén y ejecuta cierres GANADO en 4 departamentos." />
@@ -511,15 +573,26 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
 
           <div className="grid gap-3 lg:grid-cols-2">
             <div className="space-y-1.5 rounded-xl border border-kalpe-border p-3">
-              <div className="font-bold">Agregar Productos / Insumos desde Inventario</div>
-              <input value={skuSearch} onChange={(e) => setSkuSearch(e.target.value)} placeholder="Buscar SKU..." className={inputCls} />
-              <div className="max-h-40 space-y-1 overflow-y-auto">
-                {companyProducts.filter((p) => !skuSearch || normalizeSearch(`${p.sku} ${p.description}`).includes(normalizeSearch(skuSearch))).slice(0, 20).map((p) => (
-                  <button key={p.id} type="button" onClick={() => addItem(p)} className="flex w-full justify-between rounded-lg border border-kalpe-border px-2 py-1 text-left hover:border-kalpe-primary">
-                    <span className="truncate">{p.sku} — {p.description} <span className="text-[10px] text-kalpe-inkMuted">(Stock: {p.currentStock})</span></span>
-                    <span className="font-mono font-bold text-kalpe-primary">+</span>
-                  </button>
-                ))}
+              <div className="flex items-center justify-between font-bold">
+                <span>Agregar Productos / Insumos (Catálogo + Proveedores)</span>
+                <span className="font-mono text-[10px] text-kalpe-inkMuted">{allQuotableProducts.length} SKUs</span>
+              </div>
+              <input value={skuSearch} onChange={(e) => setSkuSearch(e.target.value)} placeholder="Buscar SKU o descripción..." className={inputCls} />
+              <div className="max-h-44 space-y-1 overflow-y-auto">
+                {allQuotableProducts
+                  .filter((p) => !skuSearch || normalizeSearch(`${p.sku} ${p.description} ${p.category}`).includes(normalizeSearch(skuSearch)))
+                  .slice(0, 60)
+                  .map((p) => (
+                    <button key={p.id} type="button" onClick={() => addItem(p)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-kalpe-border px-2 py-1 text-left hover:border-kalpe-primary">
+                      <span className="truncate">
+                        <strong className="font-mono text-kalpe-primary">{p.sku}</strong> — {p.description}{' '}
+                        <span className={`text-[10px] font-bold ${p.currentStock > 0 ? 'text-kalpe-emerald' : 'text-kalpe-amber'}`}>
+                          (Stock: {p.currentStock})
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-mono font-bold text-kalpe-primary">+</span>
+                    </button>
+                  ))}
               </div>
             </div>
             <div className="space-y-1.5 rounded-xl border border-kalpe-border p-3">

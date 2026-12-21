@@ -53,6 +53,7 @@ import {
   companyCodeTag,
   generateSaltHex,
   hashMemberPasswordSha256,
+  hashWorkspacePinSha256,
   makeSafeId,
   normalizeUsername,
   stripBase64Prefix,
@@ -153,6 +154,272 @@ export async function createBlankWorkspace(
 
   await batch.commit();
   return workspaceId;
+}
+
+export async function createDemoWorkspace(
+  db: Firestore,
+  user: User,
+  bcvRate = 48.5
+): Promise<string> {
+  const workspaceId = makeSafeId('ws');
+  const cmp1 = makeSafeId('cmp');
+  const cmp2 = makeSafeId('cmp');
+  const displayName = (user.displayName || user.email || 'Gerencia').slice(0, 100);
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'workspaces', workspaceId), {
+    ownerUid: user.uid,
+    name: 'Grupo Demo Kalpe Corporativo',
+    ownerName: displayName,
+    description: 'Entorno de prueba con 2 empresas aisladas, catálogos, dotaciones, nómina y flota',
+    memberUids: [user.uid],
+    memberRoles: { [user.uid]: 'GERENCIA' },
+    memberNames: { [user.uid]: displayName },
+    memberEmails: { [user.uid]: user.email || '' },
+    memberCompanyIds: { [user.uid]: cmp1 },
+    lastJoinCode: '',
+    active: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(wsDoc(db, workspaceId, 'companies', cmp1), {
+    userId: user.uid,
+    name: 'SERVICIOS DEMO MANSERCA, C.A.',
+    shortName: 'MANSERCA-DEMO',
+    rif: 'J-31261844-2',
+    fiscalAddress: 'Av. Principal Industrial, Centro Empresarial Torre B',
+    withholdingAgent: true,
+    withholdingPercent: 75,
+    warehouseName: 'Almacén Central Demo',
+    prefixOc: 'OC',
+    prefixNe: 'NE',
+    nextNeNumber: 1,
+    nextOcNumber: 1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(wsDoc(db, workspaceId, 'companies', cmp2), {
+    userId: user.uid,
+    name: 'CORPORACION OPERATIVA KALPE, C.A.',
+    shortName: 'KALPE-OPS',
+    rif: 'J-40873837-6',
+    fiscalAddress: 'Zona Industrial Norte, Galpón 4',
+    withholdingAgent: true,
+    withholdingPercent: 75,
+    warehouseName: 'Almacén Norte Demo',
+    prefixOc: 'OC-K',
+    prefixNe: 'NE-K',
+    nextNeNumber: 1,
+    nextOcNumber: 1,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(wsDoc(db, workspaceId, 'settings', 'global'), {
+    userId: user.uid,
+    bcvRate,
+    bcvLastSyncDate: todayIso(),
+    bcvSource: 'MANUAL',
+    activeCompanyId: cmp1,
+    seeded: true,
+    dataVersion: 'demo_v1',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  const demoProducts = [
+    { sku: 'QUI-CLORO-01', category: 'Químicos y Limpieza', description: 'Cloro Industrial Concentrado 20L', uom: 'CUÑ', ivaPercent: 16, averageCostUsd: 18.5, minStock: 10, currentStock: 28, specs: 'Hipoclorito al 5.25%' },
+    { sku: 'QUI-DESINF-02', category: 'Químicos y Limpieza', description: 'Desinfectante Bactericida Pino 20L', uom: 'CUÑ', ivaPercent: 16, averageCostUsd: 16.0, minStock: 12, currentStock: 8, specs: 'Uso industrial alto tráfico' },
+    { sku: 'EPP-BOTA-42', category: 'EPP', description: 'Botas de Seguridad Puntera Acero T-42', uom: 'PAR', ivaPercent: 16, averageCostUsd: 24.0, minStock: 6, currentStock: 14, specs: 'Dieléctrica antideslizante' },
+    { sku: 'UN24-CAM-L', category: 'Uniformes Nuevos', description: 'Chemise Operativo Azul Marino T-L (UN24)', uom: 'UND', ivaPercent: 16, averageCostUsd: 11.5, minStock: 10, currentStock: 22, specs: 'Algodón bordado' },
+    { sku: 'MAT-MOPA-01', category: 'Productos y Materiales', description: 'Mopa Microfibra Industrial 45cm', uom: 'UND', ivaPercent: 16, averageCostUsd: 4.8, minStock: 15, currentStock: 35, specs: 'Lavable alta resistencia' },
+  ];
+  demoProducts.forEach((p) => {
+    batch.set(wsDoc(db, workspaceId, 'products', makeSafeId('prd')), {
+      userId: user.uid,
+      companyId: cmp1,
+      ...p,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+
+  const supId = makeSafeId('sup');
+  batch.set(wsDoc(db, workspaceId, 'suppliers', supId), {
+    userId: user.uid,
+    name: 'DISTRIBUIDORA QUIMICA CENTRAL, C.A.',
+    rif: 'J-30554210-1',
+    paymentTerms: 'CREDITO 15 DIAS',
+    pricesIncludeIva: false,
+    minOrderUsd: 120,
+    logisticsMode: 'DELIVERY_GRATIS',
+    fixedFreightUsd: 0,
+    corridor: 'Corredor Centro-Norte',
+    distanceKm: 8.5,
+    travelMinutes: 25,
+    phone: '0412-5550101',
+    address: 'Av. Fuerzas Armadas, Edif. Comercial Local 3',
+    contactName: 'Carlos Mendoza',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(wsDoc(db, workspaceId, 'supplier_prices', makeSafeId('spr')), {
+    userId: user.uid,
+    productSku: 'QUI-CLORO-01',
+    productDescription: 'Cloro Industrial Concentrado 20L',
+    supplierId: supId,
+    supplierName: 'DISTRIBUIDORA QUIMICA CENTRAL, C.A.',
+    unitPriceUsd: 17.8,
+    includesIva: false,
+    presentation: 'Cuñete 20 Litros',
+    notes: 'Precio convenio demo',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  const cliId = makeSafeId('cli');
+  batch.set(wsDoc(db, workspaceId, 'clients', cliId), {
+    userId: user.uid,
+    companyId: cmp1,
+    name: 'PLANTA ALIMENTOS HORIZONTE',
+    legalName: 'ALIMENTOS HORIZONTE INDUSTRIAS, C.A.',
+    rif: 'J-30998877-4',
+    address: 'Zona Industrial Sur Parcela 14',
+    fiscalAddress: 'Zona Industrial Sur Parcela 14',
+    active: true,
+    contactName: 'Ing. María Pérez',
+    contactPhone: '0414-5550202',
+    dotationSummary: 'QUI-CLORO-01:4 | QUI-DESINF-02:3 | MAT-MOPA-01:5',
+    assignedLeaderName: 'PEDRO RAMIREZ',
+    operatorCount: 8,
+    utilityCount: 2,
+    vacationerCount: 1,
+    uniformType: 'Uniforme Completo + EPP',
+    eppFrequency: 'TRIMESTRAL',
+    workStartTime: '07:00',
+    workEndTime: '16:00',
+    workDaysPattern: 'Lun-Vie',
+    isInterdiario: false,
+    visitDurationMinutes: 60,
+    corporateEmails: ['operaciones@horizonte.com'],
+    contacts: [{ name: 'Ing. María Pérez', role: 'Gerente de Planta', phone: '0414-5550202', email: 'operaciones@horizonte.com', isPrimary: true }],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(wsDoc(db, workspaceId, 'client_dotations', makeSafeId('dot')), {
+    userId: user.uid,
+    companyId: cmp1,
+    clientId: cliId,
+    clientName: 'PLANTA ALIMENTOS HORIZONTE',
+    productSku: 'QUI-CLORO-01',
+    productDescription: 'Cloro Industrial Concentrado 20L',
+    monthlyQuantity: 4,
+    frequency: 'MENSUAL',
+    nextDeliveryDate: todayIso(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(wsDoc(db, workspaceId, 'workers', makeSafeId('wrk')), {
+    userId: user.uid,
+    companyId: cmp1,
+    companyName: 'SERVICIOS DEMO MANSERCA, C.A.',
+    cedula: 'V-18456789',
+    fullName: 'PEDRO RAMIREZ',
+    role: 'LIDER DE OPERACIONES',
+    workCenter: 'PLANTA ALIMENTOS HORIZONTE',
+    status: 'ACTIVO',
+    hireDate: '2024-03-01',
+    exitDate: '',
+    shirtSize: 'L',
+    pantsSize: '32',
+    bootSize: '42',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(wsDoc(db, workspaceId, 'machinery_assets', makeSafeId('maq')), {
+    userId: user.uid,
+    companyId: cmp1,
+    code: 'MAQ-001',
+    previousCode: '',
+    category: 'Abrillantadoras',
+    description: 'Pulidora Industrial Viper 20" 175RPM',
+    model: 'VIPER DS350',
+    quantity: 1,
+    currentLocation: 'PLANTA ALIMENTOS HORIZONTE',
+    status: 'OPERATIVA',
+    observations: 'Mantenimiento preventivo al día',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+  return workspaceId;
+}
+
+export async function setWorkspaceAdminPin(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  rawPin: string
+): Promise<void> {
+  const clean = rawPin.trim();
+  if (!/^\d{4,6}$/.test(clean)) {
+    throw new Error('El PIN debe tener entre 4 y 6 dígitos numéricos.');
+  }
+  const hash = await hashWorkspacePinSha256(workspaceId, clean);
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'workspaces', workspaceId, 'private_security', 'pin'), {
+    ownerUid: user.uid,
+    pinHash: hash,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'workspaces', workspaceId), {
+    hasSecurityPin: true,
+    securityPinHash: '',
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
+export async function verifyWorkspaceAdminPin(
+  db: Firestore,
+  workspaceId: string,
+  rawPin: string,
+  legacyHash = ''
+): Promise<boolean> {
+  const expected = await hashWorkspacePinSha256(workspaceId, rawPin);
+  const snap = await getDoc(doc(db, 'workspaces', workspaceId, 'private_security', 'pin'));
+  if (snap.exists()) {
+    const stored = String(snap.data()?.pinHash || '').trim();
+    if (stored) return stored.toLowerCase() === expected.toLowerCase();
+  }
+  if (legacyHash.trim()) {
+    return legacyHash.trim().toLowerCase() === expected.toLowerCase();
+  }
+  return false;
+}
+
+export async function updateWorkspaceMetadata(
+  db: Firestore,
+  workspaceId: string,
+  name: string,
+  description: string
+): Promise<void> {
+  await updateDoc(doc(db, 'workspaces', workspaceId), {
+    name: name.trim().slice(0, 100),
+    description: description.trim().slice(0, 240),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteWorkspaceByOwner(db: Firestore, workspaceId: string): Promise<void> {
+  await deleteDoc(doc(db, 'workspaces', workspaceId));
 }
 
 export async function requestJoinWithInviteCode(
@@ -410,8 +677,9 @@ export async function createClientSite(
   user: User,
   companyId: string,
   input: Partial<ClientSite> & { name: string }
-): Promise<void> {
-  await setDoc(wsDoc(db, workspaceId, 'clients', makeSafeId('cli')), {
+): Promise<string> {
+  const id = makeSafeId('cli');
+  await setDoc(wsDoc(db, workspaceId, 'clients', id), {
     userId: user.uid,
     companyId,
     name: input.name.trim(),
@@ -423,6 +691,7 @@ export async function createClientSite(
     contactName: (input.contactName || '').trim(),
     contactPhone: (input.contactPhone || '').trim(),
     dotationSummary: (input.dotationSummary || '').trim(),
+    assignedLeaderWorkerId: (input.assignedLeaderWorkerId || '').trim(),
     assignedLeaderName: (input.assignedLeaderName || '').trim(),
     operatorCount: Number(input.operatorCount || 0),
     utilityCount: Number(input.utilityCount || 0),
@@ -445,6 +714,7 @@ export async function createClientSite(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  return id;
 }
 
 export async function updateClientSite(
@@ -791,10 +1061,10 @@ export async function createTransportTripWithStops(
     driverName: input.driverName.trim(),
     vehicleName: input.vehicleName.trim(),
     vehiclePlate: input.vehiclePlate.trim().toUpperCase(),
-    originName: input.originName.trim() || company.warehouseName || 'Almacén Principal',
+    originName: input.originName.trim() || company.warehouseName || 'Ubicación actual',
     originAddress: input.originAddress.trim(),
-    originLat: Number(input.originLat) || 10.4806,
-    originLng: Number(input.originLng) || -66.9036,
+    originLat: Number.isFinite(Number(input.originLat)) ? Number(input.originLat) : 0,
+    originLng: Number.isFinite(Number(input.originLng)) ? Number(input.originLng) : 0,
     destinationName: primaryStop.destinationName.trim(),
     destinationAddress: primaryStop.address.trim(),
     destinationMapsUrl: primaryStop.mapsUrl.trim(),
@@ -1143,6 +1413,39 @@ export async function saveQuoteDraft(
   return id;
 }
 
+export async function updateQuoteDraftStatus(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  draft: QuoteDraftDocument,
+  nextStatus: QuoteDraftDocument['status'],
+  notesOrReason = '',
+  linkedPurchaseCodes?: string[]
+): Promise<void> {
+  const patch: Record<string, unknown> = {
+    status: nextStatus,
+    updatedAt: serverTimestamp(),
+  };
+  if (nextStatus === 'APROBADA') patch.approverNotes = notesOrReason.trim();
+  if (nextStatus === 'RECHAZADA') patch.rejectionReason = notesOrReason.trim();
+  if (nextStatus === 'CANCELADA') patch.cancelReason = notesOrReason.trim();
+  if (linkedPurchaseCodes) patch.linkedPurchaseCodes = linkedPurchaseCodes;
+  await updateDoc(wsDoc(db, workspaceId, 'quote_drafts', draft.id), patch);
+  await logAudit(db, workspaceId, user, draft.companyId, role, 'PURCHASES', `COTIZACION_${nextStatus}`, draft.quoteCode, notesOrReason || draft.title);
+}
+
+export async function deleteQuoteDraft(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  draft: QuoteDraftDocument
+): Promise<void> {
+  await deleteDoc(wsDoc(db, workspaceId, 'quote_drafts', draft.id));
+  await logAudit(db, workspaceId, user, draft.companyId, role, 'PURCHASES', 'ELIMINAR_COTIZACION', draft.quoteCode, draft.title);
+}
+
 // ---------- FINANCE ----------
 export async function createVendorInvoice(
   db: Firestore,
@@ -1288,6 +1591,7 @@ export async function createClientInvoice(
     subtotalUsd: number;
     ivaPercent: 0 | 16;
     notes: string;
+    items?: Array<Record<string, unknown>>;
     salesOpportunityId?: string;
     salesProposalCode?: string;
   }
@@ -1305,7 +1609,7 @@ export async function createClientInvoice(
     clientRif: input.clientRif.trim().toUpperCase(),
     issueDate: input.issueDate || todayIso(),
     dueDate: input.dueDate || todayIso(),
-    items: [],
+    items: Array.isArray(input.items) ? input.items : [],
     subtotalUsd: Math.max(0, input.subtotalUsd),
     ivaPercent: input.ivaPercent,
     ivaUsd,
@@ -1318,6 +1622,33 @@ export async function createClientInvoice(
     updatedAt: serverTimestamp(),
   });
   await logAudit(db, workspaceId, user, companyId, role, 'FINANCE', 'CREAR_CXC', input.invoiceNumber, `Factura cliente ${input.clientName}: $${totalUsd}`);
+}
+
+export async function voidClientInvoice(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  inv: ClientInvoice,
+  reason: string
+): Promise<void> {
+  await updateDoc(wsDoc(db, workspaceId, 'client_invoices', inv.id), {
+    status: 'ANULADA',
+    notes: `${inv.notes ? inv.notes + ' · ' : ''}ANULADA: ${reason.trim()}`.slice(0, 300),
+    updatedAt: serverTimestamp(),
+  });
+  await logAudit(db, workspaceId, user, inv.companyId, role, 'FINANCE', 'ANULAR_CXC', inv.invoiceNumber, reason || 'Anulada');
+}
+
+export async function deleteClientInvoice(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  inv: ClientInvoice
+): Promise<void> {
+  await deleteDoc(wsDoc(db, workspaceId, 'client_invoices', inv.id));
+  await logAudit(db, workspaceId, user, inv.companyId, role, 'FINANCE', 'ELIMINAR_CXC', inv.invoiceNumber, `Eliminada factura ${inv.invoiceNumber}`);
 }
 
 export async function registerClientInvoiceCollection(
@@ -2046,10 +2377,146 @@ export async function createMarketOrderFromListing(
 export async function updateMarketOrderStatus(
   db: Firestore,
   order: MarketOrder,
-  nextStatus: string
+  nextStatus: string,
+  extra?: { vendorInvoiceNumber?: string; vendorControlNumber?: string; notes?: string }
 ): Promise<void> {
   await updateDoc(doc(db, 'market_orders', order.id), {
     status: nextStatus,
+    ...(extra?.vendorInvoiceNumber !== undefined ? { vendorInvoiceNumber: extra.vendorInvoiceNumber } : {}),
+    ...(extra?.vendorControlNumber !== undefined ? { vendorControlNumber: extra.vendorControlNumber } : {}),
+    ...(extra?.notes !== undefined ? { notes: extra.notes } : {}),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function updateMarketVendorProfile(
+  db: Firestore,
+  vendor: MarketVendor,
+  patch: Partial<MarketVendor>
+): Promise<void> {
+  const clean: Record<string, unknown> = {
+    companyName: (patch.companyName ?? vendor.companyName).trim(),
+    rif: (patch.rif ?? vendor.rif).trim().toUpperCase(),
+    vendorType: patch.vendorType ?? vendor.vendorType,
+    categories: patch.categories ?? vendor.categories,
+    description: (patch.description ?? vendor.description).trim(),
+    phone: (patch.phone ?? vendor.phone).trim(),
+    emails: patch.emails ?? vendor.emails,
+    address: (patch.address ?? vendor.address).trim(),
+    mapsUrl: (patch.mapsUrl ?? vendor.mapsUrl).trim(),
+    latitude: Number(patch.latitude ?? vendor.latitude) || 0,
+    longitude: Number(patch.longitude ?? vendor.longitude) || 0,
+    coverageZones: patch.coverageZones ?? vendor.coverageZones,
+    logisticsMode: patch.logisticsMode ?? vendor.logisticsMode,
+    minOrderUsd: Math.max(0, Number(patch.minOrderUsd ?? vendor.minOrderUsd) || 0),
+    fixedFreightUsd: Math.max(0, Number(patch.fixedFreightUsd ?? vendor.fixedFreightUsd) || 0),
+    paymentTerms: (patch.paymentTerms ?? vendor.paymentTerms).trim(),
+    active: patch.active ?? vendor.active,
+    updatedAt: serverTimestamp(),
+  };
+  await updateDoc(doc(db, 'market_vendors', vendor.id), clean);
+}
+
+export async function updateMarketListing(
+  db: Firestore,
+  vendor: MarketVendor,
+  listingId: string,
+  input: {
+    itemType: MarketListing['itemType'];
+    sku: string;
+    title: string;
+    description: string;
+    category: string;
+    uom: string;
+    priceMode: MarketListing['priceMode'];
+    publicPriceUsd: number;
+    includesIva: boolean;
+    minQty: number;
+    availability: MarketListing['availability'];
+    active?: boolean;
+  }
+): Promise<void> {
+  const tokens = `${input.title} ${input.sku} ${input.category} ${vendor.companyName}`
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 30);
+  await updateDoc(doc(db, 'market_listings', listingId), {
+    vendorName: vendor.companyName,
+    vendorVerified: vendor.verifiedStatus === 'VERIFICADO',
+    itemType: input.itemType,
+    sku: input.sku.trim().toUpperCase(),
+    title: input.title.trim(),
+    description: input.description.trim(),
+    category: input.category.trim() || 'GENERAL',
+    uom: input.uom.trim().toUpperCase() || 'UND',
+    priceMode: input.priceMode,
+    publicPriceUsd: Math.max(0, Number(input.publicPriceUsd)),
+    includesIva: input.includesIva,
+    minQty: Math.max(1, Number(input.minQty) || 1),
+    availability: input.availability,
+    coverageZones: vendor.coverageZones || [],
+    searchTokens: tokens,
+    active: input.active ?? true,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteMarketListing(db: Firestore, listingId: string): Promise<void> {
+  await deleteDoc(doc(db, 'market_listings', listingId));
+}
+
+export async function respondMarketConnection(
+  db: Firestore,
+  connId: string,
+  vendorName: string,
+  status: 'VIP_APROBADO' | 'CONECTADO' | 'BLOQUEADO',
+  vipDiscountPercent = 0,
+  approvedCreditDays = 0
+): Promise<void> {
+  await updateDoc(doc(db, 'market_connections', connId), {
+    vendorName,
+    status,
+    vipDiscountPercent: Math.max(0, Math.min(90, Number(vipDiscountPercent) || 0)),
+    approvedCreditDays: Math.max(0, Math.min(180, Math.round(Number(approvedCreditDays) || 0))),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function submitMarketRfqQuote(
+  db: Firestore,
+  user: User,
+  rfq: MarketRfq,
+  vendor: MarketVendor,
+  input: {
+    items: Array<{ sku: string; description: string; uom: string; quantity: number; unitPriceUsd: number }>;
+    freightUsd: number;
+    deliveryDays: number;
+    paymentTerms: string;
+    validUntil: string;
+    notes: string;
+  }
+): Promise<void> {
+  const subtotal = Number(input.items.reduce((s, it) => s + it.quantity * it.unitPriceUsd, 0).toFixed(2));
+  const iva = Number((subtotal * 0.16).toFixed(2));
+  const freight = Math.max(0, Number(input.freightUsd) || 0);
+  const total = Number((subtotal + iva + freight).toFixed(2));
+  await setDoc(doc(db, 'market_rfqs', rfq.id, 'quotes', vendor.id), {
+    rfqId: rfq.id,
+    vendorId: vendor.id,
+    vendorOwnerUid: user.uid,
+    vendorName: vendor.companyName,
+    items: input.items,
+    subtotalUsd: subtotal,
+    ivaUsd: iva,
+    freightUsd: freight,
+    totalUsd: total,
+    deliveryDays: Math.max(0, Math.round(Number(input.deliveryDays) || 1)),
+    paymentTerms: input.paymentTerms.trim() || vendor.paymentTerms,
+    validUntil: input.validUntil || todayIso(),
+    notes: input.notes.trim(),
+    status: 'ENVIADA',
+    createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
 }

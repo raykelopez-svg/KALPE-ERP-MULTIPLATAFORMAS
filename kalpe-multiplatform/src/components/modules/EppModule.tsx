@@ -31,6 +31,7 @@ import {
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
 import {
+  classifyUniformConditionTag,
   exportRowsToCsv,
   formatQty,
   getCompanyScopedWorkers,
@@ -190,6 +191,17 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
       else nuevoCount += r.quantity;
     }
     return { deliveredQty, returnedQty, nuevoCount, usadoCount };
+  }, [companyEpp]);
+
+  const workerLastDeliveryMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of companyEpp) {
+      if (r.recordType !== 'ENTREGA' || !r.recordDate) continue;
+      const key = r.workerId || r.workerCedula.toUpperCase();
+      const prev = map.get(key) || '';
+      if (r.recordDate > prev) map.set(key, r.recordDate);
+    }
+    return map;
   }, [companyEpp]);
 
   const years = useMemo(
@@ -368,7 +380,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
         title="Personal, Uniformes y EPP (LOPCYMAT)"
         subtitle={`Directorio maestro de trabajadores, tallas, dotaciones por estructura y actas firmadas para ${company?.name || ''}`}
         actions={
-          <>
+          <div data-tour-id="epp_actions_bar" className="flex flex-wrap items-center gap-2">
             {onOpenImport && (
               <button
                 type="button"
@@ -422,7 +434,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
             >
               <Plus className="h-3.5 w-3.5" /> Entregar EPP
             </button>
-          </>
+          </div>
         }
       />
 
@@ -434,18 +446,20 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
       </div>
 
       {/* Exact 3 APK Tabs: Personal, Notas, Inventario */}
-      <TabPills
-        active={tab}
-        onChange={(id) => {
-          setTab(id as typeof tab);
-          setSearch('');
-        }}
-        tabs={[
-          { id: 'workers', label: 'Personal', count: scopedWorkers.filter((w) => w.status === 'ACTIVO').length, icon: <Users className="h-3.5 w-3.5" /> },
-          { id: 'actas', label: 'Notas', count: companyEpp.length, icon: <ShieldCheck className="h-3.5 w-3.5" /> },
-          { id: 'stats', label: 'Inventario', count: eppProducts.length, icon: <BarChart3 className="h-3.5 w-3.5" /> },
-        ]}
-      />
+      <div data-tour-id="epp_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => {
+            setTab(id as typeof tab);
+            setSearch('');
+          }}
+          tabs={[
+            { id: 'workers', label: 'Personal', count: scopedWorkers.filter((w) => w.status === 'ACTIVO').length, icon: <Users className="h-3.5 w-3.5" /> },
+            { id: 'actas', label: 'Notas', count: companyEpp.length, icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+            { id: 'stats', label: 'Inventario', count: eppProducts.length, icon: <BarChart3 className="h-3.5 w-3.5" /> },
+          ]}
+        />
+      </div>
 
       <SearchFilterBar
         search={search}
@@ -551,7 +565,16 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                         {w.shirtSize || '—'} / {w.pantsSize || '—'} / {w.bootSize || '—'}
                       </td>
                       <td className="px-4 py-2.5">
-                        <StatusBadge label={w.isLoanedIn ? 'PRÉSTAMO' : w.status} tone={w.isLoanedIn ? 'primary' : w.status === 'ACTIVO' ? 'emerald' : 'neutral'} />
+                        <div className="flex flex-wrap items-center gap-1">
+                          <StatusBadge label={w.isLoanedIn ? 'PRÉSTAMO' : w.status} tone={w.isLoanedIn ? 'primary' : w.status === 'ACTIVO' ? 'emerald' : 'neutral'} />
+                          {(() => {
+                            const lastDate = workerLastDeliveryMap.get(w.id) || workerLastDeliveryMap.get(w.cedula.toUpperCase());
+                            if (!lastDate) return <StatusBadge label="Sin EPP" tone="amber" />;
+                            const days = Math.floor((Date.now() - new Date(lastDate).getTime()) / 86400000);
+                            if (Number.isFinite(days) && days > 180) return <StatusBadge label={`Renovar (${days}d)`} tone="crimson" />;
+                            return <StatusBadge label={`EPP ${lastDate}`} tone="emerald" />;
+                          })()}
+                        </div>
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         <div className="flex justify-end gap-1.5">
@@ -686,15 +709,26 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                 <p className="text-kalpe-inkMuted">No se detectaron productos de EPP o Uniformes en el inventario de esta empresa.</p>
               ) : (
                 <div className="space-y-2">
-                  {eppProducts.map((p) => (
-                    <div key={p.id} className="flex items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 px-3 py-2">
-                      <div>
-                        <div className="font-mono text-[10px] font-bold text-kalpe-primary">{p.sku}</div>
-                        <div className="font-semibold">{p.description}</div>
+                  {eppProducts.map((p) => {
+                    const condTag = classifyUniformConditionTag(p);
+                    return (
+                      <div key={p.id} className="flex items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 px-3 py-2">
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-bold text-kalpe-primary">{p.sku}</span>
+                            {condTag && (
+                              <StatusBadge
+                                label={condTag === 'UN24' ? 'UN24 Nuevo' : condTag === 'UM24' ? 'UM24 Usado' : condTag}
+                                tone={condTag === 'UN24' ? 'emerald' : condTag === 'UM24' ? 'amber' : 'primary'}
+                              />
+                            )}
+                          </div>
+                          <div className="font-semibold">{p.description}</div>
+                        </div>
+                        <StatusBadge label={`${formatQty(p.currentStock)} ${p.uom}`} tone={p.currentStock <= p.minStock ? 'crimson' : 'emerald'} />
                       </div>
-                      <StatusBadge label={`${formatQty(p.currentStock)} ${p.uom}`} tone={p.currentStock <= p.minStock ? 'crimson' : 'emerald'} />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

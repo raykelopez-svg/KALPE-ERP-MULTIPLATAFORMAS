@@ -163,14 +163,16 @@ export const GroupLoansModule: React.FC<Props> = ({ db, user, role, snapshot, on
         <StatTile label="Empresas en Grupo" value={String(snapshot.companies.length)} />
       </div>
 
-      <TabPills
-        active={tab}
-        onChange={(id) => { setTab(id as typeof tab); setSearch(''); setStatusFilter('TODOS'); }}
-        tabs={[
-          { id: 'workers', label: 'Préstamos de Personal', count: loans.length },
-          { id: 'stock', label: 'Stock entre Empresas', count: stockReqs.length },
-        ]}
-      />
+      <div data-tour-id="grouploans_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => { setTab(id as typeof tab); setSearch(''); setStatusFilter('TODOS'); }}
+          tabs={[
+            { id: 'workers', label: 'Préstamos de Personal', count: loans.length },
+            { id: 'stock', label: 'Stock entre Empresas', count: stockReqs.length },
+          ]}
+        />
+      </div>
 
       <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar trabajador, empresa o código...">
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">

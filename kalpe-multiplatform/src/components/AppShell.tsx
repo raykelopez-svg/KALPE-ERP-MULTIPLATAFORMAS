@@ -41,7 +41,7 @@ import {
   isModuleIdAllowed,
   resolveRoleLabel,
 } from '../lib/formatters';
-import { HelpCenterModal } from './HelpCenterModal';
+import { SpotlightTourOverlay } from './tools/SpotlightTourOverlay';
 import { CompanyLogoBadge } from './UiPrimitives';
 
 export interface ErpNavItem {
@@ -408,7 +408,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-3">{renderNavGroups()}</nav>
+        <nav data-tour-id="nav_departments_hub" className="flex-1 overflow-y-auto p-3">{renderNavGroups()}</nav>
 
         <div className="space-y-1 border-t border-kalpe-border p-3">
           <button
@@ -448,6 +448,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             <div className="relative">
               <button
                 type="button"
+                data-tour-id="company_selector_chip"
                 onClick={() => setCompanyDropdownOpen((v) => !v)}
                 className="flex items-center gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-1.5 text-left transition hover:border-kalpe-primary"
               >
@@ -513,6 +514,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             {/* Global QR Scanner Button */}
             <button
               type="button"
+              data-tour-id="topbar_qr_scanner_button"
               onClick={onOpenQrScanner}
               className="flex h-10 items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
               title="Escáner QR Global (SKU, Maquinaria, Notas, OC)"
@@ -524,6 +526,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             {/* Global Excel/CSV Importer Button */}
             <button
               type="button"
+              data-tour-id="quick_import_file_button"
               onClick={onOpenImport}
               className="flex h-10 items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 text-xs font-bold text-kalpe-ink hover:border-kalpe-primary"
               title="Importador Excel/CSV (Productos, Precios, Dotaciones, Personal, Flota)"
@@ -569,6 +572,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
             <button
               type="button"
+              data-tour-id="bcv_rate_button"
               onClick={() => {
                 setBcvInput(bcvRate.toFixed(2));
                 setBcvModalOpen(true);
@@ -581,6 +585,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
             <button
               type="button"
+              data-tour-id="topbar_alerts_button"
               onClick={() => setAlertsOpen((v) => !v)}
               className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-ink hover:border-kalpe-primary"
               aria-label="Alertas"
@@ -597,7 +602,8 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               onClick={() => setHelpOpen(true)}
               className="flex h-10 w-10 items-center justify-center rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-primary hover:border-kalpe-primary"
-              aria-label="Centro de ayuda"
+              aria-label="Tour interactivo y ayuda"
+              title="Tutorial interactivo paso a paso"
             >
               <HelpCircle className="h-4 w-4" />
             </button>
@@ -868,7 +874,15 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
       )}
 
-      <HelpCenterModal open={helpOpen} onClose={() => setHelpOpen(false)} context="erp" />
+      <SpotlightTourOverlay
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        context="erp"
+        activeModule={activeModule}
+        userRole={userRole}
+        allowedModules={allowedItems.map((i) => i.id)}
+        onNavigateModule={onSelectModule}
+      />
     </div>
   );
 };

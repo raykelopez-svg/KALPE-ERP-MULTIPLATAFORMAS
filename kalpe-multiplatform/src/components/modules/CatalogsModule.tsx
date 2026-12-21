@@ -9,16 +9,20 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  FileSpreadsheet,
   History,
   ImagePlus,
   MapPin,
   Plus,
   QrCode,
+  Search,
   Tag,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type {
+  ClientDotationItem,
   ClientSite,
   Company,
   DirectoryContact,
@@ -52,11 +56,16 @@ import {
 } from '../../lib/erpService';
 import {
   belongsToCompanyInviteCode,
+  buildInventoryPreviewSheets,
   classifyProductRubro,
   encodeImageFileToLogoBase64,
+  exportInventoryXlsx,
   exportRowsToCsv,
   formatQty,
   formatUsd,
+  getCompanyScopedWorkers,
+  INVENTORY_EXPORT_GROUPS,
+  type InventoryExportGroup,
   normalizeSearch,
 } from '../../lib/formatters';
 import {
@@ -106,14 +115,22 @@ export const CatalogsModule: React.FC<Props> = ({
 }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
-  const wsId = snapshot.workspace?.id || '';
+  const bcvRate = snapshot.settings?.bcvRate || 45;
 
-  const [tab, setTab] = useState<'inventory' | 'returnable' | 'prices' | 'suppliers' | 'clients' | 'companies'>('inventory');
+  const [tab, setTab] = useState<'inventory' | 'returnable' | 'suppliers' | 'clients' | 'companies'>('inventory');
+  const [supplierSubView, setSupplierSubView] = useState<'directory' | 'prices'>('directory');
+  const [supplierPriceFilterSupId, setSupplierPriceFilterSupId] = useState('TODOS');
   const [search, setSearch] = useState('');
   const [rubroFilter, setRubroFilter] = useState('TODOS');
   const [lowOnly, setLowOnly] = useState(false);
   const [clientActiveFilter, setClientActiveFilter] = useState<'TODOS' | 'ACTIVOS' | 'INACTIVOS'>('TODOS');
   const [busy, setBusy] = useState(false);
+  const [uploadingLogoCmpId, setUploadingLogoCmpId] = useState<string | null>(null);
+
+  // Multi-sheet Excel export modal
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportGroup, setExportGroup] = useState<InventoryExportGroup>('ALL_SEPARATED');
+  const [previewSheetIdx, setPreviewSheetIdx] = useState(0);
 
   // Modals
   const [prodModal, setProdModal] = useState(false);
@@ -222,6 +239,20 @@ export const CatalogsModule: React.FC<Props> = ({
   const [clInterdiario, setClInterdiario] = useState(false);
   const [clVisitMins, setClVisitMins] = useState('60');
   const [clDot, setClDot] = useState('');
+  const [clDotItems, setClDotItems] = useState<Array<{
+    existingId?: string;
+    productSku: string;
+    productDescription: string;
+    uom: string;
+    monthlyQuantity: number;
+    frequency: string;
+  }>>([]);
+  const [clDotProductSearch, setClDotProductSearch] = useState('');
+  const [clDotSelectedSku, setClDotSelectedSku] = useState('');
+  const [clDotQty, setClDotQty] = useState('1');
+  const [clDotFreq, setClDotFreq] = useState('MENSUAL');
+  const [clLeaderSearch, setClLeaderSearch] = useState('');
+  const [clLeaderPickerOpen, setClLeaderPickerOpen] = useState(false);
   const [clRif, setClRif] = useState('');
   const [clLegal, setClLegal] = useState('');
   const [clFiscalAddr, setClFiscalAddr] = useState('');
@@ -260,10 +291,32 @@ export const CatalogsModule: React.FC<Props> = ({
     return Array.from(new Set([...DEFAULT_STOCK_CATEGORIES, ...custom]));
   }, [snapshot.settings?.customStockCategories]);
 
+  const wsId = snapshot.workspace?.id || '';
   const companyProducts = useMemo(() => snapshot.products.filter((p) => p.companyId === cid), [snapshot.products, cid]);
   const companyReturnable = useMemo(() => snapshot.specialServiceInventory.filter((i) => i.companyId === cid), [snapshot.specialServiceInventory, cid]);
   const companyClients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
   const companyKardex = useMemo(() => snapshot.kardex.filter((k) => k.companyId === cid), [snapshot.kardex, cid]);
+  const companyMachinery = useMemo(() => snapshot.machineryAssets.filter((m) => m.companyId === cid), [snapshot.machineryAssets, cid]);
+  const companySpecialServices = useMemo(() => snapshot.specialServices.filter((s) => s.companyId === cid), [snapshot.specialServices, cid]);
+  const activeCompanyWorkers = useMemo(
+    () => getCompanyScopedWorkers(snapshot.workers, snapshot.workerLoans, cid).filter((w) => w.status === 'ACTIVO'),
+    [snapshot.workers, snapshot.workerLoans, cid]
+  );
+
+  const exportPreviewSheets = useMemo(
+    () =>
+      exportModalOpen
+        ? buildInventoryPreviewSheets(
+            company,
+            bcvRate,
+            companyProducts,
+            companyMachinery,
+            companySpecialServices,
+            exportGroup
+          )
+        : [],
+    [exportModalOpen, company, bcvRate, companyProducts, companyMachinery, companySpecialServices, exportGroup]
+  );
 
   const filteredProducts = useMemo(() => {
     const q = normalizeSearch(search);
@@ -282,8 +335,11 @@ export const CatalogsModule: React.FC<Props> = ({
 
   const filteredPrices = useMemo(() => {
     const q = normalizeSearch(search);
-    return snapshot.supplierPrices.filter((sp) => !q || normalizeSearch(`${sp.productSku} ${sp.productDescription} ${sp.supplierName} ${sp.presentation}`).includes(q));
-  }, [snapshot.supplierPrices, search]);
+    return snapshot.supplierPrices.filter((sp) => {
+      if (supplierPriceFilterSupId !== 'TODOS' && sp.supplierId !== supplierPriceFilterSupId) return false;
+      return !q || normalizeSearch(`${sp.productSku} ${sp.productDescription} ${sp.supplierName} ${sp.presentation}`).includes(q);
+    });
+  }, [snapshot.supplierPrices, search, supplierPriceFilterSupId]);
 
   const filteredClients = useMemo(() => {
     const q = normalizeSearch(search);
@@ -344,40 +400,17 @@ export const CatalogsModule: React.FC<Props> = ({
     onNotify(`Categoría "${cat}" eliminada.`);
   };
 
-  const exportInventorySheetsCsv = () => {
-    const sheets: Array<{ key: string; label: string }> = [
-      { key: 'PRODUCTOS_LIMPIEZA', label: 'Limpieza_Quimicos' },
-      { key: 'MATERIALES_LIMPIEZA', label: 'Materiales_Limpieza' },
-      { key: 'UNIFORMES_EPP', label: 'Uniformes_EPP' },
-      { key: 'MAQUINARIA', label: 'Maquinaria' },
-    ];
-    let exportedCount = 0;
-    sheets.forEach((sh) => {
-      const items = companyProducts.filter((p) => classifyProductRubro(p).key === sh.key);
-      if (items.length > 0) {
-        exportedCount++;
-        exportRowsToCsv(
-          `inventario_${company?.shortName || 'kalpe'}_${sh.label}.csv`,
-          ['SKU', 'Categoría', 'Descripción', 'UOM', 'Stock', 'Mínimo', 'Costo USD', 'Valor Total'],
-          items.map((p) => [
-            p.sku,
-            p.category,
-            p.description,
-            p.uom,
-            p.currentStock,
-            p.minStock,
-            p.averageCostUsd.toFixed(2),
-            (p.currentStock * p.averageCostUsd).toFixed(2),
-          ])
-        );
-      }
-    });
-    onNotify(
-      exportedCount > 0
-        ? `Exportadas ${exportedCount} hojas CSV separadas por rubro.`
-        : 'No hay productos para exportar por rubro.',
-      exportedCount > 0 ? 'success' : 'error'
+  const handleExportXlsx = () => {
+    const filename = exportInventoryXlsx(
+      company,
+      bcvRate,
+      companyProducts,
+      companyMachinery,
+      companySpecialServices,
+      exportGroup
     );
+    onNotify(`Archivo Excel ${filename} descargado.`);
+    setExportModalOpen(false);
   };
 
   const openProductForm = (p?: Product) => {
@@ -482,11 +515,11 @@ export const CatalogsModule: React.FC<Props> = ({
     }
   };
 
-  const openPriceForm = (sp?: SupplierPriceEntry) => {
+  const openPriceForm = (sp?: SupplierPriceEntry, forcedSupplierId?: string) => {
     setEditPrice(sp || null);
     setSpSku(sp?.productSku || companyProducts[0]?.sku || '');
     setSpDesc(sp?.productDescription || companyProducts[0]?.description || '');
-    setSpSupId(sp?.supplierId || snapshot.suppliers[0]?.id || '');
+    setSpSupId(sp?.supplierId || forcedSupplierId || (supplierPriceFilterSupId !== 'TODOS' ? supplierPriceFilterSupId : snapshot.suppliers[0]?.id || ''));
     setSpPrice(String(sp?.unitPriceUsd ?? 0));
     setSpIva(Boolean(sp?.includesIva));
     setSpPres(sp?.presentation || '');
@@ -581,6 +614,35 @@ export const CatalogsModule: React.FC<Props> = ({
     }
   };
 
+  const handleDirectCardLogoPick = async (targetCompany: Company, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !wsId) return;
+    setUploadingLogoCmpId(targetCompany.id);
+    try {
+      const b64 = await encodeImageFileToLogoBase64(file);
+      await updateCompany(db, wsId, user, role, targetCompany.id, { customLogoBase64: b64 });
+      onNotify(`Logo corporativo guardado para ${targetCompany.shortName}.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'No se pudo subir el logo', 'error');
+    } finally {
+      setUploadingLogoCmpId(null);
+    }
+  };
+
+  const handleRemoveDirectCardLogo = async (targetCompany: Company) => {
+    if (!wsId) return;
+    setUploadingLogoCmpId(targetCompany.id);
+    try {
+      await updateCompany(db, wsId, user, role, targetCompany.id, { customLogoBase64: '' });
+      onNotify(`Logo eliminado de ${targetCompany.shortName}.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error quitando logo', 'error');
+    } finally {
+      setUploadingLogoCmpId(null);
+    }
+  };
+
   const saveCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!wsId) return;
@@ -641,6 +703,31 @@ export const CatalogsModule: React.FC<Props> = ({
     setClInterdiario(Boolean(cl?.isInterdiario));
     setClVisitMins(String(cl?.visitDurationMinutes ?? 60));
     setClDot(cl?.dotationSummary || '');
+
+    const existingDots: ClientDotationItem[] = cl
+      ? snapshot.clientDotations.filter(
+          (d) =>
+            d.companyId === cid &&
+            (d.clientId === cl.id || d.clientName.toUpperCase() === cl.name.toUpperCase())
+        )
+      : [];
+    setClDotItems(
+      existingDots.map((d) => ({
+        existingId: d.id,
+        productSku: d.productSku,
+        productDescription: d.productDescription,
+        uom: d.uom || companyProducts.find((p) => p.sku === d.productSku)?.uom || 'UND',
+        monthlyQuantity: d.monthlyQuantity,
+        frequency: d.frequency || 'MENSUAL',
+      }))
+    );
+    setClDotProductSearch('');
+    setClDotSelectedSku(companyProducts[0]?.sku || '');
+    setClDotQty('1');
+    setClDotFreq('MENSUAL');
+    setClLeaderSearch('');
+    setClLeaderPickerOpen(false);
+
     setClRif(cl?.rif || '');
     setClLegal(cl?.legalName || '');
     setClFiscalAddr(cl?.fiscalAddress || '');
@@ -650,6 +737,34 @@ export const CatalogsModule: React.FC<Props> = ({
     setClNotes(cl?.commercialNotes || '');
     setClActive(cl?.active !== false);
     setCliModal(true);
+  };
+
+  const addDotationProductRow = () => {
+    const prod = companyProducts.find((p) => p.sku === clDotSelectedSku);
+    const qty = Math.max(0.1, parseFloat(clDotQty) || 0);
+    if (!prod) {
+      onNotify('Selecciona un producto válido del inventario desplegable.', 'error');
+      return;
+    }
+    setClDotItems((prev) => {
+      const idx = prev.findIndex((x) => x.productSku === prod.sku);
+      if (idx >= 0) {
+        return prev.map((x, i) =>
+          i === idx ? { ...x, monthlyQuantity: qty, frequency: clDotFreq } : x
+        );
+      }
+      return [
+        ...prev,
+        {
+          productSku: prod.sku,
+          productDescription: prod.description,
+          uom: prod.uom,
+          monthlyQuantity: qty,
+          frequency: clDotFreq,
+        },
+      ];
+    });
+    setClDotQty('1');
   };
 
   const saveClient = async (e: React.FormEvent) => {
@@ -662,6 +777,13 @@ export const CatalogsModule: React.FC<Props> = ({
         .map((s) => s.trim())
         .filter(Boolean);
       const cleanContacts = clContacts.filter((c) => c.name.trim() || c.phone.trim() || c.email.trim());
+      const syncedSummary =
+        clDotItems.length > 0
+          ? clDotItems
+              .map((d) => `${d.productDescription} x${formatQty(d.monthlyQuantity)} ${d.uom} (${d.frequency})`)
+              .join(', ')
+          : clDot;
+
       const payload: Partial<ClientSite> & { name: string } = {
         name: clName,
         address: clAddr,
@@ -682,7 +804,7 @@ export const CatalogsModule: React.FC<Props> = ({
         workDaysPattern: clPattern,
         isInterdiario: clInterdiario,
         visitDurationMinutes: parseInt(clVisitMins, 10) || 0,
-        dotationSummary: clDot,
+        dotationSummary: syncedSummary,
         rif: clRif,
         legalName: clLegal,
         fiscalAddress: clFiscalAddr,
@@ -692,13 +814,47 @@ export const CatalogsModule: React.FC<Props> = ({
         commercialNotes: clNotes,
         active: clActive,
       };
+      let targetClientId = editCli?.id || '';
       if (editCli) {
         await updateClientSite(db, wsId, editCli.id, payload);
-        onNotify('Cliente actualizado.');
       } else {
-        await createClientSite(db, wsId, user, cid, payload);
-        onNotify('Cliente / Sede creado.');
+        targetClientId = await createClientSite(db, wsId, user, cid, payload);
       }
+
+      // Sync client_dotations records from dropdown items
+      if (targetClientId) {
+        const existingDots = snapshot.clientDotations.filter(
+          (d) =>
+            d.companyId === cid &&
+            (d.clientId === targetClientId || (editCli && d.clientName.toUpperCase() === editCli.name.toUpperCase()))
+        );
+        const keptIds = new Set(clDotItems.map((i) => i.existingId).filter(Boolean) as string[]);
+        for (const oldDoc of existingDots) {
+          if (!keptIds.has(oldDoc.id)) {
+            await deleteGenericWorkspaceRecord(db, wsId, 'client_dotations', oldDoc.id);
+          }
+        }
+        for (const row of clDotItems) {
+          const dotPayload = {
+            userId: user.uid,
+            companyId: cid,
+            clientId: targetClientId,
+            clientName: clName.trim(),
+            productSku: row.productSku,
+            productDescription: row.productDescription,
+            monthlyQuantity: row.monthlyQuantity,
+            frequency: row.frequency || 'MENSUAL',
+            uom: row.uom || 'UND',
+          };
+          if (row.existingId) {
+            await updateGenericWorkspaceRecord(db, wsId, 'client_dotations', row.existingId, dotPayload);
+          } else {
+            await createGenericWorkspaceRecord(db, wsId, 'client_dotations', 'dot', dotPayload);
+          }
+        }
+      }
+
+      onNotify(editCli ? 'Cliente y dotación actualizados.' : 'Cliente / Sede y dotación creados.');
       setCliModal(false);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error guardando cliente', 'error');
@@ -788,10 +944,10 @@ export const CatalogsModule: React.FC<Props> = ({
       exportRowsToCsv(`inventario_${company?.shortName}.csv`, ['SKU', 'Rubro', 'Categoría', 'Descripción', 'UOM', 'Stock', 'Mínimo', 'Costo USD'], filteredProducts.map((p) => [p.sku, classifyProductRubro(p).label, p.category, p.description, p.uom, p.currentStock, p.minStock, p.averageCostUsd.toFixed(2)]));
     } else if (tab === 'returnable') {
       exportRowsToCsv(`retornables_${company?.shortName}.csv`, ['Código', 'Equipo', 'Categoría', 'Total', 'Disponible', 'Valor USD', 'Estado'], filteredReturnable.map((r) => [r.code, r.name, r.category, r.totalQuantity, r.availableQuantity, r.unitValueUsd.toFixed(2), r.conditionStatus]));
-    } else if (tab === 'prices') {
-      exportRowsToCsv('precios_proveedores.csv', ['SKU', 'Descripción', 'Proveedor', 'Precio USD', 'Incl. IVA', 'Presentación'], filteredPrices.map((sp) => [sp.productSku, sp.productDescription, sp.supplierName, sp.unitPriceUsd.toFixed(2), sp.includesIva ? 'SI' : 'NO', sp.presentation]));
     } else if (tab === 'clients') {
-      exportRowsToCsv(`clientes_${company?.shortName}.csv`, ['Nombre', 'Dirección', 'Contacto', 'Teléfono', 'Líder', 'Operarios', 'Estado'], filteredClients.map((c) => [c.name, c.address, c.contactName, c.contactPhone, c.assignedLeaderName || '', c.operatorCount || 0, c.active === false ? 'INACTIVO' : 'ACTIVO']));
+      exportRowsToCsv(`clientes_${company?.shortName}.csv`, ['Nombre', 'RIF', 'Dirección', 'Contacto', 'Teléfono', 'Líder', 'Operarios', 'Estado'], filteredClients.map((c) => [c.name, c.rif || '', c.address, c.contactName, c.contactPhone, c.assignedLeaderName || '', c.operatorCount || 0, c.active === false ? 'INACTIVO' : 'ACTIVO']));
+    } else if (tab === 'suppliers' && supplierSubView === 'prices') {
+      exportRowsToCsv('precios_proveedores.csv', ['SKU', 'Descripción', 'Proveedor', 'Precio USD', 'Incl. IVA', 'Presentación'], filteredPrices.map((sp) => [sp.productSku, sp.productDescription, sp.supplierName, sp.unitPriceUsd.toFixed(2), sp.includesIva ? 'SI' : 'NO', sp.presentation]));
     } else if (tab === 'suppliers') {
       exportRowsToCsv('proveedores.csv', ['Nombre', 'RIF', 'Condiciones', 'Logística', 'Flete USD', 'Corredor', 'Teléfono'], filteredSuppliers.map((s) => [s.name, s.rif, s.paymentTerms, s.logisticsMode, s.fixedFreightUsd, s.corridor, s.phone]));
     }
@@ -801,92 +957,140 @@ export const CatalogsModule: React.FC<Props> = ({
     <div className="space-y-4">
       <SectionHeader
         title="Catálogos y Estructuras Maestras"
-        subtitle={`Inventario general, retornables, precios de proveedores, sedes y empresas — ${company?.name || ''}`}
+        subtitle={`Inventario general, retornables, proveedores con lista de precios, sedes y logos de empresas — ${company?.name || ''}`}
         actions={
           <>
-            {onOpenImport && (tab === 'inventory' || tab === 'prices' || tab === 'suppliers') && (
+            {onOpenImport && (tab === 'inventory' || tab === 'suppliers') && (
               <button
                 type="button"
-                onClick={() => onOpenImport(tab === 'prices' ? 'SUPPLIER_PRICES' : tab === 'suppliers' ? 'SUPPLIERS' : 'PRODUCTS')}
+                onClick={() => onOpenImport(tab === 'suppliers' ? (supplierSubView === 'prices' ? 'SUPPLIER_PRICES' : 'SUPPLIERS') : 'PRODUCTS')}
                 className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
               >
                 <Upload className="h-3.5 w-3.5" /> Importar Excel/CSV
               </button>
             )}
             {tab === 'inventory' && (
-              <>
-                <button type="button" onClick={() => setCatManagerOpen(true)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
-                  <Tag className="h-3.5 w-3.5" /> Categorías
-                </button>
-                <button type="button" onClick={exportInventorySheetsCsv} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
-                  <Download className="h-3.5 w-3.5" /> Excel por Hojas
-                </button>
-              </>
+              <button type="button" onClick={() => setCatManagerOpen(true)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
+                <Tag className="h-3.5 w-3.5" /> Categorías
+              </button>
             )}
+            <button
+              type="button"
+              data-tour-id="catalog_export_xlsx_btn"
+              onClick={() => { setPreviewSheetIdx(0); setExportModalOpen(true); }}
+              className="flex items-center gap-1.5 rounded-xl border border-kalpe-emerald/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-emerald"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" /> Exportar Excel (.xlsx)
+            </button>
             {tab !== 'companies' && (
               <button type="button" onClick={exportCurrentCsv} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
                 <Download className="h-3.5 w-3.5" /> CSV
               </button>
             )}
+            {tab === 'suppliers' && (
+              <button type="button" onClick={() => openPriceForm()} className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary">
+                <Plus className="h-3.5 w-3.5" /> + Precio SKU
+              </button>
+            )}
             <button
               type="button"
+              data-tour-id="catalog_add_fab"
               onClick={() => {
                 if (tab === 'inventory') openProductForm();
                 else if (tab === 'returnable') openReturnableForm();
-                else if (tab === 'prices') openPriceForm();
-                else if (tab === 'suppliers') openSupplierForm();
-                else if (tab === 'clients') openClientForm();
+                else if (tab === 'suppliers') {
+                  if (supplierSubView === 'prices') openPriceForm();
+                  else openSupplierForm();
+                } else if (tab === 'clients') openClientForm();
                 else openCompanyForm();
               }}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
-              <Plus className="h-3.5 w-3.5" /> Nuevo registro
+              <Plus className="h-3.5 w-3.5" /> {tab === 'suppliers' && supplierSubView === 'prices' ? 'Nuevo precio' : 'Nuevo registro'}
             </button>
           </>
         }
       />
 
-      <TabPills
-        active={tab}
-        onChange={(id) => {
-          setTab(id as typeof tab);
-          setSearch('');
-        }}
-        tabs={[
-          { id: 'inventory', label: 'Inventario General', count: companyProducts.length },
-          { id: 'returnable', label: 'Retornables / Equipos', count: companyReturnable.length },
-          { id: 'prices', label: 'Precios Proveedores', count: snapshot.supplierPrices.length },
-          { id: 'suppliers', label: 'Proveedores', count: snapshot.suppliers.length },
-          { id: 'clients', label: 'Estructuras Clientes', count: companyClients.length },
-          { id: 'companies', label: 'Empresas', count: snapshot.companies.length },
-        ]}
-      />
+      <div data-tour-id="catalog_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => {
+            setTab(id as typeof tab);
+            setSearch('');
+          }}
+          tabs={[
+            { id: 'inventory', label: 'Inventario General', count: companyProducts.length },
+            { id: 'returnable', label: 'Retornables / Equipos', count: companyReturnable.length },
+            { id: 'suppliers', label: 'Proveedores y Precios', count: snapshot.suppliers.length },
+            { id: 'clients', label: 'Estructuras Clientes', count: companyClients.length },
+            { id: 'companies', label: 'Empresas y Logos', count: snapshot.companies.length },
+          ]}
+        />
+      </div>
+
+      {tab === 'suppliers' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-2.5">
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => { setSupplierSubView('directory'); setSupplierPriceFilterSupId('TODOS'); }}
+              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${supplierSubView === 'directory' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'bg-kalpe-surfaceAlt text-kalpe-inkMuted hover:text-kalpe-ink'}`}
+            >
+              Cartera de Proveedores ({snapshot.suppliers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSupplierSubView('prices')}
+              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${supplierSubView === 'prices' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'bg-kalpe-surfaceAlt text-kalpe-inkMuted hover:text-kalpe-ink'}`}
+            >
+              Lista de Precios por Proveedor ({snapshot.supplierPrices.length})
+            </button>
+          </div>
+          {supplierSubView === 'prices' && (
+            <div className="flex items-center gap-2 text-xs">
+              <select
+                value={supplierPriceFilterSupId}
+                onChange={(e) => setSupplierPriceFilterSupId(e.target.value)}
+                className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-1.5 text-xs"
+              >
+                <option value="TODOS">Todos los proveedores</option>
+                {snapshot.suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
 
       {tab !== 'companies' && (
-        <SearchFilterBar
-          search={search}
-          onSearchChange={setSearch}
-          placeholder="Buscar registros..."
-          resultCount={
-            tab === 'inventory'
-              ? filteredProducts.length
-              : tab === 'returnable'
-              ? filteredReturnable.length
-              : tab === 'prices'
-              ? filteredPrices.length
-              : tab === 'suppliers'
-              ? filteredSuppliers.length
-              : filteredClients.length
-          }
-        >
-          {tab === 'clients' && (
-            <select value={clientActiveFilter} onChange={(e) => setClientActiveFilter(e.target.value as typeof clientActiveFilter)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-              <option value="TODOS">Todos</option>
-              <option value="ACTIVOS">Activos</option>
-              <option value="INACTIVOS">Inactivos</option>
-            </select>
-          )}
-        </SearchFilterBar>
+        <div data-tour-id="catalog_search_input">
+          <SearchFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            placeholder="Buscar registros..."
+            resultCount={
+              tab === 'inventory'
+                ? filteredProducts.length
+                : tab === 'returnable'
+                ? filteredReturnable.length
+                : tab === 'suppliers'
+                ? supplierSubView === 'prices'
+                  ? filteredPrices.length
+                  : filteredSuppliers.length
+                : filteredClients.length
+            }
+          >
+            {tab === 'clients' && (
+              <select value={clientActiveFilter} onChange={(e) => setClientActiveFilter(e.target.value as typeof clientActiveFilter)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+                <option value="TODOS">Todos</option>
+                <option value="ACTIVOS">Activos</option>
+                <option value="INACTIVOS">Inactivos</option>
+              </select>
+            )}
+          </SearchFilterBar>
+        </div>
       )}
 
       {tab === 'inventory' && (
@@ -1010,8 +1214,8 @@ export const CatalogsModule: React.FC<Props> = ({
         )
       )}
 
-      {/* 3. SUPPLIER PRICES */}
-      {tab === 'prices' && (
+      {/* 3 & 4. SUPPLIERS + SUPPLIER PRICES UNIFIED */}
+      {tab === 'suppliers' && supplierSubView === 'prices' && (
         filteredPrices.length === 0 ? (
           <EmptyState title="Sin lista de precios de proveedores" subtitle="Carga precios por SKU y proveedor para alimentar el Cotizador inteligente." />
         ) : (
@@ -1049,38 +1253,58 @@ export const CatalogsModule: React.FC<Props> = ({
         )
       )}
 
-      {/* 4. SUPPLIERS */}
-      {tab === 'suppliers' && (
+      {tab === 'suppliers' && supplierSubView === 'directory' && (
         filteredSuppliers.length === 0 ? (
-          <EmptyState title="Sin proveedores" subtitle="Registra proveedores compartidos del grupo." />
+          <EmptyState title="Sin proveedores" subtitle="Registra proveedores compartidos del grupo y sus precios por SKU." />
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredSuppliers.map((s) => (
-              <div key={s.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-bold">{s.name}</div>
-                    <div className="font-mono text-[10px] text-kalpe-inkMuted">{s.rif || 'Sin RIF'}</div>
+            {filteredSuppliers.map((s) => {
+              const supPriceCount = snapshot.supplierPrices.filter((sp) => sp.supplierId === s.id).length;
+              return (
+                <div key={s.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-bold">{s.name}</div>
+                      <div className="font-mono text-[10px] text-kalpe-inkMuted">{s.rif || 'Sin RIF'}</div>
+                    </div>
+                    <StatusBadge label={s.logisticsMode} tone="primary" />
                   </div>
-                  <StatusBadge label={s.logisticsMode} tone="primary" />
+                  <div className="mt-2 space-y-0.5 text-[11px] text-kalpe-inkMuted">
+                    <div>Condiciones: {s.paymentTerms} · {s.pricesIncludeIva ? 'Incl. IVA' : '+ IVA'} · Mín: {formatUsd(s.minOrderUsd)}</div>
+                    <div>Corredor: {s.corridor || '—'} ({s.distanceKm || 0} km · {s.travelMinutes || 0} min)</div>
+                    <div>Tel: {s.phone || '—'} {s.fixedFreightUsd > 0 ? `· Flete: ${formatUsd(s.fixedFreightUsd)}` : ''}</div>
+                    {(s.emails?.length || s.contacts?.length) ? (
+                      <div className="truncate">{s.contacts?.length || 0} contacto(s) · {s.emails?.[0] || ''}</div>
+                    ) : null}
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-kalpe-border pt-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => { setSupplierPriceFilterSupId(s.id); setSupplierSubView('prices'); }}
+                        className="rounded-lg bg-kalpe-primary-soft/50 px-2.5 py-1 text-[11px] font-bold text-kalpe-primary hover:bg-kalpe-primary-soft"
+                      >
+                        Precios ({supPriceCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openPriceForm(undefined, s.id)}
+                        className="rounded-lg border border-kalpe-primary/50 px-2 py-1 text-[11px] font-bold text-kalpe-primary"
+                      >
+                        + SKU
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {s.mapsUrl && (
+                        <a href={s.mapsUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-kalpe-border p-1.5" title="Abrir Maps"><ExternalLink className="h-3.5 w-3.5" /></a>
+                      )}
+                      <button type="button" onClick={() => openSupplierForm(s)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
+                      <button type="button" onClick={() => setDelSup(s)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
+                  </div>
                 </div>
-                <div className="mt-2 space-y-0.5 text-[11px] text-kalpe-inkMuted">
-                  <div>Condiciones: {s.paymentTerms} · {s.pricesIncludeIva ? 'Incl. IVA' : '+ IVA'} · Mín: {formatUsd(s.minOrderUsd)}</div>
-                  <div>Corredor: {s.corridor || '—'} ({s.distanceKm || 0} km · {s.travelMinutes || 0} min)</div>
-                  <div>Tel: {s.phone || '—'} {s.fixedFreightUsd > 0 ? `· Flete: ${formatUsd(s.fixedFreightUsd)}` : ''}</div>
-                  {(s.emails?.length || s.contacts?.length) ? (
-                    <div className="truncate">{s.contacts?.length || 0} contacto(s) · {s.emails?.[0] || ''}</div>
-                  ) : null}
-                </div>
-                <div className="mt-3 flex items-center justify-end gap-1.5">
-                  {s.mapsUrl && (
-                    <a href={s.mapsUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-kalpe-border p-1.5" title="Abrir Maps"><ExternalLink className="h-3.5 w-3.5" /></a>
-                  )}
-                  <button type="button" onClick={() => openSupplierForm(s)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => setDelSup(s)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )
       )}
@@ -1120,14 +1344,14 @@ export const CatalogsModule: React.FC<Props> = ({
         )
       )}
 
-      {/* 6. COMPANIES */}
+      {/* 6. COMPANIES + DIRECT LOGO UPLOAD */}
       {tab === 'companies' && (
         <div className="space-y-4">
           {company && (
             <div className="rounded-2xl border border-kalpe-primary/60 bg-kalpe-surface p-5">
               <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                 <div className="flex items-start gap-3.5">
-                  <CompanyLogoBadge company={company} size={52} />
+                  <CompanyLogoBadge company={company} size={60} />
                   <div className="space-y-1">
                     <StatusBadge label="EMPRESA ACTIVA" tone="primary" />
                     <h3 className="text-lg font-extrabold">{company.name}</h3>
@@ -1147,8 +1371,29 @@ export const CatalogsModule: React.FC<Props> = ({
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-kalpe-primary bg-kalpe-primary-soft/30 px-3 py-2 text-xs font-bold text-kalpe-primary hover:bg-kalpe-primary-soft/60">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    {uploadingLogoCmpId === company.id ? 'Subiendo...' : company.customLogoBase64 ? 'Cambiar Logo' : 'Subir Logo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={uploadingLogoCmpId === company.id}
+                      onChange={(e) => void handleDirectCardLogoPick(company, e)}
+                    />
+                  </label>
+                  {company.customLogoBase64 && (
+                    <button
+                      type="button"
+                      disabled={uploadingLogoCmpId === company.id}
+                      onClick={() => void handleRemoveDirectCardLogo(company)}
+                      className="rounded-xl border border-kalpe-crimson/40 px-2.5 py-2 text-xs font-bold text-kalpe-crimson"
+                    >
+                      Quitar Logo
+                    </button>
+                  )}
                   <button type="button" onClick={() => openCompanyForm(company)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border px-3 py-2 text-xs font-bold hover:border-kalpe-primary">
-                    <Edit3 className="h-3.5 w-3.5" /> Editar datos y logo
+                    <Edit3 className="h-3.5 w-3.5" /> Editar datos y PDFs
                   </button>
                   <button type="button" onClick={() => setQrCmp(company)} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primaryInk">
                     <QrCode className="h-3.5 w-3.5" /> Código y QR
@@ -1160,15 +1405,26 @@ export const CatalogsModule: React.FC<Props> = ({
 
           <div className="grid gap-3 sm:grid-cols-2">
             {snapshot.companies.filter((c) => c.id !== company?.id).map((c) => (
-              <div key={c.id} className="flex items-center justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4">
+              <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4">
                 <div className="flex min-w-0 items-center gap-3">
-                  <CompanyLogoBadge company={c} size={42} />
+                  <CompanyLogoBadge company={c} size={46} />
                   <div className="min-w-0">
                     <div className="truncate text-sm font-bold">{c.name}</div>
                     <div className="font-mono text-[11px] text-kalpe-inkMuted">{c.rif} · {activeCompanyCodes(c).length} código(s)</div>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <label className="flex cursor-pointer items-center gap-1 rounded-xl border border-kalpe-primary/60 bg-kalpe-primary-soft/20 px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primary hover:bg-kalpe-primary-soft/50" title="Subir o cambiar logo directo">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    {uploadingLogoCmpId === c.id ? '...' : 'Logo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={uploadingLogoCmpId === c.id}
+                      onChange={(e) => void handleDirectCardLogoPick(c, e)}
+                    />
+                  </label>
                   <button type="button" onClick={() => openCompanyForm(c)} className="rounded-xl border border-kalpe-border p-2" title="Editar datos y logo"><Edit3 className="h-3.5 w-3.5" /></button>
                   <button type="button" onClick={() => setQrCmp(c)} className="rounded-xl border border-kalpe-border p-2" title="QR"><QrCode className="h-3.5 w-3.5" /></button>
                   {onRequestSwitchCompany && (
@@ -1437,12 +1693,12 @@ export const CatalogsModule: React.FC<Props> = ({
         )}
       </ModalDialog>
 
-      {/* Client Modal (Full APK fields + Pin + Multi-Contacts) */}
-      <ModalDialog open={cliModal} title={editCli ? 'Editar Estructura de Cliente' : 'Nueva Estructura de Cliente'} size="lg" onClose={() => setCliModal(false)}>
-        <form onSubmit={saveClient} className="space-y-3">
+      {/* Client Modal (Full 1:1 APK fields + Dropdown Product Dotations + Active Leader Picker + Contacts) */}
+      <ModalDialog open={cliModal} title={editCli ? 'Editar Estructura de Cliente' : 'Nueva Estructura de Cliente'} size="xl" onClose={() => setCliModal(false)}>
+        <form onSubmit={saveClient} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Nombre de sede / cliente *"><input required value={clName} onChange={(e) => setClName(e.target.value)} className={inputCls} /></Field>
-            <Field label="RIF Cliente"><input value={clRif} onChange={(e) => setClRif(e.target.value)} className={inputCls} /></Field>
+            <Field label="RIF Cliente"><input value={clRif} onChange={(e) => setClRif(e.target.value)} placeholder="J-00000000-0" className={inputCls} /></Field>
             <Field label="Razón Social"><input value={clLegal} onChange={(e) => setClLegal(e.target.value)} className={inputCls} /></Field>
             <Field label="Dirección Fiscal"><input value={clFiscalAddr} onChange={(e) => setClFiscalAddr(e.target.value)} className={inputCls} /></Field>
           </div>
@@ -1450,25 +1706,210 @@ export const CatalogsModule: React.FC<Props> = ({
             <div className="flex-1"><Field label="Dirección Operativa / Sede"><input value={clAddr} onChange={(e) => setClAddr(e.target.value)} className={inputCls} /></Field></div>
             <button type="button" onClick={() => setPinTarget('CLIENT')} className="mt-5 flex items-center gap-1 rounded-xl border border-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primary"><MapPin className="h-3.5 w-3.5" /> Fijar en Mapa</button>
           </div>
+
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Contacto principal"><input value={clContact} onChange={(e) => setClContact(e.target.value)} className={inputCls} /></Field>
             <Field label="Teléfono"><input value={clPhone} onChange={(e) => setClPhone(e.target.value)} className={inputCls} /></Field>
-            <Field label="Líder asignado"><input value={clLeader} onChange={(e) => setClLeader(e.target.value)} className={inputCls} /></Field>
+            <div className="relative">
+              <Field label={`Líder asignado (${activeCompanyWorkers.length} activos)`}>
+                <div className="flex gap-1">
+                  <input
+                    value={clLeader}
+                    onChange={(e) => setClLeader(e.target.value)}
+                    placeholder="Escribir o seleccionar líder..."
+                    className={inputCls}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setClLeaderPickerOpen((v) => !v)}
+                    className="shrink-0 rounded-xl border border-kalpe-primary px-2.5 text-xs font-bold text-kalpe-primary"
+                    title="Elegir de personal activo"
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </Field>
+              {clLeaderPickerOpen && (
+                <div className="absolute right-0 z-20 mt-1 w-72 rounded-xl border border-kalpe-border bg-kalpe-surface p-2 shadow-xl">
+                  <input
+                    value={clLeaderSearch}
+                    onChange={(e) => setClLeaderSearch(e.target.value)}
+                    placeholder="Buscar trabajador activo..."
+                    className={`${inputCls} mb-1.5`}
+                  />
+                  <div className="max-h-40 space-y-1 overflow-y-auto text-xs">
+                    {activeCompanyWorkers
+                      .filter((w) => !clLeaderSearch || normalizeSearch(`${w.fullName} ${w.cedula} ${w.role}`).includes(normalizeSearch(clLeaderSearch)))
+                      .slice(0, 30)
+                      .map((w) => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => {
+                            setClLeader(w.fullName);
+                            setClLeaderPickerOpen(false);
+                          }}
+                          className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-kalpe-primary-soft/40"
+                        >
+                          <span className="truncate font-semibold">{w.fullName}</span>
+                          <span className="ml-2 shrink-0 text-[10px] text-kalpe-inkMuted">{w.role}</span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
             <Field label="Operarios"><input type="number" value={clOps} onChange={(e) => setClOps(e.target.value)} className={inputCls} /></Field>
             <Field label="Utileros"><input type="number" value={clUtil} onChange={(e) => setClUtil(e.target.value)} className={inputCls} /></Field>
             <Field label="Vacacioneros"><input type="number" value={clVac} onChange={(e) => setClVac(e.target.value)} className={inputCls} /></Field>
-            <Field label="Entrada"><input value={clStart} onChange={(e) => setClStart(e.target.value)} className={inputCls} /></Field>
-            <Field label="Salida"><input value={clEnd} onChange={(e) => setClEnd(e.target.value)} className={inputCls} /></Field>
+            <Field label="Hora Entrada"><input value={clStart} onChange={(e) => setClStart(e.target.value)} className={inputCls} /></Field>
+            <Field label="Hora Salida"><input value={clEnd} onChange={(e) => setClEnd(e.target.value)} className={inputCls} /></Field>
             <Field label="Patrón días"><input value={clPattern} onChange={(e) => setClPattern(e.target.value)} className={inputCls} /></Field>
             <Field label="Duración visita (min)"><input type="number" value={clVisitMins} onChange={(e) => setClVisitMins(e.target.value)} className={inputCls} /></Field>
-            <Field label="Tipo Uniforme"><input value={clUniform} onChange={(e) => setClUniform(e.target.value)} className={inputCls} /></Field>
-            <Field label="Frec. EPP"><input value={clEppFreq} onChange={(e) => setClEppFreq(e.target.value)} className={inputCls} /></Field>
             <Field label="Condiciones pago"><input value={clTerms} onChange={(e) => setClTerms(e.target.value)} className={inputCls} /></Field>
             <Field label="Correos corporativos"><input value={clEmails} onChange={(e) => setClEmails(e.target.value)} placeholder="correo1@empresa.com, ..." className={inputCls} /></Field>
           </div>
-          <Field label="Notas de perfil EPP / Uniformes"><input value={clEppProfile} onChange={(e) => setClEppProfile(e.target.value)} placeholder="Ej: Bota punta acero, franela azul marina..." className={inputCls} /></Field>
-          <Field label="Link Google Maps"><input value={clMaps} onChange={(e) => setClMaps(e.target.value)} className={inputCls} /></Field>
-          <Field label="Resumen dotación"><input value={clDot} onChange={(e) => setClDot(e.target.value)} className={inputCls} /></Field>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5 rounded-xl border border-kalpe-border p-3 text-xs">
+              <Field label="Tipo Uniforme"><input value={clUniform} onChange={(e) => setClUniform(e.target.value)} placeholder="Franela + Pantalón + Bota" className={inputCls} /></Field>
+              <div className="flex flex-wrap gap-1 pt-1">
+                {['Franela + Pantalón + Bota', 'Chemise + Pantalón + Bota', 'Braga Industrial'].map((preset) => (
+                  <button key={preset} type="button" onClick={() => setClUniform(preset)} className="rounded-full border border-kalpe-border px-2.5 py-0.5 text-[10px] font-semibold hover:border-kalpe-primary">
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1.5 rounded-xl border border-kalpe-border p-3 text-xs">
+              <Field label="Frecuencia Dotación EPP"><input value={clEppFreq} onChange={(e) => setClEppFreq(e.target.value)} className={inputCls} /></Field>
+              <div className="flex flex-wrap gap-1 pt-1">
+                {['MENSUAL', 'QUINCENAL', 'TRIMESTRAL', 'SEMANAL'].map((freq) => (
+                  <button
+                    key={freq}
+                    type="button"
+                    onClick={() => setClEppFreq(freq)}
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${clEppFreq === freq ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'border border-kalpe-border'}`}
+                  >
+                    {freq}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Notas de perfil EPP / Uniformes"><input value={clEppProfile} onChange={(e) => setClEppProfile(e.target.value)} placeholder="Ej: Bota punta acero, franela azul marina..." className={inputCls} /></Field>
+            <Field label="Link Google Maps"><input value={clMaps} onChange={(e) => setClMaps(e.target.value)} className={inputCls} /></Field>
+          </div>
+
+          {/* Interactive Dropdown Dotation Picker (1:1 APK — replaces manual product code input) */}
+          <div className="space-y-2.5 rounded-2xl border border-kalpe-primary/40 bg-kalpe-primary-soft/15 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-extrabold text-kalpe-ink">Dotación de Productos e Insumos por Sede ({clDotItems.length})</div>
+                <div className="text-[11px] text-kalpe-inkMuted">Selecciona productos directamente del inventario desplegable sin escribir códigos manuales.</div>
+              </div>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-12">
+              <div className="sm:col-span-3">
+                <input
+                  value={clDotProductSearch}
+                  onChange={(e) => setClDotProductSearch(e.target.value)}
+                  placeholder="Filtrar insumo..."
+                  className={inputCls}
+                />
+              </div>
+              <div className="sm:col-span-5">
+                <select
+                  value={clDotSelectedSku}
+                  onChange={(e) => setClDotSelectedSku(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">-- Elegir producto del catálogo --</option>
+                  {companyProducts
+                    .filter((p) => !clDotProductSearch || normalizeSearch(`${p.description} ${p.sku} ${p.category}`).includes(normalizeSearch(clDotProductSearch)))
+                    .map((p) => (
+                      <option key={p.id} value={p.sku}>
+                        {p.description} ({p.uom}) — Stock {formatQty(p.currentStock)}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.1"
+                  value={clDotQty}
+                  onChange={(e) => setClDotQty(e.target.value)}
+                  placeholder="Cant."
+                  className={inputCls}
+                />
+              </div>
+              <div className="flex gap-1.5 sm:col-span-2">
+                <select value={clDotFreq} onChange={(e) => setClDotFreq(e.target.value)} className={inputCls}>
+                  <option value="MENSUAL">Mensual</option>
+                  <option value="QUINCENAL">Quincenal</option>
+                  <option value="SEMANAL">Semanal</option>
+                  <option value="TRIMESTRAL">Trimestral</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={addDotationProductRow}
+                  className="shrink-0 rounded-xl bg-kalpe-primary px-3 py-2 font-bold text-kalpe-primaryInk"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+            {clDotItems.length > 0 && (
+              <div className="space-y-1.5">
+                {clDotItems.map((it, idx) => (
+                  <div key={`${it.productSku}_${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-bold">{it.productDescription}</div>
+                      <div className="text-[10px] text-kalpe-inkMuted">{it.productSku} · {it.uom}</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0.1"
+                        value={it.monthlyQuantity}
+                        onChange={(e) =>
+                          setClDotItems((prev) =>
+                            prev.map((x, i) => i === idx ? { ...x, monthlyQuantity: Math.max(0.1, parseFloat(e.target.value) || 0.1) } : x)
+                          )
+                        }
+                        className="w-16 rounded-lg border border-kalpe-border bg-kalpe-bg px-2 py-1 text-right font-mono"
+                      />
+                      <select
+                        value={it.frequency}
+                        onChange={(e) =>
+                          setClDotItems((prev) => prev.map((x, i) => i === idx ? { ...x, frequency: e.target.value } : x))
+                        }
+                        className="rounded-lg border border-kalpe-border bg-kalpe-bg px-2 py-1 text-[11px]"
+                      >
+                        <option value="MENSUAL">MENSUAL</option>
+                        <option value="QUINCENAL">QUINCENAL</option>
+                        <option value="SEMANAL">SEMANAL</option>
+                        <option value="TRIMESTRAL">TRIMESTRAL</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setClDotItems((prev) => prev.filter((_, i) => i !== idx))}
+                        className="rounded-lg border border-kalpe-crimson/40 p-1 text-kalpe-crimson"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <Field label="Notas comerciales / fiscales"><input value={clNotes} onChange={(e) => setClNotes(e.target.value)} className={inputCls} /></Field>
           <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
             <div className="flex items-center justify-between">
@@ -1577,6 +2018,82 @@ export const CatalogsModule: React.FC<Props> = ({
         subtitle={`${qrProduct?.category || ''} · ${qrProduct?.uom || ''}`}
         onClose={() => setQrProduct(null)}
       />
+
+      {/* Multi-sheet Excel (.xlsx) Export Modal */}
+      <ModalDialog
+        open={exportModalOpen}
+        title="Exportar Catálogos e Inventarios (.xlsx Multi-Hoja)"
+        subtitle={`Libros Excel compatibles 1:1 con Android APK — ${company?.name || ''}`}
+        size="xl"
+        onClose={() => setExportModalOpen(false)}
+      >
+        <div className="space-y-4 text-xs">
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {INVENTORY_EXPORT_GROUPS.map((g) => (
+              <button
+                key={g.code}
+                type="button"
+                onClick={() => { setExportGroup(g.code); setPreviewSheetIdx(0); }}
+                className={`rounded-xl border p-3 text-left transition ${
+                  exportGroup === g.code
+                    ? 'border-kalpe-primary bg-kalpe-primary-soft/40'
+                    : 'border-kalpe-border bg-kalpe-bg/40 hover:border-kalpe-primary/60'
+                }`}
+              >
+                <div className="font-bold text-kalpe-ink">{g.label}</div>
+                <div className="mt-0.5 line-clamp-2 text-[11px] text-kalpe-inkMuted">{g.subtitle}</div>
+              </button>
+            ))}
+          </div>
+
+          {exportPreviewSheets.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-kalpe-border bg-kalpe-bg/40 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold">Vista Previa ({exportPreviewSheets.length} hoja(s))</span>
+                <div className="flex flex-wrap gap-1">
+                  {exportPreviewSheets.map((sh, idx) => (
+                    <button
+                      key={sh.sheetName}
+                      type="button"
+                      onClick={() => setPreviewSheetIdx(idx)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                        previewSheetIdx === idx ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'border border-kalpe-border bg-kalpe-surface'
+                      }`}
+                    >
+                      {sh.sheetName} ({sh.rows.length})
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {(() => {
+                const activeSheet = exportPreviewSheets[previewSheetIdx] || exportPreviewSheets[0];
+                if (!activeSheet) return null;
+                return (
+                  <div className="max-h-56 overflow-auto rounded-xl border border-kalpe-border bg-kalpe-surface">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
+                        <tr>{activeSheet.headers.map((h) => <th key={h} className="whitespace-nowrap px-2.5 py-1.5">{h}</th>)}</tr>
+                      </thead>
+                      <tbody className="divide-y divide-kalpe-border">
+                        {activeSheet.rows.slice(0, 12).map((row, ri) => (
+                          <tr key={ri}>{row.map((cell, ci) => <td key={ci} className="whitespace-nowrap px-2.5 py-1.5">{cell}</td>)}</tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => setExportModalOpen(false)} className="rounded-xl border border-kalpe-border px-4 py-2 font-semibold">Cerrar</button>
+            <button type="button" onClick={handleExportXlsx} className="flex items-center gap-1.5 rounded-xl bg-kalpe-emerald px-4 py-2 font-bold text-white">
+              <FileSpreadsheet className="h-3.5 w-3.5" /> Descargar Excel (.xlsx)
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
 
       <ConfirmDialog open={Boolean(delProd)} title={`Eliminar ${delProd?.sku || ''}`} message="¿Eliminar este producto del catálogo?" danger busy={busy} onCancel={() => setDelProd(null)} onConfirm={() => { if (!delProd) return; setBusy(true); void deleteProduct(db, wsId, user, role, delProd).then(() => { onNotify('Producto eliminado.'); setDelProd(null); }).finally(() => setBusy(false)); }} />
       <ConfirmDialog open={Boolean(delCli)} title="Eliminar cliente / sede" message={`¿Eliminar ${delCli?.name || ''}?`} danger busy={busy} onCancel={() => setDelCli(null)} onConfirm={() => { if (!delCli) return; setBusy(true); void deleteClientSite(db, wsId, delCli.id).then(() => { onNotify('Cliente eliminado.'); setDelCli(null); }).finally(() => setBusy(false)); }} />

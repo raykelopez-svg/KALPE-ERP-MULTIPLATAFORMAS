@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   HelpCircle,
   ShieldCheck,
-  Settings2,
   CheckCircle2,
   AlertTriangle,
   Smartphone,
@@ -16,7 +15,7 @@ import {
   saveRuntimeFirebaseConfig,
   signInWithGoogleKalpe,
 } from '../lib/firebase';
-import { HelpCenterModal } from './HelpCenterModal';
+import { SpotlightTourOverlay } from './tools/SpotlightTourOverlay';
 
 interface AuthScreenProps {
   onConfigSaved: () => void;
@@ -25,14 +24,13 @@ interface AuthScreenProps {
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
   const existing = loadFirebaseConfig();
   const [configured, setConfigured] = useState(() => isFirebaseConfigured(existing));
-  const [showConfigForm, setShowConfigForm] = useState(!configured);
   const [apiKey, setApiKey] = useState(existing.apiKey);
   const [appId, setAppId] = useState(existing.appId);
   const [projectId, setProjectId] = useState(existing.projectId || DEFAULT_PROJECT_METADATA.projectId);
   const [databaseId, setDatabaseId] = useState(existing.databaseId || DEFAULT_PROJECT_METADATA.databaseId);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
 
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,7 +47,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
       databaseId: databaseId.trim(),
     });
     setConfigured(true);
-    setShowConfigForm(false);
     setError('');
     onConfigSaved();
   };
@@ -85,11 +82,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setHelpOpen(true)}
+            type="button"
+            onClick={() => setTourOpen(true)}
             className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/40 bg-kalpe-primary-soft px-3.5 py-2 text-xs font-semibold text-kalpe-primary transition hover:opacity-90"
           >
             <HelpCircle className="h-4 w-4" />
-            Ayuda
+            Ayuda interactiva
           </button>
         </div>
       </header>
@@ -109,7 +107,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
               instante a tus proyectos, empresas separadas, inventario Kardex, compras, entregas,
               finanzas, transporte, RRHH y auditoría.
             </p>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div data-tour-id="auth_capabilities_grid" className="grid gap-3 sm:grid-cols-3">
               {[
                 { icon: ShieldCheck, title: 'Aislamiento estricto', desc: 'Cada empresa conserva sus códigos, personal y stock.' },
                 { icon: Monitor, title: 'Escritorio nativo', desc: 'Instaladores .exe para Windows y .dmg para macOS.' },
@@ -131,21 +129,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
 
           <div className="lg:col-span-5">
             <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-6 shadow-xl">
-              {showConfigForm ? (
+              {!configured ? (
                 <form onSubmit={handleSaveConfig} className="space-y-4">
                   <div>
                     <h2 className="text-base font-bold">Conectar con Firebase Web</h2>
                     <p className="mt-1 text-xs text-kalpe-inkMuted">
-                      El proyecto y la base de datos ya están preconfigurados. Solo pega tu{' '}
-                      <strong className="text-kalpe-ink">Web API Key</strong> y{' '}
-                      <strong className="text-kalpe-ink">App ID</strong> desde Firebase Console →
-                      Configuración del proyecto → Tus apps (Web).
+                      Pega tu <strong className="text-kalpe-ink">Web API Key</strong> y{' '}
+                      <strong className="text-kalpe-ink">App ID</strong> desde Firebase Console.
                     </p>
                   </div>
 
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-kalpe-inkMuted">
-                      Project ID (prellenado)
+                      Project ID
                     </label>
                     <input
                       value={projectId}
@@ -155,7 +151,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-kalpe-inkMuted">
-                      Firestore Database ID (prellenado)
+                      Firestore Database ID
                     </label>
                     <input
                       value={databaseId}
@@ -193,37 +189,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
                     </div>
                   )}
 
-                  <div className="flex gap-2">
-                    <button
-                      type="submit"
-                      className="flex-1 rounded-xl bg-kalpe-primary px-4 py-2.5 text-sm font-bold text-kalpe-primaryInk transition hover:opacity-90"
-                    >
-                      Guardar conexión
-                    </button>
-                    {configured && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setError('');
-                          setShowConfigForm(false);
-                        }}
-                        className="rounded-xl border border-kalpe-border px-3 py-2.5 text-xs font-semibold text-kalpe-inkMuted"
-                      >
-                        Cancelar
-                      </button>
-                    )}
-                  </div>
+                  <button
+                    type="submit"
+                    className="w-full rounded-xl bg-kalpe-primary px-4 py-2.5 text-sm font-bold text-kalpe-primaryInk transition hover:opacity-90"
+                  >
+                    Guardar conexión
+                  </button>
                 </form>
               ) : (
                 <div className="space-y-5">
                   <div>
                     <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-kalpe-emerald-soft px-2.5 py-1 text-[11px] font-semibold text-kalpe-emerald">
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Conectado a {projectId}
+                      Sincronización segura lista
                     </div>
                     <h2 className="text-xl font-bold">Iniciar sesión</h2>
                     <p className="mt-1 text-xs text-kalpe-inkMuted">
-                      Accede con tu cuenta de Google para sincronizar tus proyectos Kalpe.
+                      Accede con tu cuenta de Google para sincronizar tus proyectos Kalpe o abrir tu
+                      Portal de Proveedores.
                     </p>
                   </div>
 
@@ -235,6 +218,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
                   )}
 
                   <button
+                    type="button"
+                    data-tour-id="auth_google_button"
                     onClick={handleGoogleSignIn}
                     disabled={loading}
                     className="flex w-full items-center justify-center gap-3 rounded-xl bg-kalpe-primary px-4 py-3 text-sm font-bold text-kalpe-primaryInk shadow-sm transition hover:opacity-95 disabled:opacity-60"
@@ -252,23 +237,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
                     {loading ? 'Abriendo Google...' : 'Continuar con Google'}
                   </button>
 
-                  <div className="rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3.5 text-[11px] leading-relaxed text-kalpe-inkMuted">
+                  <div
+                    data-tour-id="auth_security_footer"
+                    className="rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3.5 text-[11px] leading-relaxed text-kalpe-inkMuted"
+                  >
                     <strong className="text-kalpe-ink">Consejo rápido:</strong> Si estás en iPhone o
                     iPad, pulsa <em>Compartir → Agregar a pantalla de inicio</em> en Safari para
                     instalar Kalpe como aplicación independiente.
-                  </div>
-                  <div className="text-center">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setError('');
-                        setShowConfigForm(true);
-                      }}
-                      className="inline-flex items-center gap-1 text-[11px] text-kalpe-inkMuted underline-offset-2 hover:text-kalpe-ink hover:underline"
-                    >
-                      <Settings2 className="h-3 w-3" />
-                      Configuración avanzada (solo administradores)
-                    </button>
                   </div>
                 </div>
               )}
@@ -277,7 +252,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
         </div>
       </main>
 
-      <HelpCenterModal open={helpOpen} onClose={() => setHelpOpen(false)} context="auth" />
+      <SpotlightTourOverlay open={tourOpen} onClose={() => setTourOpen(false)} context="auth" />
     </div>
   );
 };

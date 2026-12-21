@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   Download,
   Edit3,
+  MapPin,
   Plus,
   Printer,
   Trash2,
@@ -538,6 +539,7 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
             </button>
             <button
               type="button"
+              data-tour-id="ops_add_supervision_fab"
               onClick={() => {
                 if (tab === 'supervision') openSupForm();
                 else if (tab === 'attendance') openAttForm();
@@ -558,19 +560,21 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
         <StatTile label="Cronogramas Activos" value={String(schedules.length)} helper={`${schedules.filter((c) => c.coverageStatus !== 'ASIGNADO').length} novedades cobertura`} />
       </div>
 
-      <TabPills
-        active={tab}
-        onChange={(id) => {
-          setTab(id as typeof tab);
-          setSearch('');
-          setStatusFilter('TODOS');
-        }}
-        tabs={[
-          { id: 'supervision', label: 'Supervisión de Líderes', count: supervisions.length, icon: <ClipboardCheck className="h-3.5 w-3.5" /> },
-          { id: 'attendance', label: 'Entradas / Salidas (Asistencia)', count: attendance.length, icon: <UserCheck className="h-3.5 w-3.5" /> },
-          { id: 'cleaning', label: 'Cronograma de Limpieza', count: schedules.length, icon: <CalendarClock className="h-3.5 w-3.5" /> },
-        ]}
-      />
+      <div data-tour-id="ops_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => {
+            setTab(id as typeof tab);
+            setSearch('');
+            setStatusFilter('TODOS');
+          }}
+          tabs={[
+            { id: 'supervision', label: 'Supervisión de Líderes', count: supervisions.length, icon: <ClipboardCheck className="h-3.5 w-3.5" /> },
+            { id: 'attendance', label: 'Entradas / Salidas (Asistencia)', count: attendance.length, icon: <UserCheck className="h-3.5 w-3.5" /> },
+            { id: 'cleaning', label: 'Cronograma de Limpieza', count: schedules.length, icon: <CalendarClock className="h-3.5 w-3.5" /> },
+          ]}
+        />
+      </div>
 
       <SearchFilterBar
         search={search}
@@ -828,44 +832,61 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
             <EmptyState title="Sin cronograma de limpieza" subtitle="Usa 'Generar Cronograma Mensual' para programar visitas de líderes o crea actividades manualmente." />
           ) : (
             <div className="space-y-2.5">
-              {filteredCln.map((c) => (
-                <div key={c.id} className="flex flex-col justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs sm:flex-row sm:items-center">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {c.scheduledVisitDate && <span className="font-mono text-[11px] font-bold text-kalpe-inkMuted">{c.scheduledVisitDate}</span>}
-                      <StatusBadge label={c.frequency} tone="primary" />
-                      {c.activityType && <StatusBadge label={c.activityType} tone="neutral" />}
-                      <StatusBadge label={c.status} tone={c.status === 'EJECUTADO' ? 'emerald' : c.status === 'EN_PROCESO' ? 'amber' : 'neutral'} />
-                      <StatusBadge label={c.coverageStatus} tone={c.coverageStatus === 'ASIGNADO' ? 'emerald' : 'amber'} />
+              {filteredCln.map((c) => {
+                const matchedClient = clients.find((cl) => cl.id === c.clientId || normalizeSearch(cl.name) === normalizeSearch(c.clientName));
+                const mapHref = matchedClient?.mapsUrl
+                  || (matchedClient?.latitude && matchedClient?.longitude ? `https://www.google.com/maps?q=${matchedClient.latitude},${matchedClient.longitude}` : '')
+                  || (matchedClient?.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(matchedClient.address)}` : '');
+                return (
+                  <div key={c.id} className="flex flex-col justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs sm:flex-row sm:items-center">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {c.scheduledVisitDate && <span className="font-mono text-[11px] font-bold text-kalpe-inkMuted">{c.scheduledVisitDate}</span>}
+                        <StatusBadge label={c.frequency} tone="primary" />
+                        {c.activityType && <StatusBadge label={c.activityType} tone="neutral" />}
+                        <StatusBadge label={c.status} tone={c.status === 'EJECUTADO' ? 'emerald' : c.status === 'EN_PROCESO' ? 'amber' : 'neutral'} />
+                        <StatusBadge label={c.coverageStatus} tone={c.coverageStatus === 'ASIGNADO' ? 'emerald' : 'amber'} />
+                      </div>
+                      <div className="mt-1 text-sm font-bold">{c.clientName} — {c.areaName}</div>
+                      <div className="text-[11px] text-kalpe-inkMuted">
+                        {c.taskDescription} · Días: {c.dayOfWeek} ({c.shift}) {c.scheduledTimeRange ? `· ${c.scheduledTimeRange}` : ''}
+                      </div>
+                      <div className="text-[11px] text-kalpe-inkMuted">
+                        Líder: {c.leaderName || '—'} · Visita: {c.leaderVisitMode || 'TRANSPORTE_PUBLICO'} {c.leaderDriverName ? `(${c.leaderDriverName})` : ''} · Operarios: {c.assignedOperatorNames || '—'}
+                        {c.backupWorkerName ? ` · Backup: ${c.backupWorkerName}` : ''}
+                      </div>
                     </div>
-                    <div className="mt-1 text-sm font-bold">{c.clientName} — {c.areaName}</div>
-                    <div className="text-[11px] text-kalpe-inkMuted">
-                      {c.taskDescription} · Días: {c.dayOfWeek} ({c.shift}) {c.scheduledTimeRange ? `· ${c.scheduledTimeRange}` : ''}
-                    </div>
-                    <div className="text-[11px] text-kalpe-inkMuted">
-                      Líder: {c.leaderName || '—'} · Visita: {c.leaderVisitMode || 'TRANSPORTE_PUBLICO'} {c.leaderDriverName ? `(${c.leaderDriverName})` : ''} · Operarios: {c.assignedOperatorNames || '—'}
-                      {c.backupWorkerName ? ` · Backup: ${c.backupWorkerName}` : ''}
+                    <div className="flex items-center gap-1.5">
+                      {mapHref && (
+                        <a
+                          href={mapHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-kalpe-border px-2 py-1.5 text-[11px] font-bold text-kalpe-teal hover:border-kalpe-teal"
+                          title="Abrir sede en Google Maps"
+                        >
+                          <MapPin className="h-3.5 w-3.5" /> Mapa
+                        </a>
+                      )}
+                      {c.status !== 'EJECUTADO' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void updateGenericWorkspaceRecord(db, wsId, 'cleaning_schedules', c.id, {
+                              status: c.status === 'PENDIENTE' ? 'EN_PROCESO' : 'EJECUTADO',
+                            }).then(() => onNotify('Estado actualizado.'))
+                          }
+                          className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
+                        >
+                          Avanzar
+                        </button>
+                      )}
+                      <button type="button" onClick={() => openClnForm(c)} className="rounded-lg border border-kalpe-border p-2"><Edit3 className="h-3.5 w-3.5" /></button>
+                      <button type="button" onClick={() => setDeleteTarget({ col: 'cleaning_schedules', id: c.id, label: c.areaName })} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    {c.status !== 'EJECUTADO' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateGenericWorkspaceRecord(db, wsId, 'cleaning_schedules', c.id, {
-                            status: c.status === 'PENDIENTE' ? 'EN_PROCESO' : 'EJECUTADO',
-                          }).then(() => onNotify('Estado actualizado.'))
-                        }
-                        className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
-                      >
-                        Avanzar
-                      </button>
-                    )}
-                    <button type="button" onClick={() => openClnForm(c)} className="rounded-lg border border-kalpe-border p-2"><Edit3 className="h-3.5 w-3.5" /></button>
-                    <button type="button" onClick={() => setDeleteTarget({ col: 'cleaning_schedules', id: c.id, label: c.areaName })} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

@@ -9,6 +9,7 @@ import {
   FileText,
   Plus,
   Printer,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -17,6 +18,7 @@ import type {
   CompanyFixedAsset,
   ErpRole,
   ErpSnapshot,
+  SalesOpportunity,
   VendorInvoice,
 } from '../../lib/types';
 import {
@@ -24,11 +26,13 @@ import {
   createGenericWorkspaceRecord,
   createVendorInvoice,
   deleteAccountingEntry,
+  deleteClientInvoice,
   deleteGenericWorkspaceRecord,
   registerClientInvoiceCollection,
   registerVendorInvoicePayment,
   updateGenericWorkspaceRecord,
   updateVendorInvoice,
+  voidClientInvoice,
   voidVendorInvoice,
 } from '../../lib/erpService';
 import {
@@ -38,6 +42,7 @@ import {
   formatBs,
   formatUsd,
   normalizeSearch,
+  printClientInvoiceDocument,
   printSeniatWithholdingVoucherPdf,
   todayIso,
 } from '../../lib/formatters';
@@ -63,6 +68,15 @@ interface Props {
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
 }
 
+interface InvoiceDraftLine {
+  description: string;
+  uom: string;
+  quantity: number;
+  unitPriceUsd: number;
+}
+
+const COLLECTION_METHODS = ['TRANSFERENCIA', 'PAGO_MOVIL', 'ZELLE', 'EFECTIVO_USD', 'EFECTIVO_BS', 'DEPOSITO'] as const;
+
 export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
@@ -85,11 +99,16 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
   const [voidApTarget, setVoidApTarget] = useState<VendorInvoice | null>(null);
   const [voidReason, setVoidReason] = useState('');
 
-  // Client invoice modals
+  // Client invoice modals (1:1 APK ClientBillingTab)
   const [arModal, setArModal] = useState(false);
   const [collectTarget, setCollectTarget] = useState<ClientInvoice | null>(null);
   const [collectAmount, setCollectAmount] = useState('');
+  const [collectMethod, setCollectMethod] = useState<string>('TRANSFERENCIA');
   const [collectRef, setCollectRef] = useState('');
+  const [collectRecordLedger, setCollectRecordLedger] = useState(true);
+  const [voidArTarget, setVoidArTarget] = useState<ClientInvoice | null>(null);
+  const [voidArReason, setVoidArReason] = useState('');
+  const [delArTarget, setDelArTarget] = useState<ClientInvoice | null>(null);
 
   // Ledger modal
   const [ledModal, setLedModal] = useState(false);
@@ -114,14 +133,17 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
   const [apWhPct, setApWhPct] = useState<0 | 75 | 100>(company?.withholdingPercent ?? 75);
   const [apNotes, setApNotes] = useState('');
 
-  // Forms: AR
+  // Forms: AR (Facturación Clientes)
+  const [arOppId, setArOppId] = useState('');
+  const [arOppCode, setArOppCode] = useState('');
   const [arClient, setArClient] = useState('');
   const [arRif, setArRif] = useState('');
   const [arNum, setArNum] = useState('');
   const [arCtrl, setArCtrl] = useState('');
   const [arIssue, setArIssue] = useState(todayIso());
   const [arDue, setArDue] = useState(todayIso());
-  const [arSub, setArSub] = useState('0');
+  const [arLines, setArLines] = useState<InvoiceDraftLine[]>([]);
+  const [arSubOverride, setArSubOverride] = useState('');
   const [arIvaPct, setArIvaPct] = useState<0 | 16>(16);
   const [arNotes, setArNotes] = useState('');
 
@@ -150,6 +172,22 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
   const arList = useMemo(() => snapshot.clientInvoices.filter((i) => i.companyId === cid), [snapshot.clientInvoices, cid]);
   const ledList = useMemo(() => snapshot.accountingEntries.filter((e) => e.companyId === cid), [snapshot.accountingEntries, cid]);
   const assetList = useMemo(() => snapshot.fixedAssets.filter((a) => a.companyId === cid), [snapshot.fixedAssets, cid]);
+  const companyClients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
+  const companyOpps = useMemo(() => snapshot.salesOpportunities.filter((o) => o.companyId === cid), [snapshot.salesOpportunities, cid]);
+
+  // Ventas ganadas sin facturar (1:1 APK)
+  const pendingWonSales = useMemo(() => {
+    const billedIds = new Set(
+      arList.filter((inv) => inv.status !== 'ANULADA' && inv.salesOpportunityId).map((inv) => inv.salesOpportunityId)
+    );
+    const q = normalizeSearch(search);
+    return companyOpps.filter(
+      (opp) =>
+        opp.stage === 'GANADO' &&
+        !billedIds.has(opp.id) &&
+        (!q || normalizeSearch(`${opp.proposalCode} ${opp.clientName} ${opp.scopeDescription}`).includes(q))
+    );
+  }, [companyOpps, arList, search]);
 
   const seniatAp = useMemo(
     () => apList.filter((i) => i.status !== 'ANULADA' && (!seniatMonth || i.issueDate.startsWith(seniatMonth))),
@@ -172,7 +210,7 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
     const q = normalizeSearch(search);
     return arList.filter((i) => {
       if (statusFilter !== 'TODOS' && i.status !== statusFilter) return false;
-      return !q || normalizeSearch(`${i.invoiceNumber} ${i.clientName} ${i.clientRif}`).includes(q);
+      return !q || normalizeSearch(`${i.invoiceNumber} ${i.controlNumber} ${i.clientName} ${i.clientRif || ''} ${i.salesProposalCode || ''} ${i.notes}`).includes(q);
     });
   }, [arList, search, statusFilter]);
 
@@ -194,12 +232,58 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
 
   const totals = useMemo(() => {
     const apPending = apList.filter((i) => i.status !== 'ANULADA').reduce((s, i) => s + Math.max(0, i.netPayableUsd - i.paidUsd), 0);
+    const arBilled = arList.filter((i) => i.status !== 'ANULADA').reduce((s, i) => s + i.totalUsd, 0);
+    const arCollected = arList.filter((i) => i.status !== 'ANULADA').reduce((s, i) => s + i.collectedUsd, 0);
     const arPending = arList.filter((i) => i.status !== 'ANULADA').reduce((s, i) => s + Math.max(0, i.totalUsd - i.collectedUsd), 0);
     const income = ledList.filter((e) => e.entryType === 'INGRESO').reduce((s, e) => s + e.amountUsd, 0);
     const expense = ledList.filter((e) => e.entryType === 'EGRESO').reduce((s, e) => s + e.amountUsd, 0);
     const assetValue = assetList.filter((a) => a.status !== 'DESINCORPORADO').reduce((s, a) => s + a.acquisitionCostUsd, 0);
-    return { apPending, arPending, income, expense, net: income - expense, assetValue };
+    return { apPending, arBilled, arCollected, arPending, income, expense, net: income - expense, assetValue };
   }, [apList, arList, ledList, assetList]);
+
+  const arComputedSub = useMemo(() => {
+    const override = parseFloat(arSubOverride);
+    if (arSubOverride.trim() !== '' && Number.isFinite(override) && override >= 0) return override;
+    return Number(arLines.reduce((s, l) => s + l.quantity * l.unitPriceUsd, 0).toFixed(2));
+  }, [arLines, arSubOverride]);
+
+  const openArModal = (opp?: SalesOpportunity) => {
+    const stamp = String(arList.length + 1).padStart(4, '0');
+    setArNum(`FAC-${new Date().getFullYear()}-${stamp}`);
+    setArCtrl(`00-${stamp}`);
+    setArIssue(todayIso());
+    setArDue(todayIso());
+    setArIvaPct(16);
+    if (opp) {
+      setArOppId(opp.id);
+      setArOppCode(opp.proposalCode);
+      setArClient(opp.clientName);
+      setArRif(opp.clientRif || '');
+      const oppLines: InvoiceDraftLine[] = (opp.quotedItems || []).map((q) => ({
+        description: `${q.sku} — ${q.description}`,
+        uom: q.uom || 'UND',
+        quantity: q.quantity,
+        unitPriceUsd: q.saleUnitUsd,
+      }));
+      if (oppLines.length > 0) {
+        setArLines(oppLines);
+        setArSubOverride('');
+      } else {
+        setArLines([{ description: opp.scopeDescription || `Servicio comercial ${opp.proposalCode}`, uom: 'SERV', quantity: 1, unitPriceUsd: opp.estimatedAmountUsd }]);
+        setArSubOverride('');
+      }
+      setArNotes(`Facturación automática desde Ventas (${opp.proposalCode})`);
+    } else {
+      setArOppId('');
+      setArOppCode('');
+      setArClient('');
+      setArRif('');
+      setArLines([{ description: 'Servicio / Suministro corporativo', uom: 'SERV', quantity: 1, unitPriceUsd: 0 }]);
+      setArSubOverride('');
+      setArNotes('');
+    }
+    setArModal(true);
+  };
 
   const submitAp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -252,7 +336,10 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
 
   const submitAr = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!wsId || !cid) return;
+    if (!wsId || !cid || arComputedSub <= 0) {
+      onNotify('Agrega al menos un concepto con monto mayor a $0.', 'error');
+      return;
+    }
     setBusy(true);
     try {
       await createClientInvoice(db, wsId, user, role, cid, bcvRate, {
@@ -262,14 +349,22 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         clientRif: arRif,
         issueDate: arIssue,
         dueDate: arDue,
-        subtotalUsd: parseFloat(arSub) || 0,
+        subtotalUsd: arComputedSub,
         ivaPercent: arIvaPct,
         notes: arNotes,
+        items: arLines.map((l) => ({
+          description: l.description,
+          uom: l.uom,
+          quantity: l.quantity,
+          unitPriceUsd: l.unitPriceUsd,
+        })),
+        salesOpportunityId: arOppId || undefined,
+        salesProposalCode: arOppCode || undefined,
       });
-      onNotify('Factura por cobrar emitida.');
+      onNotify('Factura a cliente emitida correctamente.');
       setArModal(false);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error registrando CxC', 'error');
+      onNotify(err instanceof Error ? err.message : 'Error registrando factura cliente', 'error');
     } finally {
       setBusy(false);
     }
@@ -282,8 +377,17 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
     if (!Number.isFinite(amt) || amt <= 0) return;
     setBusy(true);
     try {
-      await registerClientInvoiceCollection(db, wsId, user, role, collectTarget, amt, collectRef, true);
-      onNotify('Cobro registrado y asiento agregado al libro.');
+      await registerClientInvoiceCollection(
+        db,
+        wsId,
+        user,
+        role,
+        collectTarget,
+        amt,
+        `${collectMethod}${collectRef.trim() ? `: ${collectRef.trim()}` : ''}`,
+        collectRecordLedger
+      );
+      onNotify(collectRecordLedger ? 'Cobro registrado y asiento agregado al libro.' : 'Cobro registrado en CxC.');
       setCollectTarget(null);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error registrando cobro', 'error');
@@ -380,7 +484,7 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
 
   const exportCsv = () => {
     if (tab === 'ap') exportRowsToCsv(`cxp_${company?.shortName}.csv`, ['Factura', 'Proveedor', 'RIF', 'Emisión', 'Vence', 'Neto USD', 'Pagado', 'Estado'], filteredAp.map((i) => [i.invoiceNumber, i.supplierName, i.supplierRif, i.issueDate, i.dueDate, i.netPayableUsd.toFixed(2), i.paidUsd.toFixed(2), i.status]));
-    else if (tab === 'ar') exportRowsToCsv(`cxc_${company?.shortName}.csv`, ['Factura', 'Cliente', 'Emisión', 'Total USD', 'Cobrado', 'Estado'], filteredAr.map((i) => [i.invoiceNumber, i.clientName, i.issueDate, i.totalUsd.toFixed(2), i.collectedUsd.toFixed(2), i.status]));
+    else if (tab === 'ar') exportRowsToCsv(`facturacion_clientes_${company?.shortName}.csv`, ['Factura', 'Control', 'Cliente', 'RIF', 'Emisión', 'Total USD', 'Cobrado', 'Estado'], filteredAr.map((i) => [i.invoiceNumber, i.controlNumber, i.clientName, i.clientRif || '', i.issueDate, i.totalUsd.toFixed(2), i.collectedUsd.toFixed(2), i.status]));
     else if (tab === 'ledger') exportRowsToCsv(`libro_${company?.shortName}.csv`, ['Fecha', 'Tipo', 'Categoría', 'Concepto', 'Ref', 'Método', 'Monto USD'], filteredLed.map((e) => [e.entryDate, e.entryType, e.category, e.concept, e.documentRef, e.paymentMethod, e.amountUsd.toFixed(2)]));
     else exportRowsToCsv(`activos_${company?.shortName}.csv`, ['Código', 'Nombre', 'Categoría', 'Ubicación', 'Responsable', 'Costo USD', 'Estado'], filteredAssets.map((a) => [a.assetCode, a.name, a.category, a.locationArea, a.assignedResponsible, a.acquisitionCostUsd.toFixed(2), a.status]));
   };
@@ -388,49 +492,52 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
   return (
     <div className="space-y-4">
       <SectionHeader
-        title="Administración, Finanzas y SENIAT"
-        subtitle={`CxP, Declaraciones SENIAT (TXT/Libros), CxC, Libro Diario y Mobiliario para ${company?.name || ''}`}
+        title="Administración, Facturación y SENIAT"
+        subtitle={`CxP, Declaraciones SENIAT (TXT/Libros), Facturación Clientes (CxC), Libro Diario y Mobiliario para ${company?.name || ''}`}
         actions={
-          <>
+          <div className="flex flex-wrap items-center gap-2">
             {tab !== 'seniat' && (
               <>
                 <button type="button" onClick={exportCsv} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"><Download className="h-3.5 w-3.5" /> CSV</button>
                 <button
                   type="button"
+                  data-tour-id="finance_add_fab"
                   onClick={() => {
                     if (tab === 'ap') setApModal(true);
-                    else if (tab === 'ar') setArModal(true);
+                    else if (tab === 'ar') openArModal();
                     else if (tab === 'ledger') openLedForm();
                     else openAssetForm();
                   }}
                   className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Nuevo registro
+                  <Plus className="h-3.5 w-3.5" /> {tab === 'ar' ? 'Emitir Factura Cliente' : 'Nuevo registro'}
                 </button>
               </>
             )}
-          </>
+          </div>
         }
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label="CxP Abiertas" value={formatUsd(totals.apPending)} helper={formatBs(totals.apPending, bcvRate)} tone={totals.apPending > 0 ? 'amber' : 'emerald'} />
-        <StatTile label="CxC por Cobrar" value={formatUsd(totals.arPending)} tone="primary" />
+        <StatTile label="Facturación Clientes (CxC)" value={formatUsd(totals.arPending)} helper={`Facturado ${formatUsd(totals.arBilled)} · Cobrado ${formatUsd(totals.arCollected)}`} tone="primary" />
         <StatTile label="Balance Libro" value={formatUsd(totals.net)} helper={`Ing ${formatUsd(totals.income)} · Egr ${formatUsd(totals.expense)}`} tone={totals.net >= 0 ? 'emerald' : 'crimson'} />
         <StatTile label="Valor Activos Fijos" value={formatUsd(totals.assetValue)} helper={`${assetList.length} bienes`} />
       </div>
 
-      <TabPills
-        active={tab}
-        onChange={(id) => { setTab(id as typeof tab); setSearch(''); setStatusFilter('TODOS'); }}
-        tabs={[
-          { id: 'ap', label: 'Cuentas por Pagar', count: apList.length },
-          { id: 'seniat', label: 'SENIAT (TXT / Libros)', count: seniatAp.length + seniatAr.length },
-          { id: 'ar', label: 'Cuentas por Cobrar', count: arList.length },
-          { id: 'ledger', label: 'Libro Contable', count: ledList.length },
-          { id: 'assets', label: 'Mobiliario / Activos', count: assetList.length },
-        ]}
-      />
+      <div data-tour-id="finance_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => { setTab(id as typeof tab); setSearch(''); setStatusFilter('TODOS'); }}
+          tabs={[
+            { id: 'ap', label: 'Cuentas por Pagar', count: apList.length },
+            { id: 'seniat', label: 'SENIAT (TXT / Libros)', count: seniatAp.length + seniatAr.length },
+            { id: 'ar', label: 'Facturación Clientes (CxC)', count: arList.length },
+            { id: 'ledger', label: 'Libro Contable', count: ledList.length },
+            { id: 'assets', label: 'Mobiliario / Activos', count: assetList.length },
+          ]}
+        />
+      </div>
 
       {tab === 'ledger' && (
         <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4">
@@ -444,15 +551,17 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
       )}
 
       {tab !== 'seniat' && (
-        <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar factura, proveedor, concepto, código...">
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-            <option value="TODOS">Todos</option>
-            {tab === 'ap' && <><option value="PENDIENTE">Pendiente</option><option value="ABONADA">Abonada</option><option value="PAGADA">Pagada</option><option value="ANULADA">Anulada</option></>}
-            {tab === 'ar' && <><option value="EMITIDA">Emitida</option><option value="ABONADA">Abonada</option><option value="COBRADA">Cobrada</option><option value="ANULADA">Anulada</option></>}
-            {tab === 'ledger' && <><option value="INGRESO">Ingreso</option><option value="EGRESO">Egreso</option></>}
-            {tab === 'assets' && <><option value="OPERATIVO">Operativo</option><option value="EN_MANTENIMIENTO">En mant.</option><option value="EN_RESGUARDO">En resguardo</option><option value="DESINCORPORADO">Desincorporado</option></>}
-          </select>
-        </SearchFilterBar>
+        <div data-tour-id="finance_cxp_search_input">
+          <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar factura, cliente, proveedor, RIF, concepto...">
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+              <option value="TODOS">Todos</option>
+              {tab === 'ap' && <><option value="PENDIENTE">Pendiente</option><option value="ABONADA">Abonada</option><option value="PAGADA">Pagada</option><option value="ANULADA">Anulada</option></>}
+              {tab === 'ar' && <><option value="EMITIDA">Emitida</option><option value="ABONADA">Abonada</option><option value="COBRADA">Cobrada</option><option value="ANULADA">Anulada</option></>}
+              {tab === 'ledger' && <><option value="INGRESO">Ingreso</option><option value="EGRESO">Egreso</option></>}
+              {tab === 'assets' && <><option value="OPERATIVO">Operativo</option><option value="EN_MANTENIMIENTO">En mant.</option><option value="EN_RESGUARDO">En resguardo</option><option value="DESINCORPORADO">Desincorporado</option></>}
+            </select>
+          </SearchFilterBar>
+        </div>
       )}
 
       {/* 1. AP */}
@@ -580,30 +689,133 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         </div>
       )}
 
-      {/* 3. AR */}
+      {/* 3. AR — Facturación Clientes (1:1 APK ClientBillingTab) */}
       {tab === 'ar' && (
-        filteredAr.length === 0 ? <EmptyState title="Sin facturas por cobrar" subtitle="Emite facturas de clientes para hacer seguimiento a cobranzas." /> : (
-          <div className="space-y-2.5">
-            {filteredAr.map((inv) => {
-              const bal = Math.max(0, inv.totalUsd - inv.collectedUsd);
-              return (
-                <div key={inv.id} className="flex flex-col justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 sm:flex-row sm:items-center">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2"><span className="font-mono text-xs font-bold text-kalpe-primary">Fac. {inv.invoiceNumber}</span><StatusBadge label={inv.status} tone={inv.status === 'COBRADA' ? 'emerald' : inv.status === 'ANULADA' ? 'crimson' : 'primary'} /></div>
-                    <div className="text-sm font-bold">{inv.clientName}</div>
-                    <div className="text-[11px] text-kalpe-inkMuted">Emisión {inv.issueDate} · IVA {inv.ivaPercent}%</div>
+        <div className="space-y-3">
+          {pendingWonSales.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-kalpe-emerald/40 bg-kalpe-emerald-soft/40 p-4 text-xs">
+              <div className="flex items-center gap-1.5 font-extrabold text-kalpe-emerald">
+                <Sparkles className="h-4 w-4" /> Ventas Aprobadas / Ganadas por Facturar ({pendingWonSales.length})
+              </div>
+              <div className="space-y-2">
+                {pendingWonSales.map((opp) => (
+                  <div key={opp.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kalpe-border bg-kalpe-surface p-2.5">
+                    <div className="min-w-0">
+                      <div className="font-bold">{opp.proposalCode} · {opp.clientName}</div>
+                      <div className="text-[11px] text-kalpe-inkMuted">
+                        {opp.opportunityType} · {formatUsd(opp.estimatedAmountUsd)} ({formatBs(opp.estimatedAmountUsd, bcvRate)})
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openArModal(opp)}
+                      className="rounded-lg bg-kalpe-emerald px-3 py-1.5 text-[11px] font-bold text-white"
+                    >
+                      Facturar Venta
+                    </button>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <div className="mr-2 text-right font-mono text-xs"><div className="font-bold">Saldo {formatUsd(bal)}</div><div className="text-[10px] text-kalpe-inkMuted">Total {formatUsd(inv.totalUsd)}</div></div>
-                    {inv.status !== 'COBRADA' && inv.status !== 'ANULADA' && (
-                      <button type="button" onClick={() => { setCollectTarget(inv); setCollectAmount(bal.toFixed(2)); setCollectRef(''); }} className="rounded-lg bg-kalpe-primary px-3 py-1.5 text-[11px] font-bold text-kalpe-primaryInk">Cobrar</button>
-                    )}
+                ))}
+              </div>
+            </div>
+          )}
+
+          {filteredAr.length === 0 ? (
+            <EmptyState
+              title="Sin facturas emitidas a clientes"
+              subtitle="Emite facturas desde una propuesta ganada de Ventas o directamente con el botón 'Emitir Factura Cliente'."
+            />
+          ) : (
+            <div className="space-y-2.5">
+              {filteredAr.map((inv) => {
+                const bal = Math.max(0, inv.totalUsd - inv.collectedUsd);
+                const pct = inv.totalUsd > 0 ? Math.min(100, Math.round((inv.collectedUsd / inv.totalUsd) * 100)) : 100;
+                const effRate = inv.bcvRate > 0 ? inv.bcvRate : bcvRate;
+                return (
+                  <div key={inv.id} className="space-y-2.5 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+                    <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-extrabold text-kalpe-primary">Fac. {inv.invoiceNumber}</span>
+                          <StatusBadge
+                            label={inv.status}
+                            tone={inv.status === 'COBRADA' ? 'emerald' : inv.status === 'ANULADA' ? 'crimson' : inv.status === 'ABONADA' ? 'amber' : 'primary'}
+                          />
+                          {inv.salesProposalCode && <StatusBadge label={`Origen Ventas: ${inv.salesProposalCode}`} tone="emerald" />}
+                        </div>
+                        <div className="text-sm font-bold">{inv.clientName}</div>
+                        <div className="text-[11px] text-kalpe-inkMuted">
+                          Control {inv.controlNumber || 'S/N'} · RIF {inv.clientRif || '—'} · Emisión {inv.issueDate} {inv.dueDate ? `· Vence ${inv.dueDate}` : ''}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-4 text-right font-mono">
+                        <div>
+                          <div className="text-[10px] text-kalpe-inkMuted">Sub + IVA {inv.ivaPercent}%</div>
+                          <div className="font-semibold">{formatUsd(inv.subtotalUsd)} + {formatUsd(inv.ivaUsd)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-kalpe-inkMuted">Total Factura</div>
+                          <div className="font-bold text-kalpe-primary">{formatUsd(inv.totalUsd)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-kalpe-inkMuted">Saldo</div>
+                          <div className={`font-bold ${bal > 0.01 && inv.status !== 'ANULADA' ? 'text-kalpe-crimson' : 'text-kalpe-emerald'}`}>{formatUsd(bal)}</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-kalpe-border">
+                        <div className={`h-full ${inv.status === 'COBRADA' ? 'bg-kalpe-emerald' : 'bg-kalpe-primary'}`} style={{ width: `${pct}%` }} />
+                      </div>
+                      <div className="text-[11px] text-kalpe-inkMuted">
+                        Cobrado: {formatUsd(inv.collectedUsd)} · Equiv. Total: {formatBs(inv.totalUsd, effRate)}
+                        {inv.paymentRef ? ` · Ref: ${inv.paymentRef}` : ''}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 border-t border-kalpe-border/70 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => printClientInvoiceDocument(inv, company, bcvRate, snapshot.noteTemplates)}
+                        className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1.5 text-[11px] font-bold hover:border-kalpe-primary"
+                      >
+                        <Printer className="h-3.5 w-3.5" /> Vista Previa PDF
+                      </button>
+                      {inv.status !== 'COBRADA' && inv.status !== 'ANULADA' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => { setCollectTarget(inv); setCollectAmount(bal.toFixed(2)); setCollectMethod('TRANSFERENCIA'); setCollectRef(''); setCollectRecordLedger(true); }}
+                            className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-3 py-1.5 text-[11px] font-bold text-white"
+                          >
+                            <CreditCard className="h-3.5 w-3.5" /> Cobrar / Abonar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setVoidArTarget(inv); setVoidArReason(''); }}
+                            className="flex items-center gap-1 rounded-lg border border-kalpe-amber/60 px-2.5 py-1.5 text-[11px] font-bold text-kalpe-amber"
+                          >
+                            <Ban className="h-3.5 w-3.5" /> Anular
+                          </button>
+                        </>
+                      )}
+                      {(inv.collectedUsd <= 0 || role === 'GERENCIA') && (
+                        <button
+                          type="button"
+                          onClick={() => setDelArTarget(inv)}
+                          className="ml-auto rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                          title="Eliminar factura"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       {/* 4. LEDGER */}
@@ -661,7 +873,7 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         )
       )}
 
-      {/* Modals (AP, Pay, Void, AR, Collect, Ledger, Asset) */}
+      {/* Modals (AP, Pay, Void AP) */}
       <ModalDialog open={apModal} title="Nueva Factura por Pagar (CxP)" size="md" onClose={() => setApModal(false)}>
         <form onSubmit={submitAp} className="space-y-3">
           <Field label="Proveedor">
@@ -705,28 +917,173 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         </form>
       </ModalDialog>
 
-      <ModalDialog open={arModal} title="Nueva Factura por Cobrar (CxC)" size="md" onClose={() => setArModal(false)}>
-        <form onSubmit={submitAr} className="space-y-3">
+      {/* Emit Client Invoice Modal (1:1 APK) */}
+      <ModalDialog open={arModal} title={arOppCode ? `Facturar Propuesta ${arOppCode}` : 'Emitir Factura a Cliente (CxC)'} size="xl" onClose={() => setArModal(false)}>
+        <form onSubmit={submitAr} className="space-y-3 text-xs">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Cliente *"><input required value={arClient} onChange={(e) => setArClient(e.target.value)} className={inputCls} /></Field>
-            <Field label="RIF"><input value={arRif} onChange={(e) => setArRif(e.target.value)} className={inputCls} /></Field>
+            <Field label="Vincular Venta Ganada (opcional)">
+              <select
+                value={arOppId}
+                onChange={(e) => {
+                  const opp = companyOpps.find((o) => o.id === e.target.value);
+                  if (opp) openArModal(opp);
+                  else { setArOppId(''); setArOppCode(''); }
+                }}
+                className={inputCls}
+              >
+                <option value="">-- Factura directa / manual --</option>
+                {pendingWonSales.map((o) => (
+                  <option key={o.id} value={o.id}>{o.proposalCode} · {o.clientName} ({formatUsd(o.estimatedAmountUsd)})</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Autocompletar Cliente del Catálogo">
+              <select
+                value=""
+                onChange={(e) => {
+                  const cl = companyClients.find((c) => c.id === e.target.value);
+                  if (!cl) return;
+                  setArClient(cl.legalName || cl.name);
+                  setArRif(cl.rif || '');
+                }}
+                className={inputCls}
+              >
+                <option value="">-- Elegir sede / cliente --</option>
+                {companyClients.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name} ({c.rif || 'Sin RIF'})</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Razón Social / Cliente *"><input required value={arClient} onChange={(e) => setArClient(e.target.value)} className={inputCls} /></Field>
+            <Field label="RIF Cliente"><input value={arRif} onChange={(e) => setArRif(e.target.value)} placeholder="J-12345678-9" className={inputCls} /></Field>
             <Field label="Nro. Factura *"><input required value={arNum} onChange={(e) => setArNum(e.target.value)} className={inputCls} /></Field>
             <Field label="Nro. Control"><input value={arCtrl} onChange={(e) => setArCtrl(e.target.value)} className={inputCls} /></Field>
-            <Field label="Emisión"><input type="date" value={arIssue} onChange={(e) => setArIssue(e.target.value)} className={inputCls} /></Field>
-            <Field label="Vencimiento"><input type="date" value={arDue} onChange={(e) => setArDue(e.target.value)} className={inputCls} /></Field>
-            <Field label="Subtotal USD *"><input required type="number" step="0.01" value={arSub} onChange={(e) => setArSub(e.target.value)} className={inputCls} /></Field>
-            <Field label="IVA %"><select value={arIvaPct} onChange={(e) => setArIvaPct(Number(e.target.value) as 0 | 16)} className={inputCls}><option value={16}>16%</option><option value={0}>0%</option></select></Field>
+            <Field label="Fecha Emisión"><input type="date" value={arIssue} onChange={(e) => setArIssue(e.target.value)} className={inputCls} /></Field>
+            <Field label="Fecha Vencimiento"><input type="date" value={arDue} onChange={(e) => setArDue(e.target.value)} className={inputCls} /></Field>
           </div>
-          <Field label="Notas"><input value={arNotes} onChange={(e) => setArNotes(e.target.value)} className={inputCls} /></Field>
-          <div className="flex justify-end gap-2"><button type="button" onClick={() => setArModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button></div>
+
+          <div className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold">Conceptos / Líneas de Factura ({arLines.length})</span>
+              <button
+                type="button"
+                onClick={() => setArLines((prev) => [...prev, { description: '', uom: 'SERV', quantity: 1, unitPriceUsd: 0 }])}
+                className="rounded-lg border border-kalpe-primary px-2.5 py-1 text-[11px] font-bold text-kalpe-primary"
+              >
+                + Agregar Concepto
+              </button>
+            </div>
+            {arLines.map((line, idx) => (
+              <div key={idx} className="grid items-center gap-2 sm:grid-cols-12">
+                <input
+                  value={line.description}
+                  onChange={(e) => setArLines((prev) => prev.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x)))}
+                  placeholder="Descripción del servicio / producto"
+                  className={`${inputCls} sm:col-span-6`}
+                />
+                <input
+                  value={line.uom}
+                  onChange={(e) => setArLines((prev) => prev.map((x, i) => (i === idx ? { ...x, uom: e.target.value } : x)))}
+                  placeholder="UND"
+                  className={`${inputCls} sm:col-span-2`}
+                />
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  value={line.quantity}
+                  onChange={(e) => setArLines((prev) => prev.map((x, i) => (i === idx ? { ...x, quantity: parseFloat(e.target.value) || 0 } : x)))}
+                  className={`${inputCls} text-right font-mono sm:col-span-1`}
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  value={line.unitPriceUsd}
+                  onChange={(e) => setArLines((prev) => prev.map((x, i) => (i === idx ? { ...x, unitPriceUsd: parseFloat(e.target.value) || 0 } : x)))}
+                  className={`${inputCls} text-right font-mono sm:col-span-2`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setArLines((prev) => prev.filter((_, i) => i !== idx))}
+                  className="justify-self-end text-kalpe-crimson sm:col-span-1"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid items-end gap-3 sm:grid-cols-3">
+            <Field label="Subtotal Manual Override (opcional)"><input type="number" step="0.01" value={arSubOverride} onChange={(e) => setArSubOverride(e.target.value)} placeholder="Auto según líneas" className={inputCls} /></Field>
+            <Field label="Aplicar IVA">
+              <select value={arIvaPct} onChange={(e) => setArIvaPct(Number(e.target.value) as 0 | 16)} className={inputCls}>
+                <option value={16}>IVA 16% (Gravada)</option>
+                <option value={0}>0% (Exenta / No sujeta)</option>
+              </select>
+            </Field>
+            <div className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt p-2.5 text-right font-mono">
+              <div className="text-[10px] text-kalpe-inkMuted">Base {formatUsd(arComputedSub)} + IVA {formatUsd(arComputedSub * (arIvaPct / 100))}</div>
+              <div className="text-sm font-extrabold text-kalpe-primary">
+                Total: {formatUsd(arComputedSub * (1 + arIvaPct / 100))}
+              </div>
+              <div className="text-[10px] text-kalpe-inkMuted">{formatBs(arComputedSub * (1 + arIvaPct / 100), bcvRate)}</div>
+            </div>
+          </div>
+
+          <Field label="Notas / Condiciones"><input value={arNotes} onChange={(e) => setArNotes(e.target.value)} className={inputCls} /></Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setArModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Emitir Factura</button>
+          </div>
         </form>
       </ModalDialog>
 
+      {/* Collect Client Invoice Modal with Payment Instrument chips */}
       <ModalDialog open={Boolean(collectTarget)} title={`Cobrar Fac. ${collectTarget?.invoiceNumber || ''}`} size="sm" onClose={() => setCollectTarget(null)}>
-        <form onSubmit={submitCollect} className="space-y-3">
+        <form onSubmit={submitCollect} className="space-y-3 text-xs">
           <Field label="Monto recibido USD *"><input required type="number" step="0.01" value={collectAmount} onChange={(e) => setCollectAmount(e.target.value)} className={inputCls} /></Field>
-          <Field label="Referencia *"><input required value={collectRef} onChange={(e) => setCollectRef(e.target.value)} className={inputCls} /></Field>
+          <Field label="Instrumento de Cobro">
+            <div className="flex flex-wrap gap-1.5">
+              {COLLECTION_METHODS.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setCollectMethod(m)}
+                  className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                    collectMethod === m ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk' : 'border-kalpe-border'
+                  }`}
+                >
+                  {m.replace('_', ' ')}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field label="Referencia / Confirmación *"><input required value={collectRef} onChange={(e) => setCollectRef(e.target.value)} className={inputCls} /></Field>
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={collectRecordLedger} onChange={(e) => setCollectRecordLedger(e.target.checked)} />
+            Registrar ingreso automáticamente en Libro Contable
+          </label>
           <div className="flex justify-end gap-2"><button type="button" onClick={() => setCollectTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-emerald px-4 py-2 text-xs font-bold text-white">Registrar cobro</button></div>
+        </form>
+      </ModalDialog>
+
+      <ModalDialog open={Boolean(voidArTarget)} title={`Anular Fac. ${voidArTarget?.invoiceNumber || ''}`} size="sm" onClose={() => setVoidArTarget(null)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!voidArTarget) return;
+            setBusy(true);
+            void voidClientInvoice(db, wsId, user, role, voidArTarget, voidArReason)
+              .then(() => {
+                onNotify('Factura de cliente anulada.');
+                setVoidArTarget(null);
+              })
+              .finally(() => setBusy(false));
+          }}
+          className="space-y-3"
+        >
+          <Field label="Motivo de anulación *"><input required value={voidArReason} onChange={(e) => setVoidArReason(e.target.value)} className={inputCls} /></Field>
+          <div className="flex justify-end gap-2"><button type="button" onClick={() => setVoidArTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-crimson px-4 py-2 text-xs font-bold text-white">Anular Factura</button></div>
         </form>
       </ModalDialog>
 
@@ -769,6 +1126,21 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         </form>
       </ModalDialog>
 
+      <ConfirmDialog
+        open={Boolean(delArTarget)}
+        title={`Eliminar Factura ${delArTarget?.invoiceNumber || ''}`}
+        message="Esta acción eliminará la factura de cliente permanentemente."
+        danger
+        busy={busy}
+        onCancel={() => setDelArTarget(null)}
+        onConfirm={() => {
+          if (!delArTarget) return;
+          setBusy(true);
+          void deleteClientInvoice(db, wsId, user, role, delArTarget)
+            .then(() => { onNotify('Factura eliminada.'); setDelArTarget(null); })
+            .finally(() => setBusy(false));
+        }}
+      />
       <ConfirmDialog open={Boolean(delLed)} title="Eliminar asiento" message={`¿Eliminar "${delLed?.concept || ''}"?`} danger busy={busy} onCancel={() => setDelLed(null)} onConfirm={() => { if (!delLed) return; setBusy(true); void deleteAccountingEntry(db, wsId, user, role, delLed).then(() => { onNotify('Asiento eliminado.'); setDelLed(null); }).finally(() => setBusy(false)); }} />
       <ConfirmDialog open={Boolean(delAsset)} title="Eliminar activo fijo" message={`¿Eliminar ${delAsset?.name || ''}?`} danger busy={busy} onCancel={() => setDelAsset(null)} onConfirm={() => { if (!delAsset) return; setBusy(true); void deleteGenericWorkspaceRecord(db, wsId, 'company_fixed_assets', delAsset.id).then(() => { onNotify('Activo eliminado.'); setDelAsset(null); }).finally(() => setBusy(false)); }} />
     </div>

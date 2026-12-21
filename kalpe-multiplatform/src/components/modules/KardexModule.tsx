@@ -127,17 +127,19 @@ export const KardexModule: React.FC<Props> = ({ db, user, role, snapshot, onNoti
         <StatTile label="Valor Inventario" value={formatUsd(stats.stockVal)} />
       </div>
 
-      <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar SKU, documento, producto o usuario..." resultCount={filtered.length}>
-        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-          <option value="TODOS">Todos los movimientos</option>
-          <option value="ENTRADA_COMPRA">Entrada Compra</option>
-          <option value="SALIDA_ENTREGA">Salida Nota Entrega</option>
-          <option value="RETORNO">Retorno a Almacén</option>
-          <option value="AJUSTE_POSITIVO">Ajuste Positivo (+)</option>
-          <option value="AJUSTE_NEGATIVO">Ajuste Negativo (-)</option>
-          <option value="REVERSO_ANULACION">Reverso Anulación</option>
-        </select>
-      </SearchFilterBar>
+      <div data-tour-id="kardex_filters_bar">
+        <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar SKU, documento, producto o usuario..." resultCount={filtered.length}>
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+            <option value="TODOS">Todos los movimientos</option>
+            <option value="ENTRADA_COMPRA">Entrada Compra</option>
+            <option value="SALIDA_ENTREGA">Salida Nota Entrega</option>
+            <option value="RETORNO">Retorno a Almacén</option>
+            <option value="AJUSTE_POSITIVO">Ajuste Positivo (+)</option>
+            <option value="AJUSTE_NEGATIVO">Ajuste Negativo (-)</option>
+            <option value="REVERSO_ANULACION">Reverso Anulación</option>
+          </select>
+        </SearchFilterBar>
+      </div>
 
       {filtered.length === 0 ? (
         <EmptyState title="Sin movimientos Kardex" subtitle="Los despachos, compras recibidas y ajustes manuales aparecerán aquí en tiempo real." />

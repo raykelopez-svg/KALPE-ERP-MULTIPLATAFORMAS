@@ -2,40 +2,51 @@ import React, { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
+  AlertTriangle,
+  Ban,
+  Brain,
   CheckCircle2,
   Download,
   Edit3,
   Eye,
   FileSpreadsheet,
+  Globe2,
   PackageCheck,
   Plus,
   Printer,
   Send,
+  Sparkles,
+  Store,
   Trash2,
-  Upload,
+  Truck,
   XCircle,
 } from 'lucide-react';
 import type {
   DocumentLineItem,
   ErpRole,
   ErpSnapshot,
-  ImportEntityType,
   Product,
   PurchaseRequest,
   QuoteDraftDocument,
   QuoteDraftItemPayload,
-  SupplierPriceEntry,
 } from '../../lib/types';
 import {
-  createOrUpdateSupplierPrice,
+  createGenericWorkspaceRecord,
+  createMarketRfq,
   createPurchaseRequest,
   decidePurchaseRequest,
-  deleteGenericWorkspaceRecord,
   deletePurchaseRequest,
-  deleteSupplierPrice,
+  deleteQuoteDraft,
   receivePurchaseRequest,
   saveQuoteDraft,
+  updateQuoteDraftStatus,
 } from '../../lib/erpService';
+import {
+  analyzePurchaseRequestWithAi,
+  optimizeQuoteWithAi,
+  type AiPurchaseDecision,
+  type AiQuoteOptimization,
+} from '../../lib/aiService';
 import {
   exportRowsToCsv,
   formatQty,
@@ -43,6 +54,7 @@ import {
   normalizeSearch,
   printPurchaseOrderDocument,
   printQuoteDraftDocument,
+  todayIso,
 } from '../../lib/formatters';
 import {
   ConfirmDialog,
@@ -63,16 +75,17 @@ interface Props {
   role: ErpRole;
   snapshot: ErpSnapshot;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
-  onOpenImport?: (entity: ImportEntityType) => void;
 }
 
-export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, onOpenImport }) => {
+const DRAFT_STATUS_FILTERS = ['TODOS', 'EN_PROCESO', 'POR_APROBACION', 'APROBADA', 'RECHAZADA', 'CANCELADA'] as const;
+
+export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
   const bcvRate = snapshot.settings?.bcvRate || 45;
 
-  const [tab, setTab] = useState<'requests' | 'quote_drafts' | 'prices'>('requests');
+  const [tab, setTab] = useState<'requests' | 'quote_drafts'>('requests');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('TODOS');
   const [urgencyFilter, setUrgencyFilter] = useState('TODOS');
@@ -81,8 +94,17 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [createOpen, setCreateOpen] = useState(false);
   const [detailReq, setDetailReq] = useState<PurchaseRequest | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PurchaseRequest | null>(null);
-  const [priceModalOpen, setPriceModalOpen] = useState(false);
-  const [editingPrice, setEditingPrice] = useState<SupplierPriceEntry | null>(null);
+
+  // AI States
+  const [aiReqBusy, setAiReqBusy] = useState(false);
+  const [aiReqDecision, setAiReqDecision] = useState<AiPurchaseDecision | null>(null);
+  const [aiDraftBusy, setAiDraftBusy] = useState(false);
+  const [aiDraftResult, setAiDraftResult] = useState<AiQuoteOptimization | null>(null);
+
+  // Reject Draft Modal
+  const [rejectDraftTarget, setRejectDraftTarget] = useState<QuoteDraftDocument | null>(null);
+  const [rejectDraftReason, setRejectDraftReason] = useState('');
+  const [deleteDraftTarget, setDeleteDraftTarget] = useState<QuoteDraftDocument | null>(null);
 
   // Quote Draft builder modal
   const [draftModal, setDraftModal] = useState(false);
@@ -103,18 +125,41 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [ocItems, setOcItems] = useState<DocumentLineItem[]>([]);
   const [pickerSku, setPickerSku] = useState('');
 
-  // Price CRUD state
-  const [pSku, setPSku] = useState('');
-  const [pDesc, setPDesc] = useState('');
-  const [pSupId, setPSupId] = useState('');
-  const [pPrice, setPPrice] = useState('0');
-  const [pIncludesIva, setPIncludesIva] = useState(false);
-  const [pPres, setPPres] = useState('');
-  const [pNotes, setPNotes] = useState('');
-
   const companyProducts = useMemo(() => snapshot.products.filter((p) => p.companyId === cid), [snapshot.products, cid]);
   const companyRequests = useMemo(() => snapshot.purchaseRequests.filter((r) => r.companyId === cid), [snapshot.purchaseRequests, cid]);
   const companyDrafts = useMemo(() => snapshot.quoteDrafts.filter((d) => d.companyId === cid), [snapshot.quoteDrafts, cid]);
+
+  // All quotable SKUs: Active company catalog + cross-company group catalog + price-list-only SKUs
+  const allQuotableProducts = useMemo(() => {
+    const bySku = new Map<string, Product>();
+    for (const p of companyProducts) {
+      bySku.set(p.sku.toUpperCase(), p);
+    }
+    for (const p of snapshot.products) {
+      const k = p.sku.toUpperCase();
+      if (!bySku.has(k)) bySku.set(k, p);
+    }
+    for (const sp of snapshot.supplierPrices) {
+      const k = sp.productSku.toUpperCase();
+      if (!bySku.has(k)) {
+        bySku.set(k, {
+          id: `sp_${k}`,
+          userId: sp.userId || user.uid,
+          companyId: cid,
+          sku: sp.productSku.toUpperCase(),
+          description: sp.productDescription || sp.productSku,
+          category: 'LISTA PROVEEDORES',
+          uom: 'UND',
+          currentStock: 0,
+          minStock: 0,
+          averageCostUsd: sp.includesIva ? Number((sp.unitPriceUsd / 1.16).toFixed(2)) : sp.unitPriceUsd,
+          ivaPercent: 16,
+          specs: sp.presentation || '',
+        });
+      }
+    }
+    return Array.from(bySku.values()).sort((a, b) => a.description.localeCompare(b.description));
+  }, [companyProducts, snapshot.products, snapshot.supplierPrices, cid, user.uid]);
 
   const filteredRequests = useMemo(() => {
     const q = normalizeSearch(search);
@@ -129,25 +174,24 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const filteredDrafts = useMemo(() => {
     const q = normalizeSearch(search);
     return companyDrafts.filter(
-      (d) => (statusFilter === 'TODOS' || d.status === statusFilter) && (!q || normalizeSearch(`${d.quoteCode} ${d.title} ${d.requesterName} ${d.observation}`).includes(q))
+      (d) =>
+        (statusFilter === 'TODOS' || d.status === statusFilter) &&
+        (!q || normalizeSearch(`${d.quoteCode} ${d.title} ${d.requesterName} ${d.observation}`).includes(q))
     );
   }, [companyDrafts, search, statusFilter]);
 
-  const filteredPrices = useMemo(() => {
-    const q = normalizeSearch(search);
-    return snapshot.supplierPrices.filter((sp) => !q || normalizeSearch(`${sp.productSku} ${sp.productDescription} ${sp.supplierName}`).includes(q));
-  }, [snapshot.supplierPrices, search]);
-
   const offerCandidatesForSku = (sku: string) => {
+    const proxW = parseFloat(dProxWeight) || 0.3;
     return snapshot.supplierPrices
       .filter((sp) => sp.productSku.toUpperCase() === sku.toUpperCase())
       .map((sp) => {
         const sup = snapshot.suppliers.find((s) => s.id === sp.supplierId);
+        const baseUnit = sp.includesIva ? Number((sp.unitPriceUsd / 1.16).toFixed(2)) : sp.unitPriceUsd;
         const netUnit = sp.includesIva ? sp.unitPriceUsd : sp.unitPriceUsd * 1.16;
         const freight = sup?.logisticsMode === 'FLETE_FIJO' ? sup.fixedFreightUsd : 0;
-        const distPenalty = (sup?.distanceKm || 0) * (parseFloat(dProxWeight) || 0.3);
+        const distPenalty = (sup?.distanceKm || 0) * proxW;
         const scoreCost = netUnit + freight * 0.05 + distPenalty * 0.1;
-        return { sp, sup, netUnit, scoreCost };
+        return { sp, sup, baseUnit, netUnit, scoreCost };
       })
       .sort((a, b) => a.scoreCost - b.scoreCost);
   };
@@ -160,25 +204,147 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     setDProxWeight(String(draft?.proximityWeight ?? 0.3));
     setDRespectMin(draft?.respectMinOrder ?? true);
     setDItems(draft?.items ? [...draft.items] : []);
+    setAiDraftResult(null);
     setDraftModal(true);
   };
 
   const addProductToDraft = (p: Product) => {
     const best = offerCandidatesForSku(p.sku)[0];
-    setDItems((prev) => [
-      ...prev,
-      {
+    setDItems((prev) => {
+      const idx = prev.findIndex((x) => x.sku.toUpperCase() === p.sku.toUpperCase());
+      if (idx >= 0) {
+        return prev.map((x, i) => (i === idx ? { ...x, quantity: Number((x.quantity + 1).toFixed(2)) } : x));
+      }
+      return [
+        ...prev,
+        {
+          productId: p.id,
+          sku: p.sku,
+          description: p.description,
+          uom: p.uom,
+          quantity: 1,
+          selectedSupplierId: best?.sp.supplierId || '',
+          selectedSupplierName: best?.sp.supplierName || 'Sin oferta',
+          unitBasePriceUsd: best ? best.baseUnit : p.averageCostUsd,
+          ivaPercent: p.ivaPercent ?? 16,
+        },
+      ];
+    });
+  };
+
+  const fillLowStockToDraft = () => {
+    const lowItems = companyProducts.filter((p) => p.currentStock <= p.minStock || p.currentStock <= 0);
+    if (lowItems.length === 0) {
+      onNotify('Todos los productos de la empresa están sobre su stock mínimo.', 'success');
+      return;
+    }
+    const generated: QuoteDraftItemPayload[] = lowItems.map((p) => {
+      const best = offerCandidatesForSku(p.sku)[0];
+      const needed = Math.max(1, Number((Math.max(p.minStock * 1.5, p.minStock + 1) - p.currentStock).toFixed(2)));
+      return {
         productId: p.id,
         sku: p.sku,
         description: p.description,
         uom: p.uom,
-        quantity: 1,
+        quantity: needed,
         selectedSupplierId: best?.sp.supplierId || '',
         selectedSupplierName: best?.sp.supplierName || 'Sin oferta',
-        unitBasePriceUsd: best ? (best.sp.includesIva ? Number((best.sp.unitPriceUsd / 1.16).toFixed(2)) : best.sp.unitPriceUsd) : p.averageCostUsd,
-        ivaPercent: p.ivaPercent,
-      },
-    ]);
+        unitBasePriceUsd: best ? best.baseUnit : p.averageCostUsd,
+        ivaPercent: p.ivaPercent ?? 16,
+      };
+    });
+    setDItems(generated);
+    setDMode('MENSUAL');
+    onNotify(`Cargados ${generated.length} SKUs con stock bajo real.`);
+  };
+
+  const optimizePricesInDraft = () => {
+    if (dItems.length === 0) return;
+    let updatedCount = 0;
+    setDItems((prev) =>
+      prev.map((it) => {
+        const best = offerCandidatesForSku(it.sku)[0];
+        if (!best) return it;
+        updatedCount += 1;
+        return {
+          ...it,
+          selectedSupplierId: best.sp.supplierId,
+          selectedSupplierName: best.sp.supplierName,
+          unitBasePriceUsd: best.baseUnit,
+          manualSelection: false,
+        };
+      })
+    );
+    onNotify(`Precios optimizados en ${updatedCount} línea(s) según costo, flete y cercanía.`);
+  };
+
+  const consolidateSingleSupplierInDraft = () => {
+    if (dItems.length === 0) return;
+    const statsBySup = new Map<string, { covered: number; totalCost: number }>();
+    for (const sup of snapshot.suppliers) {
+      let covered = 0;
+      let totalCost = sup.logisticsMode === 'FLETE_FIJO' ? sup.fixedFreightUsd || 0 : 0;
+      for (const it of dItems) {
+        const match = snapshot.supplierPrices.find(
+          (sp) => sp.supplierId === sup.id && sp.productSku.toUpperCase() === it.sku.toUpperCase()
+        );
+        if (match) {
+          covered += 1;
+          const base = match.includesIva ? match.unitPriceUsd / 1.16 : match.unitPriceUsd;
+          totalCost += base * it.quantity;
+        }
+      }
+      if (covered > 0) statsBySup.set(sup.id, { covered, totalCost });
+    }
+    const winner = Array.from(statsBySup.entries()).sort((a, b) => {
+      if (b[1].covered !== a[1].covered) return b[1].covered - a[1].covered;
+      return a[1].totalCost - b[1].totalCost;
+    })[0];
+    if (!winner) {
+      onNotify('No hay suficientes precios de proveedores para consolidar en proveedor único.', 'error');
+      return;
+    }
+    const [winnerId, stat] = winner;
+    const sup = snapshot.suppliers.find((s) => s.id === winnerId);
+    setDItems((prev) =>
+      prev.map((it) => {
+        const match = snapshot.supplierPrices.find(
+          (sp) => sp.supplierId === winnerId && sp.productSku.toUpperCase() === it.sku.toUpperCase()
+        );
+        if (!match) return it;
+        const base = match.includesIva ? Number((match.unitPriceUsd / 1.16).toFixed(2)) : match.unitPriceUsd;
+        return {
+          ...it,
+          selectedSupplierId: winnerId,
+          selectedSupplierName: sup?.name || match.supplierName,
+          unitBasePriceUsd: base,
+          manualSelection: false,
+        };
+      })
+    );
+    onNotify(`Consolidado en proveedor único: ${sup?.name || winnerId} (${stat.covered}/${dItems.length} SKUs cubiertos).`);
+  };
+
+  const runDraftAiOptimization = async () => {
+    if (!company || dItems.length === 0) {
+      onNotify('Agrega al menos un producto antes de ejecutar el Optimizador IA.', 'error');
+      return;
+    }
+    setAiDraftBusy(true);
+    try {
+      const res = await optimizeQuoteWithAi({
+        company,
+        lines: dItems,
+        allPrices: snapshot.supplierPrices,
+        suppliers: snapshot.suppliers,
+        bcvRate,
+      });
+      setAiDraftResult(res);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error consultando Optimizador IA', 'error');
+    } finally {
+      setAiDraftBusy(false);
+    }
   };
 
   const computeDraftTotals = (items: QuoteDraftItemPayload[]) => {
@@ -187,6 +353,35 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     const wh = company?.withholdingAgent ? Number((iva * (company.withholdingPercent / 100)).toFixed(2)) : 0;
     return { subtotalUsd: sub, ivaUsd: iva, withholdingUsd: wh, totalUsd: Number((sub + iva - wh).toFixed(2)) };
   };
+
+  // Cuadro Comparativo Gerencial agrupado por proveedor
+  const comparativeSummary = useMemo(() => {
+    const bySup = new Map<
+      string,
+      { supId: string; supName: string; lines: number; subtotal: number; iva: number }
+    >();
+    for (const it of dItems) {
+      const sid = it.selectedSupplierId || 'SIN_ASIGNAR';
+      const sname = it.selectedSupplierName || 'Sin proveedor asignado';
+      const prev = bySup.get(sid) || { supId: sid, supName: sname, lines: 0, subtotal: 0, iva: 0 };
+      const lineSub = it.quantity * it.unitBasePriceUsd;
+      const lineIva = lineSub * ((it.ivaPercent ?? 16) / 100);
+      prev.lines += 1;
+      prev.subtotal += lineSub;
+      prev.iva += lineIva;
+      bySup.set(sid, prev);
+    }
+    return Array.from(bySup.values()).map((grp) => {
+      const sup = snapshot.suppliers.find((s) => s.id === grp.supId);
+      const minOrder = sup?.minOrderUsd || 0;
+      const mode = sup?.logisticsMode || 'RETIRO_TIENDA';
+      const freeDelivery = mode === 'DELIVERY_GRATIS' && grp.subtotal >= minOrder;
+      const missingForFree = mode === 'DELIVERY_GRATIS' ? Math.max(0, minOrder - grp.subtotal) : 0;
+      const freight = mode === 'FLETE_FIJO' ? sup?.fixedFreightUsd || 0 : 0;
+      const totalLanded = grp.subtotal + grp.iva + freight;
+      return { ...grp, sup, minOrder, mode, freeDelivery, missingForFree, freight, totalLanded };
+    });
+  }, [dItems, snapshot.suppliers]);
 
   const handleSaveDraft = async (nextStatus: QuoteDraftDocument['status']) => {
     if (!wsId || !cid || dItems.length === 0) {
@@ -250,16 +445,120 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         });
         createdCodes.push(code);
       }
-      await saveQuoteDraft(db, wsId, user, role, {
-        ...draft,
-        status: 'APROBADA',
-        linkedPurchaseCodes: [...(draft.linkedPurchaseCodes || []), ...createdCodes],
-      });
+      await updateQuoteDraftStatus(
+        db,
+        wsId,
+        user,
+        role,
+        draft,
+        'APROBADA',
+        draft.approverNotes || 'Convertida a OCs',
+        [...(draft.linkedPurchaseCodes || []), ...createdCodes]
+      );
       onNotify(`OC generadas: ${createdCodes.join(', ')}`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error generando OCs', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const sendDraftToSales = async (draft: QuoteDraftDocument) => {
+    if (!wsId || !cid || draft.items.length === 0) return;
+    setBusy(true);
+    try {
+      const margin = 30;
+      const quotedItems = draft.items.map((it) => ({
+        sku: it.sku,
+        description: it.description,
+        uom: it.uom,
+        quantity: it.quantity,
+        unitCostUsd: it.unitBasePriceUsd,
+        saleUnitUsd: Number((it.unitBasePriceUsd * (1 + margin / 100)).toFixed(2)),
+      }));
+      const estimatedAmountUsd = Number(
+        quotedItems.reduce((s, i) => s + i.quantity * i.saleUnitUsd, 0).toFixed(2)
+      );
+      const proposalCode = `VENT-${draft.quoteCode}`;
+      await createGenericWorkspaceRecord(db, wsId, 'sales_opportunities', 'opp', {
+        userId: user.uid,
+        companyId: cid,
+        proposalCode,
+        clientId: '',
+        clientName: 'Cliente por asignar (Desde Cotizador)',
+        clientRif: '',
+        clientLegalName: '',
+        clientAddress: '',
+        clientMapsUrl: '',
+        paymentTerms: 'CONTADO',
+        corporateEmails: [],
+        contacts: [],
+        contactName: '',
+        contactPhone: '',
+        opportunityType: 'VENTA_PRODUCTOS',
+        stage: 'COTIZADO',
+        estimatedAmountUsd,
+        monthlyRecurringUsd: 0,
+        probabilityPercent: 60,
+        expectedCloseDate: todayIso(),
+        scopeDescription: `Propuesta generada desde Compras (${draft.quoteCode}): ${draft.title}`,
+        costBaseUsd: draft.subtotalUsd,
+        marginPercent: margin,
+        pricingMode: 'AUTO_MARGIN',
+        quotedItems,
+        notes: draft.observation || `Origen: ${draft.quoteCode}`,
+      });
+      onNotify(`Propuesta ${proposalCode} enviada al módulo de Ventas (margen sugerido 30%).`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error enviando a Ventas', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const tenderDraftInMarket = async (draft: QuoteDraftDocument) => {
+    if (!wsId || !company || draft.items.length === 0) return;
+    setBusy(true);
+    try {
+      const rfqCode = await createMarketRfq(db, user, wsId, company.name, {
+        title: `Licitación Compras: ${draft.title}`,
+        category: 'INSUMOS Y LIMPIEZA',
+        deliveryZone: company.fiscalAddress || 'Venezuela',
+        requiredDate: todayIso(),
+        notes: `Licitación abierta desde Cotizador ${draft.quoteCode}. ${draft.observation || ''}`,
+        sourceModule: 'COMPRAS',
+        items: draft.items.map((it) => ({
+          sku: it.sku,
+          description: it.description,
+          uom: it.uom,
+          quantity: it.quantity,
+        })),
+      });
+      onNotify(`Licitación ${rfqCode} publicada en Kálpe Market B2B.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error publicando licitación en Market', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAnalyzeReqWithAi = async (req: PurchaseRequest) => {
+    if (!company) return;
+    setAiReqBusy(true);
+    setAiReqDecision(null);
+    try {
+      const res = await analyzePurchaseRequestWithAi({
+        company,
+        request: req,
+        suppliers: snapshot.suppliers,
+        products: companyProducts,
+        bcvRate,
+      });
+      setAiReqDecision(res);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error ejecutando análisis IA', 'error');
+    } finally {
+      setAiReqBusy(false);
     }
   };
 
@@ -322,43 +621,6 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     }
   };
 
-  const openPriceModal = (existing?: SupplierPriceEntry) => {
-    setEditingPrice(existing || null);
-    setPSku(existing?.productSku || '');
-    setPDesc(existing?.productDescription || '');
-    setPSupId(existing?.supplierId || snapshot.suppliers[0]?.id || '');
-    setPPrice(String(existing?.unitPriceUsd ?? 0));
-    setPIncludesIva(Boolean(existing?.includesIva));
-    setPPres(existing?.presentation || '');
-    setPNotes(existing?.notes || '');
-    setPriceModalOpen(true);
-  };
-
-  const savePrice = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!wsId) return;
-    const sup = snapshot.suppliers.find((s) => s.id === pSupId);
-    if (!sup) return;
-    setBusy(true);
-    try {
-      await createOrUpdateSupplierPrice(db, wsId, user, {
-        id: editingPrice?.id,
-        productSku: pSku,
-        productDescription: pDesc,
-        supplierId: sup.id,
-        supplierName: sup.name,
-        unitPriceUsd: parseFloat(pPrice) || 0,
-        includesIva: pIncludesIva,
-        presentation: pPres,
-        notes: pNotes,
-      });
-      onNotify('Precio guardado.');
-      setPriceModalOpen(false);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const pendingCount = companyRequests.filter((r) => r.status === 'PENDIENTE').length;
   const approvedCount = companyRequests.filter((r) => r.status === 'APROBADA').length;
   const draftsPending = companyDrafts.filter((d) => d.status === 'EN_PROCESO' || d.status === 'POR_APROBACION').length;
@@ -368,28 +630,46 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     <div className="space-y-4">
       <SectionHeader
         title="Compras y Cotizador Inteligente"
-        subtitle={`Órdenes de compra, borradores multi-proveedor con análisis de flete/distancia y precios para ${company?.name || ''}`}
+        subtitle={`Órdenes de compra con análisis IA gerencial y cotizador comparativo multi-proveedor para ${company?.name || ''}`}
         actions={
-          <>
-            {onOpenImport && tab === 'prices' && (
-              <button type="button" onClick={() => onOpenImport('SUPPLIER_PRICES')} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
-                <Upload className="h-3.5 w-3.5" /> Importar Precios
-              </button>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => exportRowsToCsv(`compras_${company?.shortName}.csv`, ['Código', 'Título', 'Proveedor', 'Estado', 'Total USD'], filteredRequests.map((r) => [r.requestCode, r.title, r.supplierName, r.status, r.totalUsd.toFixed(2)]))}
+              onClick={() => {
+                if (tab === 'requests') {
+                  exportRowsToCsv(
+                    `compras_${company?.shortName}.csv`,
+                    ['Código', 'Título', 'Proveedor', 'Estado', 'Total USD'],
+                    filteredRequests.map((r) => [r.requestCode, r.title, r.supplierName, r.status, r.totalUsd.toFixed(2)])
+                  );
+                } else {
+                  exportRowsToCsv(
+                    `cotizaciones_${company?.shortName}.csv`,
+                    ['Código', 'Título', 'Modalidad', 'Estado', 'Líneas', 'Total USD'],
+                    filteredDrafts.map((d) => [d.quoteCode, d.title, d.batchMode, d.status, d.items.length, d.totalUsd.toFixed(2)])
+                  );
+                }
+              }}
               className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
             >
               <Download className="h-3.5 w-3.5" /> CSV
             </button>
-            <button type="button" onClick={() => openDraftModal()} className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary">
+            <button
+              type="button"
+              onClick={() => openDraftModal()}
+              className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+            >
               <FileSpreadsheet className="h-3.5 w-3.5" /> Nuevo Borrador Cotización
             </button>
-            <button type="button" onClick={() => { setOcItems([]); setCreateOpen(true); }} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk">
+            <button
+              type="button"
+              data-tour-id="purchases_add_fab"
+              onClick={() => { setOcItems([]); setCreateOpen(true); }}
+              className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
+            >
               <Plus className="h-3.5 w-3.5" /> Nueva OC
             </button>
-          </>
+          </div>
         }
       />
 
@@ -400,28 +680,41 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         <StatTile label="Monto Comprometido" value={formatUsd(totalCommitted)} />
       </div>
 
-      <TabPills
-        active={tab}
-        onChange={(id) => { setTab(id as typeof tab); setSearch(''); setStatusFilter('TODOS'); }}
-        tabs={[
-          { id: 'requests', label: 'Órdenes de Compra (OC)', count: companyRequests.length },
-          { id: 'quote_drafts', label: 'Cotizador y Borradores', count: companyDrafts.length },
-          { id: 'prices', label: 'Lista Precios Proveedores', count: snapshot.supplierPrices.length },
-        ]}
-      />
+      <div data-tour-id="purchases_tabs_bar" className="flex flex-wrap items-center justify-between gap-2">
+        <TabPills
+          active={tab}
+          onChange={(id) => { setTab(id as typeof tab); setSearch(''); setStatusFilter('TODOS'); }}
+          tabs={[
+            { id: 'requests', label: 'Órdenes de Compra (OC)', count: companyRequests.length },
+            { id: 'quote_drafts', label: 'Cotizador y Borradores', count: companyDrafts.length },
+          ]}
+        />
+        <span className="inline-flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/60 px-3 py-1.5 text-[11px] text-kalpe-inkMuted">
+          <Store className="h-3.5 w-3.5 text-kalpe-primary" />
+          Listas de precios gestionadas en <strong>Catálogos → Proveedores</strong> ({snapshot.supplierPrices.length} tarifas activas)
+        </span>
+      </div>
 
-      <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar código, título, proveedor, SKU...">
-        {tab === 'requests' && (
-          <>
+      <div data-tour-id="purchases_search_input">
+        <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar código, título, proveedor, solicitante...">
+          {tab === 'requests' ? (
+            <>
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+                <option value="TODOS">Estado: Todos</option><option value="PENDIENTE">Pendiente</option><option value="APROBADA">Aprobada</option><option value="RECIBIDA">Recibida</option><option value="RECHAZADA">Rechazada</option>
+              </select>
+              <select value={urgencyFilter} onChange={(e) => setUrgencyFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+                <option value="TODOS">Urgencia: Todas</option><option value="CRITICA">Crítica</option><option value="ALTA">Alta</option><option value="MEDIA">Media</option><option value="BAJA">Baja</option>
+              </select>
+            </>
+          ) : (
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-              <option value="TODOS">Estado: Todos</option><option value="PENDIENTE">Pendiente</option><option value="APROBADA">Aprobada</option><option value="RECIBIDA">Recibida</option><option value="RECHAZADA">Rechazada</option>
+              {DRAFT_STATUS_FILTERS.map((st) => (
+                <option key={st} value={st}>{st === 'TODOS' ? 'Estado: Todos' : st.replace('_', ' ')}</option>
+              ))}
             </select>
-            <select value={urgencyFilter} onChange={(e) => setUrgencyFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-              <option value="TODOS">Urgencia: Todas</option><option value="CRITICA">Crítica</option><option value="ALTA">Alta</option><option value="MEDIA">Media</option><option value="BAJA">Baja</option>
-            </select>
-          </>
-        )}
-      </SearchFilterBar>
+          )}
+        </SearchFilterBar>
+      </div>
 
       {/* TAB 1: OC REQUESTS */}
       {tab === 'requests' && (
@@ -443,7 +736,17 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     <div className="text-sm font-bold">{formatUsd(r.totalUsd)}</div>
                     <div className="text-[10px] text-kalpe-inkMuted">IVA {formatUsd(r.ivaUsd)}</div>
                   </div>
-                  <button type="button" onClick={() => setDetailReq(r)} className="rounded-lg border border-kalpe-border p-2"><Eye className="h-3.5 w-3.5" /></button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailReq(r);
+                      setAiReqDecision(null);
+                    }}
+                    className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1.5 text-[11px] font-bold hover:border-kalpe-primary"
+                    title="Ver detalle y análisis IA"
+                  >
+                    <Eye className="h-3.5 w-3.5" /> Detalle / IA
+                  </button>
                   <button type="button" onClick={() => printPurchaseOrderDocument(r, company, bcvRate, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border p-2" title="Imprimir OC"><Printer className="h-3.5 w-3.5" /></button>
                   {r.status === 'PENDIENTE' && (
                     <>
@@ -454,7 +757,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   {r.status === 'APROBADA' && (
                     <button type="button" disabled={busy} onClick={() => void handleReceive(r)} className="flex items-center gap-1 rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk"><PackageCheck className="h-3.5 w-3.5" /> Recibir Stock</button>
                   )}
-                  <button type="button" onClick={() => setDeleteTarget(r)} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => setDeleteTarget(r)} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
               </div>
             ))}
@@ -465,29 +768,107 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       {/* TAB 2: QUOTE DRAFTS */}
       {tab === 'quote_drafts' && (
         filteredDrafts.length === 0 ? (
-          <EmptyState title="Sin borradores de cotización" subtitle="Crea un borrador para comparar precios de proveedores por SKU, IVA, flete y distancia antes de emitir OCs." />
+          <EmptyState title="Sin borradores de cotización" subtitle="Crea un borrador para comparar todos los SKUs por proveedor, IVA, Delivery Gratis y cercanía antes de emitir OCs." />
         ) : (
           <div className="space-y-2.5">
             {filteredDrafts.map((d) => (
-              <div key={d.id} className="flex flex-col justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 lg:flex-row lg:items-center">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-bold text-kalpe-primary">{d.quoteCode}</span>
-                    <StatusBadge label={d.status} tone={d.status === 'APROBADA' ? 'emerald' : d.status === 'POR_APROBACION' ? 'amber' : d.status === 'RECHAZADA' ? 'crimson' : 'primary'} />
-                    <StatusBadge label={d.batchMode} tone="neutral" />
+              <div key={d.id} className="flex flex-col justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4">
+                <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-kalpe-primary">{d.quoteCode}</span>
+                      <StatusBadge
+                        label={d.status}
+                        tone={d.status === 'APROBADA' ? 'emerald' : d.status === 'POR_APROBACION' ? 'amber' : d.status === 'RECHAZADA' || d.status === 'CANCELADA' ? 'crimson' : 'primary'}
+                      />
+                      <StatusBadge label={d.batchMode} tone="neutral" />
+                    </div>
+                    <div className="text-sm font-bold">{d.title}</div>
+                    <div className="text-[11px] text-kalpe-inkMuted">
+                      {d.items.length} línea(s) · {d.requesterName} {d.linkedPurchaseCodes?.length ? `· OCs: ${d.linkedPurchaseCodes.join(', ')}` : ''}
+                    </div>
+                    {d.rejectionReason && <div className="text-[11px] text-kalpe-crimson">Motivo rechazo: {d.rejectionReason}</div>}
+                    {d.cancelReason && <div className="text-[11px] text-kalpe-crimson">Cancelada: {d.cancelReason}</div>}
                   </div>
-                  <div className="text-sm font-bold">{d.title}</div>
-                  <div className="text-[11px] text-kalpe-inkMuted">{d.items.length} línea(s) · {d.requesterName} {d.linkedPurchaseCodes?.length ? `· OCs: ${d.linkedPurchaseCodes.join(', ')}` : ''}</div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="mr-2 text-right font-mono">
+                  <div className="text-right font-mono">
                     <div className="text-sm font-bold text-kalpe-emerald">{formatUsd(d.totalUsd)}</div>
-                    <div className="text-[10px] text-kalpe-inkMuted">Sub {formatUsd(d.subtotalUsd)}</div>
+                    <div className="text-[10px] text-kalpe-inkMuted">Sub {formatUsd(d.subtotalUsd)} · IVA {formatUsd(d.ivaUsd)}</div>
                   </div>
-                  <button type="button" onClick={() => printQuoteDraftDocument(d, company, bcvRate, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border p-2" title="PDF Cotización"><Printer className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => openDraftModal(d)} className="rounded-lg border border-kalpe-border p-2" title="Editar borrador"><Edit3 className="h-3.5 w-3.5" /></button>
-                  <button type="button" disabled={busy} onClick={() => void convertDraftToOcs(d)} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-3 py-1.5 text-[11px] font-bold text-white"><Send className="h-3.5 w-3.5" /> Convertir a OC(s)</button>
-                  <button type="button" onClick={() => void deleteGenericWorkspaceRecord(db, wsId, 'quote_drafts', d.id).then(() => onNotify('Borrador eliminado.'))} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-kalpe-border/70 pt-2.5 text-[11px]">
+                  <button type="button" onClick={() => printQuoteDraftDocument(d, company, bcvRate, snapshot.noteTemplates)} className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1.5 font-bold"><Printer className="h-3.5 w-3.5" /> PDF</button>
+                  <button type="button" onClick={() => openDraftModal(d)} className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1.5 font-bold"><Edit3 className="h-3.5 w-3.5" /> Editar</button>
+
+                  {(d.status === 'EN_PROCESO' || d.status === 'POR_APROBACION') && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void updateQuoteDraftStatus(db, wsId, user, role, d, 'APROBADA', 'Aprobada por Gerencia').then(() => onNotify(`${d.quoteCode} aprobada.`))}
+                        className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2.5 py-1.5 font-bold text-white"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Aprobar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => { setRejectDraftTarget(d); setRejectDraftReason(''); }}
+                        className="flex items-center gap-1 rounded-lg bg-kalpe-crimson px-2.5 py-1.5 font-bold text-white"
+                      >
+                        <XCircle className="h-3.5 w-3.5" /> Rechazar
+                      </button>
+                    </>
+                  )}
+
+                  {d.status !== 'CANCELADA' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void convertDraftToOcs(d)}
+                      className="flex items-center gap-1 rounded-lg bg-kalpe-primary px-2.5 py-1.5 font-bold text-kalpe-primaryInk"
+                    >
+                      <Send className="h-3.5 w-3.5" /> Convertir a OC(s)
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void sendDraftToSales(d)}
+                    className="flex items-center gap-1 rounded-lg border border-kalpe-teal/60 px-2.5 py-1.5 font-bold text-kalpe-teal"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Enviar a Ventas
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void tenderDraftInMarket(d)}
+                    className="flex items-center gap-1 rounded-lg border border-kalpe-amber/60 px-2.5 py-1.5 font-bold text-kalpe-amber"
+                  >
+                    <Globe2 className="h-3.5 w-3.5" /> Licitar en Market
+                  </button>
+
+                  {d.status !== 'CANCELADA' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void updateQuoteDraftStatus(db, wsId, user, role, d, 'CANCELADA', 'Cancelada desde Compras').then(() => onNotify(`${d.quoteCode} cancelada.`))}
+                      className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1.5 font-bold text-kalpe-inkMuted"
+                    >
+                      <Ban className="h-3.5 w-3.5" /> Cancelar
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setDeleteDraftTarget(d)}
+                    className="ml-auto rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                    title="Eliminar cotización"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
             ))}
@@ -495,42 +876,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         )
       )}
 
-      {/* TAB 3: SUPPLIER PRICES */}
-      {tab === 'prices' && (
-        <div className="space-y-3">
-          <div className="flex justify-end">
-            <button type="button" onClick={() => openPriceModal()} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primaryInk"><Plus className="h-3.5 w-3.5" /> Agregar Precio Proveedor</button>
-          </div>
-          {filteredPrices.length === 0 ? <EmptyState title="Sin precios de proveedores" subtitle="Registra listas de precios para habilitar el comparador inteligente." /> : (
-            <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
-                  <tr><th className="px-4 py-3">SKU / Producto</th><th className="px-4 py-3">Proveedor</th><th className="px-4 py-3">Presentación</th><th className="px-4 py-3 text-right">Precio USD</th><th className="px-4 py-3">IVA</th><th className="px-4 py-3 text-right">Acciones</th></tr>
-                </thead>
-                <tbody className="divide-y divide-kalpe-border">
-                  {filteredPrices.map((sp) => (
-                    <tr key={sp.id}>
-                      <td className="px-4 py-3"><div className="font-mono font-bold">{sp.productSku}</div><div>{sp.productDescription}</div></td>
-                      <td className="px-4 py-3 font-semibold">{sp.supplierName}</td>
-                      <td className="px-4 py-3 text-kalpe-inkMuted">{sp.presentation || '—'}</td>
-                      <td className="px-4 py-3 text-right font-mono font-bold">{formatUsd(sp.unitPriceUsd)}</td>
-                      <td className="px-4 py-3"><StatusBadge label={sp.includesIva ? 'INCLUIDO' : '+ IVA'} tone={sp.includesIva ? 'emerald' : 'amber'} /></td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex justify-end gap-1.5">
-                          <button type="button" onClick={() => openPriceModal(sp)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                          <button type="button" onClick={() => void deleteSupplierPrice(db, wsId, sp.id).then(() => onNotify('Precio eliminado.'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Quote Draft Builder Modal */}
+      {/* Quote Draft Builder Modal (1:1 APK Cotizador) */}
       <ModalDialog open={draftModal} title={editDraft ? `Cotizador — ${editDraft.quoteCode}` : 'Cotizador Comparativo Multi-Proveedor'} size="xl" onClose={() => setDraftModal(false)}>
         <div className="space-y-4 text-xs">
           <div className="grid gap-3 sm:grid-cols-3">
@@ -542,19 +888,86 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             </Field>
             <Field label="Peso Cercanía (0 - 1)"><input type="number" step="0.1" min="0" max="1" value={dProxWeight} onChange={(e) => setDProxWeight(e.target.value)} className={inputCls} /></Field>
           </div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={dRespectMin} onChange={(e) => setDRespectMin(e.target.checked)} /> Respetar pedido mínimo por proveedor</label>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-2.5">
+            <label className="flex items-center gap-2 font-semibold">
+              <input type="checkbox" checked={dRespectMin} onChange={(e) => setDRespectMin(e.target.checked)} />
+              Respetar pedido mínimo / Delivery Gratis por proveedor
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" onClick={fillLowStockToDraft} className="rounded-lg border border-kalpe-amber/60 bg-kalpe-amber-soft px-2.5 py-1 font-bold text-kalpe-amber">
+                Stock Bajo Real
+              </button>
+              <button type="button" onClick={optimizePricesInDraft} className="rounded-lg border border-kalpe-primary/60 bg-kalpe-primary-soft px-2.5 py-1 font-bold text-kalpe-primary">
+                Optimizar Precios
+              </button>
+              <button type="button" onClick={consolidateSingleSupplierInDraft} className="rounded-lg border border-kalpe-teal/60 px-2.5 py-1 font-bold text-kalpe-teal">
+                Proveedor Único
+              </button>
+              <button
+                type="button"
+                disabled={aiDraftBusy || dItems.length === 0}
+                onClick={() => void runDraftAiOptimization()}
+                className="flex items-center gap-1 rounded-lg bg-gradient-to-r from-kalpe-primary to-kalpe-teal px-3 py-1 font-bold text-white disabled:opacity-50"
+              >
+                <Brain className="h-3.5 w-3.5" /> {aiDraftBusy ? 'Analizando...' : 'Optimizador IA'}
+              </button>
+            </div>
+          </div>
+
+          {aiDraftResult && (
+            <div className="space-y-2 rounded-xl border border-kalpe-primary/40 bg-kalpe-primary-soft/20 p-3">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 font-extrabold text-kalpe-primary">
+                  <Brain className="h-4 w-4" /> Recomendación del Director de Compras IA
+                </span>
+                <StatusBadge label={`Ahorro est.: ${formatUsd(aiDraftResult.estimatedSavingsUsd)}`} tone="emerald" />
+              </div>
+              <p className="text-[11px] leading-relaxed">{aiDraftResult.executiveSummary}</p>
+              {aiDraftResult.consolidationTips.length > 0 && (
+                <div className="text-[11px]">
+                  <strong>Consolidación:</strong>
+                  <ul className="list-disc pl-4">
+                    {aiDraftResult.consolidationTips.map((tip, i) => <li key={i}>{tip}</li>)}
+                  </ul>
+                </div>
+              )}
+              {aiDraftResult.logisticsWarnings.length > 0 && (
+                <div className="text-[11px] text-kalpe-amber">
+                  <strong>Alertas logísticas:</strong> {aiDraftResult.logisticsWarnings.join(' · ')}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="grid gap-4 lg:grid-cols-3">
             <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
-              <div className="font-bold">Agregar SKUs</div>
-              <input value={dSkuSearch} onChange={(e) => setDSkuSearch(e.target.value)} placeholder="Buscar SKU..." className={inputCls} />
-              <div className="max-h-56 space-y-1 overflow-y-auto">
-                {companyProducts.filter((p) => !dSkuSearch || normalizeSearch(`${p.sku} ${p.description}`).includes(normalizeSearch(dSkuSearch))).slice(0, 25).map((p) => (
-                  <button key={p.id} type="button" onClick={() => addProductToDraft(p)} className="flex w-full justify-between rounded-lg border border-kalpe-border px-2.5 py-1.5 text-left hover:border-kalpe-primary">
-                    <span className="truncate">{p.sku} — {p.description}</span>
-                    <span className="font-bold text-kalpe-primary">+</span>
-                  </button>
-                ))}
+              <div className="flex items-center justify-between font-bold">
+                <span>Todos los Ítems ({allQuotableProducts.length})</span>
+              </div>
+              <input value={dSkuSearch} onChange={(e) => setDSkuSearch(e.target.value)} placeholder="Buscar SKU o descripción..." className={inputCls} />
+              <div className="max-h-72 space-y-1 overflow-y-auto">
+                {allQuotableProducts
+                  .filter((p) => !dSkuSearch || normalizeSearch(`${p.sku} ${p.description} ${p.category}`).includes(normalizeSearch(dSkuSearch)))
+                  .map((p) => {
+                    const best = offerCandidatesForSku(p.sku)[0];
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => addProductToDraft(p)}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg border border-kalpe-border px-2.5 py-1.5 text-left hover:border-kalpe-primary"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-semibold">{p.sku} — {p.description}</div>
+                          <div className="text-[10px] text-kalpe-inkMuted">
+                            Stock: {p.currentStock} · {best ? `Mejor: ${formatUsd(best.baseUnit)} (${best.sp.supplierName})` : `Base: ${formatUsd(p.averageCostUsd)}`}
+                          </div>
+                        </div>
+                        <span className="font-bold text-kalpe-primary">+</span>
+                      </button>
+                    );
+                  })}
               </div>
             </div>
 
@@ -563,14 +976,23 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 <span>Líneas en cotización ({dItems.length})</span>
                 <span className="font-mono text-kalpe-emerald">Total Est: {formatUsd(computeDraftTotals(dItems).totalUsd)}</span>
               </div>
-              <div className="max-h-60 space-y-2 overflow-y-auto">
-                {dItems.map((it, idx) => {
+              <div className="max-h-72 space-y-2 overflow-y-auto">
+                {dItems.length === 0 ? (
+                  <div className="py-10 text-center text-kalpe-inkMuted">Selecciona productos a la izquierda o pulsa "Stock Bajo Real".</div>
+                ) : dItems.map((it, idx) => {
                   const offers = offerCandidatesForSku(it.sku);
                   return (
                     <div key={`${it.sku}_${idx}`} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0 flex-1 font-semibold">{it.sku} · {it.description}</div>
-                        <input type="number" step="0.1" min="0.1" value={it.quantity} onChange={(e) => setDItems((prev) => prev.map((x, i) => i === idx ? { ...x, quantity: parseFloat(e.target.value) || 0 } : x))} className="w-16 rounded-lg border border-kalpe-border bg-kalpe-bg px-1.5 py-1 text-right font-mono" />
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0.1"
+                          value={it.quantity}
+                          onChange={(e) => setDItems((prev) => prev.map((x, i) => (i === idx ? { ...x, quantity: parseFloat(e.target.value) || 0 } : x)))}
+                          className="w-16 rounded-lg border border-kalpe-border bg-kalpe-bg px-1.5 py-1 text-right font-mono"
+                        />
                         <button type="button" onClick={() => setDItems((prev) => prev.filter((_, i) => i !== idx))} className="text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">
@@ -579,13 +1001,19 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                           onChange={(e) => {
                             const selSup = snapshot.suppliers.find((s) => s.id === e.target.value);
                             const matchOffer = offers.find((o) => o.sp.supplierId === e.target.value);
-                            setDItems((prev) => prev.map((x, i) => i === idx ? {
-                              ...x,
-                              selectedSupplierId: e.target.value,
-                              selectedSupplierName: selSup?.name || 'Por definir',
-                              unitBasePriceUsd: matchOffer ? matchOffer.sp.unitPriceUsd : x.unitBasePriceUsd,
-                              manualSelection: true,
-                            } : x));
+                            setDItems((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? {
+                                      ...x,
+                                      selectedSupplierId: e.target.value,
+                                      selectedSupplierName: selSup?.name || 'Por definir',
+                                      unitBasePriceUsd: matchOffer ? matchOffer.baseUnit : x.unitBasePriceUsd,
+                                      manualSelection: true,
+                                    }
+                                  : x
+                              )
+                            );
                           }}
                           className="flex-1 rounded-lg border border-kalpe-border bg-kalpe-bg px-2 py-1 text-[11px]"
                         >
@@ -595,9 +1023,17 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                               {oi === 0 ? '★ MEJOR · ' : ''}{o.sp.supplierName} — {formatUsd(o.netUnit)} c/IVA ({o.sup?.distanceKm || 0}km)
                             </option>
                           ))}
-                          {snapshot.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                          {snapshot.suppliers.map((s) => (
+                            <option key={s.id} value={s.id}>{s.name}</option>
+                          ))}
                         </select>
-                        <input type="number" step="0.01" value={it.unitBasePriceUsd} onChange={(e) => setDItems((prev) => prev.map((x, i) => i === idx ? { ...x, unitBasePriceUsd: parseFloat(e.target.value) || 0 } : x))} className="w-20 rounded-lg border border-kalpe-border bg-kalpe-bg px-2 py-1 text-right font-mono" />
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={it.unitBasePriceUsd}
+                          onChange={(e) => setDItems((prev) => prev.map((x, i) => (i === idx ? { ...x, unitBasePriceUsd: parseFloat(e.target.value) || 0 } : x)))}
+                          className="w-20 rounded-lg border border-kalpe-border bg-kalpe-bg px-2 py-1 text-right font-mono"
+                        />
                       </div>
                     </div>
                   );
@@ -605,6 +1041,46 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
               </div>
             </div>
           </div>
+
+          {/* Cuadro Comparativo Gerencial */}
+          {comparativeSummary.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/30 p-3">
+              <div className="flex items-center gap-1.5 font-extrabold">
+                <Truck className="h-4 w-4 text-kalpe-primary" /> Cuadro Comparativo Gerencial y Logística por Proveedor
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {comparativeSummary.map((grp) => {
+                  const pct = grp.minOrder > 0 ? Math.min(100, Math.round((grp.subtotal / grp.minOrder) * 100)) : 100;
+                  return (
+                    <div key={grp.supId} className="rounded-xl border border-kalpe-border bg-kalpe-surface p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-bold">{grp.supName}</span>
+                        <span className="font-mono text-[10px] text-kalpe-inkMuted">{grp.lines} ítem(s)</span>
+                      </div>
+                      <div className="mt-1 flex justify-between font-mono text-[11px]">
+                        <span>Sub: {formatUsd(grp.subtotal)}</span>
+                        <span>Total Landed: <strong>{formatUsd(grp.totalLanded)}</strong></span>
+                      </div>
+                      {grp.mode === 'DELIVERY_GRATIS' && grp.minOrder > 0 ? (
+                        <div className="mt-1.5 space-y-1">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-kalpe-border">
+                            <div className={`h-full ${grp.freeDelivery ? 'bg-kalpe-emerald' : 'bg-kalpe-amber'}`} style={{ width: `${pct}%` }} />
+                          </div>
+                          <div className={`text-[10px] font-bold ${grp.freeDelivery ? 'text-kalpe-emerald' : 'text-kalpe-amber'}`}>
+                            {grp.freeDelivery ? '✓ DELIVERY GRATIS ALCANZADO' : `Faltan ${formatUsd(grp.missingForFree)} para Delivery Gratis (Mín ${formatUsd(grp.minOrder)})`}
+                          </div>
+                        </div>
+                      ) : grp.freight > 0 ? (
+                        <div className="mt-1 text-[10px] text-kalpe-amber">Flete fijo: {formatUsd(grp.freight)} · {grp.sup?.distanceKm || 0} km</div>
+                      ) : (
+                        <div className="mt-1 text-[10px] text-kalpe-inkMuted">{grp.mode} · {grp.sup?.distanceKm || 0} km</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <Field label="Observaciones"><input value={dObs} onChange={(e) => setDObs(e.target.value)} className={inputCls} /></Field>
           <div className="flex flex-wrap justify-end gap-2">
@@ -615,7 +1091,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         </div>
       </ModalDialog>
 
-      {/* Detail OC Modal */}
+      {/* Detail OC Modal + Análisis IA Gerencial */}
       <ModalDialog open={Boolean(detailReq)} title={`Detalle ${detailReq?.requestCode || ''}`} subtitle={detailReq?.title} size="lg" onClose={() => setDetailReq(null)}>
         {detailReq && (
           <div className="space-y-3 text-xs">
@@ -625,6 +1101,44 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
               <div><span className="text-kalpe-inkMuted">Estado:</span> <StatusBadge label={detailReq.status} tone="primary" /></div>
               <div className="sm:col-span-3"><span className="text-kalpe-inkMuted">Justificación:</span> {detailReq.justification || '—'}</div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={aiReqBusy}
+                onClick={() => void handleAnalyzeReqWithAi(detailReq)}
+                className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-kalpe-primary to-kalpe-teal px-3.5 py-2 font-bold text-white disabled:opacity-50"
+              >
+                <Brain className="h-4 w-4" /> {aiReqBusy ? 'Evaluando con Gemini IA...' : 'Análisis IA Gerencial'}
+              </button>
+              <button type="button" onClick={() => printPurchaseOrderDocument(detailReq, company, bcvRate, snapshot.noteTemplates)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border px-3 py-2 font-bold">
+                <Printer className="h-3.5 w-3.5" /> Imprimir OC
+              </button>
+            </div>
+
+            {aiReqDecision && (
+              <div className="space-y-2 rounded-xl border border-kalpe-primary/40 bg-kalpe-primary-soft/20 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-extrabold text-kalpe-primary">Dictamen IA ({aiReqDecision.decisionScore}/100)</span>
+                  <div className="flex gap-1.5">
+                    <StatusBadge
+                      label={aiReqDecision.recommendedAction}
+                      tone={aiReqDecision.recommendedAction === 'APROBAR' ? 'emerald' : aiReqDecision.recommendedAction === 'RECHAZAR' ? 'crimson' : 'amber'}
+                    />
+                    {aiReqDecision.recommendedSupplierName && <StatusBadge label={`Prov: ${aiReqDecision.recommendedSupplierName}`} tone="primary" />}
+                  </div>
+                </div>
+                <p className="text-[11px] leading-relaxed">{aiReqDecision.executiveSummary}</p>
+                {aiReqDecision.logisticsNotes && <div className="text-[11px] text-kalpe-inkMuted"><strong>Logística:</strong> {aiReqDecision.logisticsNotes}</div>}
+                {aiReqDecision.riskAlerts.length > 0 && (
+                  <div className="flex items-start gap-1.5 rounded-lg bg-kalpe-amber-soft px-2.5 py-1.5 text-[11px] text-kalpe-amber">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{aiReqDecision.riskAlerts.join(' · ')}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="overflow-x-auto rounded-xl border border-kalpe-border">
               <table className="w-full text-left text-xs">
                 <thead className="bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
@@ -643,14 +1157,11 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 </tbody>
               </table>
             </div>
-            <div className="flex items-center justify-between">
-              <button type="button" onClick={() => printPurchaseOrderDocument(detailReq, company, bcvRate, snapshot.noteTemplates)} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3 py-2 font-bold text-kalpe-primaryInk"><Printer className="h-3.5 w-3.5" /> Imprimir OC</button>
-              <div className="flex gap-4 font-mono">
-                <span>Sub: {formatUsd(detailReq.subtotalUsd)}</span>
-                <span>IVA: {formatUsd(detailReq.ivaUsd)}</span>
-                <span>Ret: -{formatUsd(detailReq.withholdingUsd)}</span>
-                <span className="font-bold text-kalpe-primary">Neto: {formatUsd(detailReq.totalUsd)}</span>
-              </div>
+            <div className="flex justify-end gap-4 font-mono">
+              <span>Sub: {formatUsd(detailReq.subtotalUsd)}</span>
+              <span>IVA: {formatUsd(detailReq.ivaUsd)}</span>
+              <span>Ret: -{formatUsd(detailReq.withholdingUsd)}</span>
+              <span className="font-bold text-kalpe-primary">Neto: {formatUsd(detailReq.totalUsd)}</span>
             </div>
           </div>
         )}
@@ -678,7 +1189,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
               <input value={pickerSku} onChange={(e) => setPickerSku(e.target.value)} placeholder="Buscar SKU para agregar..." className={inputCls} />
               <div className="max-h-48 space-y-1 overflow-y-auto">
-                {companyProducts.filter((p) => !pickerSku || normalizeSearch(`${p.sku} ${p.description}`).includes(normalizeSearch(pickerSku))).slice(0, 25).map((p) => (
+                {allQuotableProducts.filter((p) => !pickerSku || normalizeSearch(`${p.sku} ${p.description}`).includes(normalizeSearch(pickerSku))).slice(0, 35).map((p) => (
                   <button key={p.id} type="button" onClick={() => addProductToOc(p)} className="flex w-full justify-between rounded-lg border border-kalpe-border px-2.5 py-1.5 text-left text-[11px] hover:border-kalpe-primary">
                     <span className="truncate">{p.sku} — {p.description}</span>
                     <span className="font-mono font-bold text-kalpe-primary">+</span>
@@ -707,32 +1218,71 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         </form>
       </ModalDialog>
 
-      {/* Supplier Price Modal */}
-      <ModalDialog open={priceModalOpen} title={editingPrice ? 'Editar Precio de Proveedor' : 'Nuevo Precio de Proveedor'} size="md" onClose={() => setPriceModalOpen(false)}>
-        <form onSubmit={savePrice} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="SKU *"><input required value={pSku} onChange={(e) => setPSku(e.target.value)} className={inputCls} /></Field>
-            <Field label="Proveedor *">
-              <select required value={pSupId} onChange={(e) => setPSupId(e.target.value)} className={inputCls}>
-                {snapshot.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-            </Field>
-          </div>
-          <Field label="Descripción del producto *"><input required value={pDesc} onChange={(e) => setPDesc(e.target.value)} className={inputCls} /></Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Precio USD *"><input required type="number" step="0.01" value={pPrice} onChange={(e) => setPPrice(e.target.value)} className={inputCls} /></Field>
-            <Field label="Presentación"><input value={pPres} onChange={(e) => setPPres(e.target.value)} placeholder="Ej: Galón 4L" className={inputCls} /></Field>
-          </div>
-          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={pIncludesIva} onChange={(e) => setPIncludesIva(e.target.checked)} /> El precio ya incluye IVA (16%)</label>
-          <Field label="Notas"><input value={pNotes} onChange={(e) => setPNotes(e.target.value)} className={inputCls} /></Field>
+      {/* Reject Quote Draft Reason Modal */}
+      <ModalDialog open={Boolean(rejectDraftTarget)} title={`Rechazar ${rejectDraftTarget?.quoteCode || ''}`} size="sm" onClose={() => setRejectDraftTarget(null)}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!rejectDraftTarget) return;
+            setBusy(true);
+            void updateQuoteDraftStatus(db, wsId, user, role, rejectDraftTarget, 'RECHAZADA', rejectDraftReason)
+              .then(() => {
+                onNotify(`${rejectDraftTarget.quoteCode} rechazada.`);
+                setRejectDraftTarget(null);
+              })
+              .finally(() => setBusy(false));
+          }}
+          className="space-y-3"
+        >
+          <Field label="Motivo del rechazo *">
+            <input required value={rejectDraftReason} onChange={(e) => setRejectDraftReason(e.target.value)} className={inputCls} />
+          </Field>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setPriceModalOpen(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
+            <button type="button" onClick={() => setRejectDraftTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-crimson px-4 py-2 text-xs font-bold text-white">Rechazar Cotización</button>
           </div>
         </form>
       </ModalDialog>
 
-      <ConfirmDialog open={Boolean(deleteTarget)} title={`Eliminar ${deleteTarget?.requestCode || ''}`} message="Esta acción eliminará la solicitud de compra de forma permanente." danger busy={busy} onCancel={() => setDeleteTarget(null)} onConfirm={() => { if (!deleteTarget) return; setBusy(true); void deletePurchaseRequest(db, wsId, user, role, deleteTarget).then(() => { onNotify('OC eliminada.'); setDeleteTarget(null); }).catch((err) => onNotify(err.message, 'error')).finally(() => setBusy(false)); }} />
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Eliminar ${deleteTarget?.requestCode || ''}`}
+        message="Esta acción eliminará la solicitud de compra de forma permanente."
+        danger
+        busy={busy}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          setBusy(true);
+          void deletePurchaseRequest(db, wsId, user, role, deleteTarget)
+            .then(() => {
+              onNotify('OC eliminada.');
+              setDeleteTarget(null);
+            })
+            .catch((err) => onNotify(err.message, 'error'))
+            .finally(() => setBusy(false));
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteDraftTarget)}
+        title={`Eliminar ${deleteDraftTarget?.quoteCode || ''}`}
+        message="Esta acción eliminará el borrador de cotización de forma permanente."
+        danger
+        busy={busy}
+        onCancel={() => setDeleteDraftTarget(null)}
+        onConfirm={() => {
+          if (!deleteDraftTarget) return;
+          setBusy(true);
+          void deleteQuoteDraft(db, wsId, user, role, deleteDraftTarget)
+            .then(() => {
+              onNotify('Cotización eliminada.');
+              setDeleteDraftTarget(null);
+            })
+            .catch((err) => onNotify(err.message, 'error'))
+            .finally(() => setBusy(false));
+        }}
+      />
     </div>
   );
 };

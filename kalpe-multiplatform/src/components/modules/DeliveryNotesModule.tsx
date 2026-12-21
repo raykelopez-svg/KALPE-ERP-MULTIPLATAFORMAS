@@ -395,6 +395,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
             </button>
             <button
               type="button"
+              data-tour-id="emit_delivery_note_fab"
               onClick={() => (tab === 'notes' ? setCreateOpen(true) : openSpecialServiceForm())}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
@@ -411,17 +412,19 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
         <StatTile label="Valor Emitido" value={formatUsd(stats.totalUsd)} helper={formatBs(stats.totalUsd, bcvRate)} />
       </div>
 
-      <TabPills
-        active={tab}
-        onChange={(id) => {
-          setTab(id as typeof tab);
-          setSearch('');
-        }}
-        tabs={[
-          { id: 'notes', label: 'Notas de Entrega y Retorno', count: companyNotes.length },
-          { id: 'special_services', label: 'Servicios Especiales', count: companyServices.length },
-        ]}
-      />
+      <div data-tour-id="deliveries_tabs_bar">
+        <TabPills
+          active={tab}
+          onChange={(id) => {
+            setTab(id as typeof tab);
+            setSearch('');
+          }}
+          tabs={[
+            { id: 'notes', label: 'Notas de Entrega y Retorno', count: companyNotes.length },
+            { id: 'special_services', label: 'Servicios Especiales', count: companyServices.length },
+          ]}
+        />
+      </div>
 
       <SearchFilterBar search={search} onSearchChange={setSearch} placeholder={tab === 'notes' ? 'Buscar control, cliente, receptor...' : 'Buscar código, cliente o servicio...'} resultCount={tab === 'notes' ? filteredNotes.length : filteredServices.length}>
         {tab === 'notes' && (

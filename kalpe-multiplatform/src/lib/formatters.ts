@@ -1,3 +1,4 @@
+import * as XLSX from 'xlsx';
 import type {
   ClientInvoice,
   Company,
@@ -18,6 +19,7 @@ import type {
   QuoteDraftDocument,
   SalesOpportunity,
   SharedWorkspace,
+  SpecialService,
   TransportTrip,
   VendorInvoice,
   Worker,
@@ -245,8 +247,32 @@ export async function encodeImageFileToLogoBase64(file: File, targetSize = 512):
   outCtx.imageSmoothingQuality = 'high';
   outCtx.drawImage(tmpCanvas, cropLeft, cropTop, cropW, cropH, drawLeft, drawTop, drawW, drawH);
 
-  const outUrl = outCanvas.toDataURL('image/jpeg', 0.86);
-  return stripBase64Prefix(outUrl);
+  // Compress strictly below 220,000 raw base64 chars to comply with firestore.rules (250,000 max)
+  const sizeSteps = [outSize, 384, 300, 256];
+  const qualitySteps = [0.84, 0.72, 0.58];
+  for (const dim of sizeSteps) {
+    const c = document.createElement('canvas');
+    c.width = dim;
+    c.height = dim;
+    const ctx = c.getContext('2d');
+    if (!ctx) continue;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, dim, dim);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    const pad = Math.max(8, Math.round(dim * 0.06));
+    const maxInner = dim - pad * 2;
+    const sc = Math.min(maxInner / cropW, maxInner / cropH);
+    const dw = Math.max(1, Math.round(cropW * sc));
+    const dh = Math.max(1, Math.round(cropH * sc));
+    ctx.drawImage(tmpCanvas, cropLeft, cropTop, cropW, cropH, Math.round((dim - dw) / 2), Math.round((dim - dh) / 2), dw, dh);
+    for (const q of qualitySteps) {
+      const b64 = stripBase64Prefix(c.toDataURL('image/jpeg', q));
+      if (b64.length <= 220_000) return b64;
+    }
+  }
+  const outUrl = outCanvas.toDataURL('image/jpeg', 0.55);
+  return stripBase64Prefix(outUrl).slice(0, 220_000);
 }
 
 // ---------- SHARED WORKSPACE ROLE & PERMISSIONS HELPERS (MAP OR ARRAY SAFE) ----------
@@ -356,7 +382,38 @@ export async function hashMemberPasswordSha256(salt: string, rawPassword: string
   return sha256Hex(payload);
 }
 
+export async function hashWorkspacePinSha256(workspaceId: string, rawPin: string): Promise<string> {
+  const input = `${workspaceId.trim()}|NEXUSERP_PIN_V3|${rawPin.trim()}`;
+  return sha256Hex(input);
+}
+
 // ---------- GEO & MAPS HELPERS ----------
+export async function getCurrentBrowserPosition(timeoutMs = 9000): Promise<{ lat: number; lng: number }> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    throw new Error('Geolocalización no disponible en este navegador o dispositivo.');
+  }
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        });
+      },
+      (err) => {
+        const msg =
+          err.code === 1
+            ? 'Permiso de ubicación denegado. Activa el GPS/ubicación en tu navegador.'
+            : err.code === 3
+            ? 'Tiempo agotado obteniendo señal GPS. Verifica tu ubicación e intenta de nuevo.'
+            : 'No se pudo obtener la ubicación GPS actual.';
+        reject(new Error(msg));
+      },
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 15000 }
+    );
+  });
+}
+
 export function distanceKmHaversine(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -398,19 +455,28 @@ export function buildGoogleMapsDirectionsUrl(
   originLng: number,
   stops: Array<{ lat: number; lng: number; address?: string; name?: string }>
 ): string {
-  const validStops = stops.filter(
-    (s) => Number.isFinite(s.lat) && Number.isFinite(s.lng) && (s.lat !== 0 || s.lng !== 0)
-  );
-  if (validStops.length === 0) {
-    const first = stops[0];
-    const query = encodeURIComponent(first?.address || first?.name || 'Caracas, Venezuela');
-    return `https://www.google.com/maps/search/?api=1&query=${query}`;
+  const hasOrigin =
+    Number.isFinite(originLat) &&
+    Number.isFinite(originLng) &&
+    (originLat !== 0 || originLng !== 0);
+  const originParam = hasOrigin ? `${originLat},${originLng}` : 'My+Location';
+
+  const resolvedPoints = stops
+    .map((s) => {
+      const hasCoords = Number.isFinite(s.lat) && Number.isFinite(s.lng) && (s.lat !== 0 || s.lng !== 0);
+      if (hasCoords) return `${s.lat},${s.lng}`;
+      const label = (s.address || s.name || '').trim();
+      return label ? encodeURIComponent(label) : '';
+    })
+    .filter(Boolean);
+
+  if (resolvedPoints.length === 0) {
+    return 'https://www.google.com/maps/@?api=1&map_action=map';
   }
-  const dest = validStops[validStops.length - 1];
-  const waypoints = validStops.slice(0, -1).map((s) => `${s.lat},${s.lng}`).join('|');
-  const origin = `${originLat || 10.4806},${originLng || -66.9036}`;
-  const base = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest.lat},${dest.lng}&travelmode=driving`;
-  return waypoints ? `${base}&waypoints=${encodeURIComponent(waypoints)}` : base;
+  const dest = resolvedPoints[resolvedPoints.length - 1];
+  const waypoints = resolvedPoints.slice(0, -1).join('|');
+  const base = `https://www.google.com/maps/dir/?api=1&origin=${originParam}&destination=${dest}&travelmode=driving`;
+  return waypoints ? `${base}&waypoints=${waypoints}` : base;
 }
 
 // ---------- RUBRO & ISOLATION HELPERS ----------
@@ -1495,4 +1561,289 @@ export function printExecutiveSummaryPdf(
     ['Gerencia General', 'Administración', 'Operaciones']
   );
   openPrintWindow(`Resumen Ejecutivo ${company?.shortName || ''}`, html);
+}
+
+export function printClientInvoiceDocument(
+  inv: ClientInvoice,
+  company: Company | null,
+  bcvRate: number,
+  templates?: NoteTemplateConfig[]
+): void {
+  const rate = inv.bcvRate > 0 ? inv.bcvRate : bcvRate;
+  const tpl = resolveTemplate(templates, company, 'PROPUESTA_VENTAS');
+  tpl.customTitle = 'FACTURA COMERCIAL / CUENTA POR COBRAR';
+  tpl.customSubtitle = `Control ${inv.controlNumber || 'S/N'} · Tasa BCV Bs. ${rate.toFixed(2)}`;
+  const items = Array.isArray(inv.items) ? inv.items : [];
+  const rowsHtml = items.length
+    ? items
+        .map((it, idx) => {
+          const desc = String(it.description || it.concept || `Concepto ${idx + 1}`);
+          const qty = Number(it.quantity ?? 1);
+          const uom = String(it.uom || 'SERV');
+          const price = Number(it.unitPriceUsd ?? it.unitCostUsd ?? 0);
+          return `<tr>
+            <td>${idx + 1}</td>
+            <td>${desc}</td>
+            <td class="right">${formatQty(qty)} ${uom}</td>
+            <td class="right">${formatUsd(price)}</td>
+            <td class="right">${formatUsd(qty * price)}</td>
+          </tr>`;
+        })
+        .join('')
+    : `<tr><td>1</td><td>${inv.notes || 'Servicios corporativos / Suministro facturado'}</td><td class="right">1 SERV</td><td class="right">${formatUsd(inv.subtotalUsd)}</td><td class="right">${formatUsd(inv.subtotalUsd)}</td></tr>`;
+
+  const totalsHtml = `<div style="margin-top:14px;text-align:right;">
+    <div>Subtotal: <strong>${formatUsd(inv.subtotalUsd)}</strong></div>
+    <div>IVA (${inv.ivaPercent}%): <strong>${formatUsd(inv.ivaUsd)}</strong></div>
+    <div style="font-size:1.15em;margin-top:4px;">Total Factura: <strong>${formatUsd(inv.totalUsd)}</strong></div>
+    <div>Cobrado: <strong style="color:#0F766E;">${formatUsd(inv.collectedUsd)}</strong> · Saldo Pendiente: <strong>${formatUsd(Math.max(0, inv.totalUsd - inv.collectedUsd))}</strong></div>
+    <div style="font-size:0.88em;color:#4B5563;">Equivalente BCV: ${formatBs(inv.totalUsd, rate)}</div>
+  </div>`;
+
+  const html = wrapDocumentHtml(
+    `Factura ${inv.invoiceNumber}`,
+    tpl,
+    company,
+    inv.invoiceNumber,
+    inv.status,
+    inv.status === 'ANULADA' ? 'red' : inv.status === 'COBRADA' ? 'teal' : 'blue',
+    [
+      ['Cliente', inv.clientName],
+      ['RIF Cliente', inv.clientRif || '—'],
+      ['Fecha Emisión', inv.issueDate],
+      ['Vencimiento', inv.dueDate || '—'],
+      ['Ref. Propuesta / Venta', inv.salesProposalCode || '—'],
+      ['Forma / Ref. Cobro', `${inv.paymentMethod || '—'} ${inv.paymentRef ? '· ' + inv.paymentRef : ''}`],
+    ],
+    `<table><thead><tr><th>#</th><th>Descripción</th><th class="right">Cant.</th><th class="right">Precio Unit.</th><th class="right">Total</th></tr></thead><tbody>${rowsHtml}</tbody></table>`,
+    totalsHtml,
+    ['Facturación / Administración', 'Gerencia General', inv.clientName]
+  );
+  openPrintWindow(`Factura Cliente ${inv.invoiceNumber}`, html);
+}
+
+// ---------- MULTI-SHEET EXCEL (.XLSX) EXPORT ENGINE (1:1 ANDROID InventoryExcelExporter) ----------
+export type InventoryExportGroup =
+  | 'ALL_SEPARATED'
+  | 'QUIMICOS_LIMPIEZA'
+  | 'EPP_UNIFORMES'
+  | 'MATERIALES_REPUESTOS'
+  | 'UNIFORMES_UN24'
+  | 'UNIFORMES_UM24'
+  | 'OFICINA'
+  | 'MAQUINARIAS'
+  | 'SERVICIOS_ESPECIALES';
+
+export const INVENTORY_EXPORT_GROUPS: Array<{
+  code: InventoryExportGroup;
+  label: string;
+  subtitle: string;
+  fileSlug: string;
+}> = [
+  {
+    code: 'ALL_SEPARATED',
+    label: 'Todos Separados (Libro Multi-Hoja)',
+    subtitle: '1 archivo Excel con hojas separadas: Resumen, Químicos/Limpieza, EPP/Uniformes, Productos y Materiales, Maquinarias y Servicios Especiales.',
+    fileSlug: 'Inventarios_Separados',
+  },
+  {
+    code: 'QUIMICOS_LIMPIEZA',
+    label: 'Solo Químicos y Limpieza',
+    subtitle: 'Insumos de limpieza, químicos, desinfectantes, detergentes, bolsas y consumibles.',
+    fileSlug: 'Inventario_Quimicos_Limpieza',
+  },
+  {
+    code: 'EPP_UNIFORMES',
+    label: 'Solo EPP y Uniformes',
+    subtitle: 'Equipos de protección personal, botas, guantes, camisas, pantalones y dotación laboral.',
+    fileSlug: 'Inventario_EPP_Uniformes',
+  },
+  {
+    code: 'MATERIALES_REPUESTOS',
+    label: 'Solo Productos y Materiales',
+    subtitle: 'Productos, materiales generales, herramientas, ferretería, repuestos y otros insumos técnicos.',
+    fileSlug: 'Inventario_Productos_y_Materiales',
+  },
+  {
+    code: 'UNIFORMES_UN24',
+    label: 'Solo Uniformes Nuevos',
+    subtitle: 'Dotación de uniformes nuevos con talla y existencias.',
+    fileSlug: 'Inventario_Uniformes_Nuevos',
+  },
+  {
+    code: 'UNIFORMES_UM24',
+    label: 'Solo Uniformes Usados',
+    subtitle: 'Dotación de uniformes usados o recuperados con talla, estado y existencias.',
+    fileSlug: 'Inventario_Uniformes_Usados',
+  },
+  {
+    code: 'OFICINA',
+    label: 'Solo Artículos de Oficina',
+    subtitle: 'Papelería, consumibles administrativos, tóner, carpetas y suministros de oficina.',
+    fileSlug: 'Inventario_Oficina',
+  },
+  {
+    code: 'MAQUINARIAS',
+    label: 'Solo Maquinarias y Equipos',
+    subtitle: 'Inventario de flota de maquinarias con código, ubicación actual y estado operativo.',
+    fileSlug: 'Inventario_Maquinarias',
+  },
+  {
+    code: 'SERVICIOS_ESPECIALES',
+    label: 'Solo Servicios Especiales',
+    subtitle: 'Trabajos eventuales/no fijos, notas de entrega/retorno vinculadas y rentabilidad.',
+    fileSlug: 'Servicios_Especiales',
+  },
+];
+
+export interface ExportPreviewSheet {
+  sheetName: string;
+  headers: string[];
+  rows: string[][];
+}
+
+function classifyApkStockBucket(p: Product): 'QUIMICOS_LIMPIEZA' | 'EPP_UNIFORMES' | 'MATERIALES_REPUESTOS' {
+  const text = `${p.category} ${p.sku} ${p.description} ${p.specs}`.toLowerCase();
+  const eppKw = ['epp', 'uniforme', 'bota', 'guante', 'camisa', 'pantalon', 'pantalón', 'chemise', 'franel', 'casco', 'lente', 'gafa', 'mascarilla', 'tapaboca', 'chaleco', 'braga', 'delantal', 'gorra', 'protector', 'arnes', 'arnés', 'kimono', 'bata', 'zapato', 'calzado', 'seguridad'];
+  if (eppKw.some((k) => text.includes(k))) return 'EPP_UNIFORMES';
+  const chemKw = ['quim', 'quím', 'limpi', 'cloro', 'desinf', 'deterg', 'jabon', 'jabón', 'cera', 'aromat', 'bolsa', 'mopa', 'escoba', 'coleto', 'cepillo', 'toalla', 'papel', 'higien', 'sanit', 'desengras', 'acido', 'ácido', 'shampoo', 'lavaplat', 'esponja', 'paño', 'microfibra', 'trapo', 'ambientador'];
+  if (chemKw.some((k) => text.includes(k))) return 'QUIMICOS_LIMPIEZA';
+  return 'MATERIALES_REPUESTOS';
+}
+
+export function classifyUniformConditionTag(p: Product): 'UN24' | 'UM24' | 'EPP' | 'OFICINA' | 'MATERIALES' {
+  const cat = (p.category || '').toLowerCase();
+  const sku = (p.sku || '').toLowerCase();
+  const specs = (p.specs || '').toLowerCase();
+  const desc = (p.description || '').toLowerCase();
+  if (cat.includes('um24') || cat.includes('unifu') || sku.startsWith('um24') || sku.startsWith('unifu') || specs.includes('um24') || specs.includes('unifu') || (cat.includes('uniforme') && cat.includes('usad'))) {
+    return 'UM24';
+  }
+  if (cat.includes('un24') || cat.includes('unifn') || sku.startsWith('un24') || sku.startsWith('unifn') || specs.includes('un24') || specs.includes('unifn') || (cat.includes('uniforme') && !cat.includes('usad'))) {
+    return 'UN24';
+  }
+  if (cat.includes('oficina') || cat.includes('papeler') || sku.startsWith('ofi-') || desc.includes('resma') || desc.includes('toner')) {
+    return 'OFICINA';
+  }
+  if (cat.includes('epp') || sku.startsWith('epp-') || cat.includes('protecc')) return 'EPP';
+  return 'MATERIALES';
+}
+
+export function buildInventoryPreviewSheets(
+  company: Company | null,
+  bcvRate: number,
+  products: Product[],
+  machineryAssets: MachineryAsset[],
+  specialServices: import('./types').SpecialService[],
+  group: InventoryExportGroup = 'ALL_SEPARATED'
+): ExportPreviewSheet[] {
+  const rate = bcvRate > 0 ? bcvRate : 45;
+  const quimicos = products.filter((p) => classifyApkStockBucket(p) === 'QUIMICOS_LIMPIEZA').sort((a, b) => a.sku.localeCompare(b.sku));
+  const epp = products.filter((p) => classifyApkStockBucket(p) === 'EPP_UNIFORMES').sort((a, b) => a.sku.localeCompare(b.sku));
+  const materiales = products.filter((p) => classifyApkStockBucket(p) === 'MATERIALES_REPUESTOS').sort((a, b) => a.sku.localeCompare(b.sku));
+  const nuevos = products.filter((p) => classifyUniformConditionTag(p) === 'UN24').sort((a, b) => a.sku.localeCompare(b.sku));
+  const usados = products.filter((p) => classifyUniformConditionTag(p) === 'UM24').sort((a, b) => a.sku.localeCompare(b.sku));
+  const oficina = products.filter((p) => classifyUniformConditionTag(p) === 'OFICINA').sort((a, b) => a.sku.localeCompare(b.sku));
+
+  const prodHeaders = ['Código SKU', 'Rubro / Categoría', 'Descripción', 'UDM', 'Stock Actual', 'Stock Mínimo', 'Estado Stock', 'Costo Unit. USD', 'IVA %', 'Valor Total USD', 'Valor Total Bs.', 'Especificaciones'];
+  const toProdRows = (list: Product[]): string[][] =>
+    list.map((p) => {
+      const val = p.currentStock * p.averageCostUsd;
+      return [
+        p.sku,
+        p.category,
+        p.description,
+        p.uom,
+        formatQty(p.currentStock),
+        formatQty(p.minStock),
+        p.currentStock <= p.minStock ? 'CRÍTICO' : 'ÓPTIMO',
+        p.averageCostUsd.toFixed(2),
+        String(p.ivaPercent),
+        val.toFixed(2),
+        (val * rate).toFixed(2),
+        p.specs || '',
+      ];
+    });
+
+  const sheets: ExportPreviewSheet[] = [];
+  if (group === 'ALL_SEPARATED') {
+    const sumRow = (label: string, list: Product[]) => {
+      const val = list.reduce((s, p) => s + p.currentStock * p.averageCostUsd, 0);
+      return [label, String(list.length), formatQty(list.reduce((s, p) => s + p.currentStock, 0)), String(list.filter((p) => p.currentStock <= p.minStock).length), val.toFixed(2), (val * rate).toFixed(2)];
+    };
+    sheets.push({
+      sheetName: 'Resumen_Inventarios',
+      headers: ['Inventario / Hoja', 'Artículos / Equipos', 'Unidades Totales', 'En Stock Crítico', 'Valoración USD', 'Valoración Bs. (BCV)'],
+      rows: [
+        sumRow('1. Químicos y Limpieza', quimicos),
+        sumRow('2. EPP y Uniformes', epp),
+        sumRow('3. Productos y Materiales', materiales),
+        ['4. Maquinarias y Equipos', String(machineryAssets.length), formatQty(machineryAssets.reduce((s, m) => s + m.quantity, 0)), String(machineryAssets.filter((m) => m.status !== 'OPERATIVA').length), 'Ver hoja', `Operativas: ${machineryAssets.filter((m) => m.status === 'OPERATIVA').length}`],
+        ['5. Servicios Especiales', String(specialServices.length), String(specialServices.filter((s) => s.status === 'EN_EJECUCION' || s.status === 'PROGRAMADO').length), '0', specialServices.reduce((s, x) => s + (x.billedAmountUsd || 0), 0).toFixed(2), (specialServices.reduce((s, x) => s + (x.billedAmountUsd || 0), 0) * rate).toFixed(2)],
+      ],
+    });
+  }
+  if (group === 'ALL_SEPARATED' || group === 'QUIMICOS_LIMPIEZA') {
+    sheets.push({ sheetName: 'Quimicos_y_Limpieza', headers: prodHeaders, rows: toProdRows(quimicos) });
+  }
+  if (group === 'ALL_SEPARATED' || group === 'EPP_UNIFORMES') {
+    sheets.push({ sheetName: 'EPP_y_Uniformes', headers: prodHeaders, rows: toProdRows(epp) });
+  }
+  if (group === 'ALL_SEPARATED' || group === 'MATERIALES_REPUESTOS') {
+    sheets.push({ sheetName: 'Productos_y_Materiales', headers: prodHeaders, rows: toProdRows(materiales) });
+  }
+  if (group === 'UNIFORMES_UN24' || (group === 'ALL_SEPARATED' && nuevos.length > 0)) {
+    sheets.push({ sheetName: 'Uniformes_Nuevos', headers: prodHeaders, rows: toProdRows(nuevos) });
+  }
+  if (group === 'UNIFORMES_UM24' || (group === 'ALL_SEPARATED' && usados.length > 0)) {
+    sheets.push({ sheetName: 'Uniformes_Usados', headers: prodHeaders, rows: toProdRows(usados) });
+  }
+  if (group === 'OFICINA' || (group === 'ALL_SEPARATED' && oficina.length > 0)) {
+    sheets.push({ sheetName: 'Oficina', headers: prodHeaders, rows: toProdRows(oficina) });
+  }
+  if (group === 'ALL_SEPARATED' || group === 'MAQUINARIAS') {
+    sheets.push({
+      sheetName: 'Maquinarias_y_Equipos',
+      headers: ['Código Activo', 'Cód. Anterior', 'Categoría', 'Descripción', 'Modelo / Marca', 'Cantidad', 'Ubicación Actual', 'Estado', 'Observaciones'],
+      rows: machineryAssets.map((m) => [m.code, m.previousCode || '', m.category, m.description, m.model || '', formatQty(m.quantity), m.currentLocation, m.status, m.observations || '']),
+    });
+  }
+  if (group === 'ALL_SEPARATED' || group === 'SERVICIOS_ESPECIALES') {
+    sheets.push({
+      sheetName: 'Servicios_Especiales',
+      headers: ['Código', 'Cliente', 'Ubicación', 'Fecha', 'Supervisor', 'Costo Est. USD', 'Facturado USD', 'Estado', 'Notas'],
+      rows: specialServices.map((s) => [s.serviceCode, s.clientName, s.siteLocation, s.scheduledDate, s.supervisorName || '', (s.estimatedCostUsd || 0).toFixed(2), (s.billedAmountUsd || 0).toFixed(2), s.status, s.notes || '']),
+    });
+  }
+  if (sheets.length === 0) {
+    sheets.push({ sheetName: company?.shortName || 'Inventario', headers: prodHeaders, rows: [] });
+  }
+  return sheets;
+}
+
+export function exportMultiSheetXlsx(filename: string, sheets: ExportPreviewSheet[]): void {
+  const wb = XLSX.utils.book_new();
+  for (const s of sheets) {
+    const aoa = [s.headers, ...s.rows];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const safeName = s.sheetName.replace(/[:\\/?*\[\]]/g, '_').slice(0, 31) || 'Hoja';
+    XLSX.utils.book_append_sheet(wb, ws, safeName);
+  }
+  XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
+}
+
+export function exportInventoryXlsx(
+  company: Company | null,
+  bcvRate: number,
+  products: Product[],
+  machineryAssets: MachineryAsset[],
+  specialServices: import('./types').SpecialService[],
+  group: InventoryExportGroup = 'ALL_SEPARATED'
+): string {
+  const meta = INVENTORY_EXPORT_GROUPS.find((g) => g.code === group) || INVENTORY_EXPORT_GROUPS[0];
+  const slug = (company?.shortName || 'Empresa').replace(/[^A-Za-z0-9]/g, '_');
+  const filename = `${meta.fileSlug}_${slug}_${todayIso().replace(/-/g, '')}.xlsx`;
+  const sheets = buildInventoryPreviewSheets(company, bcvRate, products, machineryAssets, specialServices, group);
+  exportMultiSheetXlsx(filename, sheets);
+  return filename;
 }
