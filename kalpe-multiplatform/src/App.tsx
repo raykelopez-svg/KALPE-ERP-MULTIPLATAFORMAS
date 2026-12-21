@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, where, type Unsubscribe } from 'firebase/firestore';
-import { getKalpeFirebase, signOutKalpe } from './lib/firebase';
+import { getKalpeFirebase, isCurrentUserSuperAdmin, signOutKalpe } from './lib/firebase';
+import { fetchOfficialBcvRate } from './lib/cloudFunctionsService';
 import type {
   AccountingEntry,
   AuditLogEntry,
@@ -58,6 +59,8 @@ import { VendorPortalScreen } from './components/VendorPortalScreen';
 import { AppShell } from './components/AppShell';
 import { QrScannerModal } from './components/tools/QrScannerModal';
 import { ImportCenterModal } from './components/tools/ImportCenterModal';
+import { LegalPrivacyModal } from './components/tools/LegalPrivacyModal';
+import { SuperAdminModal } from './components/tools/SuperAdminModal';
 import { DashboardModule } from './components/modules/DashboardModule';
 import { DeliveryNotesModule } from './components/modules/DeliveryNotesModule';
 import { PurchasesModule } from './components/modules/PurchasesModule';
@@ -149,6 +152,9 @@ export function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [importEntity, setImportEntity] = useState<ImportEntityType>('PRODUCTS');
   const [vendorPortalOpen, setVendorPortalOpen] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
+  const [superAdminOpen, setSuperAdminOpen] = useState(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
 
   const lastLocalCompanySwitchRef = useRef<string | null>(null);
   const prevKnownCompanyIdRef = useRef<string | null>(null);
@@ -194,6 +200,11 @@ export function App() {
     const unsub = onAuthStateChanged(fb.auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
+      if (nextUser) {
+        void isCurrentUserSuperAdmin().then(setIsSuperAdmin);
+      } else {
+        setIsSuperAdmin(false);
+      }
     });
     return () => unsub();
   }, [fb]);
@@ -546,8 +557,28 @@ export function App() {
   };
 
   const handleUpdateBcv = async (rate: number) => {
-    await updateWorkspaceSettings(fb.db, activeWorkspace.id, user, { bcvRate: rate });
+    await updateWorkspaceSettings(fb.db, activeWorkspace.id, user, {
+      bcvRate: rate,
+      bcvLastSyncDate: new Date().toISOString().slice(0, 10),
+      bcvSource: 'Manual',
+    });
     notify(`Tasa BCV actualizada a Bs. ${rate.toFixed(2)}.`);
+  };
+
+  const handleSyncBcv = async (): Promise<number | null> => {
+    try {
+      const res = await fetchOfficialBcvRate(fb.db);
+      await updateWorkspaceSettings(fb.db, activeWorkspace.id, user, {
+        bcvRate: res.rate,
+        bcvLastSyncDate: res.effectiveDate,
+        bcvSource: res.source,
+      });
+      notify(`Tasa oficial BCV sincronizada: Bs. ${res.rate.toFixed(2)} (${res.source}).`);
+      return res.rate;
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Error sincronizando tasa BCV', 'error');
+      return null;
+    }
   };
 
   const commonProps = {
@@ -573,8 +604,12 @@ export function App() {
         onSelectModule={setActiveModule}
         onConfirmSwitchCompany={handleSwitchCompany}
         onUpdateBcvRate={handleUpdateBcv}
+        onSyncBcvRate={handleSyncBcv}
         onOpenQrScanner={() => setQrOpen(true)}
         onOpenImport={() => openImport('PRODUCTS')}
+        onOpenLegal={() => setLegalOpen(true)}
+        onOpenSuperAdmin={() => setSuperAdminOpen(true)}
+        isSuperAdmin={isSuperAdmin}
         onBackToProjects={() => {
           setSelectedWorkspaceId(null);
           localStorage.removeItem('kalpe_selected_ws');
@@ -603,16 +638,24 @@ export function App() {
         {activeModule === 'mrp' && <MrpModule {...commonProps} onOpenImport={openImport} />}
         {activeModule === 'kardex' && <KardexModule {...commonProps} />}
         {activeModule === 'purchases' && <PurchasesModule {...commonProps} />}
-        {activeModule === 'market' && <MarketModule {...commonProps} />}
+        {activeModule === 'market' && (
+          <MarketModule {...commonProps} onOpenVendorPortal={() => setVendorPortalOpen(true)} />
+        )}
         {activeModule === 'finance' && <FinanceModule {...commonProps} />}
         {activeModule === 'operations' && <OperationsModule {...commonProps} />}
         {activeModule === 'epp' && <EppModule {...commonProps} onOpenImport={openImport} />}
         {activeModule === 'machinery' && <MachineryModule {...commonProps} onOpenImport={openImport} />}
         {activeModule === 'hr' && <HrModule {...commonProps} onOpenImport={openImport} />}
-        {activeModule === 'reception' && <ReceptionModule {...commonProps} />}
-        {activeModule === 'sales' && <SalesModule {...commonProps} />}
+        {activeModule === 'reception' && (
+          <ReceptionModule {...commonProps} onOpenQrScanner={() => setQrOpen(true)} />
+        )}
+        {activeModule === 'sales' && (
+          <SalesModule {...commonProps} onNavigate={setActiveModule} />
+        )}
         {activeModule === 'note_editor' && <NoteTemplateStudioModule {...commonProps} />}
-        {activeModule === 'team' && <TeamAuditModule {...commonProps} />}
+        {activeModule === 'team' && (
+          <TeamAuditModule {...commonProps} onOpenQrScanner={() => setQrOpen(true)} />
+        )}
       </AppShell>
 
       <QrScannerModal
@@ -630,6 +673,20 @@ export function App() {
         snapshot={resolvedSnapshot}
         initialEntity={importEntity}
         onClose={() => setImportOpen(false)}
+        onNotify={notify}
+      />
+
+      <LegalPrivacyModal
+        open={legalOpen}
+        userEmail={user.email}
+        onClose={() => setLegalOpen(false)}
+        onAccountDeleted={() => void handleSignOut()}
+        onNotify={notify}
+      />
+
+      <SuperAdminModal
+        open={superAdminOpen}
+        onClose={() => setSuperAdminOpen(false)}
         onNotify={notify}
       />
 

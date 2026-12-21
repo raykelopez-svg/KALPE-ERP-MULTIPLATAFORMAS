@@ -8,6 +8,7 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
+  FileText,
   HardHat,
   Plus,
   Printer,
@@ -19,6 +20,7 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  EppRecord,
   ErpRole,
   ErpSnapshot,
   ImportEntityType,
@@ -27,12 +29,12 @@ import type {
 } from '../../lib/types';
 import {
   createGenericWorkspaceRecord,
+  deleteGenericWorkspaceRecord,
   recordEppDeliveryOrReturn,
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
 import {
   classifyUniformConditionTag,
-  exportRowsToCsv,
   formatQty,
   getCompanyScopedWorkers,
   normalizeSearch,
@@ -40,6 +42,7 @@ import {
   todayIso,
 } from '../../lib/formatters';
 import {
+  ConfirmDialog,
   EmptyState,
   Field,
   ModalDialog,
@@ -50,6 +53,7 @@ import {
   TabPills,
   inputCls,
 } from '../UiPrimitives';
+import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -82,6 +86,9 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
   const [monthFilter, setMonthFilter] = useState('');
   const [showSiteRules, setShowSiteRules] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [dossierWorker, setDossierWorker] = useState<Worker | null>(null);
+  const [deleteEppTarget, setDeleteEppTarget] = useState<EppRecord | null>(null);
 
   // Worker CRUD modal (owned strictly by Personal & EPP module, 1:1 APK)
   const [workerModal, setWorkerModal] = useState(false);
@@ -392,24 +399,10 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
             )}
             <button
               type="button"
-              onClick={() => {
-                if (tab === 'workers') {
-                  exportRowsToCsv(
-                    `personal_${company?.shortName}.csv`,
-                    ['Cédula', 'Nombre', 'Cargo', 'Sede', 'Estado', 'Horario', 'Camisa', 'Pantalón', 'Bota'],
-                    filteredWorkers.map((w) => [w.cedula, w.fullName, w.role, w.workCenter, w.isLoanedIn ? 'PRESTAMO' : w.status, `${w.workStartTime || ''}-${w.workEndTime || ''}`, w.shirtSize, w.pantsSize, w.bootSize])
-                  );
-                } else {
-                  exportRowsToCsv(
-                    `epp_${company?.shortName}.csv`,
-                    ['Control', 'Fecha', 'Tipo', 'Cédula', 'Trabajador', 'Sede', 'Código', 'Ítem', 'Talla', 'Cantidad', 'Motivo'],
-                    filteredEpp.map((e) => [e.controlNumber, e.recordDate || '', e.recordType, e.workerCedula, e.workerName, e.workCenter, e.itemCode, e.itemDescription, e.size, e.quantity, e.reason])
-                  );
-                }
-              }}
-              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
+              onClick={() => setExportOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold hover:border-kalpe-primary"
             >
-              <Download className="h-3.5 w-3.5" /> CSV
+              <Download className="h-3.5 w-3.5" /> Exportar Multiset (4 Hojas)
             </button>
             {tab === 'workers' && (
               <button
@@ -592,6 +585,14 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                           >
                             Retorno
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setDossierWorker(w)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-kalpe-teal/50 px-2 py-1 text-[11px] font-bold text-kalpe-teal"
+                            title="Ver Expediente Individual EPP"
+                          >
+                            <FileText className="h-3 w-3" /> Expediente
+                          </button>
                           <button type="button" onClick={() => openWorkerForm(w)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar trabajador">
                             <Edit3 className="h-3.5 w-3.5" />
                           </button>
@@ -652,16 +653,26 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                     <td className="px-4 py-2.5 font-mono">{e.size || 'UNICA'}</td>
                     <td className="px-4 py-2.5 text-right font-mono font-bold">{formatQty(e.quantity)}</td>
                     <td className="px-4 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const grouped = companyEpp.filter((x) => x.controlNumber === e.controlNumber);
-                          printEppActaDocument(grouped.length > 0 ? grouped : [e], company, snapshot.noteTemplates);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1 text-[11px] font-bold hover:border-kalpe-primary"
-                      >
-                        <Printer className="h-3.5 w-3.5" /> Acta PDF
-                      </button>
+                      <div className="flex justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const grouped = companyEpp.filter((x) => x.controlNumber === e.controlNumber);
+                            printEppActaDocument(grouped.length > 0 ? grouped : [e], company, snapshot.noteTemplates);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1 text-[11px] font-bold hover:border-kalpe-primary"
+                        >
+                          <Printer className="h-3.5 w-3.5" /> Acta PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteEppTarget(e)}
+                          className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                          title="Anular / Eliminar registro EPP"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -838,6 +849,146 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
           </div>
         </form>
       </ModalDialog>
+
+      {/* Expediente Individual EPP Modal */}
+      <ModalDialog
+        open={Boolean(dossierWorker)}
+        title={`Expediente EPP — ${dossierWorker?.fullName || ''}`}
+        subtitle={dossierWorker ? `${dossierWorker.cedula} · ${dossierWorker.role} · ${dossierWorker.workCenter || 'Sin sede'}` : ''}
+        size="lg"
+        onClose={() => setDossierWorker(null)}
+      >
+        {dossierWorker && (() => {
+          const workerRecords = companyEpp
+            .filter((r) => r.workerId === dossierWorker.id || r.workerCedula.toUpperCase() === dossierWorker.cedula.toUpperCase())
+            .sort((a, b) => (b.recordDate || '').localeCompare(a.recordDate || ''));
+          return (
+            <div className="space-y-3 text-xs">
+              <div className="grid gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3 sm:grid-cols-4">
+                <div><span className="text-kalpe-inkMuted">Camisa:</span> <strong>{dossierWorker.shirtSize || '—'}</strong></div>
+                <div><span className="text-kalpe-inkMuted">Pantalón:</span> <strong>{dossierWorker.pantsSize || '—'}</strong></div>
+                <div><span className="text-kalpe-inkMuted">Bota:</span> <strong>{dossierWorker.bootSize || '—'}</strong></div>
+                <div><span className="text-kalpe-inkMuted">Actas:</span> <strong>{workerRecords.length}</strong></div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = dossierWorker;
+                    setDossierWorker(null);
+                    openEppForm('ENTREGA', target);
+                  }}
+                  className="rounded-xl bg-kalpe-primary px-3 py-1.5 font-bold text-kalpe-primaryInk"
+                >
+                  + Entregar Nuevo EPP
+                </button>
+                {workerRecords.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => printEppActaDocument(workerRecords, company, snapshot.noteTemplates)}
+                    className="flex items-center gap-1 rounded-xl border border-kalpe-border px-3 py-1.5 font-bold hover:border-kalpe-primary"
+                  >
+                    <Printer className="h-3.5 w-3.5" /> Imprimir Historial PDF
+                  </button>
+                )}
+              </div>
+              {workerRecords.length === 0 ? (
+                <EmptyState title="Sin dotaciones registradas" subtitle="Este trabajador aún no tiene entregas ni retornos EPP registrados." />
+              ) : (
+                <div className="max-h-72 overflow-y-auto rounded-xl border border-kalpe-border">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
+                      <tr><th className="px-3 py-2">Fecha</th><th className="px-3 py-2">Control</th><th className="px-3 py-2">Tipo</th><th className="px-3 py-2">Ítem</th><th className="px-3 py-2">Talla</th><th className="px-3 py-2 text-right">Cant.</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-kalpe-border">
+                      {workerRecords.map((r) => (
+                        <tr key={r.id}>
+                          <td className="px-3 py-2 font-mono">{r.recordDate || '—'}</td>
+                          <td className="px-3 py-2 font-mono font-bold text-kalpe-primary">{r.controlNumber}</td>
+                          <td className="px-3 py-2"><StatusBadge label={r.recordType} tone={r.recordType === 'ENTREGA' ? 'primary' : 'amber'} /></td>
+                          <td className="px-3 py-2">{r.itemDescription}</td>
+                          <td className="px-3 py-2 font-mono">{r.size || 'UNICA'}</td>
+                          <td className="px-3 py-2 text-right font-mono font-bold">{formatQty(r.quantity)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </ModalDialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteEppTarget)}
+        title={`Eliminar registro EPP ${deleteEppTarget?.controlNumber || ''}`}
+        message={`¿Eliminar permanentemente el registro de "${deleteEppTarget?.itemDescription || ''}" para ${deleteEppTarget?.workerName || ''}?`}
+        danger
+        busy={busy}
+        onCancel={() => setDeleteEppTarget(null)}
+        onConfirm={() => {
+          if (!deleteEppTarget) return;
+          setBusy(true);
+          void deleteGenericWorkspaceRecord(db, wsId, 'epp_records', deleteEppTarget.id)
+            .then(() => {
+              onNotify('Registro EPP eliminado.');
+              setDeleteEppTarget(null);
+            })
+            .finally(() => setBusy(false));
+        }}
+      />
+
+      {/* Exportador Multiset EPP (4 Datasets 1:1 APK) */}
+      <UniversalExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title="Exportador Multiset EPP y LOPCYMAT"
+        subtitle={`Empresa: ${company?.name || ''} · 4 hojas corporativas`}
+        fileBaseName={`epp_multiset_${company?.shortName || 'kalpe'}`}
+        company={company}
+        headers={
+          tab === 'workers'
+            ? ['Cédula', 'Nombre', 'Cargo', 'Sede', 'Estado', 'Camisa', 'Pantalón', 'Bota']
+            : tab === 'actas'
+              ? ['Control', 'Fecha', 'Tipo', 'Cédula', 'Trabajador', 'Sede', 'Código', 'Ítem', 'Talla', 'Cantidad', 'Motivo']
+              : ['Artículo EPP', 'Tallas', 'Total Entregado', 'Total Retornado']
+        }
+        rows={
+          tab === 'workers'
+            ? filteredWorkers.map((w) => [w.cedula, w.fullName, w.role, w.workCenter, w.isLoanedIn ? 'PRESTAMO' : w.status, w.shirtSize, w.pantsSize, w.bootSize])
+            : tab === 'actas'
+              ? filteredEpp.map((e) => [e.controlNumber, e.recordDate || '', e.recordType, e.workerCedula, e.workerName, e.workCenter, e.itemCode, e.itemDescription, e.size, e.quantity, e.reason])
+              : itemStats.map((st) => [st.item, Array.from(st.sizes).join(', ') || 'UNICA', st.delivered, st.returned])
+        }
+        multiSheets={[
+          {
+            name: '1_Personal_Tallas',
+            headers: ['Cédula', 'Nombre', 'Cargo', 'Sede', 'Estado', 'Horario', 'Camisa', 'Pantalón', 'Bota'],
+            rows: filteredWorkers.map((w) => [w.cedula, w.fullName, w.role, w.workCenter, w.isLoanedIn ? 'PRESTAMO' : w.status, `${w.workStartTime || ''}-${w.workEndTime || ''}`, w.shirtSize, w.pantsSize, w.bootSize]),
+          },
+          {
+            name: '2_Historial_Actas',
+            headers: ['Control', 'Fecha', 'Tipo', 'Cédula', 'Trabajador', 'Sede', 'Código', 'Ítem', 'Talla', 'Cantidad', 'Motivo'],
+            rows: filteredEpp.map((e) => [e.controlNumber, e.recordDate || '', e.recordType, e.workerCedula, e.workerName, e.workCenter, e.itemCode, e.itemDescription, e.size, e.quantity, e.reason]),
+          },
+          {
+            name: '3_Consumo_Por_Item',
+            headers: ['Artículo EPP', 'Tallas Registradas', 'Total Entregado', 'Total Retornado', 'Neto en Campo'],
+            rows: itemStats.map((st) => [st.item, Array.from(st.sizes).join(', ') || 'UNICA', st.delivered, st.returned, Math.max(0, st.delivered - st.returned)]),
+          },
+          {
+            name: '4_Matriz_LOPCYMAT',
+            headers: ['Cédula', 'Trabajador', 'Sede', 'Cargo', 'Última Entrega', 'Días Transcurridos', 'Estatus Cumplimiento'],
+            rows: scopedWorkers.filter((w) => w.status === 'ACTIVO').map((w) => {
+              const lastDate = workerLastDeliveryMap.get(w.id) || workerLastDeliveryMap.get(w.cedula.toUpperCase()) || '';
+              const days = lastDate ? Math.floor((Date.now() - new Date(lastDate).getTime()) / 86400000) : -1;
+              const status = !lastDate ? 'SIN DOTACION' : days > 180 ? 'RENOVAR (>180d)' : 'VIGENTE';
+              return [w.cedula, w.fullName, w.workCenter, w.role, lastDate || 'Nunca', days >= 0 ? days : '-', status];
+            }),
+          },
+        ]}
+      />
     </div>
   );
 };

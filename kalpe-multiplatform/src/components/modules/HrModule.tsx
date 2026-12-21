@@ -2,10 +2,12 @@ import React, { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
+  Archive,
   Ban,
   CheckCircle2,
   Download,
   Edit3,
+  Layers,
   PackageCheck,
   Plus,
   Printer,
@@ -21,6 +23,7 @@ import type {
   RecruitmentCandidate,
 } from '../../lib/types';
 import {
+  createBatchPayrollForSite,
   createGenericWorkspaceRecord,
   createPurchaseRequest,
   deleteGenericWorkspaceRecord,
@@ -28,12 +31,12 @@ import {
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
 import {
-  exportRowsToCsv,
   formatBs,
   formatUsd,
   getCompanyScopedWorkers,
   normalizeSearch,
   printPayrollReceiptDocument,
+  resolveCompanyLogoSrc,
   todayIso,
 } from '../../lib/formatters';
 import {
@@ -48,6 +51,7 @@ import {
   TabPills,
   inputCls,
 } from '../UiPrimitives';
+import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -80,16 +84,28 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
   const [tab, setTab] = useState<'payroll' | 'recruitment'>('payroll');
   const [search, setSearch] = useState('');
   const [subFilter, setSubFilter] = useState('TODOS');
+  const [candArchiveMode, setCandArchiveMode] = useState<'ACTIVE' | 'ARCHIVE'>('ACTIVE');
+  const [exportOpen, setExportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // Modals
   const [payModal, setPayModal] = useState(false);
+  const [batchPayModal, setBatchPayModal] = useState(false);
   const [editPay, setEditPay] = useState<PayrollRecord | null>(null);
   const [voidTarget, setVoidTarget] = useState<PayrollRecord | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [candModal, setCandModal] = useState(false);
   const [editCand, setEditCand] = useState<RecruitmentCandidate | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ col: string; id: string; label: string } | null>(null);
+
+  // Batch payroll by site form
+  const [bpSite, setBpSite] = useState('TODAS');
+  const [bpPeriod, setBpPeriod] = useState(`Quincena ${todayIso()}`);
+  const [bpDate, setBpDate] = useState(todayIso());
+  const [bpBase, setBpBase] = useState('120');
+  const [bpCesta, setBpCesta] = useState('40');
+  const [bpBonus, setBpBonus] = useState('0');
+  const [bpDed, setBpDed] = useState('0');
 
   // Payroll form (aligned 1:1 with firestore.rules)
   const [prWorkerId, setPrWorkerId] = useState('');
@@ -162,19 +178,151 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
     return Array.from(groups.values()).sort((a, b) => a.sede.localeCompare(b.sede));
   }, [filteredPayroll, company?.shortName]);
 
+  const activeWorkers = useMemo(
+    () => scopedWorkers.filter((w) => w.status === 'ACTIVO'),
+    [scopedWorkers]
+  );
+
+  const activeWorkCenters = useMemo(
+    () =>
+      Array.from(
+        new Set(activeWorkers.map((w) => (w.workCenter || company?.shortName || 'SIN SEDE').trim().toUpperCase()))
+      ).sort(),
+    [activeWorkers, company?.shortName]
+  );
+
+  const ARCHIVE_STAGES = new Set<RecruitmentCandidate['stage']>(['CONTRATADO', 'NO_CALIFICO', 'DESCARTADO']);
+  const activeCandCount = useMemo(
+    () => companyCands.filter((c) => !ARCHIVE_STAGES.has(c.stage)).length,
+    [companyCands]
+  );
+  const archivedCandCount = useMemo(
+    () => companyCands.filter((c) => ARCHIVE_STAGES.has(c.stage)).length,
+    [companyCands]
+  );
+
   const filteredCands = useMemo(() => {
     const q = normalizeSearch(search);
-    return companyCands.filter(
-      (c) =>
-        (subFilter === 'TODOS' || c.stage === subFilter) &&
+    return companyCands.filter((c) => {
+      const isArch = ARCHIVE_STAGES.has(c.stage);
+      const matchesArchive = candArchiveMode === 'ARCHIVE' ? isArch : !isArch;
+      const matchesStage = subFilter === 'TODOS' || c.stage === subFilter;
+      return (
+        matchesArchive &&
+        matchesStage &&
         (!q || normalizeSearch(`${c.fullName} ${c.cedula} ${c.targetRole} ${c.phone} ${c.targetWorkCenter}`).includes(q))
-    );
-  }, [companyCands, search, subFilter]);
+      );
+    });
+  }, [companyCands, search, subFilter, candArchiveMode]);
 
   const totalPayrollUsd = companyPayroll.filter((p) => p.status !== 'ANULADA').reduce((s, p) => s + p.netPayUsd, 0);
   const paidPayrollUsd = companyPayroll.filter((p) => p.status === 'PAGADA').reduce((s, p) => s + p.netPayUsd, 0);
   const readyToHireCount = companyCands.filter((c) => c.stage === 'SELECCIONADO').length;
   const hiredCount = companyCands.filter((c) => c.stage === 'CONTRATADO').length;
+
+  const printSedeSummaryPdf = (sede: string, items: PayrollRecord[], totalUsd: number) => {
+    const logoSrc = company ? resolveCompanyLogoSrc(company) : '';
+    const esc = (s: string) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const rowsHtml = items
+      .map(
+        (p) => `<tr>
+          <td>${esc(p.workerName)}</td>
+          <td>${esc(p.workerCedula)}</td>
+          <td>${esc(p.role)}</td>
+          <td>${esc(p.periodLabel)}</td>
+          <td style="text-align:right;">${formatUsd(p.baseSalaryUsd)}</td>
+          <td style="text-align:right;">${formatUsd(p.cestaticketUsd || 0)}</td>
+          <td style="text-align:right;">${formatUsd(p.bonusesUsd + (p.nonSalaryBonusesUsd || 0) + (p.weekendHolidayBonusUsd || 0))}</td>
+          <td style="text-align:right;">${formatUsd(p.deductionsUsd)}</td>
+          <td style="text-align:right;font-weight:700;">${formatUsd(p.netPayUsd)}</td>
+          <td style="text-align:right;">${formatBs(p.netPayUsd, p.bcvRate || bcvRate)}</td>
+          <td>${esc(p.status)}</td>
+        </tr>`
+      )
+      .join('');
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>Planilla Resumen — ${esc(sede)}</title>
+      <style>
+        @page{size:landscape;margin:12mm;}
+        body{font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:#0F172A;margin:0;padding:12px;}
+        .hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #1B365D;padding-bottom:8px;margin-bottom:12px;}
+        table{width:100%;border-collapse:collapse;font-size:10px;}
+        th{background:#1B365D;color:#fff;padding:6px;text-align:left;border:1px solid #cbd5e1;}
+        td{padding:5px 6px;border:1px solid #e2e8f0;}
+        .tot{margin-top:12px;text-align:right;font-size:12px;font-weight:800;}
+      </style></head><body>
+      <div class="hdr">
+        <div style="display:flex;align-items:center;gap:10px;">
+          ${logoSrc ? `<img src="${esc(logoSrc)}" style="height:40px;max-width:120px;object-fit:contain;" />` : ''}
+          <div>
+            <div style="font-size:14px;font-weight:800;">${esc(company?.name || 'Kalpe ERP')}</div>
+            <div style="font-size:10px;color:#475569;">RIF: ${esc(company?.rif || '')} · Planilla Resumen de Nómina</div>
+          </div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:13px;font-weight:800;color:#1B365D;">SEDE: ${esc(sede)}</div>
+          <div style="font-size:10px;color:#475569;">${items.length} recibos · Tasa BCV ${bcvRate.toFixed(2)} · ${todayIso()}</div>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Trabajador</th><th>Cédula</th><th>Cargo</th><th>Periodo</th><th>Base</th><th>Cestaticket</th><th>Bonos</th><th>Deduc.</th><th>Neto USD</th><th>Equiv. Bs</th><th>Estado</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      <div class="tot">Total Neto Sede: ${formatUsd(totalUsd)} · ${formatBs(totalUsd, bcvRate)}</div>
+      <script>window.onload=()=>window.print();</script></body></html>`;
+    const win = window.open('', '_blank', 'width=1040,height=720');
+    if (win) {
+      win.document.write(html);
+      win.document.close();
+    } else {
+      window.print();
+    }
+  };
+
+  const submitBatchPayroll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wsId || !cid) return;
+    const targetWorkers =
+      bpSite === 'TODAS'
+        ? activeWorkers
+        : activeWorkers.filter(
+            (w) => (w.workCenter || company?.shortName || 'SIN SEDE').trim().toUpperCase() === bpSite
+          );
+    if (targetWorkers.length === 0) {
+      onNotify('No hay trabajadores activos en esa sede.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await createBatchPayrollForSite(
+        db,
+        wsId,
+        user,
+        cid,
+        bpSite === 'TODAS' ? company?.shortName || 'GENERAL' : bpSite,
+        targetWorkers,
+        {
+          periodLabel: bpPeriod,
+          paymentDate: bpDate,
+          bcvRate,
+          defaultBaseSalaryUsd: parseFloat(bpBase) || 0,
+          defaultCestaticketUsd: parseFloat(bpCesta) || 0,
+          defaultBonusUsd: parseFloat(bpBonus) || 0,
+          defaultDeductionsUsd: parseFloat(bpDed) || 0,
+        }
+      );
+      onNotify(`Nómina en lote creada: ${created} recibos en BORRADOR para ${bpSite}.`);
+      setBatchPayModal(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error generando nómina en lote', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const openPayForm = (r?: PayrollRecord) => {
     setEditPay(r || null);
@@ -342,9 +490,26 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
     if (!wsId || !company) return;
     setBusy(true);
     try {
-      const shirt = c.fittedShirtSize || c.declaredShirtSize || 'M';
-      const pants = c.fittedPantsSize || c.declaredPantsSize || '32';
-      const boot = c.fittedBootSize || c.declaredBootSize || '42';
+      const shirt = (c.fittedShirtSize || c.declaredShirtSize || 'M').trim().toUpperCase();
+      const pants = (c.fittedPantsSize || c.declaredPantsSize || '32').trim().toUpperCase();
+      const boot = (c.fittedBootSize || c.declaredBootSize || '42').trim().toUpperCase();
+      const companyProducts = snapshot.products.filter((p) => p.companyId === cid);
+      const findCatalogGarment = (keywords: string[], size: string) => {
+        const sizeNorm = normalizeSearch(size);
+        const byKeyword = companyProducts.filter((p) => {
+          const hay = normalizeSearch(`${p.sku} ${p.description} ${p.category}`);
+          return keywords.some((kw) => hay.includes(kw));
+        });
+        return (
+          byKeyword.find((p) => normalizeSearch(`${p.sku} ${p.description}`).includes(sizeNorm)) ||
+          byKeyword[0] ||
+          null
+        );
+      };
+      const shirtProd = findCatalogGarment(['camisa', 'chemise', 'franela', 'uniforme'], shirt);
+      const pantsProd = findCatalogGarment(['pantalon', 'jean', 'braga'], pants);
+      const bootProd = findCatalogGarment(['bota', 'zapato', 'calzado'], boot);
+
       const code = await createPurchaseRequest(db, wsId, user, role, company, {
         title: `Dotación Inicial RRHH — ${c.fullName}`,
         supplierId: '',
@@ -353,33 +518,39 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
         justification: `Solicitud automática desde Selección RRHH para ${c.fullName} (${c.cedula}) · Sede: ${c.targetWorkCenter || company.shortName} · Condición: ${c.uniformCondition || 'NUEVO'}`,
         items: [
           {
-            productId: '',
-            sku: `EPP-CAM-${shirt}`,
-            description: `Camisa / Chemise Uniforme Talla ${shirt} (${c.uniformCondition || 'NUEVO'})`,
-            uom: 'UND',
+            productId: shirtProd?.id || '',
+            sku: shirtProd?.sku || `EPP-CAM-${shirt}`,
+            description: shirtProd
+              ? `${shirtProd.description} (Talla ${shirt} · ${c.uniformCondition || 'NUEVO'})`
+              : `Camisa / Chemise Uniforme Talla ${shirt} (${c.uniformCondition || 'NUEVO'})`,
+            uom: shirtProd?.uom || 'UND',
             quantity: 2,
-            unitCostUsd: 0,
-            ivaPercent: 0,
+            unitCostUsd: shirtProd?.averageCostUsd || 0,
+            ivaPercent: shirtProd?.ivaPercent ?? 0,
             rubro: 'UNIFORMES_EPP',
           },
           {
-            productId: '',
-            sku: `EPP-PAN-${pants}`,
-            description: `Pantalón Operativo Talla ${pants} (${c.uniformCondition || 'NUEVO'})`,
-            uom: 'UND',
+            productId: pantsProd?.id || '',
+            sku: pantsProd?.sku || `EPP-PAN-${pants}`,
+            description: pantsProd
+              ? `${pantsProd.description} (Talla ${pants} · ${c.uniformCondition || 'NUEVO'})`
+              : `Pantalón Operativo Talla ${pants} (${c.uniformCondition || 'NUEVO'})`,
+            uom: pantsProd?.uom || 'UND',
             quantity: 2,
-            unitCostUsd: 0,
-            ivaPercent: 0,
+            unitCostUsd: pantsProd?.averageCostUsd || 0,
+            ivaPercent: pantsProd?.ivaPercent ?? 0,
             rubro: 'UNIFORMES_EPP',
           },
           {
-            productId: '',
-            sku: `EPP-BOT-${boot}`,
-            description: `Botas de Seguridad Talla ${boot}`,
-            uom: 'PAR',
+            productId: bootProd?.id || '',
+            sku: bootProd?.sku || `EPP-BOT-${boot}`,
+            description: bootProd
+              ? `${bootProd.description} (Talla ${boot})`
+              : `Botas de Seguridad Talla ${boot}`,
+            uom: bootProd?.uom || 'PAR',
             quantity: 1,
-            unitCostUsd: 0,
-            ivaPercent: 0,
+            unitCostUsd: bootProd?.averageCostUsd || 0,
+            ivaPercent: bootProd?.ivaPercent ?? 0,
             rubro: 'UNIFORMES_EPP',
           },
         ],
@@ -402,48 +573,21 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
         subtitle={`Gestión de nómina integral por sede, prestaciones, liquidaciones y reclutamiento de ${company?.name || ''}`}
         actions={
           <>
+            {tab === 'payroll' && (
+              <button
+                type="button"
+                onClick={() => setBatchPayModal(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+              >
+                <Layers className="h-3.5 w-3.5" /> Nómina en Lote
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => {
-                if (tab === 'payroll') {
-                  exportRowsToCsv(
-                    `nomina_${company?.shortName}.csv`,
-                    ['Periodo', 'Sede', 'Trabajador', 'Cédula', 'Motivo', 'Base', 'Cestaticket', 'Bonos/Vac/Prest', 'Deducciones', 'Neto USD', 'Estado'],
-                    filteredPayroll.map((p) => [
-                      p.periodLabel,
-                      p.workCenter,
-                      p.workerName,
-                      p.workerCedula,
-                      p.settlementReason || 'REGULAR',
-                      p.baseSalaryUsd,
-                      p.cestaticketUsd || 0,
-                      p.bonusesUsd + (p.nonSalaryBonusesUsd || 0) + (p.weekendHolidayBonusUsd || 0) + (p.vacationPayUsd || 0) + (p.prestacionesUsd || 0) + (p.liquidationUsd || 0),
-                      p.deductionsUsd,
-                      p.netPayUsd,
-                      p.status,
-                    ])
-                  );
-                } else {
-                  exportRowsToCsv(
-                    `candidatos_${company?.shortName}.csv`,
-                    ['Nombre', 'Cédula', 'Cargo', 'Sede', 'Etapa', 'Puntaje', 'Médico', 'Tallas Probadas', 'Teléfono'],
-                    filteredCands.map((c) => [
-                      c.fullName,
-                      c.cedula,
-                      c.targetRole,
-                      c.targetWorkCenter,
-                      c.stage,
-                      c.technicalTestScore || 0,
-                      c.medicalExamStatus || '',
-                      `${c.fittedShirtSize || c.declaredShirtSize || '-'}/${c.fittedPantsSize || c.declaredPantsSize || '-'}/${c.fittedBootSize || c.declaredBootSize || '-'}`,
-                      c.phone,
-                    ])
-                  );
-                }
-              }}
+              onClick={() => setExportOpen(true)}
               className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
             >
-              <Download className="h-3.5 w-3.5" /> CSV
+              <Download className="h-3.5 w-3.5" /> Exportar
             </button>
             <button
               type="button"
@@ -494,10 +638,26 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
             <option value="ANULADA">Anulada</option>
           </select>
         ) : (
-          <select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-            <option value="TODOS">Todas las etapas</option>
-            {CANDIDATE_STAGES.map((st) => <option key={st} value={st}>{st}</option>)}
-          </select>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => { setCandArchiveMode('ACTIVE'); setSubFilter('TODOS'); }}
+              className={`rounded-xl px-2.5 py-2 text-xs font-bold ${candArchiveMode === 'ACTIVE' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted'}`}
+            >
+              En Proceso ({activeCandCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => { setCandArchiveMode('ARCHIVE'); setSubFilter('TODOS'); }}
+              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold ${candArchiveMode === 'ARCHIVE' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted'}`}
+            >
+              <Archive className="h-3.5 w-3.5" /> Archivo / Descartados ({archivedCandCount})
+            </button>
+            <select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+              <option value="TODOS">Todas las etapas</option>
+              {CANDIDATE_STAGES.map((st) => <option key={st} value={st}>{st}</option>)}
+            </select>
+          </div>
         )}
       </SearchFilterBar>
 
@@ -512,8 +672,17 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
                   <div className="font-extrabold uppercase tracking-wide text-kalpe-primary">
                     Sede: {grp.sede} <span className="ml-1 font-mono text-[11px] font-semibold text-kalpe-inkMuted">({grp.items.length} recibos)</span>
                   </div>
-                  <div className="font-mono font-bold">
-                    Subtotal: {formatUsd(grp.totalUsd)} <span className="text-[11px] text-kalpe-inkMuted">· {formatBs(grp.totalUsd, bcvRate)}</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="font-mono font-bold">
+                      Subtotal: {formatUsd(grp.totalUsd)} <span className="text-[11px] text-kalpe-inkMuted">· {formatBs(grp.totalUsd, bcvRate)}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => printSedeSummaryPdf(grp.sede, grp.items, grp.totalUsd)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1 text-[11px] font-bold hover:border-kalpe-primary"
+                    >
+                      <Printer className="h-3 w-3" /> Planilla Resumen PDF
+                    </button>
                   </div>
                 </div>
                 {grp.items.map((p) => (
@@ -599,6 +768,17 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
                       title="Solicitar Uniforme a Almacén"
                     >
                       <PackageCheck className="h-3 w-3" /> Solicitar Uniforme
+                    </button>
+                  )}
+                  {c.stage !== 'CONTRATADO' && c.stage !== 'DESCARTADO' && c.stage !== 'NO_CALIFICO' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'recruitment_candidates', c.id, { stage: 'DESCARTADO' }).then(() => onNotify(`${c.fullName} movido al Archivo de Entrevistas.`))}
+                      className="flex items-center gap-1 rounded-lg border border-kalpe-amber/60 px-2 py-1.5 text-[11px] font-bold text-kalpe-amber"
+                      title="Archivar / Descartar"
+                    >
+                      <Archive className="h-3 w-3" /> Archivar
                     </button>
                   )}
                   {c.stage !== 'CONTRATADO' && company && (
@@ -731,6 +911,91 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
           </div>
         </form>
       </ModalDialog>
+
+      {/* Batch Payroll by Site Modal */}
+      <ModalDialog open={batchPayModal} title="Generar Nómina en Lote por Sede" subtitle="Crea recibos en BORRADOR para todo el personal activo de la sede seleccionada" size="md" onClose={() => setBatchPayModal(false)}>
+        <form onSubmit={submitBatchPayroll} className="space-y-3 text-xs">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Sede / Centro de Trabajo *">
+              <select value={bpSite} onChange={(e) => setBpSite(e.target.value)} className={inputCls}>
+                <option value="TODAS">Todas las sedes ({activeWorkers.length} activos)</option>
+                {activeWorkCenters.map((s) => (
+                  <option key={s} value={s}>
+                    {s} ({activeWorkers.filter((w) => (w.workCenter || company?.shortName || 'SIN SEDE').trim().toUpperCase() === s).length} activos)
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Fecha de Corte / Pago">
+              <input type="date" value={bpDate} onChange={(e) => setBpDate(e.target.value)} className={inputCls} />
+            </Field>
+          </div>
+          <Field label="Etiqueta del Periodo *">
+            <input required minLength={2} value={bpPeriod} onChange={(e) => setBpPeriod(e.target.value)} placeholder="Ej: 1ra Quincena Mayo 2026" className={inputCls} />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Salario Base USD"><input type="number" min="0" step="0.01" value={bpBase} onChange={(e) => setBpBase(e.target.value)} className={inputCls} /></Field>
+            <Field label="Cestaticket USD"><input type="number" min="0" step="0.01" value={bpCesta} onChange={(e) => setBpCesta(e.target.value)} className={inputCls} /></Field>
+            <Field label="Bonos USD"><input type="number" min="0" step="0.01" value={bpBonus} onChange={(e) => setBpBonus(e.target.value)} className={inputCls} /></Field>
+            <Field label="Deducciones USD"><input type="number" min="0" step="0.01" value={bpDed} onChange={(e) => setBpDed(e.target.value)} className={inputCls} /></Field>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setBatchPayModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk">
+              {busy ? 'Generando...' : 'Generar Lote'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      <UniversalExportModal
+        open={exportOpen}
+        title="Exportación Integral de RRHH"
+        subtitle={`Nómina, liquidaciones y candidatos de selección para ${company?.name || ''}`}
+        company={company}
+        fileBaseName={`rrhh_${company?.shortName || 'kalpe'}`}
+        datasets={[
+          {
+            id: 'nomina',
+            label: 'Nómina y Liquidaciones',
+            headers: ['Periodo', 'Sede', 'Trabajador', 'Cédula', 'Cargo', 'Motivo', 'Base USD', 'Cestaticket USD', 'Bonos/Vac/Prest USD', 'Deducciones USD', 'Neto USD', 'Equiv. Bs', 'Estado'],
+            rows: filteredPayroll.map((p) => [
+              p.periodLabel,
+              p.workCenter,
+              p.workerName,
+              p.workerCedula,
+              p.role,
+              p.settlementReason || 'REGULAR',
+              p.baseSalaryUsd,
+              p.cestaticketUsd || 0,
+              Number((p.bonusesUsd + (p.nonSalaryBonusesUsd || 0) + (p.weekendHolidayBonusUsd || 0) + (p.vacationPayUsd || 0) + (p.prestacionesUsd || 0) + (p.liquidationUsd || 0)).toFixed(2)),
+              p.deductionsUsd,
+              p.netPayUsd,
+              formatBs(p.netPayUsd, p.bcvRate || bcvRate),
+              p.status,
+            ]),
+          },
+          {
+            id: 'seleccion',
+            label: 'Selección y Candidatos',
+            headers: ['Nombre', 'Cédula', 'Cargo', 'Sede', 'Etapa', 'Aspiración USD', 'Puntaje', 'Médico', 'Tallas Probadas', 'Teléfono'],
+            rows: companyCands.map((c) => [
+              c.fullName,
+              c.cedula,
+              c.targetRole,
+              c.targetWorkCenter,
+              c.stage,
+              c.salaryExpectationUsd,
+              c.technicalTestScore || 0,
+              c.medicalExamStatus || '',
+              `${c.fittedShirtSize || c.declaredShirtSize || '-'}/${c.fittedPantsSize || c.declaredPantsSize || '-'}/${c.fittedBootSize || c.declaredBootSize || '-'}`,
+              c.phone,
+            ]),
+          },
+        ]}
+        onClose={() => setExportOpen(false)}
+        onNotify={onNotify}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

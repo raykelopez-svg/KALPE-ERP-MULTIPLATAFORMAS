@@ -16,6 +16,13 @@ import {
   persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
+import { getFunctions, type Functions } from 'firebase/functions';
+import { getStorage, type FirebaseStorage } from 'firebase/storage';
+import {
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
+  type AppCheck,
+} from 'firebase/app-check';
 
 export interface KalpeFirebaseConfig {
   apiKey: string;
@@ -25,9 +32,13 @@ export interface KalpeFirebaseConfig {
   messagingSenderId: string;
   appId: string;
   databaseId: string;
+  recaptchaSiteKey?: string;
 }
 
 const RUNTIME_CONFIG_KEY = 'kalpe_firebase_web_config_v1';
+export const KALPE_FUNCTIONS_REGION = 'us-central1';
+const DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY =
+  '6Ld35ksuAAAAADriQeMdKXKASbkUOoXdR8EfqK_w';
 
 const autoCfg =
   typeof __KALPE_AUTO_FIREBASE__ !== 'undefined' && __KALPE_AUTO_FIREBASE__
@@ -54,6 +65,9 @@ export const DEFAULT_PROJECT_METADATA = {
   databaseId:
     import.meta.env.VITE_FIREBASE_DATABASE_ID ||
     'ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777',
+  recaptchaSiteKey:
+    import.meta.env.VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY ||
+    DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY,
 };
 
 export function loadFirebaseConfig(): KalpeFirebaseConfig {
@@ -77,6 +91,9 @@ export function loadFirebaseConfig(): KalpeFirebaseConfig {
     ).trim(),
     appId: (import.meta.env.VITE_FIREBASE_APP_ID || saved.appId || autoCfg?.appId || '').trim(),
     databaseId: (saved.databaseId || DEFAULT_PROJECT_METADATA.databaseId).trim(),
+    recaptchaSiteKey: (
+      saved.recaptchaSiteKey || DEFAULT_PROJECT_METADATA.recaptchaSiteKey
+    ).trim(),
   };
 }
 
@@ -93,18 +110,24 @@ export function clearRuntimeFirebaseConfig(): void {
 }
 
 export function isFirebaseConfigured(cfg = loadFirebaseConfig()): boolean {
-  // Firebase Auth & Firestore Web SDK do NOT require a Web appId; only apiKey, projectId, and databaseId.
   return Boolean(cfg.apiKey && cfg.projectId && cfg.databaseId);
 }
 
 let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;
+let cachedFunctions: Functions | null = null;
+let cachedStorage: FirebaseStorage | null = null;
+let cachedAppCheck: AppCheck | null = null;
+let appCheckAttempted = false;
 
 export function getKalpeFirebase(): {
   app: FirebaseApp;
   auth: Auth;
   db: Firestore;
+  functions: Functions;
+  storage: FirebaseStorage;
+  appCheck: AppCheck | null;
   config: KalpeFirebaseConfig;
 } | null {
   const config = loadFirebaseConfig();
@@ -120,11 +143,37 @@ export function getKalpeFirebase(): {
       storageBucket: config.storageBucket,
       messagingSenderId: config.messagingSenderId,
     };
-    // Only include appId if it is a Web appId (avoids rejecting Android mobilesdk_app_id)
     if (config.appId && !config.appId.includes(':android:')) {
       firebaseOptions.appId = config.appId;
     }
     cachedApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseOptions);
+  }
+
+  // Initialize Firebase App Check (reCAPTCHA Enterprise) aligned with Android APK
+  if (!appCheckAttempted && typeof window !== 'undefined') {
+    appCheckAttempted = true;
+    try {
+      const debugToken = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN;
+      const isLocalDesktop =
+        window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1' ||
+        Boolean(window.kalpeDesktop);
+      if (debugToken) {
+        (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
+          debugToken === 'true' ? true : debugToken;
+      }
+      // Only activate reCAPTCHA Enterprise on web/HTTPS hosts or when debug token is explicit
+      const siteKey = config.recaptchaSiteKey?.trim();
+      if (siteKey && (!isLocalDesktop || Boolean(debugToken))) {
+        cachedAppCheck = initializeAppCheck(cachedApp, {
+          provider: new ReCaptchaEnterpriseProvider(siteKey),
+          isTokenAutoRefreshEnabled: true,
+        });
+      }
+    } catch {
+      // Non-fatal: allow fallback when offline or in restricted desktop WebView
+      cachedAppCheck = null;
+    }
   }
 
   if (!cachedAuth) {
@@ -144,12 +193,39 @@ export function getKalpeFirebase(): {
         config.databaseId
       );
     } catch {
-      // Fallback when already initialized (HMR / reload)
       cachedDb = getFirestore(cachedApp, config.databaseId);
     }
   }
 
-  return { app: cachedApp, auth: cachedAuth, db: cachedDb, config };
+  if (!cachedFunctions) {
+    cachedFunctions = getFunctions(cachedApp, KALPE_FUNCTIONS_REGION);
+  }
+
+  if (!cachedStorage) {
+    cachedStorage = getStorage(cachedApp);
+  }
+
+  return {
+    app: cachedApp,
+    auth: cachedAuth,
+    db: cachedDb,
+    functions: cachedFunctions,
+    storage: cachedStorage,
+    appCheck: cachedAppCheck,
+    config,
+  };
+}
+
+export async function isCurrentUserSuperAdmin(): Promise<boolean> {
+  const fb = getKalpeFirebase();
+  const user = fb?.auth.currentUser;
+  if (!user) return false;
+  try {
+    const token = await user.getIdTokenResult();
+    return token.claims?.kalpeSuperAdmin === true;
+  } catch {
+    return false;
+  }
 }
 
 export function isIosStandalonePwa(): boolean {
@@ -184,7 +260,7 @@ export function formatFirebaseAuthError(err: unknown): string {
     rawMsg.includes('API_KEY_INVALID') ||
     rawMsg.includes('Requests from referer')
   ) {
-    return 'La clave de Firebase está restringida solo para Android. Agrega la clave Web (VITE_FIREBASE_API_KEY) en GitHub Secrets o en Configuración avanzada.';
+    return 'La clave de Firebase está restringida solo para Android. Agrega la clave Web (VITE_FIREBASE_API_KEY) en GitHub Secrets.';
   }
   if (rawCode === 'auth/operation-not-allowed') {
     return 'El acceso con Google está desactivado en Firebase Console → Authentication → Sign-in method.';
@@ -203,7 +279,6 @@ export async function signInWithGoogleKalpe(): Promise<void> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
 
-  // On iOS standalone PWA, redirect is more reliable than popups
   if (isIosStandalonePwa()) {
     try {
       await signInWithRedirect(fb.auth, provider);

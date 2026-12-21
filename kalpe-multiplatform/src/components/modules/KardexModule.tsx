@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
-import { ArrowLeftRight, Download } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, Download, Printer } from 'lucide-react';
 import type { ErpRole, ErpSnapshot, Product } from '../../lib/types';
 import { adjustProductStock } from '../../lib/erpService';
 import { exportRowsToCsv, formatQty, formatTimestamp, formatUsd, normalizeSearch } from '../../lib/formatters';
@@ -15,6 +15,7 @@ import {
   StatusBadge,
   inputCls,
 } from '../UiPrimitives';
+import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -31,6 +32,10 @@ export const KardexModule: React.FC<Props> = ({ db, user, role, snapshot, onNoti
 
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('TODOS');
+  const [skuFilter, setSkuFilter] = useState('TODOS');
+  const [visibleLimit, setVisibleLimit] = useState(120);
+  const [exportOpen, setExportOpen] = useState(false);
+
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [selectedProductId, setSelectedProductId] = useState('');
   const [delta, setDelta] = useState('1');
@@ -44,17 +49,40 @@ export const KardexModule: React.FC<Props> = ({ db, user, role, snapshot, onNoti
     const q = normalizeSearch(search);
     return companyKardex.filter((k) => {
       if (typeFilter !== 'TODOS' && k.movementType !== typeFilter) return false;
+      if (skuFilter !== 'TODOS' && k.productSku.toUpperCase() !== skuFilter) return false;
       if (!q) return true;
       return normalizeSearch(`${k.productSku} ${k.productName} ${k.documentRef} ${k.notes} ${k.actorName}`).includes(q);
     });
-  }, [companyKardex, search, typeFilter]);
+  }, [companyKardex, search, typeFilter, skuFilter]);
 
   const stats = useMemo(() => {
-    const entries = companyKardex.filter((k) => k.movementType === 'ENTRADA_COMPRA' || k.movementType === 'AJUSTE_POSITIVO' || k.movementType === 'RETORNO').length;
-    const exits = companyKardex.filter((k) => k.movementType === 'SALIDA_ENTREGA' || k.movementType === 'AJUSTE_NEGATIVO').length;
+    const entries = companyKardex.filter(
+      (k) => k.movementType === 'ENTRADA_COMPRA' || k.movementType === 'AJUSTE_POSITIVO' || k.movementType === 'RETORNO'
+    ).length;
+    const exits = companyKardex.filter(
+      (k) => k.movementType === 'SALIDA_ENTREGA' || k.movementType === 'AJUSTE_NEGATIVO'
+    ).length;
     const stockVal = companyProducts.reduce((s, p) => s + p.currentStock * p.averageCostUsd, 0);
     return { entries, exits, stockVal };
   }, [companyKardex, companyProducts]);
+
+  const exportHeaders = ['Fecha', 'SKU', 'Producto', 'Movimiento', 'Documento', 'Cantidad', 'Costo Unit.', 'Stock Final', 'Responsable', 'Notas'];
+  const exportRows = useMemo(
+    () =>
+      filtered.map((k) => [
+        formatTimestamp(k.createdAt),
+        k.productSku,
+        k.productName,
+        k.movementType,
+        k.documentRef,
+        k.quantity,
+        k.unitCostUsd.toFixed(2),
+        k.resultingStock,
+        k.actorName,
+        k.notes,
+      ]),
+    [filtered]
+  );
 
   const handleAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,27 +111,19 @@ export const KardexModule: React.FC<Props> = ({ db, user, role, snapshot, onNoti
           <>
             <button
               type="button"
+              onClick={() => setExportOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/50 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+            >
+              <Printer className="h-3.5 w-3.5" /> PDF / Excel
+            </button>
+            <button
+              type="button"
               onClick={() =>
-                exportRowsToCsv(
-                  `kardex_${company?.shortName || 'kalpe'}.csv`,
-                  ['Fecha', 'SKU', 'Producto', 'Movimiento', 'Documento', 'Cantidad', 'Costo Unit.', 'Stock Final', 'Responsable', 'Notas'],
-                  filtered.map((k) => [
-                    formatTimestamp(k.createdAt),
-                    k.productSku,
-                    k.productName,
-                    k.movementType,
-                    k.documentRef,
-                    k.quantity,
-                    k.unitCostUsd.toFixed(2),
-                    k.resultingStock,
-                    k.actorName,
-                    k.notes,
-                  ])
-                )
+                exportRowsToCsv(`kardex_${company?.shortName || 'kalpe'}.csv`, exportHeaders, exportRows.map((r) => r.map(String)))
               }
               className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
             >
-              <Download className="h-3.5 w-3.5" /> Exportar CSV
+              <Download className="h-3.5 w-3.5" /> CSV
             </button>
             <button
               type="button"
@@ -129,7 +149,23 @@ export const KardexModule: React.FC<Props> = ({ db, user, role, snapshot, onNoti
 
       <div data-tour-id="kardex_filters_bar">
         <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar SKU, documento, producto o usuario..." resultCount={filtered.length}>
-          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+          <select
+            value={skuFilter}
+            onChange={(e) => { setSkuFilter(e.target.value); setVisibleLimit(120); }}
+            className="max-w-[220px] rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs"
+          >
+            <option value="TODOS">Todos los productos (SKU)</option>
+            {companyProducts.map((p) => (
+              <option key={p.id} value={p.sku.toUpperCase()}>
+                {p.sku} — {p.description.slice(0, 34)}
+              </option>
+            ))}
+          </select>
+          <select
+            value={typeFilter}
+            onChange={(e) => { setTypeFilter(e.target.value); setVisibleLimit(120); }}
+            className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs"
+          >
             <option value="TODOS">Todos los movimientos</option>
             <option value="ENTRADA_COMPRA">Entrada Compra</option>
             <option value="SALIDA_ENTREGA">Salida Nota Entrega</option>
@@ -144,46 +180,61 @@ export const KardexModule: React.FC<Props> = ({ db, user, role, snapshot, onNoti
       {filtered.length === 0 ? (
         <EmptyState title="Sin movimientos Kardex" subtitle="Los despachos, compras recibidas y ajustes manuales aparecerán aquí en tiempo real." />
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
-              <tr>
-                <th className="px-4 py-3">Fecha</th>
-                <th className="px-4 py-3">SKU / Producto</th>
-                <th className="px-4 py-3">Movimiento</th>
-                <th className="px-4 py-3">Ref. Doc</th>
-                <th className="px-4 py-3 text-right">Cant.</th>
-                <th className="px-4 py-3 text-right">Stock Final</th>
-                <th className="px-4 py-3">Responsable / Motivo</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-kalpe-border">
-              {filtered.slice(0, 250).map((k) => {
-                const isNeg = k.movementType === 'SALIDA_ENTREGA' || k.movementType === 'AJUSTE_NEGATIVO';
-                return (
-                  <tr key={k.id} className="hover:bg-kalpe-surfaceAlt/40">
-                    <td className="px-4 py-2.5 text-[11px] text-kalpe-inkMuted">{formatTimestamp(k.createdAt)}</td>
-                    <td className="px-4 py-2.5">
-                      <span className="font-mono font-bold text-kalpe-primary">{k.productSku}</span>{' '}
-                      <span className="font-semibold">{k.productName}</span>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <StatusBadge label={k.movementType} tone={isNeg ? 'crimson' : 'emerald'} />
-                    </td>
-                    <td className="px-4 py-2.5 font-mono">{k.documentRef}</td>
-                    <td className="px-4 py-2.5 text-right font-mono font-bold">
-                      {isNeg ? '-' : '+'}
-                      {formatQty(k.quantity)}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono font-bold">{formatQty(k.resultingStock)}</td>
-                    <td className="px-4 py-2.5 text-[11px] text-kalpe-inkMuted">
-                      <strong>{k.actorName}</strong> · {k.notes}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="space-y-3">
+          <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
+                <tr>
+                  <th className="px-4 py-3">Fecha</th>
+                  <th className="px-4 py-3">SKU / Producto</th>
+                  <th className="px-4 py-3">Movimiento</th>
+                  <th className="px-4 py-3">Ref. Doc</th>
+                  <th className="px-4 py-3 text-right">Cant.</th>
+                  <th className="px-4 py-3 text-right">Stock Final</th>
+                  <th className="px-4 py-3">Responsable / Motivo</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-kalpe-border">
+                {filtered.slice(0, visibleLimit).map((k) => {
+                  const isNeg = k.movementType === 'SALIDA_ENTREGA' || k.movementType === 'AJUSTE_NEGATIVO';
+                  return (
+                    <tr key={k.id} className="hover:bg-kalpe-surfaceAlt/40">
+                      <td className="px-4 py-2.5 text-[11px] text-kalpe-inkMuted">{formatTimestamp(k.createdAt)}</td>
+                      <td className="px-4 py-2.5">
+                        <span className="font-mono font-bold text-kalpe-primary">{k.productSku}</span>{' '}
+                        <span className="font-semibold">{k.productName}</span>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <StatusBadge label={k.movementType} tone={isNeg ? 'crimson' : 'emerald'} />
+                      </td>
+                      <td className="px-4 py-2.5 font-mono">{k.documentRef}</td>
+                      <td className="px-4 py-2.5 text-right font-mono font-bold">
+                        {isNeg ? '-' : '+'}
+                        {formatQty(k.quantity)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono font-bold">{formatQty(k.resultingStock)}</td>
+                      <td className="px-4 py-2.5 text-[11px] text-kalpe-inkMuted">
+                        <strong>{k.actorName}</strong> · {k.notes}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {filtered.length > visibleLimit && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((prev) => prev + 150)}
+                className="inline-flex items-center gap-2 rounded-xl border border-kalpe-border bg-kalpe-surface px-4 py-2 text-xs font-bold text-kalpe-primary hover:border-kalpe-primary"
+              >
+                <ChevronDown className="h-4 w-4" />
+                Cargar más movimientos anteriores ({visibleLimit} de {filtered.length})
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -192,7 +243,9 @@ export const KardexModule: React.FC<Props> = ({ db, user, role, snapshot, onNoti
           <Field label="Producto *">
             <select required value={selectedProductId} onChange={(e) => setSelectedProductId(e.target.value)} className={inputCls}>
               {companyProducts.map((p) => (
-                <option key={p.id} value={p.id}>{p.sku} — {p.description} (Stock: {formatQty(p.currentStock)})</option>
+                <option key={p.id} value={p.id}>
+                  {p.sku} — {p.description} (Stock: {formatQty(p.currentStock)})
+                </option>
               ))}
             </select>
           </Field>
@@ -208,6 +261,18 @@ export const KardexModule: React.FC<Props> = ({ db, user, role, snapshot, onNoti
           </div>
         </form>
       </ModalDialog>
+
+      <UniversalExportModal
+        open={exportOpen}
+        title="Exportar Kardex de Almacén"
+        subtitle={`${filtered.length} movimientos filtrados — ${company?.name || ''}`}
+        company={company}
+        fileBaseName={`Kardex_${company?.shortName || 'Kalpe'}`}
+        headers={exportHeaders}
+        rows={exportRows}
+        onClose={() => setExportOpen(false)}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

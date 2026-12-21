@@ -7,6 +7,8 @@ import {
   Edit3,
   Link2,
   Plus,
+  Printer,
+  QrCode,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -17,7 +19,7 @@ import {
   deleteGenericWorkspaceRecord,
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
-import { exportRowsToCsv, normalizeSearch, nowTimeHm, todayIso } from '../../lib/formatters';
+import { normalizeSearch, nowTimeHm, resolveCompanyLogoSrc, todayIso } from '../../lib/formatters';
 import {
   ConfirmDialog,
   EmptyState,
@@ -29,6 +31,7 @@ import {
   StatusBadge,
   inputCls,
 } from '../UiPrimitives';
+import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -36,6 +39,7 @@ interface Props {
   role: ErpRole;
   snapshot: ErpSnapshot;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  onOpenQrScanner?: () => void;
 }
 
 const LINKED_MODULES = [
@@ -49,7 +53,7 @@ const LINKED_MODULES = [
   { value: 'RRHH', label: 'RRHH / Selección' },
 ];
 
-export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify }) => {
+export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify, onOpenQrScanner }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
@@ -59,6 +63,7 @@ export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify 
   const [dirFilter, setDirFilter] = useState('TODOS');
   const [statusFilter, setStatusFilter] = useState('TODOS');
   const [modalOpen, setModalOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [editing, setEditing] = useState<ReceptionLog | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ReceptionLog | null>(null);
   const [busy, setBusy] = useState(false);
@@ -167,6 +172,70 @@ export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify 
     onNotify(`Estado actualizado a ${next}.`);
   };
 
+  const printDailyReceptionPdf = () => {
+    const today = todayIso();
+    const todayLogs = logs.filter((l) => l.logDate === today);
+    const list = todayLogs.length > 0 ? todayLogs : filtered;
+    const logoSrc = company ? resolveCompanyLogoSrc(company) : '';
+    const esc = (s: string) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const bodyRows = list
+      .map(
+        (l) => `<tr>
+          <td>${esc(l.logDate || today)}</td>
+          <td>${esc(l.entryTime)}${l.exitTime ? ` → ${esc(l.exitTime)}` : ''}</td>
+          <td>${esc(l.logType)} (${esc(l.direction || 'ENTRADA')})</td>
+          <td><strong>${esc(l.personName)}</strong>${l.organization ? `<br/><span style="color:#64748b;">${esc(l.organization)}</span>` : ''}</td>
+          <td>${esc(l.targetPerson || '—')}</td>
+          <td>${esc(l.subject)}</td>
+          <td>${esc(l.documentRef || '—')} ${l.documentRef ? (l.validated ? '✓' : '⚠') : ''}</td>
+          <td>${esc(l.status)}</td>
+        </tr>`
+      )
+      .join('');
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>Bitácora Diaria de Recepción — ${today}</title>
+      <style>
+        @page{size:landscape;margin:12mm;}
+        body{font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:#0F172A;margin:0;padding:12px;}
+        .hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #1B365D;padding-bottom:8px;margin-bottom:12px;}
+        table{width:100%;border-collapse:collapse;font-size:10px;}
+        th{background:#1B365D;color:#fff;padding:6px;text-align:left;border:1px solid #cbd5e1;}
+        td{padding:5px 6px;border:1px solid #e2e8f0;}
+        .sig{margin-top:26px;display:grid;grid-template-columns:1fr 1fr;gap:48px;text-align:center;font-size:10px;}
+        .sig div{border-top:1px solid #64748b;padding-top:6px;font-weight:700;}
+      </style></head><body>
+      <div class="hdr">
+        <div style="display:flex;align-items:center;gap:10px;">
+          ${logoSrc ? `<img src="${esc(logoSrc)}" style="height:40px;max-width:120px;object-fit:contain;" />` : ''}
+          <div>
+            <div style="font-size:14px;font-weight:800;">${esc(company?.name || 'Kalpe ERP')}</div>
+            <div style="font-size:10px;color:#475569;">RIF: ${esc(company?.rif || '')} · Control de Garita y Recepción</div>
+          </div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:13px;font-weight:800;color:#1B365D;">REPORTE DIARIO DE RECEPCIÓN</div>
+          <div style="font-size:10px;color:#475569;">Fecha: ${today} · ${list.length} registros</div>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Fecha</th><th>Horario</th><th>Tipo / Sentido</th><th>Persona / Empresa</th><th>Dirigido a</th><th>Asunto</th><th>Doc. Ref.</th><th>Estado</th></tr></thead>
+        <tbody>${bodyRows || '<tr><td colspan="8" style="text-align:center;">Sin novedades registradas</td></tr>'}</tbody>
+      </table>
+      <div class="sig"><div>Recepcionista / Oficial de Garita</div><div>Supervisión / Administración</div></div>
+      <script>window.onload=()=>window.print();</script></body></html>`;
+    const win = window.open('', '_blank', 'width=1024,height=720');
+    if (win) {
+      win.document.write(html);
+      win.document.close();
+    } else {
+      window.print();
+    }
+  };
+
   return (
     <div className="space-y-4">
       <SectionHeader
@@ -174,18 +243,28 @@ export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify 
         subtitle={`Visitantes, llamadas, paquetes, citas y validación cruzada de documentos para ${company?.name || ''}`}
         actions={
           <>
+            {onOpenQrScanner && (
+              <button
+                type="button"
+                onClick={onOpenQrScanner}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+              >
+                <QrCode className="h-3.5 w-3.5" /> Escanear QR
+              </button>
+            )}
             <button
               type="button"
-              onClick={() =>
-                exportRowsToCsv(
-                  `recepcion_${company?.shortName}.csv`,
-                  ['Fecha', 'Entrada', 'Salida', 'Tipo', 'Sentido', 'Módulo', 'Doc Ref', 'Validado', 'Persona', 'Empresa', 'Dirigido a', 'Asunto', 'Estado'],
-                  filtered.map((l) => [l.logDate || '', l.entryTime, l.exitTime || '', l.logType, l.direction || 'ENTRADA', l.linkedModule || '', l.documentRef || '', l.validated ? 'SI' : 'NO', l.personName, l.organization, l.targetPerson, l.subject, l.status])
-                )
-              }
+              onClick={printDailyReceptionPdf}
               className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
             >
-              <Download className="h-3.5 w-3.5" /> CSV
+              <Printer className="h-3.5 w-3.5" /> Reporte Diario PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => setExportOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
+            >
+              <Download className="h-3.5 w-3.5" /> Exportar
             </button>
             <button type="button" data-tour-id="reception_add_fab" onClick={() => openForm()} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk">
               <Plus className="h-3.5 w-3.5" /> Nuevo Registro
@@ -328,6 +407,32 @@ export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify 
           </div>
         </form>
       </ModalDialog>
+
+      <UniversalExportModal
+        open={exportOpen}
+        title="Exportación de Bitácora de Recepción"
+        subtitle={`Control de visitantes, llamadas, paquetería y validación documental de ${company?.name || ''}`}
+        company={company}
+        fileBaseName={`recepcion_${company?.shortName || 'kalpe'}`}
+        headers={['Fecha', 'Entrada', 'Salida', 'Tipo', 'Sentido', 'Módulo', 'Doc Ref', 'Validado', 'Persona', 'Empresa', 'Dirigido a', 'Asunto', 'Estado']}
+        rows={filtered.map((l) => [
+          l.logDate || '',
+          l.entryTime,
+          l.exitTime || '',
+          l.logType,
+          l.direction || 'ENTRADA',
+          l.linkedModule || '',
+          l.documentRef || '',
+          l.validated ? 'SI' : 'NO',
+          l.personName,
+          l.organization,
+          l.targetPerson,
+          l.subject,
+          l.status,
+        ])}
+        onClose={() => setExportOpen(false)}
+        onNotify={onNotify}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

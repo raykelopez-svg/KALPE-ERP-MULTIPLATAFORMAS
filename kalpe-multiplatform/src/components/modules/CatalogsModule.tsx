@@ -14,8 +14,12 @@ import {
   ImagePlus,
   MapPin,
   Plus,
+  Printer,
   QrCode,
+  RefreshCw,
   Search,
+  Sparkles,
+  Store,
   Tag,
   Trash2,
   Upload,
@@ -47,6 +51,8 @@ import {
   deleteProduct,
   deleteSupplier,
   deleteSupplierPrice,
+  publishMarketListing,
+  syncMarketVendorPricesToErp,
   updateClientSite,
   updateCompany,
   updateGenericWorkspaceRecord,
@@ -82,6 +88,7 @@ import {
 } from '../UiPrimitives';
 import { LocationPinPickerModal } from '../tools/InteractiveMapComponents';
 import { QrLabelModal } from '../tools/QrScannerModal';
+import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -122,13 +129,24 @@ export const CatalogsModule: React.FC<Props> = ({
   const [supplierPriceFilterSupId, setSupplierPriceFilterSupId] = useState('TODOS');
   const [search, setSearch] = useState('');
   const [rubroFilter, setRubroFilter] = useState('TODOS');
+  const [returnableStatusFilter, setReturnableStatusFilter] = useState<'TODOS' | 'DISPONIBLE' | 'EN_SERVICIO' | 'EN_REVISION'>('TODOS');
   const [lowOnly, setLowOnly] = useState(false);
   const [clientActiveFilter, setClientActiveFilter] = useState<'TODOS' | 'ACTIVOS' | 'INACTIVOS'>('TODOS');
   const [busy, setBusy] = useState(false);
   const [uploadingLogoCmpId, setUploadingLogoCmpId] = useState<string | null>(null);
+  const [syncingMarketPrices, setSyncingMarketPrices] = useState(false);
 
-  // Multi-sheet Excel export modal
+  // Publish to Market B2B modal
+  const [publishProd, setPublishProd] = useState<Product | null>(null);
+  const [pubPriceUsd, setPubPriceUsd] = useState('');
+  const [pubPriceMode, setPubPriceMode] = useState<'PUBLICO' | 'BAJO_COTIZACION'>('PUBLICO');
+  const [pubIncludesIva, setPubIncludesIva] = useState(false);
+  const [pubMinQty, setPubMinQty] = useState('1');
+  const [pubValidUntil, setPubValidUntil] = useState('');
+
+  // Multi-sheet Excel export modal & Universal Export modal
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [universalExportOpen, setUniversalExportOpen] = useState(false);
   const [exportGroup, setExportGroup] = useState<InventoryExportGroup>('ALL_SEPARATED');
   const [previewSheetIdx, setPreviewSheetIdx] = useState(0);
 
@@ -330,8 +348,114 @@ export const CatalogsModule: React.FC<Props> = ({
 
   const filteredReturnable = useMemo(() => {
     const q = normalizeSearch(search);
-    return companyReturnable.filter((r) => !q || normalizeSearch(`${r.code} ${r.name} ${r.category} ${r.notes}`).includes(q));
-  }, [companyReturnable, search]);
+    return companyReturnable.filter((r) => {
+      if (returnableStatusFilter !== 'TODOS' && r.conditionStatus !== returnableStatusFilter) return false;
+      return !q || normalizeSearch(`${r.code} ${r.name} ${r.category} ${r.notes}`).includes(q);
+    });
+  }, [companyReturnable, search, returnableStatusFilter]);
+
+  const myVendorProfile = useMemo(
+    () => snapshot.marketVendors.find((v) => v.ownerUid === user.uid),
+    [snapshot.marketVendors, user.uid]
+  );
+
+  const connectedMarketVendors = useMemo(() => {
+    const activeConns = snapshot.marketConnections.filter(
+      (c) => c.buyerWorkspaceId === wsId && (c.status === 'VIP_APROBADO' || c.status === 'CONECTADO')
+    );
+    return activeConns
+      .map((conn) => ({
+        conn,
+        vendor: snapshot.marketVendors.find((v) => v.id === conn.vendorId),
+      }))
+      .filter((x): x is { conn: typeof activeConns[number]; vendor: NonNullable<typeof x.vendor> } => Boolean(x.vendor));
+  }, [snapshot.marketConnections, snapshot.marketVendors, wsId]);
+
+  const handleSyncAllMarketPrices = async () => {
+    if (!wsId || connectedMarketVendors.length === 0) {
+      onNotify('No tienes proveedores conectados en Kálpe Market B2B todavía.', 'error');
+      return;
+    }
+    setSyncingMarketPrices(true);
+    try {
+      let totalSynced = 0;
+      for (const { conn, vendor } of connectedMarketVendors) {
+        const vendorListings = snapshot.marketListings.filter((l) => l.vendorId === vendor.id && l.active);
+        const res = await syncMarketVendorPricesToErp(
+          db,
+          wsId,
+          user,
+          vendor,
+          vendorListings,
+          conn,
+          snapshot.suppliers,
+          snapshot.supplierPrices
+        );
+        totalSynced += res.syncedCount;
+      }
+      onNotify(`Precios sincronizados desde Kálpe Market (${totalSynced} SKUs actualizados).`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error sincronizando precios de Market', 'error');
+    } finally {
+      setSyncingMarketPrices(false);
+    }
+  };
+
+  const openPublishToMarket = (p: Product) => {
+    if (!myVendorProfile) {
+      onNotify('Crea tu Perfil de Proveedor Gratuito en el Hub o en Kálpe Market B2B para publicar productos.', 'error');
+      return;
+    }
+    setPublishProd(p);
+    setPubPriceUsd('');
+    setPubPriceMode('PUBLICO');
+    setPubIncludesIva(false);
+    setPubMinQty('1');
+    setPubValidUntil('');
+  };
+
+  const submitPublishToMarket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!publishProd || !myVendorProfile) return;
+    const priceNum = pubPriceMode === 'PUBLICO' ? parseFloat(pubPriceUsd) || 0 : 0;
+    if (pubPriceMode === 'PUBLICO' && priceNum <= 0) {
+      onNotify('Ingresa un precio público de venta B2B mayor a $0 (tu costo interno nunca se expone).', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await publishMarketListing(db, user, myVendorProfile, {
+        itemType: 'PRODUCTO',
+        sku: publishProd.sku,
+        title: publishProd.description,
+        description: publishProd.specs || publishProd.description,
+        category: publishProd.category,
+        uom: publishProd.uom,
+        priceMode: pubPriceMode === 'PUBLICO' ? 'PRECIO_FIJO' : 'SOLO_COTIZAR',
+        publicPriceUsd: priceNum,
+        includesIva: pubIncludesIva,
+        minQty: Math.max(1, parseFloat(pubMinQty) || 1),
+        availability: publishProd.currentStock > 0 ? 'EN_STOCK' : 'BAJO_PEDIDO',
+        priceValidUntil: pubValidUntil || undefined,
+        linkedProductId: publishProd.id,
+      });
+      onNotify(`${publishProd.sku} publicado en Kálpe Market B2B.`);
+      setPublishProd(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error publicando en Market', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const suggestSmartSku = () => {
+    const prefix = (pCat || 'GEN')
+      .replace(/[^A-Z0-9]/gi, '')
+      .slice(0, 3)
+      .toUpperCase() || 'SKU';
+    const nextNum = String(companyProducts.length + 1).padStart(4, '0');
+    setPSku(`${prefix}-${nextNum}`);
+  };
 
   const filteredPrices = useMemo(() => {
     const q = normalizeSearch(search);
@@ -374,7 +498,7 @@ export const CatalogsModule: React.FC<Props> = ({
       setQrDataUrl('');
       return;
     }
-    void QRCode.toDataURL(primaryCode.code, { width: 220, margin: 2 }).then(setQrDataUrl).catch(() => setQrDataUrl(''));
+    void QRCode.toDataURL(`KALPE:JOIN:${primaryCode.code}`, { width: 220, margin: 2 }).then(setQrDataUrl).catch(() => setQrDataUrl(''));
   }, [qrCmp, activeCompanyCodes]);
 
   const addCustomCategory = async (e: React.FormEvent) => {
@@ -976,6 +1100,13 @@ export const CatalogsModule: React.FC<Props> = ({
             )}
             <button
               type="button"
+              onClick={() => setUniversalExportOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/50 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+            >
+              <Printer className="h-3.5 w-3.5" /> PDF / Universal
+            </button>
+            <button
+              type="button"
               data-tour-id="catalog_export_xlsx_btn"
               onClick={() => { setPreviewSheetIdx(0); setExportModalOpen(true); }}
               className="flex items-center gap-1.5 rounded-xl border border-kalpe-emerald/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-emerald"
@@ -988,9 +1119,20 @@ export const CatalogsModule: React.FC<Props> = ({
               </button>
             )}
             {tab === 'suppliers' && (
-              <button type="button" onClick={() => openPriceForm()} className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary">
-                <Plus className="h-3.5 w-3.5" /> + Precio SKU
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={syncingMarketPrices}
+                  onClick={() => void handleSyncAllMarketPrices()}
+                  className="flex items-center gap-1.5 rounded-xl border border-kalpe-teal/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-teal disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncingMarketPrices ? 'animate-spin' : ''}`} />
+                  {syncingMarketPrices ? 'Sincronizando...' : `Sync Market (${connectedMarketVendors.length})`}
+                </button>
+                <button type="button" onClick={() => openPriceForm()} className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary">
+                  <Plus className="h-3.5 w-3.5" /> + Precio SKU
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -1082,6 +1224,18 @@ export const CatalogsModule: React.FC<Props> = ({
                 : filteredClients.length
             }
           >
+            {tab === 'returnable' && (
+              <select
+                value={returnableStatusFilter}
+                onChange={(e) => setReturnableStatusFilter(e.target.value as typeof returnableStatusFilter)}
+                className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs"
+              >
+                <option value="TODOS">Estado: Todos</option>
+                <option value="DISPONIBLE">Disponible</option>
+                <option value="EN_SERVICIO">En Servicio</option>
+                <option value="EN_REVISION">En Revisión</option>
+              </select>
+            )}
             {tab === 'clients' && (
               <select value={clientActiveFilter} onChange={(e) => setClientActiveFilter(e.target.value as typeof clientActiveFilter)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
                 <option value="TODOS">Todos</option>
@@ -1168,6 +1322,7 @@ export const CatalogsModule: React.FC<Props> = ({
                       <td className="px-4 py-3 text-right font-mono font-bold">{formatUsd(p.currentStock * p.averageCostUsd)}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-1">
+                          <button type="button" onClick={() => openPublishToMarket(p)} className="rounded-lg border border-kalpe-teal/50 p-1.5 text-kalpe-teal hover:bg-kalpe-teal/10" title="Publicar en Kálpe Market B2B"><Store className="h-3.5 w-3.5" /></button>
                           <button type="button" onClick={() => setQrProduct(p)} className="rounded-lg border border-kalpe-border p-1.5" title="Etiqueta QR"><QrCode className="h-3.5 w-3.5" /></button>
                           <button type="button" onClick={() => setAdjustProd(p)} className="rounded-lg border border-kalpe-border p-1.5" title="Ajustar stock"><ArrowLeftRight className="h-3.5 w-3.5" /></button>
                           <button type="button" onClick={() => setKardexProd(p)} className="rounded-lg border border-kalpe-border p-1.5" title="Historial Kardex"><History className="h-3.5 w-3.5" /></button>
@@ -1472,7 +1627,21 @@ export const CatalogsModule: React.FC<Props> = ({
       <ModalDialog open={prodModal} title={editProd ? `Editar ${editProd.sku}` : 'Nuevo Producto'} size="md" onClose={() => setProdModal(false)}>
         <form onSubmit={saveProduct} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="SKU *"><input required value={pSku} onChange={(e) => setPSku(e.target.value)} className={inputCls} /></Field>
+            <Field label="SKU *">
+              <div className="flex gap-1.5">
+                <input required value={pSku} onChange={(e) => setPSku(e.target.value)} className={inputCls} />
+                {!editProd && (
+                  <button
+                    type="button"
+                    onClick={suggestSmartSku}
+                    className="shrink-0 rounded-xl border border-kalpe-primary/50 px-2.5 text-[11px] font-bold text-kalpe-primary"
+                    title="Generar SKU automático"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </Field>
             <Field label="Categoría">
               <select value={pCat} onChange={(e) => setPCat(e.target.value)} className={inputCls}>
                 {stockCategories.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -2094,6 +2263,97 @@ export const CatalogsModule: React.FC<Props> = ({
           </div>
         </div>
       </ModalDialog>
+
+      {/* Publish Product to Market B2B Modal */}
+      <ModalDialog
+        open={Boolean(publishProd)}
+        title={`Publicar en Kálpe Market B2B — ${publishProd?.sku || ''}`}
+        subtitle="Tu costo interno ERP nunca se muestra. Define el precio comercial B2B para otros compradores."
+        size="md"
+        onClose={() => setPublishProd(null)}
+      >
+        {publishProd && (
+          <form onSubmit={submitPublishToMarket} className="space-y-3 text-xs">
+            <div className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3">
+              <div className="font-bold">{publishProd.description}</div>
+              <div className="text-[11px] text-kalpe-inkMuted">
+                SKU {publishProd.sku} · {publishProd.category} · {publishProd.uom} · Stock ERP: {formatQty(publishProd.currentStock)}
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Modalidad de Precio">
+                <select value={pubPriceMode} onChange={(e) => setPubPriceMode(e.target.value as 'PUBLICO' | 'BAJO_COTIZACION')} className={inputCls}>
+                  <option value="PUBLICO">Precio Público B2B</option>
+                  <option value="BAJO_COTIZACION">Bajo Cotización</option>
+                </select>
+              </Field>
+              {pubPriceMode === 'PUBLICO' && (
+                <Field label="Precio Venta B2B (USD) *">
+                  <input required type="number" step="0.01" min="0.01" value={pubPriceUsd} onChange={(e) => setPubPriceUsd(e.target.value)} placeholder="Ej: 18.50" className={inputCls} />
+                </Field>
+              )}
+              <Field label="Cantidad Mínima Pedido">
+                <input type="number" min="1" value={pubMinQty} onChange={(e) => setPubMinQty(e.target.value)} className={inputCls} />
+              </Field>
+              <Field label="Precio válido hasta (Opcional)">
+                <input type="date" value={pubValidUntil} onChange={(e) => setPubValidUntil(e.target.value)} className={inputCls} />
+              </Field>
+            </div>
+            <label className="flex items-center gap-2 font-semibold">
+              <input type="checkbox" checked={pubIncludesIva} onChange={(e) => setPubIncludesIva(e.target.checked)} />
+              El precio publicado incluye IVA (16%)
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPublishProd(null)} className="rounded-xl border border-kalpe-border px-4 py-2">Cancelar</button>
+              <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-teal px-4 py-2 font-bold text-white">
+                {busy ? 'Publicando...' : 'Publicar en Market B2B'}
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
+
+      <UniversalExportModal
+        open={universalExportOpen}
+        title="Exportador Universal de Catálogos"
+        subtitle={`Previsualiza y exporta en PDF, Excel multi-hoja o CSV — ${company?.name || ''}`}
+        company={company}
+        fileBaseName={`Catalogos_${company?.shortName || 'Kalpe'}`}
+        datasets={[
+          {
+            id: 'productos',
+            label: 'Inventario SKUs',
+            headers: ['SKU', 'Rubro', 'Categoría', 'Descripción', 'UOM', 'Stock', 'Mínimo', 'Costo USD', 'Valor USD'],
+            rows: filteredProducts.map((p) => [p.sku, classifyProductRubro(p).label, p.category, p.description, p.uom, p.currentStock, p.minStock, p.averageCostUsd.toFixed(2), (p.currentStock * p.averageCostUsd).toFixed(2)]),
+          },
+          {
+            id: 'retornables',
+            label: 'Retornables',
+            headers: ['Código', 'Equipo', 'Categoría', 'Total', 'Disponible', 'Valor USD', 'Estado'],
+            rows: filteredReturnable.map((r) => [r.code, r.name, r.category, r.totalQuantity, r.availableQuantity, r.unitValueUsd.toFixed(2), r.conditionStatus]),
+          },
+          {
+            id: 'proveedores',
+            label: 'Proveedores',
+            headers: ['Nombre', 'RIF', 'Condiciones', 'Logística', 'Flete USD', 'Corredor', 'Teléfono'],
+            rows: filteredSuppliers.map((s) => [s.name, s.rif, s.paymentTerms, s.logisticsMode, s.fixedFreightUsd, s.corridor, s.phone]),
+          },
+          {
+            id: 'precios',
+            label: 'Precios Proveedores',
+            headers: ['SKU', 'Descripción', 'Proveedor', 'Precio USD', 'IVA', 'Presentación'],
+            rows: filteredPrices.map((sp) => [sp.productSku, sp.productDescription, sp.supplierName, sp.unitPriceUsd.toFixed(2), sp.includesIva ? 'INCLUIDO' : '+ IVA', sp.presentation]),
+          },
+          {
+            id: 'clientes',
+            label: 'Clientes y Sedes',
+            headers: ['Nombre', 'RIF', 'Dirección', 'Contacto', 'Teléfono', 'Líder', 'Operarios', 'Estado'],
+            rows: filteredClients.map((c) => [c.name, c.rif || '', c.address, c.contactName, c.contactPhone, c.assignedLeaderName || '', c.operatorCount || 0, c.active === false ? 'INACTIVO' : 'ACTIVO']),
+          },
+        ]}
+        onClose={() => setUniversalExportOpen(false)}
+        onNotify={onNotify}
+      />
 
       <ConfirmDialog open={Boolean(delProd)} title={`Eliminar ${delProd?.sku || ''}`} message="¿Eliminar este producto del catálogo?" danger busy={busy} onCancel={() => setDelProd(null)} onConfirm={() => { if (!delProd) return; setBusy(true); void deleteProduct(db, wsId, user, role, delProd).then(() => { onNotify('Producto eliminado.'); setDelProd(null); }).finally(() => setBusy(false)); }} />
       <ConfirmDialog open={Boolean(delCli)} title="Eliminar cliente / sede" message={`¿Eliminar ${delCli?.name || ''}?`} danger busy={busy} onCancel={() => setDelCli(null)} onConfirm={() => { if (!delCli) return; setBusy(true); void deleteClientSite(db, wsId, delCli.id).then(() => { onNotify('Cliente eliminado.'); setDelCli(null); }).finally(() => setBusy(false)); }} />

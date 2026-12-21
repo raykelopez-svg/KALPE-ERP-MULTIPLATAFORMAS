@@ -4,10 +4,12 @@ import type { Firestore } from 'firebase/firestore';
 import {
   ArrowLeftRight,
   CalendarDays,
+  Camera,
   ChevronLeft,
   ChevronRight,
   Download,
   Edit3,
+  ExternalLink,
   FileSpreadsheet,
   Layers,
   MapPin,
@@ -40,8 +42,8 @@ import {
   updateGenericWorkspaceRecord,
   updateWorkspaceSettings,
 } from '../../lib/erpService';
+import { uploadKalpeMediaToStorage } from '../../lib/cloudFunctionsService';
 import {
-  exportRowsToCsv,
   formatTimestamp,
   normalizeSearch,
   printMachineryMovementDocument,
@@ -61,6 +63,7 @@ import {
   inputCls,
 } from '../UiPrimitives';
 import { QrLabelModal } from '../tools/QrScannerModal';
+import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -134,6 +137,8 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [clearMonthOpen, setClearMonthOpen] = useState(false);
   const [ruleModalLoc, setRuleModalLoc] = useState<string | null>(null);
   const [qrAsset, setQrAsset] = useState<MachineryAsset | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ col: string; id: string; label: string } | null>(null);
 
   // Batch schedule modal
@@ -159,6 +164,7 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [mQty, setMQty] = useState('1');
   const [mLoc, setMLoc] = useState('');
   const [mStatus, setMStatus] = useState<MachineryAsset['status']>('OPERATIVA');
+  const [mPhotoUrl, setMPhotoUrl] = useState('');
   const [mObs, setMObs] = useState('');
 
   // TR/RT form
@@ -168,6 +174,7 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [mvTrans, setMvTrans] = useState('');
   const [mvRec, setMvRec] = useState('');
   const [mvReason, setMvReason] = useState('');
+  const [mvEvidenceUrl, setMvEvidenceUrl] = useState('');
   const [mvNotes, setMvNotes] = useState('');
 
   // Task form
@@ -334,6 +341,7 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     setMQty(String(m?.quantity ?? 1));
     setMLoc(m?.currentLocation || company?.warehouseName || 'ALMACEN CENTRAL');
     setMStatus(m?.status || 'OPERATIVA');
+    setMPhotoUrl(m?.photoUrl || '');
     setMObs(m?.observations || '');
     setAssetModal(true);
   };
@@ -346,7 +354,28 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     setMvTrans('');
     setMvRec('');
     setMvReason('Traslado operativo a sede');
+    setMvEvidenceUrl('');
     setMvNotes('');
+  };
+
+  const handleUploadMachineryFile = async (file: File, target: 'asset' | 'movement') => {
+    if (!wsId) return;
+    setUploadingMedia(true);
+    try {
+      const url = await uploadKalpeMediaToStorage({
+        file,
+        scope: 'workspace',
+        scopeId: wsId,
+        folder: target === 'asset' ? 'machinery_assets' : 'machinery_movements',
+      });
+      if (target === 'asset') setMPhotoUrl(url);
+      else setMvEvidenceUrl(url);
+      onNotify('Archivo subido a Firebase Storage.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error subiendo archivo', 'error');
+    } finally {
+      setUploadingMedia(false);
+    }
   };
 
   const openTaskForm = (t?: MaintenanceTask) => {
@@ -507,6 +536,7 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       quantity: Math.max(1, parseInt(mQty, 10) || 1),
       currentLocation: mLoc.trim() || company?.warehouseName || 'ALMACEN',
       status: mStatus,
+      photoUrl: mPhotoUrl.trim(),
       observations: mObs.trim(),
     };
     try {
@@ -533,6 +563,7 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         transportName: mvTrans,
         receiverName: mvRec || 'Almacén / Sede',
         reason: mvReason || 'Traslado de equipo',
+        evidenceUrl: mvEvidenceUrl.trim() || undefined,
         notes: mvNotes,
       });
       onNotify(`${mvType} ${code} registrado y ubicación actualizada.`);
@@ -619,8 +650,17 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 {m.previousCode && <div className="font-mono text-[10px] text-kalpe-inkMuted">Ant: {m.previousCode}</div>}
               </td>
               <td className="px-4 py-3">
-                <div className="font-semibold">{m.description}</div>
-                <div className="text-[10px] text-kalpe-inkMuted">{m.category} {m.model ? `· ${m.model}` : ''}</div>
+                <div className="flex items-center gap-2.5">
+                  {m.photoUrl && (
+                    <a href={m.photoUrl} target="_blank" rel="noreferrer" title="Ver foto del equipo">
+                      <img src={m.photoUrl} alt={m.code} className="h-9 w-9 rounded-lg border border-kalpe-border object-cover" />
+                    </a>
+                  )}
+                  <div>
+                    <div className="font-semibold">{m.description}</div>
+                    <div className="text-[10px] text-kalpe-inkMuted">{m.category} {m.model ? `· ${m.model}` : ''}</div>
+                  </div>
+                </div>
               </td>
               <td className="px-4 py-3">{m.currentLocation || '—'}</td>
               <td className="px-4 py-3"><StatusBadge label={m.status} tone={m.status === 'OPERATIVA' ? 'emerald' : m.status === 'POR_REPARAR' ? 'amber' : 'crimson'} /></td>
@@ -678,10 +718,10 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             )}
             <button
               type="button"
-              onClick={() => exportRowsToCsv(`maquinaria_${company?.shortName}.csv`, ['Código', 'Cod. Ant.', 'Categoría', 'Descripción', 'Ubicación', 'Estado'], filteredFleet.map((m) => [m.code, m.previousCode, m.category, m.description, m.currentLocation, m.status]))}
+              onClick={() => setExportOpen(true)}
               className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
             >
-              <Download className="h-3.5 w-3.5" /> CSV
+              <Download className="h-3.5 w-3.5" /> Exportar
             </button>
             <button
               type="button"
@@ -1013,6 +1053,11 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   </div>
                   <div className="mt-1 font-bold">{mv.assetCode} — {mv.assetDescription}</div>
                   <div className="text-[11px] text-kalpe-inkMuted">{mv.originLocation} → <strong>{mv.destinationLocation}</strong> · Estado: {mv.resultingStatus} · Recibe: {mv.receiverName || '—'}</div>
+                  {mv.evidenceUrl && (
+                    <a href={mv.evidenceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-kalpe-primary hover:underline">
+                      <ExternalLink className="h-3 w-3" /> Ver soporte / evidencia adjunta
+                    </a>
+                  )}
                 </div>
                 <button type="button" onClick={() => printMachineryMovementDocument(mv, company, snapshot.noteTemplates)} className="flex items-center gap-1 rounded-lg border border-kalpe-border px-3 py-1.5 text-[11px] font-bold hover:border-kalpe-primary">
                   <Printer className="h-3.5 w-3.5" /> Imprimir PDF
@@ -1131,10 +1176,30 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
           </div>
           <Field label="Descripción *"><input required minLength={2} value={mDesc} onChange={(e) => setMDesc(e.target.value)} className={inputCls} /></Field>
           <Field label="Ubicación actual *"><input required minLength={1} value={mLoc} onChange={(e) => setMLoc(e.target.value)} className={inputCls} /></Field>
+          <Field label="Foto del Equipo (Firebase Storage)">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-1.5 text-xs font-bold hover:border-kalpe-primary">
+                <Camera className="h-3.5 w-3.5" /> {uploadingMedia ? 'Subiendo...' : 'Subir Foto'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingMedia}
+                  className="hidden"
+                  onChange={(e) => e.target.files?.[0] && void handleUploadMachineryFile(e.target.files[0], 'asset')}
+                />
+              </label>
+              {mPhotoUrl && (
+                <div className="flex items-center gap-2">
+                  <img src={mPhotoUrl} alt="Equipo" className="h-10 w-10 rounded-lg border border-kalpe-border object-cover" />
+                  <button type="button" onClick={() => setMPhotoUrl('')} className="text-[11px] font-bold text-kalpe-crimson hover:underline">Quitar</button>
+                </div>
+              )}
+            </div>
+          </Field>
           <Field label="Observaciones"><input value={mObs} onChange={(e) => setMObs(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setAssetModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
+            <button type="submit" disabled={busy || uploadingMedia} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
           </div>
         </form>
       </ModalDialog>
@@ -1163,10 +1228,30 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             <Field label="Persona que recibe *"><input required minLength={1} value={mvRec} onChange={(e) => setMvRec(e.target.value)} className={inputCls} /></Field>
           </div>
           <Field label="Motivo *"><input required minLength={2} value={mvReason} onChange={(e) => setMvReason(e.target.value)} className={inputCls} /></Field>
+          <Field label="Evidencia / Acta Firmada (Foto o PDF)">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-1.5 text-xs font-bold hover:border-kalpe-primary">
+                <Camera className="h-3.5 w-3.5" /> {uploadingMedia ? 'Subiendo...' : 'Adjuntar Soporte'}
+                <input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  disabled={uploadingMedia}
+                  className="hidden"
+                  onChange={(e) => e.target.files?.[0] && void handleUploadMachineryFile(e.target.files[0], 'movement')}
+                />
+              </label>
+              {mvEvidenceUrl && (
+                <div className="flex items-center gap-2 text-xs">
+                  <a href={mvEvidenceUrl} target="_blank" rel="noreferrer" className="font-bold text-kalpe-primary hover:underline">Ver archivo</a>
+                  <button type="button" onClick={() => setMvEvidenceUrl('')} className="font-bold text-kalpe-crimson hover:underline">Quitar</button>
+                </div>
+              )}
+            </div>
+          </Field>
           <Field label="Notas"><input value={mvNotes} onChange={(e) => setMvNotes(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setMoveTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Registrar {mvType}</button>
+            <button type="submit" disabled={busy || uploadingMedia} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Registrar {mvType}</button>
           </div>
         </form>
       </ModalDialog>
@@ -1281,10 +1366,47 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
 
       <QrLabelModal
         open={Boolean(qrAsset)}
-        code={qrAsset ? `MAQ:${qrAsset.code}` : ''}
+        code={qrAsset ? qrAsset.code : ''}
+        qrPayload={qrAsset ? `KALPE:MAQ:${qrAsset.code}` : ''}
         title={qrAsset ? `${qrAsset.code} — ${qrAsset.description}` : ''}
         subtitle={qrAsset ? `${qrAsset.category} · Ubicación: ${qrAsset.currentLocation}` : ''}
         onClose={() => setQrAsset(null)}
+      />
+
+      <UniversalExportModal
+        open={exportOpen}
+        title="Exportación Integral de Maquinaria"
+        subtitle={`Flota técnica, cronograma mensual, distribución por sede y notas TR/RT de ${company?.name || ''}`}
+        company={company}
+        fileBaseName={`maquinaria_${company?.shortName || 'kalpe'}`}
+        datasets={[
+          {
+            id: 'flota',
+            label: 'Flota Equipos',
+            headers: ['Código', 'Cod. Ant.', 'Categoría', 'Descripción', 'Modelo', 'Cant.', 'Ubicación', 'Estado', 'Observaciones'],
+            rows: filteredFleet.map((m) => [m.code, m.previousCode || '', m.category, m.description, m.model || '', m.quantity, m.currentLocation || '', m.status, m.observations || '']),
+          },
+          {
+            id: 'mantenimiento',
+            label: 'Mantenimiento',
+            headers: ['Fecha', 'Código', 'Equipo', 'Sede', 'Técnico', 'Frecuencia', 'Turno', 'Estado', 'Notas'],
+            rows: filteredTasks.map((t) => [t.scheduledDate, t.assetCode, t.assetDescription, t.location, t.technicianName, t.frequency, t.shift, t.status, t.notes || '']),
+          },
+          {
+            id: 'sedes',
+            label: 'Por Sede',
+            headers: ['Sede / Ubicación', 'Total Equipos', 'Operativas', 'Por Reparar', 'Sin Reparación'],
+            rows: locationGroups.map((l) => [l.location, l.total, l.ok, l.repair, l.down]),
+          },
+          {
+            id: 'movimientos',
+            label: 'Notas TR_RT',
+            headers: ['Control', 'Tipo', 'Fecha', 'Código', 'Equipo', 'Origen', 'Destino', 'Estado Final', 'Transporte', 'Recibe', 'Motivo'],
+            rows: filteredMoves.map((mv) => [mv.controlNumber, mv.movementType, formatTimestamp(mv.createdAt), mv.assetCode, mv.assetDescription, mv.originLocation, mv.destinationLocation, mv.resultingStatus, mv.transportName || '', mv.receiverName || '', mv.reason || '']),
+          },
+        ]}
+        onClose={() => setExportOpen(false)}
+        onNotify={onNotify}
       />
 
       <ConfirmDialog

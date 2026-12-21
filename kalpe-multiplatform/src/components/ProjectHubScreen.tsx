@@ -13,7 +13,6 @@ import {
   ChevronDown,
   ChevronUp,
   Store,
-  QrCode,
   RefreshCw,
   Sparkles,
   Lock,
@@ -22,18 +21,29 @@ import {
   ImageUp,
   Camera,
   X,
+  Clock,
+  CheckCircle2,
+  UserCheck,
+  ShieldAlert,
 } from 'lucide-react';
-import type { MarketVendor, SharedWorkspace } from '../lib/types';
+import type { MarketVendor, SharedWorkspace, WorkspaceAccessRequest } from '../lib/types';
 import {
+  checkMemberRequiresCredential,
   createBlankWorkspace,
   createDemoWorkspace,
   deleteWorkspaceByOwner,
+  fetchMyAccessRequestsOnce,
   requestJoinWithInviteCode,
+  resetWorkspacePinAsOwner,
   setWorkspaceAdminPin,
   updateWorkspaceMetadata,
+  verifyMemberLoginCredential,
   verifyWorkspaceAdminPin,
 } from '../lib/erpService';
+import { isCurrentUserSuperAdmin } from '../lib/firebase';
 import { SpotlightTourOverlay } from './tools/SpotlightTourOverlay';
+import { LegalPrivacyModal } from './tools/LegalPrivacyModal';
+import { SuperAdminModal } from './tools/SuperAdminModal';
 
 interface ProjectHubScreenProps {
   user: User;
@@ -44,6 +54,14 @@ interface ProjectHubScreenProps {
   onOpenVendorPortal: () => void;
   onSignOut: () => void;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
+}
+
+function normalizeInviteQrPayload(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^(KALPE:JOIN:|NEXUSERP:JOIN:|NEXUS_INVITE:|KALPE-JOIN:)/i, '')
+    .trim()
+    .toUpperCase();
 }
 
 export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
@@ -57,10 +75,15 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
   onNotify,
 }) => {
   const [myVendors, setMyVendors] = useState<MarketVendor[]>([]);
+  const [myAccessRequests, setMyAccessRequests] = useState<WorkspaceAccessRequest[]>([]);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
   const [showCreate, setShowCreate] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [legalOpen, setLegalOpen] = useState(false);
+  const [superAdminOpen, setSuperAdminOpen] = useState(false);
   const [showCreateTip, setShowCreateTip] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
@@ -69,7 +92,7 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
   const [wsDesc, setWsDesc] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [companyShort, setCompanyShort] = useState('');
-  const [rif, setRif] = useState('J-');
+  const [rif, setRif] = useState('');
   const [bcvRate, setBcvRate] = useState('45.00');
 
   // Join / QR form
@@ -78,23 +101,45 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
   const streamRef = React.useRef<MediaStream | null>(null);
 
+  // Collaborator SHA-256 Login Gate Modal (1:1 APK)
+  const [memberLoginWs, setMemberLoginWs] = useState<SharedWorkspace | null>(null);
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+
   // Manage Workspace & PIN modal
   const [managingWs, setManagingWs] = useState<SharedWorkspace | null>(null);
   const [pinVerified, setPinVerified] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [newPin, setNewPin] = useState('');
+  const [confirmNewPin, setConfirmNewPin] = useState('');
+  const [forgotPinMode, setForgotPinMode] = useState(false);
   const [editWsName, setEditWsName] = useState('');
   const [editWsDesc, setEditWsDesc] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
-    const q = query(collection(db, 'market_vendors'), where('ownerUid', '==', user.uid));
-    const unsub = onSnapshot(
-      q,
+    void isCurrentUserSuperAdmin().then(setIsSuperAdmin);
+  }, [user.uid]);
+
+  useEffect(() => {
+    const u1 = onSnapshot(
+      query(collection(db, 'market_vendors'), where('ownerUid', '==', user.uid)),
       (snap) => setMyVendors(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketVendor, 'id'>) }))),
       () => {}
     );
-    return () => unsub();
+    const u2 = onSnapshot(
+      query(collection(db, 'workspace_access_requests'), where('applicantUid', '==', user.uid)),
+      (snap) =>
+        setMyAccessRequests(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WorkspaceAccessRequest, 'id'>) }))
+        ),
+      () => {}
+    );
+    return () => {
+      u1();
+      u2();
+    };
   }, [db, user.uid]);
 
   const stopCamera = () => {
@@ -124,7 +169,7 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
           ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
           const qr = jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
           if (qr?.data) {
-            const clean = qr.data.replace(/^KALPE-JOIN:/i, '').trim().toUpperCase();
+            const clean = normalizeInviteQrPayload(qr.data);
             setJoinCode(clean);
             stopCamera();
             onNotify(`Código QR leído: ${clean}`);
@@ -165,7 +210,7 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
         ctx.drawImage(img, 0, 0);
         const qr = jsQR(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
         if (qr?.data) {
-          const clean = qr.data.replace(/^KALPE-JOIN:/i, '').trim().toUpperCase();
+          const clean = normalizeInviteQrPayload(qr.data);
           setJoinCode(clean);
           onNotify(`Código QR leído: ${clean}`);
         } else {
@@ -177,20 +222,89 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (wsName.trim().length < 2 || companyName.trim().length < 2 || companyShort.trim().length < 2) {
-      onNotify('Completa nombre del proyecto, empresa y nombre corto.', 'error');
+  const handleRefreshHub = async () => {
+    setRefreshing(true);
+    try {
+      const reqs = await fetchMyAccessRequestsOnce(db, user.uid);
+      setMyAccessRequests(reqs);
+      onNotify(`Hub actualizado (${workspaces.length} espacio(s), ${reqs.length} solicitud(es)).`);
+    } catch {
+      onNotify('Espacios sincronizados desde la nube.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleOpenWorkspace = async (ws: SharedWorkspace) => {
+    if (ws.ownerUid === user.uid) {
+      onSelectWorkspace(ws.id);
       return;
     }
+    setSubmitting(true);
+    try {
+      const check = await checkMemberRequiresCredential(db, ws.id, user.uid);
+      if (check.requiresCredential) {
+        setMemberLoginWs(ws);
+        setLoginUsername(check.expectedUsername || '');
+        setLoginPassword('');
+        setLoginError(check.active === false ? 'Tu credencial fue desactivada por Gerencia.' : '');
+        return;
+      }
+      onSelectWorkspace(ws.id);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyMemberLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memberLoginWs) return;
+    setSubmitting(true);
+    setLoginError('');
+    try {
+      const res = await verifyMemberLoginCredential(
+        db,
+        memberLoginWs.id,
+        user.uid,
+        loginUsername,
+        loginPassword
+      );
+      if (res.ok) {
+        const wsId = memberLoginWs.id;
+        setMemberLoginWs(null);
+        setLoginPassword('');
+        onSelectWorkspace(wsId);
+      } else {
+        setLoginError(res.reason || 'Credenciales inválidas.');
+      }
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'Error verificando credenciales.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (wsName.trim().length < 2) {
+      onNotify('Ingresa al menos el nombre del proyecto.', 'error');
+      return;
+    }
+    const finalCompany = companyName.trim() || wsName.trim();
+    const finalShort =
+      companyShort.trim().toUpperCase() ||
+      finalCompany.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 10) ||
+      'KALPE';
+    const finalRif = rif.trim().toUpperCase() || 'J-00000000-0';
+
     setSubmitting(true);
     try {
       const id = await createBlankWorkspace(db, user, {
         workspaceName: wsName,
         description: wsDesc,
-        companyName,
-        companyShortName: companyShort,
-        rif,
+        companyName: finalCompany,
+        companyShortName: finalShort,
+        rif: finalRif,
         bcvRate: parseFloat(bcvRate) || 45,
       });
       setShowCreate(false);
@@ -218,7 +332,7 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = joinCode.replace(/^KALPE-JOIN:/i, '').trim().toUpperCase();
+    const cleaned = normalizeInviteQrPayload(joinCode);
     if (cleaned.length < 4) {
       onNotify('Ingresa un código de empresa válido.', 'error');
       return;
@@ -242,11 +356,14 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
     setEditWsDesc(ws.description || '');
     setPinInput('');
     setNewPin('');
+    setConfirmNewPin('');
+    setForgotPinMode(false);
     setConfirmDelete(false);
     setPinVerified(!ws.hasSecurityPin && !ws.securityPinHash);
   };
 
   const primaryVendor = myVendors[0] || null;
+  const wsRequiresInitialPin = managingWs && !managingWs.hasSecurityPin && !managingWs.securityPinHash;
 
   return (
     <div className="safe-top safe-bottom min-h-screen bg-kalpe-bg text-kalpe-ink">
@@ -259,28 +376,39 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
               className="h-10 w-10 rounded-xl bg-white object-contain p-1 shadow-sm"
             />
             <div>
-              <h1 className="text-base font-bold">Hub de Proyectos Kalpe</h1>
+              <h1 className="text-base font-bold">Hub de Proyectos Kálpe</h1>
               <p className="text-xs text-kalpe-inkMuted">{user.displayName || user.email}</p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => setSuperAdminOpen(true)}
+                className="flex h-10 items-center gap-1.5 rounded-xl border border-kalpe-amber/50 bg-kalpe-amber-soft px-3 text-xs font-bold text-kalpe-amber"
+              >
+                <ShieldAlert className="h-4 w-4" />
+                <span className="hidden sm:inline">Super-Admin</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onNotify('Espacios sincronizados en tiempo real con Firebase.')}
+              onClick={() => void handleRefreshHub()}
+              disabled={refreshing}
               className="flex h-10 items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 text-xs font-semibold text-kalpe-inkMuted hover:text-kalpe-ink"
-              title="Actualizar espacios desde la nube"
+              title="Actualizar espacios y solicitudes desde la nube"
             >
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Actualizar</span>
             </button>
             <button
               type="button"
               onClick={() => setLegalOpen(true)}
               className="flex h-10 items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 text-xs font-semibold text-kalpe-inkMuted hover:text-kalpe-ink"
-              title="Privacidad y cumplimiento"
+              title="Privacidad, Legal y Eliminación de Cuenta"
             >
               <ShieldCheck className="h-4 w-4 text-kalpe-emerald" />
-              <span className="hidden sm:inline">Seguridad</span>
+              <span className="hidden sm:inline">Privacidad</span>
             </button>
             <button
               type="button"
@@ -309,7 +437,7 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
             <h2 className="text-xl font-bold">Tus espacios de trabajo corporativos</h2>
             <p className="mt-1 text-xs text-kalpe-inkMuted">
               Selecciona un proyecto sincronizado con tu celular Android, crea uno nuevo en blanco,
-              únete con código/QR o prueba el demo.
+              únete con código/QR o explora el entorno demo.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -387,6 +515,50 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
           </button>
         </div>
 
+        {/* My Access Requests Section (1:1 APK ProjectSelectorScreen) */}
+        {myAccessRequests.length > 0 && (
+          <div className="space-y-2.5 rounded-2xl border border-kalpe-border bg-kalpe-surface p-5">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-kalpe-inkMuted">
+                <Clock className="h-4 w-4 text-kalpe-amber" />
+                Mis Solicitudes de Acceso ({myAccessRequests.length})
+              </h3>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {myAccessRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-kalpe-ink">{req.workspaceName}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                        req.status === 'APROBADA'
+                          ? 'bg-kalpe-emerald-soft text-kalpe-emerald'
+                          : req.status === 'RECHAZADA'
+                            ? 'bg-kalpe-crimson-soft text-kalpe-crimson'
+                            : 'bg-kalpe-amber-soft text-kalpe-amber'
+                      }`}
+                    >
+                      {req.status}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[11px] text-kalpe-inkMuted">
+                    Rol solicitado: <strong className="text-kalpe-ink">{req.requestedRole}</strong> · Código {req.inviteCode}
+                  </div>
+                  {req.status === 'APROBADA' && req.assignedUsername && (
+                    <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-kalpe-emerald-soft/60 px-2.5 py-1.5 font-mono text-[11px] font-bold text-kalpe-emerald">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      Usuario asignado: @{req.assignedUsername}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Workspaces Grid */}
         <div data-tour-id="selector_projects_header" className="flex items-center justify-between">
           <h3 className="text-sm font-extrabold uppercase tracking-wider text-kalpe-inkMuted">
@@ -454,14 +626,18 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
                         Administrar
                       </button>
                     ) : (
-                      <span className="text-[11px] text-kalpe-inkMuted">Colaborador</span>
+                      <span className="flex items-center gap-1 text-[11px] text-kalpe-inkMuted">
+                        <UserCheck className="h-3.5 w-3.5 text-kalpe-amber" />
+                        Colaborador
+                      </span>
                     )}
                     <button
                       type="button"
-                      onClick={() => onSelectWorkspace(ws.id)}
+                      disabled={submitting}
+                      onClick={() => void handleOpenWorkspace(ws)}
                       className="flex items-center gap-1 rounded-lg bg-kalpe-primary px-3 py-1.5 text-xs font-bold text-kalpe-primaryInk hover:opacity-95"
                     >
-                      <span>Abrir ERP</span>
+                      <span>{isOwner ? 'Abrir ERP' : 'Ingresar c/ Clave'}</span>
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -472,6 +648,81 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
         )}
       </main>
 
+      {/* Collaborator SHA-256 Login Gate Modal (1:1 APK) */}
+      {memberLoginWs && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={handleVerifyMemberLogin}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-kalpe-border bg-kalpe-surface p-6 text-xs shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Lock className="h-5 w-5 text-kalpe-primary" />
+                <div>
+                  <h3 className="text-sm font-extrabold">Acceso de Colaborador</h3>
+                  <p className="text-[11px] text-kalpe-inkMuted">{memberLoginWs.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMemberLoginWs(null)}
+                className="rounded-lg p-1 text-kalpe-inkMuted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-kalpe-inkMuted">
+              Por seguridad corporativa, ingresa tu <strong>@usuario</strong> y{' '}
+              <strong>contraseña</strong> asignados por Gerencia (validados mediante SHA-256).
+            </p>
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block font-semibold text-kalpe-inkMuted">Usuario (@)</label>
+                <input
+                  required
+                  value={loginUsername}
+                  onChange={(e) => setLoginUsername(e.target.value)}
+                  placeholder="ej. jlopez"
+                  className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2.5 font-mono text-xs outline-none focus:border-kalpe-primary"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-kalpe-inkMuted">Contraseña</label>
+                <input
+                  type="password"
+                  required
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="Ingresa tu contraseña asignada"
+                  className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2.5 text-xs outline-none focus:border-kalpe-primary"
+                />
+              </div>
+            </div>
+            {loginError && (
+              <div className="rounded-xl border border-kalpe-crimson/40 bg-kalpe-crimson-soft p-2.5 font-semibold text-kalpe-crimson">
+                {loginError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setMemberLoginWs(null)}
+                className="rounded-xl border border-kalpe-border px-4 py-2 font-semibold text-kalpe-inkMuted"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk disabled:opacity-60"
+              >
+                {submitting ? 'Validando...' : 'Entrar al ERP'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Create Blank Workspace Modal */}
       {showCreate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
@@ -479,7 +730,7 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
             onSubmit={handleCreate}
             className="w-full max-w-lg space-y-4 rounded-2xl border border-kalpe-border bg-kalpe-surface p-6 shadow-2xl"
           >
-            <h3 className="text-lg font-bold">Crear nuevo proyecto Kalpe</h3>
+            <h3 className="text-lg font-bold">Crear nuevo proyecto Kálpe</h3>
             <button
               type="button"
               onClick={() => setShowCreateTip((v) => !v)}
@@ -510,10 +761,9 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-semibold text-kalpe-inkMuted">
-                  Empresa inicial *
+                  Empresa inicial (opcional — usa el nombre del proyecto si se deja vacío)
                 </label>
                 <input
-                  required
                   value={companyName}
                   onChange={(e) => setCompanyName(e.target.value)}
                   placeholder="Ej. MANSERCA C.A."
@@ -522,10 +772,9 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-kalpe-inkMuted">
-                  Siglas / Corto *
+                  Siglas / Corto (opcional)
                 </label>
                 <input
-                  required
                   value={companyShort}
                   onChange={(e) => setCompanyShort(e.target.value)}
                   placeholder="MANSERCA"
@@ -533,9 +782,10 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-kalpe-inkMuted">RIF *</label>
+                <label className="mb-1 block text-xs font-semibold text-kalpe-inkMuted">
+                  RIF (opcional)
+                </label>
                 <input
-                  required
                   value={rif}
                   onChange={(e) => setRif(e.target.value)}
                   placeholder="J-30500693-8"
@@ -600,7 +850,7 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
               </button>
             </div>
             <p className="text-xs text-kalpe-inkMuted">
-              Escanea el código QR generado por Gerencia o escribe el código exclusivo de la empresa.
+              Escanea el código QR generado por Gerencia en Android o PC (<span className="font-mono">KALPE:JOIN:</span>) o escribe el código exclusivo de la empresa.
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -652,7 +902,7 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
         </div>
       )}
 
-      {/* Workspace Manage & PIN Security Modal */}
+      {/* Workspace Manage & PIN Security Modal (Full APK Flow: Initial PIN + Confirmation + Owner Reset) */}
       {managingWs && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md space-y-4 rounded-2xl border border-kalpe-border bg-kalpe-surface p-6 text-xs shadow-2xl">
@@ -666,34 +916,160 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
               </button>
             </div>
 
-            {!pinVerified ? (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const ok = await verifyWorkspaceAdminPin(db, managingWs.id, pinInput, managingWs.securityPinHash || '');
-                  if (ok) {
-                    setPinVerified(true);
-                  } else {
-                    onNotify('PIN incorrecto.', 'error');
-                  }
-                }}
-                className="space-y-3"
-              >
-                <p className="text-kalpe-inkMuted">Ingresa el PIN administrativo (4-6 dígitos) para editar o eliminar este espacio.</p>
+            {wsRequiresInitialPin && !pinVerified ? (
+              <div className="space-y-3">
+                <p className="text-kalpe-inkMuted">
+                  Este proyecto aún no tiene PIN administrativo. Crea un PIN de 4 a 6 dígitos para
+                  proteger la administración del espacio.
+                </p>
                 <input
                   type="password"
                   maxLength={6}
-                  required
-                  value={pinInput}
-                  onChange={(e) => setPinInput(e.target.value)}
-                  placeholder="PIN de 4 a 6 dígitos"
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Nuevo PIN (4-6 dígitos)"
+                  className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2.5 font-mono text-sm tracking-widest outline-none focus:border-kalpe-primary"
+                />
+                <input
+                  type="password"
+                  maxLength={6}
+                  value={confirmNewPin}
+                  onChange={(e) => setConfirmNewPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Confirmar PIN"
                   className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2.5 font-mono text-sm tracking-widest outline-none focus:border-kalpe-primary"
                 />
                 <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setManagingWs(null)} className="rounded-xl border border-kalpe-border px-4 py-2">Cancelar</button>
-                  <button type="submit" className="rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk">Verificar PIN</button>
+                  <button type="button" onClick={() => setManagingWs(null)} className="rounded-xl border border-kalpe-border px-4 py-2">
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={async () => {
+                      if (newPin !== confirmNewPin) {
+                        onNotify('Los PIN ingresados no coinciden.', 'error');
+                        return;
+                      }
+                      setSubmitting(true);
+                      try {
+                        await setWorkspaceAdminPin(db, managingWs.id, user, newPin);
+                        setPinVerified(true);
+                        setNewPin('');
+                        setConfirmNewPin('');
+                        onNotify('PIN administrativo configurado.');
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Error guardando PIN', 'error');
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                    className="rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk"
+                  >
+                    Crear PIN y Continuar
+                  </button>
                 </div>
-              </form>
+              </div>
+            ) : !pinVerified ? (
+              forgotPinMode ? (
+                <div className="space-y-3">
+                  <p className="text-kalpe-inkMuted">
+                    Como propietario autenticado con Google ({user.email}), puedes restablecer el
+                    PIN administrativo de <strong>{managingWs.name}</strong>.
+                  </p>
+                  <input
+                    type="password"
+                    maxLength={6}
+                    value={newPin}
+                    onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Nuevo PIN (4-6 dígitos)"
+                    className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2.5 font-mono text-sm tracking-widest outline-none focus:border-kalpe-primary"
+                  />
+                  <input
+                    type="password"
+                    maxLength={6}
+                    value={confirmNewPin}
+                    onChange={(e) => setConfirmNewPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Confirmar nuevo PIN"
+                    className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2.5 font-mono text-sm tracking-widest outline-none focus:border-kalpe-primary"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => setForgotPinMode(false)} className="rounded-xl border border-kalpe-border px-4 py-2">
+                      Volver
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={async () => {
+                        if (newPin !== confirmNewPin) {
+                          onNotify('Los PIN no coinciden.', 'error');
+                          return;
+                        }
+                        setSubmitting(true);
+                        try {
+                          await resetWorkspacePinAsOwner(db, managingWs.id, user, newPin);
+                          setPinVerified(true);
+                          setForgotPinMode(false);
+                          setNewPin('');
+                          setConfirmNewPin('');
+                          onNotify('PIN restablecido correctamente.');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Error restableciendo PIN', 'error');
+                        } finally {
+                          setSubmitting(false);
+                        }
+                      }}
+                      className="rounded-xl bg-kalpe-amber px-4 py-2 font-bold text-white"
+                    >
+                      Restablecer PIN
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const ok = await verifyWorkspaceAdminPin(db, managingWs.id, pinInput, managingWs.securityPinHash || '');
+                    if (ok) {
+                      setPinVerified(true);
+                    } else {
+                      onNotify('PIN incorrecto.', 'error');
+                    }
+                  }}
+                  className="space-y-3"
+                >
+                  <p className="text-kalpe-inkMuted">Ingresa el PIN administrativo (4-6 dígitos) para editar o eliminar este espacio.</p>
+                  <input
+                    type="password"
+                    maxLength={6}
+                    required
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder="PIN de 4 a 6 dígitos"
+                    className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2.5 font-mono text-sm tracking-widest outline-none focus:border-kalpe-primary"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotPinMode(true);
+                        setNewPin('');
+                        setConfirmNewPin('');
+                      }}
+                      className="text-[11px] font-bold text-kalpe-amber hover:underline"
+                    >
+                      ¿Olvidaste tu PIN? Restablecer
+                    </button>
+                    <div className="flex gap-2">
+                      <button type="button" onClick={() => setManagingWs(null)} className="rounded-xl border border-kalpe-border px-4 py-2">
+                        Cancelar
+                      </button>
+                      <button type="submit" className="rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk">
+                        Verificar PIN
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )
             ) : (
               <div className="space-y-4">
                 <div className="space-y-2">
@@ -724,35 +1100,48 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
                   <label className="block font-semibold text-kalpe-inkMuted">
                     {managingWs.hasSecurityPin ? 'Cambiar PIN administrativo (4-6 dígitos)' : 'Configurar PIN administrativo (4-6 dígitos)'}
                   </label>
-                  <div className="flex gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <input
                       type="password"
                       maxLength={6}
                       value={newPin}
                       onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
-                      placeholder="Ej. 1234"
-                      className="flex-1 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2 font-mono outline-none focus:border-kalpe-primary"
+                      placeholder="Nuevo PIN"
+                      className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2 font-mono outline-none focus:border-kalpe-primary"
                     />
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={async () => {
-                        setSubmitting(true);
-                        try {
-                          await setWorkspaceAdminPin(db, managingWs.id, user, newPin);
-                          onNotify('PIN administrativo actualizado.');
-                          setNewPin('');
-                        } catch (err) {
-                          onNotify(err instanceof Error ? err.message : 'Error guardando PIN', 'error');
-                        } finally {
-                          setSubmitting(false);
-                        }
-                      }}
-                      className="rounded-xl border border-kalpe-primary bg-kalpe-primary-soft px-3 py-2 font-bold text-kalpe-primary"
-                    >
-                      Guardar PIN
-                    </button>
+                    <input
+                      type="password"
+                      maxLength={6}
+                      value={confirmNewPin}
+                      onChange={(e) => setConfirmNewPin(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Confirmar PIN"
+                      className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2 font-mono outline-none focus:border-kalpe-primary"
+                    />
                   </div>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={async () => {
+                      if (newPin !== confirmNewPin) {
+                        onNotify('Los PIN no coinciden.', 'error');
+                        return;
+                      }
+                      setSubmitting(true);
+                      try {
+                        await setWorkspaceAdminPin(db, managingWs.id, user, newPin);
+                        onNotify('PIN administrativo actualizado.');
+                        setNewPin('');
+                        setConfirmNewPin('');
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Error guardando PIN', 'error');
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-kalpe-primary bg-kalpe-primary-soft py-2 font-bold text-kalpe-primary"
+                  >
+                    Guardar PIN
+                  </button>
                 </div>
 
                 <div className="border-t border-kalpe-border pt-3">
@@ -796,25 +1185,19 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
         </div>
       )}
 
-      {/* Privacy & Compliance Modal */}
-      {legalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md space-y-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-6 text-xs shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-bold">
-                <ShieldCheck className="h-5 w-5 text-kalpe-emerald" /> Privacidad y Seguridad Kalpe ERP
-              </div>
-              <button type="button" onClick={() => setLegalOpen(false)} className="rounded-lg p-1 text-kalpe-inkMuted"><X className="h-4 w-4" /></button>
-            </div>
-            <p className="leading-relaxed text-kalpe-inkMuted">
-              Kalpe ERP sincroniza tus datos empresariales sobre Firebase Firestore con reglas de aislamiento estricto por proyecto, rol de usuario y empresa activa. El historial de eliminaciones críticas queda auditado y los PIN de proyecto se almacenan cifrados mediante SHA-256.
-            </p>
-            <div className="flex justify-end">
-              <button type="button" onClick={() => setLegalOpen(false)} className="rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk">Entendido</button>
-            </div>
-          </div>
-        </div>
-      )}
+      <LegalPrivacyModal
+        open={legalOpen}
+        userEmail={user.email}
+        onClose={() => setLegalOpen(false)}
+        onAccountDeleted={onSignOut}
+        onNotify={onNotify}
+      />
+
+      <SuperAdminModal
+        open={superAdminOpen}
+        onClose={() => setSuperAdminOpen(false)}
+        onNotify={onNotify}
+      />
 
       <SpotlightTourOverlay open={tourOpen} onClose={() => setTourOpen(false)} context="hub" />
     </div>

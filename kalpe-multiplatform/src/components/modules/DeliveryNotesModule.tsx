@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
   Ban,
+  CheckCircle2,
   Download,
   Edit3,
   Eye,
@@ -14,8 +15,17 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { AssignedWorkerRef, DeliveryNote, ErpRole, ErpSnapshot, Product, SpecialService } from '../../lib/types';
+import type {
+  AssignedWorkerRef,
+  DeliveryNote,
+  ErpRole,
+  ErpSnapshot,
+  Product,
+  SpecialService,
+  SpecialServiceInventoryItem,
+} from '../../lib/types';
 import {
+  closeSpecialServiceWithReconciliation,
   createGenericWorkspaceRecord,
   deleteGenericWorkspaceRecord,
   issueDeliveryNote,
@@ -36,6 +46,7 @@ import {
   todayIso,
 } from '../../lib/formatters';
 import {
+  ConfirmDialog,
   EmptyState,
   Field,
   ModalDialog,
@@ -91,16 +102,25 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const [carrierName, setCarrierName] = useState('');
   const [notesText, setNotesText] = useState('');
   const [skuSearch, setSkuSearch] = useState('');
+  const [pickerSource, setPickerSource] = useState<'PRINCIPAL' | 'RETORNABLE'>('PRINCIPAL');
   const [cart, setCart] = useState<Array<{ product: Product; quantity: number }>>([]);
+  const [retCart, setRetCart] = useState<Array<{ item: SpecialServiceInventoryItem; quantity: number }>>([]);
   const [selectedWorkers, setSelectedWorkers] = useState<AssignedWorkerRef[]>([]);
   const [workerSearch, setWorkerSearch] = useState('');
+
+  // Editable 3-signature PDF preview modal
+  const [pdfPreviewNote, setPdfPreviewNote] = useState<DeliveryNote | null>(null);
+  const [pdfDispatcher, setPdfDispatcher] = useState('');
+  const [pdfCarrier, setPdfCarrier] = useState('');
+  const [pdfReceiver, setPdfReceiver] = useState('');
 
   // Dispatch edit (strictly allowed keys by firestore.rules)
   const [editDispatch, setEditDispatch] = useState<DeliveryNote['dispatchStatus']>('SIN_DESPACHO');
 
-  // Special Service Modal
+  // Special Service Modal (enriched 1:1 APK)
   const [ssModal, setSsModal] = useState(false);
   const [editSs, setEditSs] = useState<SpecialService | null>(null);
+  const [delSs, setDelSs] = useState<SpecialService | null>(null);
   const [ssClient, setSsClient] = useState('');
   const [ssLoc, setSsLoc] = useState('');
   const [ssMaps, setSsMaps] = useState('');
@@ -114,12 +134,32 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const [ssBilled, setSsBilled] = useState('0');
   const [ssStatus, setSsStatus] = useState<SpecialService['status']>('PROGRAMADO');
   const [ssNotes, setSsNotes] = useState('');
+  const [ssAssignedWorkers, setSsAssignedWorkers] = useState<AssignedWorkerRef[]>([]);
+  const [ssExternalWorkers, setSsExternalWorkers] = useState('');
+  const [ssMachineryIds, setSsMachineryIds] = useState<string[]>([]);
+  const [ssSalesOppId, setSsSalesOppId] = useState('');
   const [ssPinOpen, setSsPinOpen] = useState(false);
+
+  // Special Service Close & Reconciliation modal
+  const [reconcileSvc, setReconcileSvc] = useState<SpecialService | null>(null);
+  const [reconcileLines, setReconcileLines] = useState<
+    Array<{
+      productId: string;
+      sku: string;
+      description: string;
+      deliveredQty: number;
+      returnedQty: number;
+      destination: 'PRINCIPAL' | 'RETORNABLE';
+    }>
+  >([]);
+  const [reconcileNotes, setReconcileNotes] = useState('');
 
   const companyProducts = useMemo(() => snapshot.products.filter((p) => p.companyId === cid), [snapshot.products, cid]);
   const companyClients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
   const companyNotes = useMemo(() => snapshot.deliveryNotes.filter((n) => n.companyId === cid), [snapshot.deliveryNotes, cid]);
   const companyServices = useMemo(() => snapshot.specialServices.filter((s) => s.companyId === cid), [snapshot.specialServices, cid]);
+  const companyMachinery = useMemo(() => snapshot.machineryAssets.filter((m) => m.companyId === cid), [snapshot.machineryAssets, cid]);
+  const companySales = useMemo(() => snapshot.salesOpportunities.filter((o) => o.companyId === cid), [snapshot.salesOpportunities, cid]);
   const scopedWorkers = useMemo(
     () => getCompanyScopedWorkers(snapshot.workers, snapshot.workerLoans, cid).filter((w) => w.status === 'ACTIVO'),
     [snapshot.workers, snapshot.workerLoans, cid]
@@ -155,6 +195,11 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     return companyProducts.filter((p) => !q || normalizeSearch(`${p.sku} ${p.description} ${p.category}`).includes(q)).slice(0, 30);
   }, [companyProducts, skuSearch]);
 
+  const pickerReturnables = useMemo(() => {
+    const q = normalizeSearch(skuSearch);
+    return companyReturnables.filter((r) => !q || normalizeSearch(`${r.code} ${r.name} ${r.category}`).includes(q)).slice(0, 30);
+  }, [companyReturnables, skuSearch]);
+
   const stats = useMemo(() => {
     const issued = companyNotes.filter((n) => n.status === 'EMITIDA');
     const returns = companyNotes.filter((n) => n.noteType === 'RETORNO' && n.status === 'EMITIDA');
@@ -175,6 +220,25 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     });
   };
 
+  const addRetToCart = (item: SpecialServiceInventoryItem) => {
+    setRetCart((prev) => {
+      const idx = prev.findIndex((i) => i.item.id === item.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
+        return next;
+      }
+      return [...prev, { item, quantity: 1 }];
+    });
+  };
+
+  const openPdfSignaturePreview = (n: DeliveryNote) => {
+    setPdfPreviewNote(n);
+    setPdfDispatcher(n.dispatcherName || user.displayName || 'Almacén');
+    setPdfCarrier(n.carrierName || '');
+    setPdfReceiver(n.receiverName || '');
+  };
+
   const openReturnFromNote = (n: DeliveryNote) => {
     setNoteType('RETORNO');
     setNoteScope(n.noteScope || 'MATERIALES');
@@ -188,7 +252,15 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     setReturnReason(`Retorno de entrega ${n.controlNumber}`);
     setSelectedWorkers(n.assignedWorkers || []);
     const matchedCart: Array<{ product: Product; quantity: number }> = [];
+    const matchedRet: Array<{ item: SpecialServiceInventoryItem; quantity: number }> = [];
     for (const item of n.items) {
+      if (item.inventorySource === 'RETORNABLE') {
+        const ret = companyReturnables.find((r) => r.id === item.productId || r.code === item.sku);
+        if (ret) {
+          matchedRet.push({ item: ret, quantity: item.quantity });
+          continue;
+        }
+      }
       const prod =
         companyProducts.find((p) => p.id === item.productId || p.sku === item.sku) ||
         ({
@@ -208,14 +280,15 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
       matchedCart.push({ product: prod, quantity: item.quantity });
     }
     setCart(matchedCart);
+    setRetCart(matchedRet);
     setCreateOpen(true);
   };
 
   const handleIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!company || !wsId) return;
-    if (cart.length === 0) {
-      onNotify('Agrega al menos un producto a la nota.', 'error');
+    if (cart.length === 0 && retCart.length === 0) {
+      onNotify('Agrega al menos un producto o equipo retornable a la nota.', 'error');
       return;
     }
     const chosenClient = companyClients.find((c) => c.id === clientId);
@@ -243,10 +316,12 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
         specialServiceName: linkedSs?.serviceDescription,
         assignedWorkers: noteScope !== 'MATERIALES' ? selectedWorkers : undefined,
         items: cart,
+        returnableItems: retCart.length > 0 ? retCart : undefined,
       });
       onNotify(`Nota ${code} emitida correctamente.`);
       setCreateOpen(false);
       setCart([]);
+      setRetCart([]);
       setSelectedWorkers([]);
       setReceiverName('');
       setCarrierName('');
@@ -297,6 +372,14 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     }
   };
 
+  const computeEndDate = (startIso: string, durationDays: number): string => {
+    if (!startIso) return '';
+    const d = new Date(`${startIso}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return startIso;
+    d.setDate(d.getDate() + Math.max(0, durationDays - 1));
+    return d.toISOString().slice(0, 10);
+  };
+
   const openSpecialServiceForm = (s?: SpecialService) => {
     setEditSs(s || null);
     setSsClient(s?.clientName || companyClients[0]?.name || '');
@@ -312,7 +395,73 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     setSsBilled(String(s?.billedAmountUsd ?? 0));
     setSsStatus(s?.status || 'PROGRAMADO');
     setSsNotes(s?.notes || '');
+    setSsAssignedWorkers(s?.assignedWorkers || []);
+    setSsExternalWorkers(s?.externalWorkersSummary || '');
+    setSsMachineryIds(s?.assignedMachineryIds || []);
+    setSsSalesOppId(s?.linkedSalesId || '');
     setSsModal(true);
+  };
+
+  const openReconcileModal = (svc: SpecialService) => {
+    const linkedNotes = companyNotes.filter(
+      (n) => n.status === 'EMITIDA' && n.specialServiceId === svc.id
+    );
+    const map = new Map<
+      string,
+      {
+        productId: string;
+        sku: string;
+        description: string;
+        deliveredQty: number;
+        returnedQty: number;
+        destination: 'PRINCIPAL' | 'RETORNABLE';
+      }
+    >();
+    for (const n of linkedNotes) {
+      const sign = n.noteType === 'RETORNO' ? -1 : 1;
+      for (const it of n.items) {
+        const key = `${it.inventorySource || 'PRINCIPAL'}_${it.productId || it.sku}`;
+        const prev = map.get(key) || {
+          productId: it.productId,
+          sku: it.sku,
+          description: it.description,
+          deliveredQty: 0,
+          returnedQty: 0,
+          destination: it.inventorySource === 'RETORNABLE' ? 'RETORNABLE' : 'PRINCIPAL',
+        };
+        prev.deliveredQty = Math.max(0, Number((prev.deliveredQty + sign * it.quantity).toFixed(2)));
+        prev.returnedQty = prev.destination === 'RETORNABLE' ? prev.deliveredQty : 0;
+        map.set(key, prev);
+      }
+    }
+    setReconcileSvc(svc);
+    setReconcileLines(Array.from(map.values()).filter((l) => l.deliveredQty > 0));
+    setReconcileNotes(svc.reconciliationNotes || '');
+  };
+
+  const handleConfirmReconcile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reconcileSvc || !wsId) return;
+    setBusy(true);
+    try {
+      await closeSpecialServiceWithReconciliation(
+        db,
+        wsId,
+        user,
+        role,
+        reconcileSvc,
+        companyProducts,
+        companyReturnables,
+        reconcileLines,
+        reconcileNotes
+      );
+      onNotify(`Servicio Especial ${reconcileSvc.serviceCode} cerrado y conciliado en Kardex.`);
+      setReconcileSvc(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error cerrando servicio', 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const saveSpecialService = async (e: React.FormEvent) => {
@@ -321,6 +470,12 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     setBusy(true);
     try {
       const code = editSs?.serviceCode || `SE-${String(Date.now()).slice(-5)}`;
+      const days = Math.max(1, parseInt(ssDays, 10) || 1);
+      const endDate = computeEndDate(ssDate, days);
+      const machSummary = companyMachinery
+        .filter((m) => ssMachineryIds.includes(m.id))
+        .map((m) => `${m.code} ${m.description}`)
+        .join(', ');
       const payload = {
         userId: user.uid,
         companyId: cid,
@@ -332,12 +487,18 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
         ...(typeof ssLng === 'number' ? { siteLongitude: ssLng } : {}),
         serviceDescription: ssDesc.trim(),
         scheduledDate: ssDate,
-        durationDays: Math.max(1, parseInt(ssDays, 10) || 1),
+        endDate,
+        durationDays: days,
         supervisorName: ssSup.trim(),
         estimatedCostUsd: Math.max(0, parseFloat(ssCost) || 0),
         billedAmountUsd: Math.max(0, parseFloat(ssBilled) || 0),
         status: ssStatus,
         notes: ssNotes.trim(),
+        assignedWorkers: ssAssignedWorkers,
+        externalWorkersSummary: ssExternalWorkers.trim(),
+        assignedMachineryIds: ssMachineryIds,
+        assignedMachinerySummary: machSummary,
+        ...(ssSalesOppId ? { linkedSalesId: ssSalesOppId } : {}),
       };
       if (editSs) {
         await updateGenericWorkspaceRecord(db, wsId, 'special_services', editSs.id, payload);
@@ -493,7 +654,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                         )}
                         <button type="button" onClick={() => openEditDispatch(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="Estado despacho"><Edit3 className="h-3.5 w-3.5" /></button>
                         <button type="button" onClick={() => setQrNote(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="QR"><QrCode className="h-3.5 w-3.5" /></button>
-                        <button type="button" onClick={() => printDeliveryNoteDocument(n, company, bcvRate, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border px-2 py-1.5 text-[11px] font-bold hover:border-kalpe-primary" title="Imprimir PDF"><Printer className="inline h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => openPdfSignaturePreview(n)} className="rounded-lg border border-kalpe-border px-2 py-1.5 text-[11px] font-bold hover:border-kalpe-primary" title="Imprimir PDF con Firmas"><Printer className="inline h-3.5 w-3.5" /></button>
                         {n.status === 'EMITIDA' && (
                           <button type="button" onClick={() => { setVoidTarget(n); setVoidReason(''); }} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson hover:bg-kalpe-crimson-soft" title="Anular y revertir stock"><Ban className="h-3.5 w-3.5" /></button>
                         )}
@@ -548,10 +709,17 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                   </div>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-kalpe-inkMuted">
-                  <span>Fecha: {s.scheduledDate} ({s.durationDays || 1}d)</span>
+                  <span>Fecha: {s.scheduledDate}{s.endDate ? ` → ${s.endDate}` : ''} ({s.durationDays || 1}d)</span>
                   <span>Supervisor: {s.supervisorName || '—'}</span>
                   {s.siteLocation && <span>Lugar: {s.siteLocation}</span>}
                 </div>
+                {((s.assignedWorkers?.length || 0) > 0 || s.assignedMachinerySummary || s.externalWorkersSummary) && (
+                  <div className="mt-1.5 space-y-0.5 rounded-xl bg-kalpe-surfaceAlt/50 px-2.5 py-1.5 text-[10px] text-kalpe-inkMuted">
+                    {(s.assignedWorkers?.length || 0) > 0 && <div>Personal nómina: <strong>{s.assignedWorkers!.map((w) => w.workerName).join(', ')}</strong></div>}
+                    {s.externalWorkersSummary && <div>Personal externo: {s.externalWorkersSummary}</div>}
+                    {s.assignedMachinerySummary && <div>Maquinaria: <strong>{s.assignedMachinerySummary}</strong></div>}
+                  </div>
+                )}
                 <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
                   <button
                     type="button"
@@ -566,8 +734,17 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                   >
                     + Emitir Nota Entrega
                   </button>
+                  {s.status !== 'COMPLETADO' && s.status !== 'FACTURADO' && s.status !== 'CANCELADO' && (
+                    <button
+                      type="button"
+                      onClick={() => openReconcileModal(s)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Cerrar y Conciliar
+                    </button>
+                  )}
                   <button type="button" onClick={() => openSpecialServiceForm(s)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => void deleteGenericWorkspaceRecord(db, wsId, 'special_services', s.id).then(() => onNotify('Servicio eliminado.'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => setDelSs(s)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
               </div>
             ))}
@@ -773,28 +950,61 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
 
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
-              <div className="text-xs font-bold">Agregar productos ({companyProducts.length} SKUs)</div>
-              <input value={skuSearch} onChange={(e) => setSkuSearch(e.target.value)} placeholder="Buscar SKU o descripción..." className={inputCls} />
-              <div className="max-h-56 space-y-1 overflow-y-auto">
-                {pickerProducts.map((p) => (
-                  <button key={p.id} type="button" onClick={() => addToCart(p)} className="flex w-full items-center justify-between rounded-lg border border-kalpe-border bg-kalpe-bg/40 px-2.5 py-1.5 text-left text-[11px] hover:border-kalpe-primary">
-                    <div className="min-w-0 pr-2">
-                      <div className="truncate font-semibold">{p.description}</div>
-                      <div className="font-mono text-[10px] text-kalpe-inkMuted">{p.sku} · Stock: {formatQty(p.currentStock)} {p.uom}</div>
-                    </div>
-                    <span className="shrink-0 font-mono font-bold text-kalpe-primary">+ Agregar</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold">Origen del Inventario</div>
+                <div className="inline-flex rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setPickerSource('PRINCIPAL')}
+                    className={`rounded-md px-2.5 py-1 font-bold ${pickerSource === 'PRINCIPAL' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'text-kalpe-inkMuted'}`}
+                  >
+                    Principal ({companyProducts.length})
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => setPickerSource('RETORNABLE')}
+                    className={`rounded-md px-2.5 py-1 font-bold ${pickerSource === 'RETORNABLE' ? 'bg-kalpe-amber text-white' : 'text-kalpe-inkMuted'}`}
+                  >
+                    Retornables ({companyReturnables.length})
+                  </button>
+                </div>
+              </div>
+              <input value={skuSearch} onChange={(e) => setSkuSearch(e.target.value)} placeholder="Buscar SKU, código o descripción..." className={inputCls} />
+              <div className="max-h-56 space-y-1 overflow-y-auto">
+                {pickerSource === 'PRINCIPAL'
+                  ? pickerProducts.map((p) => (
+                      <button key={p.id} type="button" onClick={() => addToCart(p)} className="flex w-full items-center justify-between rounded-lg border border-kalpe-border bg-kalpe-bg/40 px-2.5 py-1.5 text-left text-[11px] hover:border-kalpe-primary">
+                        <div className="min-w-0 pr-2">
+                          <div className="truncate font-semibold">{p.description}</div>
+                          <div className="font-mono text-[10px] text-kalpe-inkMuted">{p.sku} · Stock: {formatQty(p.currentStock)} {p.uom}</div>
+                        </div>
+                        <span className="shrink-0 font-mono font-bold text-kalpe-primary">+ Agregar</span>
+                      </button>
+                    ))
+                  : pickerReturnables.map((r) => (
+                      <button key={r.id} type="button" onClick={() => addRetToCart(r)} className="flex w-full items-center justify-between rounded-lg border border-kalpe-amber/40 bg-kalpe-amber/5 px-2.5 py-1.5 text-left text-[11px] hover:border-kalpe-amber">
+                        <div className="min-w-0 pr-2">
+                          <div className="truncate font-semibold">{r.name}</div>
+                          <div className="font-mono text-[10px] text-kalpe-inkMuted">{r.code} · Disp: {formatQty(r.availableQuantity)}/{formatQty(r.totalQuantity)} {r.uom}</div>
+                        </div>
+                        <span className="shrink-0 font-mono font-bold text-kalpe-amber">+ Retornable</span>
+                      </button>
+                    ))}
               </div>
             </div>
 
             <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
               <div className="flex items-center justify-between text-xs font-bold">
-                <span>Líneas en la nota ({cart.length})</span>
-                <span className="font-mono text-kalpe-emerald">{formatUsd(cart.reduce((s, c) => s + c.quantity * c.product.averageCostUsd, 0))}</span>
+                <span>Líneas en la nota ({cart.length + retCart.length})</span>
+                <span className="font-mono text-kalpe-emerald">
+                  {formatUsd(
+                    cart.reduce((s, c) => s + c.quantity * c.product.averageCostUsd, 0) +
+                      retCart.reduce((s, r) => s + r.quantity * r.item.unitValueUsd, 0)
+                  )}
+                </span>
               </div>
-              {cart.length === 0 ? (
-                <p className="py-8 text-center text-xs text-kalpe-inkMuted">Haz clic en los productos de la izquierda para agregarlos.</p>
+              {cart.length === 0 && retCart.length === 0 ? (
+                <p className="py-8 text-center text-xs text-kalpe-inkMuted">Haz clic en los productos o retornables de la izquierda para agregarlos.</p>
               ) : (
                 <div className="max-h-56 space-y-2 overflow-y-auto">
                   {cart.map((c, idx) => (
@@ -805,6 +1015,19 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                       </div>
                       <input type="number" step="0.01" min="0.01" value={c.quantity} onChange={(e) => { const q = parseFloat(e.target.value) || 0; setCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it))); }} className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs" />
                       <button type="button" onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))} className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
+                  ))}
+                  {retCart.map((r, idx) => (
+                    <div key={r.item.id} className="flex items-center gap-2 rounded-lg border border-kalpe-amber/40 bg-kalpe-amber/5 p-2 text-xs">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-kalpe-amber px-1.5 py-0.5 text-[9px] font-bold text-white">RET</span>
+                          <span className="truncate font-semibold">{r.item.name}</span>
+                        </div>
+                        <div className="font-mono text-[10px] text-kalpe-inkMuted">{r.item.code} · Val: {formatUsd(r.item.unitValueUsd)}</div>
+                      </div>
+                      <input type="number" step="1" min="1" value={r.quantity} onChange={(e) => { const q = parseFloat(e.target.value) || 0; setRetCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it))); }} className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs" />
+                      <button type="button" onClick={() => setRetCart((prev) => prev.filter((_, i) => i !== idx))} className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"><Trash2 className="h-3.5 w-3.5" /></button>
                     </div>
                   ))}
                 </div>
@@ -820,8 +1043,8 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
         </form>
       </ModalDialog>
 
-      {/* Special Service Modal */}
-      <ModalDialog open={ssModal} title={editSs ? `Editar ${editSs.serviceCode}` : 'Nuevo Servicio Especial'} size="md" onClose={() => setSsModal(false)}>
+      {/* Special Service Enriched Modal */}
+      <ModalDialog open={ssModal} title={editSs ? `Editar ${editSs.serviceCode}` : 'Nuevo Servicio Especial'} size="lg" onClose={() => setSsModal(false)}>
         <form onSubmit={saveSpecialService} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Cliente *"><input required value={ssClient} onChange={(e) => setSsClient(e.target.value)} className={inputCls} /></Field>
@@ -833,16 +1056,84 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
           </div>
           <Field label="Descripción del servicio *"><input required value={ssDesc} onChange={(e) => setSsDesc(e.target.value)} className={inputCls} /></Field>
           <div className="grid gap-3 sm:grid-cols-4">
-            <Field label="Fecha"><input type="date" value={ssDate} onChange={(e) => setSsDate(e.target.value)} className={inputCls} /></Field>
-            <Field label="Días"><input type="number" min="1" value={ssDays} onChange={(e) => setSsDays(e.target.value)} className={inputCls} /></Field>
+            <Field label="Fecha inicio"><input type="date" value={ssDate} onChange={(e) => setSsDate(e.target.value)} className={inputCls} /></Field>
+            <Field label="Días (Fin auto)">
+              <input type="number" min="1" value={ssDays} onChange={(e) => setSsDays(e.target.value)} className={inputCls} />
+              <div className="mt-0.5 text-[10px] text-kalpe-inkMuted">Fin: {computeEndDate(ssDate, Math.max(1, parseInt(ssDays, 10) || 1))}</div>
+            </Field>
             <Field label="Costo Est. USD"><input type="number" step="0.01" value={ssCost} onChange={(e) => setSsCost(e.target.value)} className={inputCls} /></Field>
             <Field label="Facturado USD"><input type="number" step="0.01" value={ssBilled} onChange={(e) => setSsBilled(e.target.value)} className={inputCls} /></Field>
           </div>
-          <Field label="Estado">
-            <select value={ssStatus} onChange={(e) => setSsStatus(e.target.value as SpecialService['status'])} className={inputCls}>
-              <option value="COTIZADO">Cotizado</option><option value="PROGRAMADO">Programado</option><option value="EN_EJECUCION">En Ejecución</option><option value="COMPLETADO">Completado</option><option value="FACTURADO">Facturado</option><option value="CANCELADO">Cancelado</option>
-            </select>
-          </Field>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Estado">
+              <select value={ssStatus} onChange={(e) => setSsStatus(e.target.value as SpecialService['status'])} className={inputCls}>
+                <option value="COTIZADO">Cotizado</option><option value="PROGRAMADO">Programado</option><option value="EN_EJECUCION">En Ejecución</option><option value="COMPLETADO">Completado</option><option value="FACTURADO">Facturado</option><option value="CANCELADO">Cancelado</option>
+              </select>
+            </Field>
+            <Field label="Propuesta Comercial Vinculada (Opcional)">
+              <select value={ssSalesOppId} onChange={(e) => setSsSalesOppId(e.target.value)} className={inputCls}>
+                <option value="">-- Ninguna --</option>
+                {companySales.map((o) => (
+                  <option key={o.id} value={o.id}>{o.proposalCode} — {o.clientName} ({o.scopeDescription})</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+
+          {/* Assigned Payroll Workers */}
+          <div className="space-y-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3 text-xs">
+            <div className="font-bold">Personal de Nómina Asignado ({ssAssignedWorkers.length})</div>
+            <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+              {scopedWorkers.slice(0, 50).map((w) => {
+                const active = ssAssignedWorkers.some((x) => x.workerId === w.id);
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() =>
+                      setSsAssignedWorkers((prev) =>
+                        active
+                          ? prev.filter((x) => x.workerId !== w.id)
+                          : [...prev, { workerId: w.id, workerName: w.fullName, workerCedula: w.cedula }]
+                      )
+                    }
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${active ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'border border-kalpe-border bg-kalpe-surface'}`}
+                  >
+                    {w.fullName}
+                  </button>
+                );
+              })}
+            </div>
+            <Field label="Personal externo / contratado (Opcional)">
+              <input value={ssExternalWorkers} onChange={(e) => setSsExternalWorkers(e.target.value)} placeholder="Ej: 2 técnicos externos de altura" className={inputCls} />
+            </Field>
+          </div>
+
+          {/* Assigned Machinery */}
+          {companyMachinery.length > 0 && (
+            <div className="space-y-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3 text-xs">
+              <div className="font-bold">Maquinaria Asignada ({ssMachineryIds.length})</div>
+              <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+                {companyMachinery.map((m) => {
+                  const active = ssMachineryIds.includes(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() =>
+                        setSsMachineryIds((prev) => (active ? prev.filter((id) => id !== m.id) : [...prev, m.id]))
+                      }
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${active ? 'bg-kalpe-amber text-white' : 'border border-kalpe-border bg-kalpe-surface'}`}
+                    >
+                      {m.code} · {m.description}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <Field label="Notas"><input value={ssNotes} onChange={(e) => setSsNotes(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setSsModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
@@ -850,6 +1141,154 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
           </div>
         </form>
       </ModalDialog>
+
+      {/* Close & Reconcile Special Service Modal */}
+      <ModalDialog
+        open={Boolean(reconcileSvc)}
+        title={`Cerrar y Conciliar ${reconcileSvc?.serviceCode || ''}`}
+        subtitle={reconcileSvc ? `${reconcileSvc.clientName} — ${reconcileSvc.serviceDescription}` : ''}
+        size="lg"
+        onClose={() => setReconcileSvc(null)}
+      >
+        <form onSubmit={handleConfirmReconcile} className="space-y-4 text-xs">
+          <p className="text-kalpe-inkMuted">
+            Indica cuántos equipos/materiales despachados en notas de este servicio retornan a almacén. El stock retornado se sumará automáticamente en Kardex.
+          </p>
+          {reconcileLines.length === 0 ? (
+            <div className="rounded-xl border border-kalpe-border bg-kalpe-bg/40 p-4 text-center text-kalpe-inkMuted">
+              Este servicio no tiene notas de entrega pendientes por conciliar. Puedes cerrarlo directamente.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReconcileLines((prev) => prev.map((l) => ({ ...l, returnedQty: l.deliveredQty })))}
+                  className="rounded-xl border border-kalpe-emerald/50 bg-kalpe-emerald-soft/40 px-3 py-1.5 text-[11px] font-bold text-kalpe-emerald"
+                >
+                  Todo Retornó (100%)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReconcileLines((prev) => prev.map((l) => ({ ...l, returnedQty: 0 })))}
+                  className="rounded-xl border border-kalpe-border px-3 py-1.5 text-[11px] font-bold text-kalpe-inkMuted"
+                >
+                  Todo Consumido (0)
+                </button>
+              </div>
+              <div className="max-h-64 space-y-2 overflow-y-auto">
+                {reconcileLines.map((line, idx) => (
+                  <div key={`${line.productId}_${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kalpe-border bg-kalpe-bg/40 p-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold">{line.description}</div>
+                      <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                        {line.sku} · Despachado neto: {formatQty(line.deliveredQty)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={line.destination}
+                        onChange={(e) =>
+                          setReconcileLines((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, destination: e.target.value as 'PRINCIPAL' | 'RETORNABLE' } : x))
+                          )
+                        }
+                        className="rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-[11px]"
+                      >
+                        <option value="PRINCIPAL">Principal</option>
+                        <option value="RETORNABLE">Retornable</option>
+                      </select>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max={line.deliveredQty}
+                        value={line.returnedQty}
+                        onChange={(e) => {
+                          const v = Math.max(0, Math.min(line.deliveredQty, parseFloat(e.target.value) || 0));
+                          setReconcileLines((prev) => prev.map((x, i) => (i === idx ? { ...x, returnedQty: v } : x)));
+                        }}
+                        className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono font-bold"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <Field label="Observaciones de cierre y conciliación">
+            <input value={reconcileNotes} onChange={(e) => setReconcileNotes(e.target.value)} placeholder="Equipos revisados sin novedades..." className={inputCls} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setReconcileSvc(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-emerald px-4 py-2 text-xs font-bold text-white">
+              {busy ? 'Conciliando...' : 'Cerrar Servicio y Reingresar Stock'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Editable 3-Signature PDF Preview Modal */}
+      <ModalDialog
+        open={Boolean(pdfPreviewNote)}
+        title={`Firmas PDF — ${pdfPreviewNote?.controlNumber || ''}`}
+        subtitle="Ajusta los nombres que aparecerán en las 3 firmas antes de imprimir o guardar el PDF"
+        size="sm"
+        onClose={() => setPdfPreviewNote(null)}
+      >
+        {pdfPreviewNote && (
+          <div className="space-y-3 text-xs">
+            <Field label="Firma 1: Despachado por">
+              <input value={pdfDispatcher} onChange={(e) => setPdfDispatcher(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Firma 2: Transporte / Chofer">
+              <input value={pdfCarrier} onChange={(e) => setPdfCarrier(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Firma 3: Recibido por (Cliente)">
+              <input value={pdfReceiver} onChange={(e) => setPdfReceiver(e.target.value)} className={inputCls} />
+            </Field>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPdfPreviewNote(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
+              <button
+                type="button"
+                onClick={() => {
+                  printDeliveryNoteDocument(
+                    {
+                      ...pdfPreviewNote,
+                      dispatcherName: pdfDispatcher,
+                      carrierName: pdfCarrier,
+                      receiverName: pdfReceiver,
+                    },
+                    company,
+                    bcvRate,
+                    snapshot.noteTemplates
+                  );
+                  setPdfPreviewNote(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk"
+              >
+                <Printer className="h-3.5 w-3.5" /> Imprimir PDF Corporativo
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
+
+      <ConfirmDialog
+        open={Boolean(delSs)}
+        title={`Eliminar ${delSs?.serviceCode || ''}`}
+        message="¿Deseas eliminar este Servicio Especial? Las notas de entrega ya emitidas permanecerán intactas en el historial."
+        confirmLabel="Eliminar servicio"
+        danger
+        onCancel={() => setDelSs(null)}
+        onConfirm={() => {
+          if (!delSs) return;
+          void deleteGenericWorkspaceRecord(db, wsId, 'special_services', delSs.id).then(() => {
+            onNotify('Servicio especial eliminado.');
+            setDelSs(null);
+          });
+        }}
+      />
 
       <LocationPinPickerModal
         open={ssPinOpen}
@@ -859,7 +1298,11 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
         initialAddress={ssLoc}
         onClose={() => setSsPinOpen(false)}
         onSelect={(loc) => {
-          setSsLat(loc.lat); setSsLng(loc.lng); setSsLoc(loc.address); setSsMaps(loc.mapsUrl); setSsPinOpen(false);
+          setSsLat(loc.lat);
+          setSsLng(loc.lng);
+          setSsLoc(loc.address);
+          setSsMaps(loc.mapsUrl);
+          setSsPinOpen(false);
         }}
       />
 

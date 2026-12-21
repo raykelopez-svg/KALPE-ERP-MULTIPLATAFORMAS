@@ -1,8 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import QRCode from 'qrcode';
-import { Camera, ImageUp, Printer, QrCode, Search, X } from 'lucide-react';
-import type { DeliveryNote, ErpModuleId, ErpSnapshot, MachineryAsset, Product, PurchaseRequest, Worker } from '../../lib/types';
+import { Camera, Copy, ImageUp, Printer, QrCode, Search, X } from 'lucide-react';
+import type {
+  ClientInvoice,
+  DeliveryNote,
+  EppRecord,
+  ErpModuleId,
+  ErpSnapshot,
+  MachineryAsset,
+  Product,
+  PurchaseRequest,
+  VendorInvoice,
+  Worker,
+  WorkspaceInviteCode,
+} from '../../lib/types';
 import { formatQty, formatUsd } from '../../lib/formatters';
 
 interface QrScannerModalProps {
@@ -13,10 +25,14 @@ interface QrScannerModalProps {
 }
 
 type QrMatchResult =
+  | { kind: 'JOIN_CODE'; code: string; invite?: WorkspaceInviteCode }
   | { kind: 'PRODUCT'; item: Product }
   | { kind: 'MACHINERY'; item: MachineryAsset }
   | { kind: 'DELIVERY_NOTE'; item: DeliveryNote }
   | { kind: 'PURCHASE'; item: PurchaseRequest }
+  | { kind: 'VENDOR_INVOICE'; item: VendorInvoice }
+  | { kind: 'CLIENT_INVOICE'; item: ClientInvoice }
+  | { kind: 'EPP'; item: EppRecord }
   | { kind: 'WORKER'; item: Worker }
   | { kind: 'RAW'; value: string };
 
@@ -124,31 +140,71 @@ export function QrScannerModal({ open, snapshot, onClose, onNavigateModule }: Qr
   const resolveMatch = (rawInput: string): QrMatchResult | null => {
     const clean = rawInput.trim().toUpperCase();
     if (!clean) return null;
-    const stripped = clean
-      .replace(/^KALPE:SKU:/, '')
-      .replace(/^KALPE:MAQ:/, '')
-      .replace(/^KALPE:NE:/, '');
+
+    // 1. Invite / Join QR prefixes (APK 1:1 parity)
+    const joinMatch = clean.match(/^(?:KALPE:JOIN:|NEXUSERP:JOIN:|NEXUS_INVITE:)(.+)$/);
+    if (joinMatch) {
+      const code = joinMatch[1].trim();
+      const invite = snapshot.inviteCodes.find((ic) => ic.code.toUpperCase() === code);
+      return { kind: 'JOIN_CODE', code, invite };
+    }
+
+    // 2. Explicit typed prefix detection
+    const prefixMatch = clean.match(/^(?:KALPE:)?(SKU|MAQ|NE|OC|FAC|EPP):(.+)$/);
+    const forcedPrefix = prefixMatch ? prefixMatch[1] : '';
+    const stripped = prefixMatch ? prefixMatch[2].trim() : clean;
 
     const cid = snapshot.activeCompany?.id || '';
-    const prod =
-      snapshot.products.find((p) => p.companyId === cid && p.sku.toUpperCase() === stripped) ||
-      snapshot.products.find((p) => p.sku.toUpperCase() === stripped);
-    if (prod) return { kind: 'PRODUCT', item: prod };
 
-    const maq =
-      snapshot.machineryAssets.find((m) => m.companyId === cid && m.code.toUpperCase() === stripped) ||
-      snapshot.machineryAssets.find((m) => m.code.toUpperCase() === stripped);
-    if (maq) return { kind: 'MACHINERY', item: maq };
+    if (!forcedPrefix || forcedPrefix === 'SKU') {
+      const prod =
+        snapshot.products.find((p) => p.companyId === cid && p.sku.toUpperCase() === stripped) ||
+        snapshot.products.find((p) => p.sku.toUpperCase() === stripped);
+      if (prod) return { kind: 'PRODUCT', item: prod };
+    }
 
-    const note = snapshot.deliveryNotes.find((n) => n.controlNumber.toUpperCase() === stripped);
-    if (note) return { kind: 'DELIVERY_NOTE', item: note };
+    if (!forcedPrefix || forcedPrefix === 'MAQ') {
+      const maq =
+        snapshot.machineryAssets.find((m) => m.companyId === cid && m.code.toUpperCase() === stripped) ||
+        snapshot.machineryAssets.find((m) => m.code.toUpperCase() === stripped);
+      if (maq) return { kind: 'MACHINERY', item: maq };
+    }
 
-    const purchase = snapshot.purchaseRequests.find((p) => p.requestCode.toUpperCase() === stripped);
-    if (purchase) return { kind: 'PURCHASE', item: purchase };
+    if (!forcedPrefix || forcedPrefix === 'NE') {
+      const note = snapshot.deliveryNotes.find((n) => n.controlNumber.toUpperCase() === stripped);
+      if (note) return { kind: 'DELIVERY_NOTE', item: note };
+    }
 
-    const worker = snapshot.workers.find((w) => w.companyId === cid && w.cedula.toUpperCase() === stripped) ||
-      snapshot.workers.find((w) => w.cedula.toUpperCase() === stripped);
-    if (worker) return { kind: 'WORKER', item: worker };
+    if (!forcedPrefix || forcedPrefix === 'OC') {
+      const purchase = snapshot.purchaseRequests.find((p) => p.requestCode.toUpperCase() === stripped);
+      if (purchase) return { kind: 'PURCHASE', item: purchase };
+    }
+
+    if (!forcedPrefix || forcedPrefix === 'FAC') {
+      const vInv = snapshot.vendorInvoices.find(
+        (v) => v.invoiceNumber.toUpperCase() === stripped || v.controlNumber.toUpperCase() === stripped
+      );
+      if (vInv) return { kind: 'VENDOR_INVOICE', item: vInv };
+      const cInv = snapshot.clientInvoices.find(
+        (c) => c.invoiceNumber.toUpperCase() === stripped || c.controlNumber.toUpperCase() === stripped
+      );
+      if (cInv) return { kind: 'CLIENT_INVOICE', item: cInv };
+    }
+
+    if (!forcedPrefix || forcedPrefix === 'EPP') {
+      const eppRec = snapshot.eppRecords.find(
+        (e) => e.controlNumber.toUpperCase() === stripped || e.workerCedula.toUpperCase() === stripped
+      );
+      if (eppRec && forcedPrefix === 'EPP') return { kind: 'EPP', item: eppRec };
+      const worker =
+        snapshot.workers.find((w) => w.companyId === cid && w.cedula.toUpperCase() === stripped) ||
+        snapshot.workers.find((w) => w.cedula.toUpperCase() === stripped);
+      if (worker) return { kind: 'WORKER', item: worker };
+      if (eppRec) return { kind: 'EPP', item: eppRec };
+    }
+
+    const inviteFallback = snapshot.inviteCodes.find((ic) => ic.code.toUpperCase() === stripped);
+    if (inviteFallback) return { kind: 'JOIN_CODE', code: inviteFallback.code, invite: inviteFallback };
 
     return { kind: 'RAW', value: rawInput.trim() };
   };
@@ -165,7 +221,7 @@ export function QrScannerModal({ open, snapshot, onClose, onNavigateModule }: Qr
             <QrCode className="h-5 w-5 text-kalpe-teal" />
             <div>
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">Escáner QR Global Kalpe</h3>
-              <p className="text-[11px] text-kalpe-inkMuted">Lee SKU de Inventario, Código de Maquinaria o Nota de Entrega</p>
+              <p className="text-[11px] text-kalpe-inkMuted">Compatible 1:1 con APK: JOIN, SKU, MAQ, NE, OC, FAC y EPP</p>
             </div>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
@@ -209,7 +265,7 @@ export function QrScannerModal({ open, snapshot, onClose, onNavigateModule }: Qr
           )}
 
           <div>
-            <label className="text-[11px] font-bold text-kalpe-inkMuted">Búsqueda / Lectura Manual (SKU, MAQ, NE)</label>
+            <label className="text-[11px] font-bold text-kalpe-inkMuted">Búsqueda / Lectura Manual (KALPE:SKU, MAQ, NE, OC, FAC, EPP, JOIN)</label>
             <div className="mt-1 flex items-center gap-2 rounded-xl border border-kalpe-border bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-800">
               <Search className="h-4 w-4 text-slate-400" />
               <input
@@ -218,7 +274,7 @@ export function QrScannerModal({ open, snapshot, onClose, onNavigateModule }: Qr
                   setManualCode(e.target.value);
                   setDecodedRaw('');
                 }}
-                placeholder="Ej. QUI-001, MAQ-042 o NE-00012"
+                placeholder="Ej. KALPE:SKU:QUI-001, KALPE:MAQ:PUL-04, NE-00012, OC-00008, FAC-104"
                 className="w-full bg-transparent text-xs font-mono outline-none dark:text-slate-100"
               />
             </div>
@@ -226,6 +282,33 @@ export function QrScannerModal({ open, snapshot, onClose, onNavigateModule }: Qr
 
           {match && (
             <div className="rounded-xl border border-kalpe-teal/40 bg-kalpe-tealSoft/40 p-4 dark:bg-teal-950/30">
+              {match.kind === 'JOIN_CODE' && (
+                <div className="space-y-2 text-xs">
+                  <div className="font-extrabold text-kalpe-teal">CÓDIGO DE INVITACIÓN KALPE · {match.code}</div>
+                  <div className="text-sm font-bold">
+                    {match.invite ? `${match.invite.companyName || match.invite.workspaceName} — Rol ${match.invite.assignedRole}` : 'Código de acceso corporativo'}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void navigator.clipboard.writeText(match.code)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-kalpe-border bg-white px-3 py-1.5 font-bold text-slate-800"
+                    >
+                      <Copy className="h-3.5 w-3.5" /> Copiar Código
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigateModule('team');
+                        onClose();
+                      }}
+                      className="rounded-lg bg-kalpe-teal px-3 py-1.5 font-bold text-white"
+                    >
+                      Ir a Equipo y Códigos
+                    </button>
+                  </div>
+                </div>
+              )}
               {match.kind === 'PRODUCT' && (
                 <div className="space-y-2 text-xs">
                   <div className="font-extrabold text-kalpe-teal">PRODUCTO ENCONTRADO · {match.item.sku}</div>
@@ -302,6 +385,63 @@ export function QrScannerModal({ open, snapshot, onClose, onNavigateModule }: Qr
                   </button>
                 </div>
               )}
+              {match.kind === 'VENDOR_INVOICE' && (
+                <div className="space-y-2 text-xs">
+                  <div className="font-extrabold text-kalpe-teal">FACTURA PROVEEDOR CxP · {match.item.invoiceNumber}</div>
+                  <div className="text-sm font-bold">{match.item.supplierName}</div>
+                  <div className="text-kalpe-inkMuted">
+                    Control: {match.item.controlNumber || '—'} · Total: {formatUsd(match.item.subtotalUsd + match.item.ivaUsd)} · Estado: {match.item.status}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigateModule('finance');
+                      onClose();
+                    }}
+                    className="rounded-lg bg-kalpe-teal px-3 py-1.5 font-bold text-white"
+                  >
+                    Abrir en Administración / CxP
+                  </button>
+                </div>
+              )}
+              {match.kind === 'CLIENT_INVOICE' && (
+                <div className="space-y-2 text-xs">
+                  <div className="font-extrabold text-kalpe-teal">FACTURA CLIENTE CxC · {match.item.invoiceNumber}</div>
+                  <div className="text-sm font-bold">{match.item.clientName}</div>
+                  <div className="text-kalpe-inkMuted">
+                    Total: {formatUsd(match.item.totalUsd)} · Saldo: {formatUsd(Math.max(0, match.item.totalUsd - match.item.collectedUsd))} · Estado: {match.item.status}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigateModule('finance');
+                      onClose();
+                    }}
+                    className="rounded-lg bg-kalpe-teal px-3 py-1.5 font-bold text-white"
+                  >
+                    Abrir en Administración / CxC
+                  </button>
+                </div>
+              )}
+              {match.kind === 'EPP' && (
+                <div className="space-y-2 text-xs">
+                  <div className="font-extrabold text-kalpe-teal">ACTA EPP / UNIFORMES · {match.item.controlNumber}</div>
+                  <div className="text-sm font-bold">{match.item.workerName} ({match.item.workerCedula})</div>
+                  <div className="text-kalpe-inkMuted">
+                    Fecha: {match.item.recordDate || '—'} · Sede: {match.item.workCenter || '—'} · {match.item.quantity} × {match.item.itemDescription}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onNavigateModule('epp');
+                      onClose();
+                    }}
+                    className="rounded-lg bg-kalpe-teal px-3 py-1.5 font-bold text-white"
+                  >
+                    Abrir en EPP y Uniformes
+                  </button>
+                </div>
+              )}
               {match.kind === 'WORKER' && (
                 <div className="space-y-2 text-xs">
                   <div className="font-extrabold text-kalpe-teal">TRABAJADOR · {match.item.cedula}</div>
@@ -309,16 +449,28 @@ export function QrScannerModal({ open, snapshot, onClose, onNavigateModule }: Qr
                   <div className="text-kalpe-inkMuted">
                     Cargo: {match.item.role} · Sede: {match.item.workCenter}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigateModule('hr');
-                      onClose();
-                    }}
-                    className="rounded-lg bg-kalpe-teal px-3 py-1.5 font-bold text-white"
-                  >
-                    Abrir RRHH
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigateModule('epp');
+                        onClose();
+                      }}
+                      className="rounded-lg bg-kalpe-teal px-3 py-1.5 font-bold text-white"
+                    >
+                      Expediente Personal / EPP
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigateModule('hr');
+                        onClose();
+                      }}
+                      className="rounded-lg border border-kalpe-border bg-white px-3 py-1.5 font-bold text-slate-800"
+                    >
+                      Abrir Nómina RRHH
+                    </button>
+                  </div>
                 </div>
               )}
               {match.kind === 'RAW' && (

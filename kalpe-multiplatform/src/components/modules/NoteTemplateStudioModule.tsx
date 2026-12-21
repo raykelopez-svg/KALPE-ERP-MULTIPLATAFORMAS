@@ -241,7 +241,10 @@ export const NoteTemplateStudioModule: React.FC<Props> = ({ db, user, role, snap
           </div>
 
           {/* Vista previa visual rápida con Logo Corporativo real */}
-          <div className="rounded-xl border border-kalpe-border bg-white p-4 text-[11px] text-slate-900 shadow-sm">
+          <div
+            className="rounded-xl border border-kalpe-border bg-white p-4 text-slate-900 shadow-sm"
+            style={{ fontSize: `${Math.round(11 * form.fontScale)}px` }}
+          >
             <div
               className="flex items-start justify-between gap-3 pb-2"
               style={{
@@ -253,7 +256,7 @@ export const NoteTemplateStudioModule: React.FC<Props> = ({ db, user, role, snap
               <div className={`flex items-center gap-2.5 ${form.logoPosition === 'CENTER' ? 'flex-col text-center' : ''}`}>
                 <CompanyLogoBadge company={company} size={Math.max(24, Math.min(64, Math.round(36 * form.logoScale)))} />
                 <div>
-                  <div className="text-sm font-extrabold" style={{ color: form.primaryColorHex }}>{company?.name || 'Kalpe ERP'}</div>
+                  <div className="font-extrabold" style={{ color: form.primaryColorHex, fontSize: `${Math.round(14 * form.fontScale)}px` }}>{company?.name || 'Kalpe ERP'}</div>
                   <div className="text-[10px] text-slate-500">RIF: {company?.rif || 'J-00000000-0'}</div>
                   {form.headerNote && <div className="text-[10px] font-bold" style={{ color: form.accentColorHex }}>{form.headerNote}</div>}
                 </div>
@@ -265,6 +268,29 @@ export const NoteTemplateStudioModule: React.FC<Props> = ({ db, user, role, snap
               </div>
             </div>
             {form.introText && <p className="mt-2 text-[10px] text-slate-600">{form.introText}</p>}
+
+            {/* Tabla de muestra dinámica que responde a showCodes / showPrices */}
+            <div className="mt-2.5 overflow-hidden rounded-lg border border-slate-200">
+              <table className="w-full border-collapse text-left text-[10px]">
+                <thead>
+                  <tr style={{ backgroundColor: form.primaryColorHex, color: '#ffffff' }}>
+                    {form.showCodes && <th className="px-2 py-1">Código</th>}
+                    <th className="px-2 py-1">Descripción</th>
+                    <th className="px-2 py-1 text-right">Cant.</th>
+                    {form.showPrices && <th className="px-2 py-1 text-right">Total USD</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="border-t border-slate-200">
+                    {form.showCodes && <td className="px-2 py-1 font-mono">SKU-001</td>}
+                    <td className="px-2 py-1">Ítem / Servicio de ejemplo oficial</td>
+                    <td className="px-2 py-1 text-right font-mono">2 UND</td>
+                    {form.showPrices && <td className="px-2 py-1 text-right font-mono font-bold">$25.00</td>}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
             {form.legalClause && <div className="mt-2 rounded bg-slate-50 p-2 text-[10px] text-slate-600" style={{ borderLeft: `3px solid ${form.accentColorHex}` }}>{form.legalClause}</div>}
             {form.showSignatures && (
               <div className="mt-5 grid grid-cols-3 gap-3 text-center text-[9px] text-slate-600">

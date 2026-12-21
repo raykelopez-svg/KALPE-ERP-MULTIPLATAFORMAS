@@ -343,6 +343,10 @@ export interface PurchaseRequest {
   paymentBank?: string;
   paymentDate?: string;
   paidAmountUsd?: number;
+  refundUsd?: number;
+  refundRef?: string;
+  refundReason?: string;
+  marketOrderId?: string;
   createdAt?: unknown;
 }
 
@@ -447,6 +451,7 @@ export interface VendorInvoice {
   refundRef?: string;
   refundReason?: string;
   voidReason?: string;
+  items?: DocumentLineItem[];
   notes: string;
   createdAt?: unknown;
 }
@@ -766,6 +771,7 @@ export interface MachineryAsset {
   quantity: number;
   currentLocation: string;
   status: 'OPERATIVA' | 'POR_REPARAR' | 'SIN_REPARACION';
+  photoUrl?: string;
   observations: string;
 }
 
@@ -785,6 +791,7 @@ export interface MachineryMovement {
   receiverName: string;
   dispatcherName: string;
   reason: string;
+  evidenceUrl?: string;
   notes: string;
   createdAt?: unknown;
 }
@@ -913,6 +920,12 @@ export interface SpecialService {
   transportModality?: string;
   estimatedCostUsd: number;
   billedAmountUsd: number;
+  assignedWorkers?: AssignedWorkerRef[];
+  externalWorkersSummary?: string;
+  assignedMachineryIds?: string[];
+  assignedMachinerySummary?: string;
+  reconciliationNotes?: string;
+  closedAt?: string;
   status: 'COTIZADO' | 'PROGRAMADO' | 'EN_EJECUCION' | 'COMPLETADO' | 'FACTURADO' | 'CANCELADO';
   notes: string;
 }
@@ -1136,6 +1149,7 @@ export interface MarketConnection {
   vipDiscountPercent: number;
   approvedCreditDays: number;
   autoSyncPrices: boolean;
+  customPrices?: Record<string, number>;
 }
 
 export interface MarketListing {
@@ -1155,7 +1169,37 @@ export interface MarketListing {
   includesIva?: boolean;
   minQty?: number;
   availability: 'EN_STOCK' | 'BAJO_PEDIDO' | 'AGOTADO';
+  priceValidUntil?: string;
+  linkedProductId?: string;
+  imageUrl?: string;
   active?: boolean;
+  updatedAt?: unknown;
+}
+
+export interface MarketRfqQuote {
+  id: string;
+  rfqId: string;
+  vendorId: string;
+  vendorOwnerUid?: string;
+  vendorName: string;
+  items: Array<{
+    sku: string;
+    description: string;
+    uom: string;
+    quantity: number;
+    unitPriceUsd: number;
+    includesIva?: boolean;
+  }>;
+  subtotalUsd: number;
+  ivaUsd: number;
+  freightUsd: number;
+  totalUsd: number;
+  deliveryDays: number;
+  paymentTerms: string;
+  validUntil: string;
+  notes: string;
+  status: 'ENVIADA' | 'ADJUDICADA' | 'NO_SELECCIONADA' | string;
+  updatedAt?: unknown;
 }
 
 export interface MarketRfq {
@@ -1172,6 +1216,11 @@ export interface MarketRfq {
   buyerName?: string;
   status?: string;
   isOpenMarket?: boolean;
+  invitedVendorIds?: string[];
+  invitedVendorOwnerUids?: string[];
+  awardedVendorId?: string;
+  awardedVendorName?: string;
+  notes?: string;
   totalEstimatedUsd?: number;
   items?: Array<Record<string, unknown>>;
   createdAt?: unknown;
@@ -1182,17 +1231,32 @@ export interface MarketOrder {
   orderCode?: string;
   buyerWorkspaceId?: string;
   buyerName?: string;
+  buyerRif?: string;
+  buyerPurchaseRequestId?: string;
   vendorId?: string;
   vendorOwnerUid?: string;
   vendorName?: string;
   companyId?: string;
   status?: string;
+  items?: Array<{
+    sku?: string;
+    description?: string;
+    uom?: string;
+    quantity?: number;
+    unitPriceUsd?: number;
+  }>;
   subtotalUsd?: number;
   ivaUsd?: number;
   freightUsd?: number;
   totalUsd?: number;
   deliveryAddress?: string;
+  deliveryMapsUrl?: string;
   paymentTerms?: string;
+  vendorInvoiceNumber?: string;
+  vendorControlNumber?: string;
+  buyerRating?: number;
+  buyerRatingNotes?: string;
+  vendorPaymentRating?: 'A_TIEMPO' | 'TARDE';
   notes?: string;
   createdAt?: unknown;
 }

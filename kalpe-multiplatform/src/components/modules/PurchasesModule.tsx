@@ -6,17 +6,22 @@ import {
   Ban,
   Brain,
   CheckCircle2,
+  CreditCard,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   FileSpreadsheet,
   Globe2,
+  MapPin,
   PackageCheck,
   Plus,
   Printer,
+  Route,
   Send,
   Sparkles,
   Store,
+  Tag,
   Trash2,
   Truck,
   XCircle,
@@ -25,6 +30,7 @@ import type {
   DocumentLineItem,
   ErpRole,
   ErpSnapshot,
+  MarketVendor,
   Product,
   PurchaseRequest,
   QuoteDraftDocument,
@@ -33,12 +39,16 @@ import type {
 import {
   createGenericWorkspaceRecord,
   createMarketRfq,
+  createOrUpdateSupplierPrice,
   createPurchaseRequest,
   decidePurchaseRequest,
   deletePurchaseRequest,
   deleteQuoteDraft,
   receivePurchaseRequest,
   saveQuoteDraft,
+  sendPurchaseRequestToMarket,
+  updatePurchaseRequestGerencia,
+  updatePurchaseRequestPaymentRefund,
   updateQuoteDraftStatus,
 } from '../../lib/erpService';
 import {
@@ -48,7 +58,7 @@ import {
   type AiQuoteOptimization,
 } from '../../lib/aiService';
 import {
-  exportRowsToCsv,
+  buildGoogleMapsDirectionsUrl,
   formatQty,
   formatUsd,
   normalizeSearch,
@@ -68,6 +78,8 @@ import {
   TabPills,
   inputCls,
 } from '../UiPrimitives';
+import { InteractiveRouteWebMap, type MapMarkerPoint } from '../tools/InteractiveMapComponents';
+import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -94,6 +106,33 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [createOpen, setCreateOpen] = useState(false);
   const [detailReq, setDetailReq] = useState<PurchaseRequest | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PurchaseRequest | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+
+  // Payment / Refund OC modal
+  const [payOcTarget, setPayOcTarget] = useState<PurchaseRequest | null>(null);
+  const [payMethod, setPayMethod] = useState('TRANSFERENCIA');
+  const [payBank, setPayBank] = useState('');
+  const [payRef, setPayRef] = useState('');
+  const [payDate, setPayDate] = useState(todayIso());
+  const [payAmt, setPayAmt] = useState('0');
+  const [payRefundUsd, setPayRefundUsd] = useState('0');
+  const [payRefundRef, setPayRefundRef] = useState('');
+  const [payRefundReason, setPayRefundReason] = useState('');
+
+  // Edit OC (Gerencia) modal
+  const [editOcTarget, setEditOcTarget] = useState<PurchaseRequest | null>(null);
+
+  // Route planner modal inside Quote Draft
+  const [routePlannerOpen, setRoutePlannerOpen] = useState(false);
+
+  // Quick Supplier Price registration inside Quote Draft
+  const [quickPriceOpen, setQuickPriceOpen] = useState(false);
+  const [qpSku, setQpSku] = useState('');
+  const [qpDesc, setQpDesc] = useState('');
+  const [qpSupId, setQpSupId] = useState('');
+  const [qpPrice, setQpPrice] = useState('');
+  const [qpIva, setQpIva] = useState(false);
+  const [qpPres, setQpPres] = useState('UND');
 
   // AI States
   const [aiReqBusy, setAiReqBusy] = useState(false);
@@ -117,7 +156,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [dItems, setDItems] = useState<QuoteDraftItemPayload[]>([]);
   const [dSkuSearch, setDSkuSearch] = useState('');
 
-  // Create OC state
+  // Create / Edit OC state
   const [ocTitle, setOcTitle] = useState('');
   const [ocSupplierId, setOcSupplierId] = useState('');
   const [ocUrgency, setOcUrgency] = useState<'BAJA' | 'MEDIA' | 'ALTA' | 'CRITICA'>('MEDIA');
@@ -569,27 +608,139 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     ]);
   };
 
+  const openEditOc = (req: PurchaseRequest) => {
+    setEditOcTarget(req);
+    setOcTitle(req.title);
+    setOcSupplierId(req.supplierId || '');
+    setOcUrgency(req.urgency);
+    setOcJust(req.justification || '');
+    setOcItems(req.items.map((x) => ({ ...x })));
+    setCreateOpen(true);
+  };
+
+  const openPayOc = (req: PurchaseRequest) => {
+    setPayOcTarget(req);
+    setPayMethod(req.paymentMethod || 'TRANSFERENCIA');
+    setPayBank(req.paymentBank || '');
+    setPayRef(req.paymentReference || '');
+    setPayDate(req.paymentDate || todayIso());
+    setPayAmt(String(req.paidAmountUsd ?? req.totalUsd));
+    setPayRefundUsd(String(req.refundUsd ?? 0));
+    setPayRefundRef(req.refundRef || '');
+    setPayRefundReason(req.refundReason || '');
+  };
+
+  const findMatchingMarketVendor = (req: PurchaseRequest): MarketVendor | undefined => {
+    const localSup = snapshot.suppliers.find((s) => s.id === req.supplierId);
+    const connectedIds = new Set(snapshot.marketConnections.map((c) => c.vendorId));
+    return snapshot.marketVendors.find(
+      (v) =>
+        v.active &&
+        (connectedIds.has(v.id) || v.id === req.supplierId) &&
+        (v.id === req.supplierId ||
+          (localSup?.rif && v.rif && localSup.rif.toUpperCase() === v.rif.toUpperCase()) ||
+          v.companyName.toLowerCase() === req.supplierName.toLowerCase())
+    );
+  };
+
+  const handleSendOcToMarket = async (req: PurchaseRequest, vendor: MarketVendor) => {
+    if (!company || !wsId) return;
+    setBusy(true);
+    try {
+      const orderCode = await sendPurchaseRequestToMarket(db, wsId, user, role, company, req, vendor);
+      onNotify(`OC ${req.requestCode} enviada a Kálpe Market B2B (${orderCode}) para ${vendor.companyName}.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error enviando OC a Market', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitPayOc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payOcTarget || !wsId) return;
+    setBusy(true);
+    try {
+      await updatePurchaseRequestPaymentRefund(db, wsId, user, role, payOcTarget, {
+        paymentMethod: payMethod,
+        paymentBank: payBank,
+        paymentReference: payRef,
+        paymentDate: payDate,
+        paidAmountUsd: parseFloat(payAmt) || 0,
+        refundUsd: parseFloat(payRefundUsd) || 0,
+        refundRef: payRefundRef,
+        refundReason: payRefundReason,
+      });
+      onNotify(`Pago y reintegro registrados en ${payOcTarget.requestCode}.`);
+      setPayOcTarget(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error guardando pago/reintegro', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitQuickSupplierPrice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wsId || !qpSupId || !qpSku.trim()) return;
+    const sup = snapshot.suppliers.find((s) => s.id === qpSupId);
+    if (!sup) return;
+    setBusy(true);
+    try {
+      const unitPrice = parseFloat(qpPrice) || 0;
+      await createOrUpdateSupplierPrice(db, wsId, user, {
+        productSku: qpSku.trim().toUpperCase(),
+        productDescription: qpDesc.trim() || qpSku.trim().toUpperCase(),
+        supplierId: sup.id,
+        supplierName: sup.name,
+        unitPriceUsd: unitPrice,
+        includesIva: qpIva,
+        presentation: qpPres || 'UND',
+        notes: 'Registrado desde Cotizador de Compras',
+      });
+      onNotify(`Tarifa ${qpSku.toUpperCase()} (${sup.name}) guardada en lista de precios.`);
+      setQuickPriceOpen(false);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error guardando tarifa proveedor', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const submitOc = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!company || !wsId || ocItems.length === 0) return;
     const sup = snapshot.suppliers.find((s) => s.id === ocSupplierId);
     setBusy(true);
     try {
-      const code = await createPurchaseRequest(db, wsId, user, role, company, {
-        title: ocTitle,
-        supplierId: sup?.id || '',
-        supplierName: sup?.name || 'Por definir',
-        urgency: ocUrgency,
-        justification: ocJust,
-        items: ocItems,
-      });
-      onNotify(`Solicitud ${code} creada.`);
+      if (editOcTarget) {
+        await updatePurchaseRequestGerencia(db, wsId, user, role, company, editOcTarget, {
+          title: ocTitle,
+          supplierId: sup?.id || editOcTarget.supplierId || '',
+          supplierName: sup?.name || editOcTarget.supplierName || 'Por definir',
+          urgency: ocUrgency,
+          justification: ocJust,
+          items: ocItems,
+        });
+        onNotify(`OC ${editOcTarget.requestCode} actualizada por Gerencia.`);
+        setEditOcTarget(null);
+      } else {
+        const code = await createPurchaseRequest(db, wsId, user, role, company, {
+          title: ocTitle,
+          supplierId: sup?.id || '',
+          supplierName: sup?.name || 'Por definir',
+          urgency: ocUrgency,
+          justification: ocJust,
+          items: ocItems,
+        });
+        onNotify(`Solicitud ${code} creada.`);
+      }
       setCreateOpen(false);
       setOcTitle('');
       setOcJust('');
       setOcItems([]);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error creando OC', 'error');
+      onNotify(err instanceof Error ? err.message : 'Error guardando OC', 'error');
     } finally {
       setBusy(false);
     }
@@ -621,6 +772,20 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     }
   };
 
+  const routeMapPoints: MapMarkerPoint[] = useMemo(() => {
+    return comparativeSummary
+      .filter((g) => g.sup && (Math.abs(g.sup.latitude || 0) > 0.0001 || Math.abs(g.sup.longitude || 0) > 0.0001))
+      .map((g, idx) => ({
+        id: g.supId,
+        label: g.supName,
+        subLabel: `${g.lines} ítem(s) · ${formatUsd(g.totalLanded)} · ${g.mode}`,
+        lat: g.sup!.latitude ?? 0,
+        lng: g.sup!.longitude ?? 0,
+        tone: g.freeDelivery ? 'done' : 'active',
+        orderNumber: idx + 1,
+      }));
+  }, [comparativeSummary]);
+
   const pendingCount = companyRequests.filter((r) => r.status === 'PENDIENTE').length;
   const approvedCount = companyRequests.filter((r) => r.status === 'APROBADA').length;
   const draftsPending = companyDrafts.filter((d) => d.status === 'EN_PROCESO' || d.status === 'POR_APROBACION').length;
@@ -635,24 +800,10 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                if (tab === 'requests') {
-                  exportRowsToCsv(
-                    `compras_${company?.shortName}.csv`,
-                    ['Código', 'Título', 'Proveedor', 'Estado', 'Total USD'],
-                    filteredRequests.map((r) => [r.requestCode, r.title, r.supplierName, r.status, r.totalUsd.toFixed(2)])
-                  );
-                } else {
-                  exportRowsToCsv(
-                    `cotizaciones_${company?.shortName}.csv`,
-                    ['Código', 'Título', 'Modalidad', 'Estado', 'Líneas', 'Total USD'],
-                    filteredDrafts.map((d) => [d.quoteCode, d.title, d.batchMode, d.status, d.items.length, d.totalUsd.toFixed(2)])
-                  );
-                }
-              }}
-              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
+              onClick={() => setExportOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold hover:border-kalpe-primary"
             >
-              <Download className="h-3.5 w-3.5" /> CSV
+              <Download className="h-3.5 w-3.5" /> Exportar Excel / PDF
             </button>
             <button
               type="button"
@@ -664,7 +815,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             <button
               type="button"
               data-tour-id="purchases_add_fab"
-              onClick={() => { setOcItems([]); setCreateOpen(true); }}
+              onClick={() => { setEditOcTarget(null); setOcTitle(''); setOcJust(''); setOcSupplierId(''); setOcUrgency('MEDIA'); setOcItems([]); setCreateOpen(true); }}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
               <Plus className="h-3.5 w-3.5" /> Nueva OC
@@ -720,16 +871,24 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       {tab === 'requests' && (
         filteredRequests.length === 0 ? <EmptyState title="Sin órdenes de compra" subtitle="Crea una OC manual o genera una desde Cotizador / MRP." /> : (
           <div className="space-y-2.5">
-            {filteredRequests.map((r) => (
+            {filteredRequests.map((r) => {
+              const matchedVendor = r.status === 'APROBADA' && !r.marketOrderId ? findMatchingMarketVendor(r) : undefined;
+              return (
               <div key={r.id} className="flex flex-col justify-between gap-3 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 lg:flex-row lg:items-center">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs font-bold text-kalpe-primary">{r.requestCode}</span>
                     <StatusBadge label={r.status} tone={r.status === 'APROBADA' || r.status === 'RECIBIDA' ? 'emerald' : r.status === 'RECHAZADA' ? 'crimson' : 'amber'} />
                     <StatusBadge label={r.urgency} tone={r.urgency === 'CRITICA' ? 'crimson' : r.urgency === 'ALTA' ? 'amber' : 'neutral'} />
+                    {r.paidAmountUsd ? <StatusBadge label={`Pagado ${formatUsd(r.paidAmountUsd)}`} tone="emerald" /> : null}
+                    {r.refundUsd ? <StatusBadge label={`Reintegro -${formatUsd(r.refundUsd)}`} tone="amber" /> : null}
+                    {r.marketOrderId ? <StatusBadge label="En Market B2B" tone="primary" /> : null}
                   </div>
                   <div className="truncate text-sm font-bold">{r.title}</div>
-                  <div className="text-[11px] text-kalpe-inkMuted">Proveedor: <strong>{r.supplierName}</strong> · Solicita: {r.requesterName} · {r.items.length} ítem(s)</div>
+                  <div className="text-[11px] text-kalpe-inkMuted">
+                    Proveedor: <strong>{r.supplierName}</strong> · Solicita: {r.requesterName} · {r.items.length} ítem(s)
+                    {r.paymentReference ? ` · Ref Pago: ${r.paymentReference}` : ''}
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="mr-2 text-right font-mono">
@@ -747,6 +906,37 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   >
                     <Eye className="h-3.5 w-3.5" /> Detalle / IA
                   </button>
+                  {(r.status === 'PENDIENTE' || r.status === 'APROBADA') && (
+                    <button
+                      type="button"
+                      onClick={() => openEditOc(r)}
+                      className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1.5 text-[11px] font-bold hover:border-kalpe-primary"
+                      title="Editar OC (Gerencia)"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" /> Editar
+                    </button>
+                  )}
+                  {(r.status === 'APROBADA' || r.status === 'RECIBIDA') && (
+                    <button
+                      type="button"
+                      onClick={() => openPayOc(r)}
+                      className="flex items-center gap-1 rounded-lg border border-kalpe-emerald/60 px-2.5 py-1.5 text-[11px] font-bold text-kalpe-emerald"
+                      title="Registrar Pago o Reintegro"
+                    >
+                      <CreditCard className="h-3.5 w-3.5" /> Pago / Reintegro
+                    </button>
+                  )}
+                  {matchedVendor && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSendOcToMarket(r, matchedVendor)}
+                      className="flex items-center gap-1 rounded-lg border border-kalpe-teal/60 px-2.5 py-1.5 text-[11px] font-bold text-kalpe-teal"
+                      title={`Enviar directamente a ${matchedVendor.companyName} en Kálpe Market`}
+                    >
+                      <Globe2 className="h-3.5 w-3.5" /> Enviar a Market
+                    </button>
+                  )}
                   <button type="button" onClick={() => printPurchaseOrderDocument(r, company, bcvRate, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border p-2" title="Imprimir OC"><Printer className="h-3.5 w-3.5" /></button>
                   {r.status === 'PENDIENTE' && (
                     <>
@@ -760,7 +950,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   <button type="button" onClick={() => setDeleteTarget(r)} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
                 </div>
               </div>
-            ))}
+            );})}
           </div>
         )
       )}
@@ -903,6 +1093,30 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
               </button>
               <button type="button" onClick={consolidateSingleSupplierInDraft} className="rounded-lg border border-kalpe-teal/60 px-2.5 py-1 font-bold text-kalpe-teal">
                 Proveedor Único
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const firstItem = dItems[0];
+                  setQpSku(firstItem?.sku || '');
+                  setQpDesc(firstItem?.description || '');
+                  setQpSupId(snapshot.suppliers[0]?.id || '');
+                  setQpPrice('');
+                  setQpIva(false);
+                  setQpPres(firstItem?.uom || 'UND');
+                  setQuickPriceOpen(true);
+                }}
+                className="flex items-center gap-1 rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1 font-bold hover:border-kalpe-primary"
+              >
+                <Tag className="h-3.5 w-3.5" /> + Precio Proveedor
+              </button>
+              <button
+                type="button"
+                disabled={comparativeSummary.length === 0}
+                onClick={() => setRoutePlannerOpen(true)}
+                className="flex items-center gap-1 rounded-lg border border-kalpe-emerald/60 px-2.5 py-1 font-bold text-kalpe-emerald disabled:opacity-50"
+              >
+                <Route className="h-3.5 w-3.5" /> Ruta de Compra
               </button>
               <button
                 type="button"
@@ -1167,8 +1381,8 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         )}
       </ModalDialog>
 
-      {/* Create OC Modal */}
-      <ModalDialog open={createOpen} title="Nueva Solicitud / Orden de Compra" size="xl" onClose={() => setCreateOpen(false)}>
+      {/* Create / Edit OC Modal */}
+      <ModalDialog open={createOpen} title={editOcTarget ? `Editar OC (Gerencia) — ${editOcTarget.requestCode}` : 'Nueva Solicitud / Orden de Compra'} size="xl" onClose={() => { setCreateOpen(false); setEditOcTarget(null); }}>
         <form onSubmit={submitOc} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Título de la compra *"><input required value={ocTitle} onChange={(e) => setOcTitle(e.target.value)} className={inputCls} /></Field>
@@ -1212,11 +1426,154 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             </div>
           </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-5 py-2 text-xs font-bold text-kalpe-primaryInk">{busy ? 'Creando...' : 'Crear Solicitud OC'}</button>
+            <button type="button" onClick={() => { setCreateOpen(false); setEditOcTarget(null); }} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-5 py-2 text-xs font-bold text-kalpe-primaryInk">{busy ? 'Guardando...' : editOcTarget ? 'Guardar Cambios OC' : 'Crear Solicitud OC'}</button>
           </div>
         </form>
       </ModalDialog>
+
+      {/* Pago / Reintegro OC Modal */}
+      <ModalDialog open={Boolean(payOcTarget)} title={`Pago y Reintegro — ${payOcTarget?.requestCode || ''}`} size="md" onClose={() => setPayOcTarget(null)}>
+        {payOcTarget && (
+          <form onSubmit={submitPayOc} className="space-y-3 text-xs">
+            <div className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-2.5">
+              Proveedor: <strong>{payOcTarget.supplierName}</strong> · Total OC: <strong>{formatUsd(payOcTarget.totalUsd)}</strong>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Método de Pago">
+                <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} className={inputCls}>
+                  <option value="TRANSFERENCIA">Transferencia</option>
+                  <option value="PAGO_MOVIL">Pago Móvil</option>
+                  <option value="ZELLE">Zelle</option>
+                  <option value="EFECTIVO_USD">Efectivo USD</option>
+                  <option value="EFECTIVO_BS">Efectivo Bs</option>
+                </select>
+              </Field>
+              <Field label="Banco / Plataforma"><input value={payBank} onChange={(e) => setPayBank(e.target.value)} placeholder="Banesco / Mercantil / Zelle" className={inputCls} /></Field>
+              <Field label="Referencia Pago"><input value={payRef} onChange={(e) => setPayRef(e.target.value)} className={inputCls} /></Field>
+              <Field label="Fecha Pago"><input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} className={inputCls} /></Field>
+              <Field label="Monto Pagado USD"><input type="number" step="0.01" value={payAmt} onChange={(e) => setPayAmt(e.target.value)} className={inputCls} /></Field>
+              <Field label="Reintegro / Devolución USD"><input type="number" step="0.01" value={payRefundUsd} onChange={(e) => setPayRefundUsd(e.target.value)} className={inputCls} /></Field>
+              <Field label="Ref. Reintegro"><input value={payRefundRef} onChange={(e) => setPayRefundRef(e.target.value)} className={inputCls} /></Field>
+              <Field label="Motivo Reintegro"><input value={payRefundReason} onChange={(e) => setPayRefundReason(e.target.value)} placeholder="Diferencia de precio / faltante" className={inputCls} /></Field>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPayOcTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2">Cancelar</button>
+              <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-emerald px-4 py-2 font-bold text-white">Guardar Pago / Reintegro</button>
+            </div>
+          </form>
+        )}
+      </ModalDialog>
+
+      {/* Quick Supplier Price Modal inside Quote Builder */}
+      <ModalDialog open={quickPriceOpen} title="Registrar Precio de Proveedor Rápido" size="sm" onClose={() => setQuickPriceOpen(false)}>
+        <form onSubmit={submitQuickSupplierPrice} className="space-y-3 text-xs">
+          <Field label="SKU Producto *">
+            <input required value={qpSku} onChange={(e) => { setQpSku(e.target.value); const p = allQuotableProducts.find((x) => x.sku.toUpperCase() === e.target.value.toUpperCase()); if (p) setQpDesc(p.description); }} list="kalpe_quotable_skus" className={inputCls} />
+            <datalist id="kalpe_quotable_skus">
+              {allQuotableProducts.map((p) => <option key={p.id} value={p.sku}>{p.description}</option>)}
+            </datalist>
+          </Field>
+          <Field label="Descripción"><input value={qpDesc} onChange={(e) => setQpDesc(e.target.value)} className={inputCls} /></Field>
+          <Field label="Proveedor *">
+            <select required value={qpSupId} onChange={(e) => setQpSupId(e.target.value)} className={inputCls}>
+              <option value="">-- Seleccionar proveedor --</option>
+              {snapshot.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Precio Unit. USD *"><input required type="number" step="0.0001" min="0.0001" value={qpPrice} onChange={(e) => setQpPrice(e.target.value)} className={inputCls} /></Field>
+            <Field label="Presentación"><input value={qpPres} onChange={(e) => setQpPres(e.target.value)} className={inputCls} /></Field>
+          </div>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={qpIva} onChange={(e) => setQpIva(e.target.checked)} /> El precio incluye IVA (16%)</label>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setQuickPriceOpen(false)} className="rounded-xl border border-kalpe-border px-4 py-2">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk">Guardar Tarifa</button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Route Planner Modal for Quote Draft Suppliers */}
+      <ModalDialog open={routePlannerOpen} title="Planificador de Ruta de Compra Multi-Proveedor" size="xl" onClose={() => setRoutePlannerOpen(false)}>
+        <div className="space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3">
+            <div>
+              <div className="font-bold">Proveedores en la cotización ({comparativeSummary.length}) · Georreferenciados ({routeMapPoints.length})</div>
+              <div className="text-[11px] text-kalpe-inkMuted">Origen: {company?.name || 'Sede'} {company?.latitude ? `(${company.latitude.toFixed(4)}, ${(company.longitude ?? 0).toFixed(4)})` : '(Sin coordenadas sede)'}</div>
+            </div>
+            {routeMapPoints.length > 0 && (
+              <a
+                href={buildGoogleMapsDirectionsUrl(
+                  company?.latitude || 0,
+                  company?.longitude || 0,
+                  routeMapPoints.map((pt) => ({ lat: pt.lat, lng: pt.lng, address: pt.label }))
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 font-bold text-kalpe-primaryInk"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> Abrir Ruta en Google Maps
+              </a>
+            )}
+          </div>
+          {routeMapPoints.length > 0 ? (
+            <InteractiveRouteWebMap
+              originLat={company?.latitude || 0}
+              originLng={company?.longitude || 0}
+              originLabel={company?.name || 'Almacén'}
+              points={routeMapPoints}
+              heightClass="h-80"
+            />
+          ) : (
+            <div className="rounded-xl border border-kalpe-amber/40 bg-kalpe-amber-soft/30 p-4 text-center text-kalpe-amber">
+              <MapPin className="mx-auto mb-1 h-5 w-5" />
+              Ninguno de los proveedores asignados tiene coordenadas GPS guardadas. Edita el proveedor en Catálogos → Proveedores para fijar su Pin en el mapa.
+            </div>
+          )}
+          <div className="grid gap-2 sm:grid-cols-2">
+            {comparativeSummary.map((g, idx) => (
+              <div key={g.supId} className="flex items-center justify-between rounded-xl border border-kalpe-border p-2.5">
+                <div>
+                  <div className="font-bold">{idx + 1}. {g.supName}</div>
+                  <div className="text-[10px] text-kalpe-inkMuted">{g.sup?.address || 'Sin dirección'} · {g.mode} · {g.sup?.distanceKm || 0} km</div>
+                </div>
+                <div className="font-mono font-bold text-kalpe-primary">{formatUsd(g.totalLanded)}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </ModalDialog>
+
+      <UniversalExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title={tab === 'requests' ? 'Órdenes de Compra (OC)' : 'Borradores de Cotización'}
+        subtitle={`Empresa: ${company?.name || ''}`}
+        fileBaseName={tab === 'requests' ? `compras_oc_${company?.shortName || 'kalpe'}` : `cotizaciones_${company?.shortName || 'kalpe'}`}
+        company={company}
+        headers={
+          tab === 'requests'
+            ? ['Código', 'Título', 'Proveedor', 'Urgencia', 'Estado', 'Subtotal USD', 'IVA USD', 'Total USD', 'Pagado USD']
+            : ['Código', 'Título', 'Modalidad', 'Estado', 'Líneas', 'Subtotal USD', 'IVA USD', 'Total USD']
+        }
+        rows={
+          tab === 'requests'
+            ? filteredRequests.map((r) => [r.requestCode, r.title, r.supplierName, r.urgency, r.status, r.subtotalUsd.toFixed(2), r.ivaUsd.toFixed(2), r.totalUsd.toFixed(2), (r.paidAmountUsd || 0).toFixed(2)])
+            : filteredDrafts.map((d) => [d.quoteCode, d.title, d.batchMode, d.status, d.items.length, d.subtotalUsd.toFixed(2), d.ivaUsd.toFixed(2), d.totalUsd.toFixed(2)])
+        }
+        multiSheets={[
+          {
+            name: 'Ordenes_Compra',
+            headers: ['Código', 'Título', 'Proveedor', 'Urgencia', 'Estado', 'Subtotal USD', 'IVA USD', 'Total USD', 'Pagado USD'],
+            rows: filteredRequests.map((r) => [r.requestCode, r.title, r.supplierName, r.urgency, r.status, r.subtotalUsd.toFixed(2), r.ivaUsd.toFixed(2), r.totalUsd.toFixed(2), (r.paidAmountUsd || 0).toFixed(2)]),
+          },
+          {
+            name: 'Cotizaciones',
+            headers: ['Código', 'Título', 'Modalidad', 'Estado', 'Líneas', 'Subtotal USD', 'IVA USD', 'Total USD'],
+            rows: filteredDrafts.map((d) => [d.quoteCode, d.title, d.batchMode, d.status, d.items.length, d.subtotalUsd.toFixed(2), d.ivaUsd.toFixed(2), d.totalUsd.toFixed(2)]),
+          },
+        ]}
+      />
 
       {/* Reject Quote Draft Reason Modal */}
       <ModalDialog open={Boolean(rejectDraftTarget)} title={`Rechazar ${rejectDraftTarget?.quoteCode || ''}`} size="sm" onClose={() => setRejectDraftTarget(null)}>

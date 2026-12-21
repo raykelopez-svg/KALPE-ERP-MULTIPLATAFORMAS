@@ -9,9 +9,11 @@ import {
   ClipboardCheck,
   Download,
   Edit3,
+  ExternalLink,
   MapPin,
   Plus,
   Printer,
+  Route,
   Trash2,
   UserCheck,
   Wand2,
@@ -32,7 +34,7 @@ import {
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
 import {
-  exportRowsToCsv,
+  buildGoogleMapsDirectionsUrl,
   getCompanyScopedWorkers,
   normalizeSearch,
   nowTimeHm,
@@ -52,6 +54,8 @@ import {
   TabPills,
   inputCls,
 } from '../UiPrimitives';
+import { InteractiveRouteWebMap, type MapMarkerPoint } from '../tools/InteractiveMapComponents';
+import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -105,6 +109,8 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
   const [filterBySelectedDay, setFilterBySelectedDay] = useState(false);
   const [clearMonthOpen, setClearMonthOpen] = useState(false);
   const [batchModal, setBatchModal] = useState(false);
+  const [dailyRouteModal, setDailyRouteModal] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   // Modals
   const [supModal, setSupModal] = useState(false);
@@ -258,6 +264,34 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
     () => schedules.filter((s) => s.scheduledVisitDate === selectedCalDay),
     [schedules, selectedCalDay]
   );
+
+  const dailyRoutePoints: MapMarkerPoint[] = useMemo(() => {
+    const pts: MapMarkerPoint[] = [];
+    selectedDayItems.forEach((it, idx) => {
+      const cl = clients.find((c) => c.id === it.clientId || normalizeSearch(c.name) === normalizeSearch(it.clientName));
+      if (cl && (Math.abs(cl.latitude || 0) > 0.0001 || Math.abs(cl.longitude || 0) > 0.0001)) {
+        pts.push({
+          id: it.id,
+          label: it.clientName,
+          subLabel: `${it.scheduledTimeRange || it.shift} · ${it.activityType || it.areaName} (${it.leaderName || 'Líder'})`,
+          lat: cl.latitude ?? 0,
+          lng: cl.longitude ?? 0,
+          tone: it.status === 'EJECUTADO' ? 'done' : it.status === 'EN_PROCESO' ? 'active' : 'pending',
+          orderNumber: idx + 1,
+        });
+      }
+    });
+    return pts;
+  }, [selectedDayItems, clients]);
+
+  const toggleWorkerInClOps = (fullName: string) => {
+    const list = clOps.split(',').map((s) => s.trim()).filter(Boolean);
+    const exists = list.some((n) => n.toUpperCase() === fullName.toUpperCase());
+    const next = exists
+      ? list.filter((n) => n.toUpperCase() !== fullName.toUpperCase())
+      : [...list, fullName];
+    setClOps(next.join(', '));
+  };
 
   const avgAttendance = useMemo(() => {
     const totalA = supervisions.reduce((s, r) => s + (r.assignedOperators || 0), 0);
@@ -502,40 +536,29 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
               </button>
             )}
             {tab === 'cleaning' && (
-              <button
-                type="button"
-                onClick={openBatchModal}
-                className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
-              >
-                <Wand2 className="h-3.5 w-3.5" /> Generar Cronograma Mensual
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setDailyRouteModal(true)}
+                  className="flex items-center gap-1.5 rounded-xl border border-kalpe-emerald/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-emerald"
+                >
+                  <Route className="h-3.5 w-3.5" /> Ver Ruta Diaria en Mapa
+                </button>
+                <button
+                  type="button"
+                  onClick={openBatchModal}
+                  className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+                >
+                  <Wand2 className="h-3.5 w-3.5" /> Generar Cronograma Mensual
+                </button>
+              </>
             )}
             <button
               type="button"
-              onClick={() => {
-                if (tab === 'supervision') {
-                  exportRowsToCsv(
-                    `supervision_${company?.shortName}.csv`,
-                    ['Fecha', 'Cliente', 'Líder', 'Turno', 'Presentes', 'Asignados', 'Estado', 'Incidencias'],
-                    filteredSup.map((s) => [s.reportDate, s.clientName, s.leaderName, s.shift, s.presentOperators, s.assignedOperators, s.serviceStatus, s.incidents])
-                  );
-                } else if (tab === 'attendance') {
-                  exportRowsToCsv(
-                    `asistencia_${company?.shortName}.csv`,
-                    ['Fecha', 'Cédula', 'Trabajador', 'Sede', 'Entrada', 'Salida', 'Backup', 'Estado'],
-                    filteredAtt.map((a) => [a.attendanceDate, a.workerCedula, a.workerName, a.clientName, a.checkInTime, a.checkOutTime, a.isBackup ? 'SI' : 'NO', a.status])
-                  );
-                } else {
-                  exportRowsToCsv(
-                    `cronograma_limpieza_${company?.shortName}.csv`,
-                    ['Fecha', 'Cliente', 'Área', 'Actividad', 'Frecuencia', 'Días', 'Líder', 'Cobertura', 'Estado'],
-                    filteredCln.map((c) => [c.scheduledVisitDate || '', c.clientName, c.areaName, c.taskDescription, c.frequency, c.dayOfWeek, c.leaderName, c.coverageStatus, c.status])
-                  );
-                }
-              }}
-              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
+              onClick={() => setExportOpen(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold hover:border-kalpe-primary"
             >
-              <Download className="h-3.5 w-3.5" /> CSV
+              <Download className="h-3.5 w-3.5" /> Exportar Excel / PDF
             </button>
             <button
               type="button"
@@ -1255,7 +1278,35 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
           </div>
 
           <Field label="Tarea / Descripción *"><input required minLength={2} value={clTask} onChange={(e) => setClTask(e.target.value)} className={inputCls} /></Field>
-          <Field label="Operarios asignados"><input value={clOps} onChange={(e) => setClOps(e.target.value)} className={inputCls} /></Field>
+          <Field label="Operarios asignados (selecciona personal o edita)">
+            <div className="space-y-2">
+              {scopedWorkers.length > 0 && (
+                <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-2">
+                  {scopedWorkers.slice(0, 60).map((w) => {
+                    const selected = clOps
+                      .split(',')
+                      .map((s) => s.trim().toUpperCase())
+                      .includes(w.fullName.toUpperCase());
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => toggleWorkerInClOps(w.fullName)}
+                        className={`rounded-lg border px-2 py-1 text-[10px] font-bold transition ${
+                          selected
+                            ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk'
+                            : 'border-kalpe-border bg-kalpe-surface hover:border-kalpe-primary'
+                        }`}
+                      >
+                        {selected ? '✓ ' : '+ '}{w.fullName}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <input value={clOps} onChange={(e) => setClOps(e.target.value)} placeholder="Nombres separados por coma (ej: JUAN PEREZ, MARIA GOMEZ)" className={inputCls} />
+            </div>
+          </Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Estado">
               <select value={clStatus} onChange={(e) => setClStatus(e.target.value as CleaningScheduleItem['status'])} className={inputCls}>
@@ -1308,6 +1359,71 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
             })
             .finally(() => setBusy(false));
         }}
+      />
+
+      {/* Daily Route Map Modal */}
+      <ModalDialog open={dailyRouteModal} title={`Ruta Diaria de Visitas — ${selectedCalDay}`} size="xl" onClose={() => setDailyRouteModal(false)}>
+        <div className="space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3">
+            <div>
+              <div className="font-bold">{selectedDayItems.length} visitas programadas · {dailyRoutePoints.length} sedes con coordenadas GPS</div>
+              <div className="text-[11px] text-kalpe-inkMuted">Cambia el día en el calendario para inspeccionar la ruta de otra fecha.</div>
+            </div>
+            {dailyRoutePoints.length > 0 && (
+              <a
+                href={buildGoogleMapsDirectionsUrl(
+                  company?.latitude || 0,
+                  company?.longitude || 0,
+                  dailyRoutePoints.map((pt) => ({ lat: pt.lat, lng: pt.lng, address: pt.label }))
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 font-bold text-kalpe-primaryInk"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> Abrir Ruta en Google Maps
+              </a>
+            )}
+          </div>
+          {dailyRoutePoints.length > 0 ? (
+            <InteractiveRouteWebMap
+              originLat={company?.latitude || 0}
+              originLng={company?.longitude || 0}
+              originLabel={company?.name || 'Base'}
+              points={dailyRoutePoints}
+              heightClass="h-80"
+            />
+          ) : (
+            <EmptyState title="Sin paradas georreferenciadas para este día" subtitle="Asegúrate de que las sedes programadas tengan su Pin GPS guardado en Catálogos → Clientes / Sedes." />
+          )}
+        </div>
+      </ModalDialog>
+
+      <UniversalExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title={tab === 'supervision' ? 'Supervisión de Líderes' : tab === 'attendance' ? 'Control de Asistencia' : 'Cronograma de Operaciones'}
+        subtitle={`Empresa: ${company?.name || ''}`}
+        fileBaseName={`operaciones_${tab}_${company?.shortName || 'kalpe'}`}
+        company={company}
+        headers={
+          tab === 'supervision'
+            ? ['Fecha', 'Cliente', 'Líder', 'Turno', 'Presentes', 'Asignados', 'Estado', 'Incidencias']
+            : tab === 'attendance'
+              ? ['Fecha', 'Cédula', 'Trabajador', 'Sede', 'Entrada', 'Salida', 'Backup', 'Estado']
+              : ['Fecha', 'Cliente', 'Área', 'Actividad', 'Frecuencia', 'Días', 'Líder', 'Operarios', 'Estado']
+        }
+        rows={
+          tab === 'supervision'
+            ? filteredSup.map((s) => [s.reportDate, s.clientName, s.leaderName, s.shift, s.presentOperators, s.assignedOperators, s.serviceStatus, s.incidents])
+            : tab === 'attendance'
+              ? filteredAtt.map((a) => [a.attendanceDate, a.workerCedula, a.workerName, a.clientName, a.checkInTime, a.checkOutTime, a.isBackup ? 'SI' : 'NO', a.status])
+              : filteredCln.map((c) => [c.scheduledVisitDate || '', c.clientName, c.areaName, c.taskDescription, c.frequency, c.dayOfWeek, c.leaderName, c.assignedOperatorNames || '', c.status])
+        }
+        multiSheets={[
+          { name: 'Supervision', headers: ['Fecha', 'Cliente', 'Líder', 'Turno', 'Presentes', 'Asignados', 'Estado', 'Incidencias'], rows: filteredSup.map((s) => [s.reportDate, s.clientName, s.leaderName, s.shift, s.presentOperators, s.assignedOperators, s.serviceStatus, s.incidents]) },
+          { name: 'Asistencia', headers: ['Fecha', 'Cédula', 'Trabajador', 'Sede', 'Entrada', 'Salida', 'Backup', 'Estado'], rows: filteredAtt.map((a) => [a.attendanceDate, a.workerCedula, a.workerName, a.clientName, a.checkInTime, a.checkOutTime, a.isBackup ? 'SI' : 'NO', a.status]) },
+          { name: 'Cronograma', headers: ['Fecha', 'Cliente', 'Área', 'Actividad', 'Frecuencia', 'Días', 'Líder', 'Operarios', 'Estado'], rows: filteredCln.map((c) => [c.scheduledVisitDate || '', c.clientName, c.areaName, c.taskDescription, c.frequency, c.dayOfWeek, c.leaderName, c.assignedOperatorNames || '', c.status]) },
+        ]}
       />
     </div>
   );

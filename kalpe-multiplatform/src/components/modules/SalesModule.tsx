@@ -10,12 +10,13 @@ import {
   MapPin,
   Plus,
   Printer,
+  Receipt,
   Send,
   Sparkles,
   Trash2,
   Zap,
 } from 'lucide-react';
-import type { DirectoryContact, ErpRole, ErpSnapshot, Product, SalesOpportunity } from '../../lib/types';
+import type { DirectoryContact, ErpModuleId, ErpRole, ErpSnapshot, Product, SalesOpportunity } from '../../lib/types';
 import {
   createGenericWorkspaceRecord,
   createMarketRfq,
@@ -25,7 +26,6 @@ import {
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
 import {
-  exportRowsToCsv,
   formatUsd,
   normalizeSearch,
   printSalesProposalDocument,
@@ -43,6 +43,7 @@ import {
   inputCls,
 } from '../UiPrimitives';
 import { LocationPinPickerModal } from '../tools/InteractiveMapComponents';
+import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -50,11 +51,12 @@ interface Props {
   role: ErpRole;
   snapshot: ErpSnapshot;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  onNavigate?: (id: ErpModuleId) => void;
 }
 
 type QuotedLine = NonNullable<SalesOpportunity['quotedItems']>[number];
 
-export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }) => {
+export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, onNavigate }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
@@ -63,8 +65,14 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('TODOS');
   const [modalOpen, setModalOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [mapPickerOpen, setMapPickerOpen] = useState(false);
   const [editing, setEditing] = useState<SalesOpportunity | null>(null);
+  const [previewOpp, setPreviewOpp] = useState<SalesOpportunity | null>(null);
+  const [pvPaymentTerms, setPvPaymentTerms] = useState('');
+  const [pvCloseDate, setPvCloseDate] = useState('');
+  const [pvScope, setPvScope] = useState('');
+  const [pvNotes, setPvNotes] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<SalesOpportunity | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -375,6 +383,41 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
     }
   };
 
+  const openPdfPreview = (o: SalesOpportunity) => {
+    setPreviewOpp(o);
+    setPvPaymentTerms(o.paymentTerms || 'CONTADO');
+    setPvCloseDate(o.expectedCloseDate || todayIso());
+    setPvScope(o.scopeDescription || '');
+    setPvNotes(o.notes || '');
+  };
+
+  const handleConfirmPdfPrint = async (saveChanges: boolean) => {
+    if (!previewOpp) return;
+    const updatedOpp: SalesOpportunity = {
+      ...previewOpp,
+      paymentTerms: pvPaymentTerms.trim(),
+      expectedCloseDate: pvCloseDate,
+      scopeDescription: pvScope.trim(),
+      notes: pvNotes.trim(),
+    };
+    if (saveChanges && wsId) {
+      setBusy(true);
+      try {
+        await updateGenericWorkspaceRecord(db, wsId, 'sales_opportunities', previewOpp.id, {
+          paymentTerms: updatedOpp.paymentTerms,
+          expectedCloseDate: updatedOpp.expectedCloseDate,
+          scopeDescription: updatedOpp.scopeDescription,
+          notes: updatedOpp.notes,
+        });
+        onNotify(`Condiciones de ${previewOpp.proposalCode} guardadas.`);
+      } finally {
+        setBusy(false);
+      }
+    }
+    printSalesProposalDocument(updatedOpp, company, bcvRate, snapshot.noteTemplates);
+    setPreviewOpp(null);
+  };
+
   return (
     <div className="space-y-4">
       <SectionHeader
@@ -384,26 +427,10 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() =>
-                exportRowsToCsv(
-                  `ventas_${company?.shortName || 'kalpe'}.csv`,
-                  ['Código', 'Cliente', 'RIF', 'Tipo', 'Etapa', 'Monto USD', 'MRR USD', 'Margen %', 'Cierre Est.'],
-                  filteredOpps.map((o) => [
-                    o.proposalCode,
-                    o.clientName,
-                    o.clientRif || '',
-                    o.opportunityType,
-                    o.stage,
-                    o.estimatedAmountUsd.toFixed(2),
-                    (o.monthlyRecurringUsd || 0).toFixed(2),
-                    o.marginPercent ?? 0,
-                    o.expectedCloseDate || '',
-                  ])
-                )
-              }
+              onClick={() => setExportOpen(true)}
               className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
             >
-              <Download className="h-3.5 w-3.5" /> CSV
+              <Download className="h-3.5 w-3.5" /> Exportar
             </button>
             <button
               type="button"
@@ -483,7 +510,7 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
                     <div className="text-sm font-bold">{formatUsd(o.estimatedAmountUsd)}</div>
                     {o.monthlyRecurringUsd > 0 && <div className="text-[10px] text-kalpe-emerald">MRR {formatUsd(o.monthlyRecurringUsd)}</div>}
                   </div>
-                  <button type="button" onClick={() => printSalesProposalDocument(o, company, bcvRate, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border p-1.5" title="PDF Propuesta"><Printer className="h-3.5 w-3.5" /></button>
+                  <button type="button" onClick={() => openPdfPreview(o)} className="rounded-lg border border-kalpe-border p-1.5" title="Vista Previa Editable / PDF"><Printer className="h-3.5 w-3.5" /></button>
                   {(o.quotedItems?.length || 0) > 0 && (
                     <>
                       <button type="button" disabled={busy} onClick={() => void sendToPurchases(o)} className="flex items-center gap-1 rounded-lg border border-kalpe-primary px-2 py-1.5 text-[11px] font-bold text-kalpe-primary" title="Enviar a Compras"><Send className="h-3 w-3" /> Compras</button>
@@ -496,7 +523,14 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
                     </button>
                   )}
                   {o.stage === 'GANADO' && (
-                    <button type="button" disabled={busy} onClick={() => void sendToSpecialService(o)} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2 py-1.5 text-[11px] font-bold text-white" title="Crear Servicio Especial"><Sparkles className="h-3 w-3" /> Serv. Especial</button>
+                    <>
+                      {onNavigate && (
+                        <button type="button" onClick={() => onNavigate('finance')} className="flex items-center gap-1 rounded-lg border border-kalpe-emerald/60 bg-kalpe-surface px-2 py-1.5 text-[11px] font-bold text-kalpe-emerald" title="Abrir Facturación CxC en Administración">
+                          <Receipt className="h-3 w-3" /> Facturar en Admin.
+                        </button>
+                      )}
+                      <button type="button" disabled={busy} onClick={() => void sendToSpecialService(o)} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2 py-1.5 text-[11px] font-bold text-white" title="Crear Servicio Especial"><Sparkles className="h-3 w-3" /> Serv. Especial</button>
+                    </>
                   )}
                   <button type="button" onClick={() => openForm(o)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
                   <button type="button" onClick={() => setDeleteTarget(o)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
@@ -633,6 +667,70 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
           setClientMapsUrl(picked.mapsUrl);
           setMapPickerOpen(false);
         }}
+      />
+
+      {/* Editable PDF Preview Modal */}
+      <ModalDialog
+        open={Boolean(previewOpp)}
+        title={`Vista Previa PDF Editable — ${previewOpp?.proposalCode || ''}`}
+        subtitle={previewOpp ? `${previewOpp.clientName} · Total ${formatUsd(previewOpp.estimatedAmountUsd)}` : ''}
+        size="md"
+        onClose={() => setPreviewOpp(null)}
+      >
+        {previewOpp && (
+          <div className="space-y-3 text-xs">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Condiciones de Pago">
+                <input value={pvPaymentTerms} onChange={(e) => setPvPaymentTerms(e.target.value)} className={inputCls} />
+              </Field>
+              <Field label="Vigencia / Fecha de Cierre">
+                <input type="date" value={pvCloseDate} onChange={(e) => setPvCloseDate(e.target.value)} className={inputCls} />
+              </Field>
+            </div>
+            <Field label="Alcance Comercial en PDF">
+              <textarea rows={2} value={pvScope} onChange={(e) => setPvScope(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Notas / Cláusulas de la Propuesta">
+              <textarea rows={2} value={pvNotes} onChange={(e) => setPvNotes(e.target.value)} className={inputCls} />
+            </Field>
+            <div className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3 text-[11px]">
+              <div><strong>Ítems incluidos:</strong> {previewOpp.quotedItems?.length || 0} líneas</div>
+              <div><strong>Monto Oferta:</strong> {formatUsd(previewOpp.estimatedAmountUsd)} {previewOpp.monthlyRecurringUsd > 0 ? `· MRR ${formatUsd(previewOpp.monthlyRecurringUsd)}` : ''}</div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setPreviewOpp(null)} className="rounded-xl border border-kalpe-border px-3.5 py-2">Cancelar</button>
+              <button type="button" disabled={busy} onClick={() => void handleConfirmPdfPrint(false)} className="rounded-xl border border-kalpe-primary px-3.5 py-2 font-bold text-kalpe-primary">Solo Imprimir PDF</button>
+              <button type="button" disabled={busy} onClick={() => void handleConfirmPdfPrint(true)} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk">
+                <Printer className="h-3.5 w-3.5" /> Guardar y Generar PDF
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
+
+      <UniversalExportModal
+        open={exportOpen}
+        title="Exportación de Ventas y Licitaciones"
+        subtitle={`Propuestas comerciales, márgenes, MRR y pipeline activo de ${company?.name || ''}`}
+        company={company}
+        fileBaseName={`ventas_${company?.shortName || 'kalpe'}`}
+        headers={['Código', 'Cliente', 'RIF', 'Tipo', 'Etapa', 'Monto USD', 'Costo Base USD', 'Margen %', 'MRR USD', 'Prob. %', 'Condiciones', 'Cierre Est.']}
+        rows={filteredOpps.map((o) => [
+          o.proposalCode,
+          o.clientName,
+          o.clientRif || '',
+          o.opportunityType,
+          o.stage,
+          Number(o.estimatedAmountUsd.toFixed(2)),
+          Number((o.costBaseUsd || 0).toFixed(2)),
+          o.marginPercent ?? 0,
+          Number((o.monthlyRecurringUsd || 0).toFixed(2)),
+          o.probabilityPercent,
+          o.paymentTerms || '',
+          o.expectedCloseDate || '',
+        ])}
+        onClose={() => setExportOpen(false)}
+        onNotify={onNotify}
       />
 
       <ConfirmDialog open={Boolean(deleteTarget)} title="Eliminar propuesta" message={`¿Eliminar ${deleteTarget?.proposalCode || ''}?`} danger busy={busy} onCancel={() => setDeleteTarget(null)} onConfirm={() => { if (!deleteTarget) return; setBusy(true); void deleteGenericWorkspaceRecord(db, wsId, 'sales_opportunities', deleteTarget.id).then(() => { onNotify('Eliminada.'); setDeleteTarget(null); }).finally(() => setBusy(false)); }} />

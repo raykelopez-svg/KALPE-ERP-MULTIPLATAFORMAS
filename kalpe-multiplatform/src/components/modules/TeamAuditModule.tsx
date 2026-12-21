@@ -50,7 +50,6 @@ import {
   BUILTIN_ROLE_DEFAULT_MODULE_CODES,
   belongsToCompanyAccessRequest,
   belongsToCompanyInviteCode,
-  exportRowsToCsv,
   formatTimestamp,
   getAllowedModuleCodesForRole,
   normalizeSearch,
@@ -68,6 +67,7 @@ import {
   TabPills,
   inputCls,
 } from '../UiPrimitives';
+import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -75,11 +75,12 @@ interface Props {
   role: ErpRole;
   snapshot: ErpSnapshot;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
+  onOpenQrScanner?: () => void;
 }
 
 const ALL_MODULE_CODES = Array.from(new Set(Object.values(MODULE_CODE_MAP)));
 
-export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }) => {
+export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, onOpenQrScanner }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const ws = snapshot.workspace;
@@ -93,10 +94,16 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [busy, setBusy] = useState(false);
 
   const [codeModal, setCodeModal] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [qrCodeItem, setQrCodeItem] = useState<WorkspaceInviteCode | null>(null);
   const [qrUrl, setQrUrl] = useState('');
   const [detailLog, setDetailLog] = useState<AuditLogEntry | null>(null);
   const [deleteCodeTarget, setDeleteCodeTarget] = useState<WorkspaceInviteCode | null>(null);
+  const [confirmSecurityAction, setConfirmSecurityAction] = useState<{
+    title: string;
+    message: string;
+    run: () => Promise<void>;
+  } | null>(null);
 
   // 1-step Approve Access Request + Credential modal
   const [approveTarget, setApproveTarget] = useState<WorkspaceAccessRequest | null>(null);
@@ -211,7 +218,8 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       setQrUrl('');
       return;
     }
-    void QRCode.toDataURL(qrCodeItem.code, { width: 220, margin: 2 }).then(setQrUrl).catch(() => setQrUrl(''));
+    const payload = `KALPE:JOIN:${qrCodeItem.code}`;
+    void QRCode.toDataURL(payload, { width: 240, margin: 2 }).then(setQrUrl).catch(() => setQrUrl(''));
   }, [qrCodeItem]);
 
   const submitCode = async (e: React.FormEvent) => {
@@ -399,10 +407,10 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             {tab === 'audit' && (
               <button
                 type="button"
-                onClick={() => exportRowsToCsv(`auditoria_${company?.shortName}.csv`, ['Fecha', 'Módulo', 'Acción', 'Ref', 'Actor', 'Rol', 'Resumen'], filteredAudit.map((a) => [formatTimestamp(a.createdAt), a.module, a.action, a.documentRef, a.actorName, a.actorRole, a.summary]))}
+                onClick={() => setExportOpen(true)}
                 className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
               >
-                <Download className="h-3.5 w-3.5" /> CSV
+                <Download className="h-3.5 w-3.5" /> Exportar
               </button>
             )}
             {tab === 'roles' && (
@@ -412,10 +420,15 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             )}
             {tab === 'team' && (
               <>
+                {onOpenQrScanner && (
+                  <button type="button" data-tour-id="team_scan_qr_button" onClick={onOpenQrScanner} className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary">
+                    <QrCode className="h-3.5 w-3.5" /> Escanear QR
+                  </button>
+                )}
                 <button type="button" onClick={() => openCredForm()} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
                   <KeyRound className="h-3.5 w-3.5" /> Asignar Credencial
                 </button>
-                <button type="button" data-tour-id="team_scan_qr_button" onClick={() => setCodeModal(true)} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk">
+                <button type="button" onClick={() => setCodeModal(true)} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk">
                   <Plus className="h-3.5 w-3.5" /> Nuevo Código {company?.shortName}
                 </button>
               </>
@@ -566,13 +579,36 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                       <>
                         <button
                           type="button"
-                          onClick={() => void blockWorkspaceUser(db, wsId, m.uid, m.email).then(() => onNotify(`${m.name} bloqueado del proyecto.`))}
+                          onClick={() =>
+                            setConfirmSecurityAction({
+                              title: `Bloquear a ${m.name}`,
+                              message: `¿Bloquear a ${m.name} (${m.email})? Perderá acceso inmediato al proyecto en Android, PC, Web y iOS.`,
+                              run: async () => {
+                                await blockWorkspaceUser(db, wsId, m.uid, m.email);
+                                onNotify(`${m.name} bloqueado del proyecto.`);
+                              },
+                            })
+                          }
                           className="flex items-center gap-1 rounded-lg border border-kalpe-amber/50 px-2 py-1 text-[11px] font-bold text-kalpe-amber"
                           title="Bloquear usuario"
                         >
                           <Ban className="h-3 w-3" /> Bloquear
                         </button>
-                        <button type="button" onClick={() => void removeWorkspaceMember(db, wsId, m.uid).then(() => onNotify('Miembro removido.'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Remover">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmSecurityAction({
+                              title: `Remover miembro`,
+                              message: `¿Remover a ${m.name} del equipo de este proyecto?`,
+                              run: async () => {
+                                await removeWorkspaceMember(db, wsId, m.uid);
+                                onNotify('Miembro removido.');
+                              },
+                            })
+                          }
+                          className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                          title="Remover"
+                        >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </>
@@ -607,7 +643,22 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     <div className="mt-2 text-[11px] text-kalpe-inkMuted">Rol: <strong>{cred.assignedRole}</strong> · Empresa: {cred.companyName || 'Todas'}</div>
                     <div className="mt-3 flex justify-end gap-1.5">
                       <button type="button" onClick={() => openCredForm(cred.memberUid)} className="rounded-lg border border-kalpe-border px-2.5 py-1 text-[11px] font-bold">Cambiar Clave</button>
-                      <button type="button" onClick={() => void deleteMemberCredential(db, wsId, cred.memberUid).then(() => onNotify('Credencial eliminada.'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmSecurityAction({
+                            title: `Eliminar credencial @${cred.username}`,
+                            message: `¿Revocar la credencial de operador de ${cred.memberName}?`,
+                            run: async () => {
+                              await deleteMemberCredential(db, wsId, cred.memberUid);
+                              onNotify('Credencial eliminada.');
+                            },
+                          })
+                        }
+                        className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -724,7 +775,16 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                         <button type="button" onClick={() => openRoleForm(cr)} className="rounded-lg border border-kalpe-border px-2 py-1 text-[11px] font-bold">Editar</button>
                         <button
                           type="button"
-                          onClick={() => void deleteWorkspaceCustomRole(db, wsId, cr.code).then(() => onNotify(`Rol ${cr.code} eliminado.`))}
+                          onClick={() =>
+                            setConfirmSecurityAction({
+                              title: `Eliminar rol ${cr.code}`,
+                              message: `¿Eliminar el rol personalizado "${cr.label}" (${cr.code})?`,
+                              run: async () => {
+                                await deleteWorkspaceCustomRole(db, wsId, cr.code);
+                                onNotify(`Rol ${cr.code} eliminado.`);
+                              },
+                            })
+                          }
                           className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -888,11 +948,23 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         </form>
       </ModalDialog>
 
-      <ModalDialog open={Boolean(qrCodeItem)} title={`QR — ${qrCodeItem?.code || ''}`} size="sm" onClose={() => setQrCodeItem(null)}>
-        <div className="space-y-2 text-center text-xs">
-          {qrUrl && <img src={qrUrl} alt="QR código" className="mx-auto rounded-xl bg-white p-2 shadow" />}
+      <ModalDialog open={Boolean(qrCodeItem)} title={`QR Invitación — ${qrCodeItem?.code || ''}`} size="sm" onClose={() => setQrCodeItem(null)}>
+        <div className="space-y-2.5 text-center text-xs">
+          {qrUrl && <img src={qrUrl} alt="QR código invitación" className="mx-auto rounded-xl bg-white p-2 shadow" />}
           <div className="font-mono text-base font-bold text-kalpe-primary">{qrCodeItem?.code}</div>
+          <div className="font-mono text-[10px] text-kalpe-inkMuted">KALPE:JOIN:{qrCodeItem?.code}</div>
           <div className="text-kalpe-inkMuted">{qrCodeItem?.label}</div>
+          <button
+            type="button"
+            onClick={() => {
+              if (!qrCodeItem) return;
+              void navigator.clipboard.writeText(`KALPE:JOIN:${qrCodeItem.code}`);
+              onNotify('Enlace QR KALPE:JOIN copiado al portapapeles.');
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-kalpe-border px-3 py-1.5 text-xs font-bold"
+          >
+            <Copy className="h-3.5 w-3.5" /> Copiar código QR
+          </button>
         </div>
       </ModalDialog>
 
@@ -944,7 +1016,46 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         )}
       </ModalDialog>
 
+      <UniversalExportModal
+        open={exportOpen}
+        title="Exportación de Auditoría Corporativa"
+        subtitle={`Bitácora de eventos, actores y referencias de ${company?.name || ''}`}
+        company={company}
+        fileBaseName={`auditoria_${company?.shortName || 'kalpe'}`}
+        headers={['Fecha', 'Módulo', 'Acción', 'Documento Ref', 'Actor', 'Rol', 'Resumen', 'Restaurable']}
+        rows={filteredAudit.map((a) => [
+          formatTimestamp(a.createdAt),
+          a.module,
+          a.action,
+          a.documentRef || '',
+          a.actorName,
+          a.actorRole,
+          a.summary,
+          a.restorable ? 'SI' : 'NO',
+        ])}
+        onClose={() => setExportOpen(false)}
+        onNotify={onNotify}
+      />
+
       <ConfirmDialog open={Boolean(deleteCodeTarget)} title={`Eliminar código ${deleteCodeTarget?.code || ''}`} message="Los usuarios ya no podrán usarlo para solicitar ingreso." danger busy={busy} onCancel={() => setDeleteCodeTarget(null)} onConfirm={() => { if (!deleteCodeTarget) return; setBusy(true); void deleteInviteCode(db, deleteCodeTarget.code).then(() => { onNotify('Código eliminado.'); setDeleteCodeTarget(null); }).finally(() => setBusy(false)); }} />
+
+      <ConfirmDialog
+        open={Boolean(confirmSecurityAction)}
+        title={confirmSecurityAction?.title || 'Confirmar acción'}
+        message={confirmSecurityAction?.message || ''}
+        danger
+        busy={busy}
+        onCancel={() => setConfirmSecurityAction(null)}
+        onConfirm={() => {
+          if (!confirmSecurityAction) return;
+          setBusy(true);
+          void confirmSecurityAction
+            .run()
+            .then(() => setConfirmSecurityAction(null))
+            .catch((err) => onNotify(err instanceof Error ? err.message : 'Error ejecutando acción', 'error'))
+            .finally(() => setBusy(false));
+        }}
+      />
     </div>
   );
 };

@@ -50,6 +50,8 @@ import {
 } from '../../lib/formatters';
 import { APK_DEPARTMENT_ORDER, getAllowedNavItems } from '../AppShell';
 import { CompanyLogoBadge, InlineBarChart, ModalDialog, StatTile, StatusBadge } from '../UiPrimitives';
+import { buildOperationalAlerts } from '../../lib/alertsEngine';
+import { UniversalExportModal, type UniversalExportDataset } from '../tools/UniversalExportModal';
 
 interface Props {
   db: Firestore;
@@ -81,6 +83,7 @@ export const DashboardModule: React.FC<Props> = ({
 
   // Multi-sheet Excel export modal state
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [universalExportOpen, setUniversalExportOpen] = useState(false);
   const [exportGroup, setExportGroup] = useState<InventoryExportGroup>('ALL_SEPARATED');
   const [previewSheetIdx, setPreviewSheetIdx] = useState(0);
 
@@ -235,13 +238,90 @@ export const DashboardModule: React.FC<Props> = ({
     [allowedNav]
   );
 
-  const totalAlertCount =
+  const operationalAlerts = useMemo(() => buildOperationalAlerts(snapshot), [snapshot]);
+  const totalAlertCount = Math.max(
+    operationalAlerts.length,
     data.lowStock.length +
-    data.pendingPurchases.length +
-    data.machRepair +
-    data.pendingLoans.length +
-    data.pendingInter.length +
-    data.pendingAccess.length;
+      data.pendingPurchases.length +
+      data.machRepair +
+      data.pendingLoans.length +
+      data.pendingInter.length +
+      data.pendingAccess.length
+  );
+
+  const universalDatasets: UniversalExportDataset[] = useMemo(() => {
+    if (!universalExportOpen) return [];
+    return [
+      {
+        id: 'inventario',
+        label: 'Inventario SKUs',
+        headers: ['SKU', 'Descripción', 'Categoría', 'UOM', 'Stock', 'Mínimo', 'Costo USD', 'Valor USD'],
+        rows: data.products.map((p) => [
+          p.sku,
+          p.description,
+          p.category,
+          p.uom,
+          p.currentStock,
+          p.minStock,
+          p.averageCostUsd.toFixed(2),
+          (p.currentStock * p.averageCostUsd).toFixed(2),
+        ]),
+      },
+      {
+        id: 'notas',
+        label: 'Notas de Entrega',
+        headers: ['Control', 'Tipo', 'Cliente', 'Receptor', 'Estado', 'Despacho', 'Total USD'],
+        rows: data.notes.map((n) => [
+          n.controlNumber,
+          n.noteType || 'ENTREGA',
+          n.clientName,
+          n.receiverName,
+          n.status,
+          n.dispatchStatus || 'SIN_DESPACHO',
+          n.totalUsd.toFixed(2),
+        ]),
+      },
+      {
+        id: 'compras',
+        label: 'Compras / OC',
+        headers: ['Código', 'Título', 'Proveedor', 'Urgencia', 'Estado', 'Total USD'],
+        rows: data.purchases.map((r) => [
+          r.requestCode,
+          r.title,
+          r.supplierName,
+          r.urgency,
+          r.status,
+          r.totalUsd.toFixed(2),
+        ]),
+      },
+      {
+        id: 'personal',
+        label: 'Personal Activo',
+        headers: ['Cédula', 'Nombre', 'Cargo', 'Sede', 'Camisa', 'Pantalón', 'Bota'],
+        rows: data.activeWorkers.map((w) => [
+          w.cedula,
+          w.fullName,
+          w.role,
+          w.workCenter,
+          w.shirtSize || '—',
+          w.pantsSize || '—',
+          w.bootSize || '—',
+        ]),
+      },
+      {
+        id: 'maquinaria',
+        label: 'Flota Maquinaria',
+        headers: ['Código', 'Equipo', 'Categoría/Modelo', 'Sede', 'Estado'],
+        rows: data.machinery.map((m) => [
+          m.code,
+          m.description,
+          `${m.category || ''} ${m.model || ''}`.trim(),
+          m.currentLocation || 'Almacén',
+          m.status,
+        ]),
+      },
+    ];
+  }, [universalExportOpen, data]);
 
   const handleExportInventoryCsv = () => {
     exportRowsToCsv(
@@ -470,6 +550,13 @@ export const DashboardModule: React.FC<Props> = ({
           >
             <Download className="h-3.5 w-3.5" /> Exportar Excel / CSV
           </button>
+          <button
+            type="button"
+            onClick={() => setUniversalExportOpen(true)}
+            className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
+          >
+            <Printer className="h-3.5 w-3.5" /> Reportes PDF/Excel
+          </button>
           {allowedIds.has('mrp') && (
             <button
               type="button"
@@ -527,41 +614,64 @@ export const DashboardModule: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Daily Operational Alerts Banner */}
+      {/* Daily Operational Alerts Banner (1:1 ErpAlertsEngine) */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${
+        className={`space-y-3 rounded-2xl border p-4 ${
           totalAlertCount > 0
             ? 'border-kalpe-amber/50 bg-kalpe-amber/10'
             : 'border-kalpe-emerald/40 bg-kalpe-emerald-soft/40'
         }`}
       >
-        <div className="flex items-center gap-3">
-          {totalAlertCount > 0 ? (
-            <AlertTriangle className="h-5 w-5 shrink-0 text-kalpe-amber" />
-          ) : (
-            <CheckCircle2 className="h-5 w-5 shrink-0 text-kalpe-emerald" />
-          )}
-          <div>
-            <div className="text-xs font-extrabold text-kalpe-ink">
-              {totalAlertCount > 0
-                ? `Centro de Alertas Diarias: ${totalAlertCount} pendientes en ${company?.shortName || 'Empresa'}`
-                : `Operación al día en ${company?.shortName || 'Empresa'}`}
-            </div>
-            <div className="text-[11px] text-kalpe-inkMuted">
-              {data.lowStock.length} stock crítico · {data.pendingPurchases.length} OC por aprobar · {data.machRepair} equipos por reparar · {data.pendingLoans.length + data.pendingInter.length} interempresa · {data.pendingAccess.length} ingresos equipo
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {totalAlertCount > 0 ? (
+              <AlertTriangle className="h-5 w-5 shrink-0 text-kalpe-amber" />
+            ) : (
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-kalpe-emerald" />
+            )}
+            <div>
+              <div className="text-xs font-extrabold text-kalpe-ink">
+                {totalAlertCount > 0
+                  ? `Centro de Alertas Diarias: ${operationalAlerts.length || totalAlertCount} alertas activas en ${company?.shortName || 'Empresa'}`
+                  : `Operación al día en ${company?.shortName || 'Empresa'}`}
+              </div>
+              <div className="text-[11px] text-kalpe-inkMuted">
+                {data.lowStock.length} stock crítico · {data.pendingPurchases.length} OC por aprobar · {data.machRepair} equipos por reparar · {data.pendingLoans.length + data.pendingInter.length} interempresa · {data.pendingAccess.length} ingresos equipo
+              </div>
             </div>
           </div>
+          {data.lowStock.length > 0 && allowedIds.has('purchases') && (
+            <button
+              type="button"
+              disabled={creatingCriticalOc}
+              onClick={handleGenerateCriticalPurchase}
+              className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk disabled:opacity-60"
+            >
+              <ShoppingCart className="h-3.5 w-3.5" />
+              {creatingCriticalOc ? 'Creando OC...' : 'Crear OC Stock Crítico'}
+            </button>
+          )}
         </div>
-        {data.lowStock.length > 0 && allowedIds.has('purchases') && (
-          <button
-            type="button"
-            disabled={creatingCriticalOc}
-            onClick={handleGenerateCriticalPurchase}
-            className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk disabled:opacity-60"
-          >
-            <ShoppingCart className="h-3.5 w-3.5" />
-            {creatingCriticalOc ? 'Creando OC...' : 'Crear OC Stock Crítico'}
-          </button>
+        {operationalAlerts.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {operationalAlerts.slice(0, 8).map((al) => (
+              <button
+                key={al.id}
+                type="button"
+                onClick={() => onNavigate(al.moduleId)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition hover:opacity-90 ${
+                  al.severity === 'CRITICA'
+                    ? 'border-kalpe-crimson/50 bg-kalpe-crimson-soft text-kalpe-crimson'
+                    : al.severity === 'MEDIA'
+                      ? 'border-kalpe-amber/50 bg-kalpe-surface text-kalpe-amber'
+                      : 'border-kalpe-primary/30 bg-kalpe-surface text-kalpe-primary'
+                }`}
+                title={al.detail}
+              >
+                <span>{al.title}</span>
+              </button>
+            ))}
+          </div>
         )}
       </div>
 
@@ -951,6 +1061,17 @@ export const DashboardModule: React.FC<Props> = ({
           })}
         </div>
       </div>
+
+      <UniversalExportModal
+        open={universalExportOpen}
+        title="Centro de Reportes Corporativos"
+        subtitle={`Previsualiza y exporta en PDF, Excel multi-hoja o CSV — ${company?.name || ''}`}
+        company={company}
+        fileBaseName={`Kalpe_Reportes_${company?.shortName || 'Empresa'}`}
+        datasets={universalDatasets}
+        onClose={() => setUniversalExportOpen(false)}
+        onNotify={onNotify}
+      />
 
       {/* Multi-sheet Excel (.xlsx) Export Modal (1:1 APK InventoryExcelExporter) */}
       <ModalDialog

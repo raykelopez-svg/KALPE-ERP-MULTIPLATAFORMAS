@@ -3,8 +3,10 @@ import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
   AlertTriangle,
+  Ban,
   CheckCircle2,
   Crosshair,
+  Edit3,
   ExternalLink,
   LocateFixed,
   MapPin,
@@ -20,6 +22,7 @@ import type { DeliveryNote, ErpRole, ErpSnapshot, TransportRouteStop, TransportT
 import {
   advanceTransportTripStatus,
   createTransportTripWithStops,
+  updateGenericWorkspaceRecord,
   updateTransportStopStatus,
   updateTransportTripDriverLocation,
 } from '../../lib/erpService';
@@ -36,6 +39,7 @@ import {
   todayIso,
 } from '../../lib/formatters';
 import {
+  ConfirmDialog,
   EmptyState,
   Field,
   ModalDialog,
@@ -71,10 +75,14 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [statusFilter, setStatusFilter] = useState('TODOS');
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [editTrip, setEditTrip] = useState<TransportTrip | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<TransportTrip | null>(null);
   const [busy, setBusy] = useState(false);
   const [liveTripId, setLiveTripId] = useState<string | null>(null);
   const [capturingGps, setCapturingGps] = useState(false);
   const [originGpsBusy, setOriginGpsBusy] = useState(false);
+  const [originMode, setOriginMode] = useState<'GPS' | 'COMPANY'>('GPS');
+  const [gpsErrorBanner, setGpsErrorBanner] = useState('');
   const [liveGpsBanner, setLiveGpsBanner] = useState<string>('');
   const lastPushRef = useRef<{ lat: number; lng: number; address: string; geoAt: number; syncAt: number }>({
     lat: 0,
@@ -91,10 +99,10 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [driverName, setDriverName] = useState('');
   const [vehicleName, setVehicleName] = useState('');
   const [vehiclePlate, setVehiclePlate] = useState('');
-  const [originName, setOriginName] = useState(company?.warehouseName || 'Mi Ubicación Actual');
-  const [originAddress, setOriginAddress] = useState(company?.fiscalAddress || '');
-  const [originLat, setOriginLat] = useState(company?.latitude || 0);
-  const [originLng, setOriginLng] = useState(company?.longitude || 0);
+  const [originName, setOriginName] = useState('Mi Ubicación GPS Actual');
+  const [originAddress, setOriginAddress] = useState('');
+  const [originLat, setOriginLat] = useState(0);
+  const [originLng, setOriginLng] = useState(0);
   const [tripDate, setTripDate] = useState(todayIso());
   const [depTime, setDepTime] = useState(nowTimeHm());
   const [fuelUsd, setFuelUsd] = useState('0');
@@ -174,26 +182,28 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
 
   const snapOriginToCurrentGps = async (silent = false) => {
     setOriginGpsBusy(true);
+    setGpsErrorBanner('');
     try {
       const pos = await getCurrentBrowserPosition();
       const addr = await reverseGeocodeAddress(pos.lat, pos.lng);
+      setOriginMode('GPS');
       setOriginLat(pos.lat);
       setOriginLng(pos.lng);
       setOriginAddress(addr);
-      if (!originName.trim() || originName === company?.warehouseName) {
-        setOriginName('Mi Ubicación GPS Actual');
-      }
+      setOriginName('Mi Ubicación GPS Actual');
       if (!silent) onNotify(`Origen fijado en tu ubicación GPS actual: ${addr}`);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Permiso de ubicación GPS denegado o no disponible.';
+      setGpsErrorBanner(msg);
       if (!silent) {
-        onNotify(err instanceof Error ? err.message : 'No se pudo obtener tu ubicación GPS.', 'error');
+        onNotify(msg, 'error');
       }
     } finally {
       setOriginGpsBusy(false);
     }
   };
 
-  const openCreateModal = () => {
+  const applyCompanyOrigin = () => {
     const parsedCompanyCoords = company?.mapsUrl ? resolveGoogleMapsCoordsFromText(company.mapsUrl) : null;
     const compLat = hasRealCoords(company?.latitude, company?.longitude)
       ? company!.latitude!
@@ -201,11 +211,30 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     const compLng = hasRealCoords(company?.latitude, company?.longitude)
       ? company!.longitude!
       : parsedCompanyCoords?.lng || 0;
-
-    setOriginName(compLat ? company?.warehouseName || 'Almacén Principal' : 'Mi Ubicación GPS Actual');
+    setOriginMode('COMPANY');
+    setOriginName(company?.warehouseName || company?.shortName || 'Sede de la Empresa');
     setOriginAddress(company?.fiscalAddress || '');
     setOriginLat(compLat);
     setOriginLng(compLng);
+    setGpsErrorBanner('');
+  };
+
+  const openCreateModal = () => {
+    setEditTrip(null);
+    setOriginMode('GPS');
+    setOriginName('Mi Ubicación GPS Actual');
+    setOriginAddress('');
+    setOriginLat(0);
+    setOriginLng(0);
+    setDriverName('');
+    setVehicleName('');
+    setVehiclePlate('');
+    setTripDate(todayIso());
+    setDepTime(nowTimeHm());
+    setFuelUsd('0');
+    setTollUsd('0');
+    setPurpose('Despacho de materiales y equipos');
+    setNotes('');
     setRouteDistanceKm(0);
     setRouteMinutes(0);
 
@@ -228,10 +257,75 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       },
     ]);
     setCreateOpen(true);
+    // Always default to real live device GPS on open so it never starts from a wrong address
+    void snapOriginToCurrentGps(true);
+  };
 
-    // If the company does not have saved GPS coordinates, automatically detect user's real GPS
-    if (!hasRealCoords(compLat, compLng)) {
-      void snapOriginToCurrentGps(true);
+  const openEditTripModal = (t: TransportTrip) => {
+    setEditTrip(t);
+    setDriverName(t.driverName);
+    setVehicleName(t.vehicleName);
+    setVehiclePlate(t.vehiclePlate);
+    setOriginName(t.originName);
+    setOriginAddress(t.originAddress);
+    setOriginLat(t.originLat);
+    setOriginLng(t.originLng);
+    setOriginMode(t.originName.toLowerCase().includes('gps') ? 'GPS' : 'COMPANY');
+    setTripDate(t.tripDate || todayIso());
+    setDepTime(t.departureTime || nowTimeHm());
+    setFuelUsd(String(t.fuelCostUsd || 0));
+    setTollUsd(String(t.tollCostUsd || 0));
+    setPurpose(t.purpose || '');
+    setNotes(t.notes || '');
+    setRouteDistanceKm(t.distanceKm || 0);
+    setRouteMinutes(t.estimatedMinutes || 0);
+    setStopsDraft(
+      t.stops && t.stops.length > 0
+        ? t.stops
+        : [
+            {
+              stopId: makeSafeId('stp'),
+              order: 1,
+              destinationType: 'CLIENTE',
+              destinationName: t.destinationName,
+              address: t.destinationAddress,
+              mapsUrl: t.destinationMapsUrl,
+              latitude: t.destinationLat,
+              longitude: t.destinationLng,
+              linkedDeliveryNoteId: '',
+              linkedDeliveryNoteCode: t.linkedDocumentRef || '',
+              status: 'PENDIENTE',
+              arrivalTime: '',
+              skipReason: '',
+              notes: '',
+            },
+          ]
+    );
+    setCreateOpen(true);
+  };
+
+  const confirmCancelTrip = async () => {
+    if (!cancelTarget || !wsId) return;
+    setBusy(true);
+    try {
+      await advanceTransportTripStatus(db, wsId, user, role, cancelTarget, 'CANCELADO', nowTimeHm());
+      const linkedIds = new Set<string>([
+        ...(cancelTarget.linkedDeliveryNoteIds || []),
+        ...(cancelTarget.stops || []).map((s) => s.linkedDeliveryNoteId).filter(Boolean),
+      ]);
+      for (const noteId of linkedIds) {
+        await updateGenericWorkspaceRecord(db, wsId, 'delivery_notes', noteId, {
+          dispatchStatus: 'SIN_DESPACHO',
+          transportTripId: '',
+          transportTripCode: '',
+        });
+      }
+      onNotify(`Viaje ${cancelTarget.tripCode} cancelado y ${linkedIds.size} nota(s) liberada(s).`);
+      setCancelTarget(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error cancelando viaje', 'error');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -429,28 +523,61 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     }
     setBusy(true);
     try {
-      const code = await createTransportTripWithStops(db, wsId, user, role, company, {
-        driverName,
-        vehicleName,
-        vehiclePlate,
-        originName: originName.trim() || 'Ubicación Actual',
-        originAddress,
-        originLat,
-        originLng,
-        stops: validStops,
-        purpose,
-        tripDate,
-        departureTime: depTime,
-        distanceKm: routeDistanceKm,
-        estimatedMinutes: routeMinutes,
-        fuelCostUsd: parseFloat(fuelUsd) || 0,
-        tollCostUsd: parseFloat(tollUsd) || 0,
-        notes,
-      });
-      onNotify(`Viaje multi-parada ${code} programado. Notas de Entrega vinculadas en estado PROGRAMADA.`);
+      if (editTrip) {
+        const firstStop = validStops[0];
+        const linkedIds = validStops.map((s) => s.linkedDeliveryNoteId).filter(Boolean);
+        const linkedRefs = validStops.map((s) => s.linkedDeliveryNoteCode).filter(Boolean).join(', ');
+        await updateGenericWorkspaceRecord(db, wsId, 'transport_trips', editTrip.id, {
+          driverName: driverName.trim(),
+          vehicleName: vehicleName.trim(),
+          vehiclePlate: vehiclePlate.trim().toUpperCase(),
+          originName: originName.trim() || 'Ubicación Actual',
+          originAddress,
+          originLat,
+          originLng,
+          destinationName: firstStop.destinationName,
+          destinationAddress: firstStop.address,
+          destinationMapsUrl: firstStop.mapsUrl,
+          destinationLat: firstStop.latitude,
+          destinationLng: firstStop.longitude,
+          stops: validStops,
+          linkedDeliveryNoteIds: linkedIds,
+          linkedDocumentRef: linkedRefs,
+          purpose,
+          tripDate,
+          departureTime: depTime,
+          distanceKm: routeDistanceKm,
+          estimatedMinutes: routeMinutes,
+          fuelCostUsd: parseFloat(fuelUsd) || 0,
+          tollCostUsd: parseFloat(tollUsd) || 0,
+          notes,
+        });
+        onNotify(`Viaje ${editTrip.tripCode} actualizado.`);
+      } else {
+        const code = await createTransportTripWithStops(db, wsId, user, role, company, {
+          driverName,
+          vehicleName,
+          vehiclePlate,
+          originName: originName.trim() || 'Ubicación Actual',
+          originAddress,
+          originLat,
+          originLng,
+          stops: validStops,
+          purpose,
+          tripDate,
+          departureTime: depTime,
+          distanceKm: routeDistanceKm,
+          estimatedMinutes: routeMinutes,
+          fuelCostUsd: parseFloat(fuelUsd) || 0,
+          tollCostUsd: parseFloat(tollUsd) || 0,
+          notes,
+        });
+        onNotify(`Viaje multi-parada ${code} programado. Notas de Entrega vinculadas en estado PROGRAMADA.`);
+      }
+      setEditTrip(null);
       setCreateOpen(false);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error programando viaje', 'error');
+      onNotify(err instanceof Error ? err.message : 'Error guardando viaje', 'error');
     } finally {
       setBusy(false);
     }
@@ -638,10 +765,14 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   href={buildGoogleMapsDirectionsUrl(
                     hasRealCoords(focusedTrip.driverLat, focusedTrip.driverLng)
                       ? focusedTrip.driverLat!
-                      : focusedTrip.originLat,
+                      : hasRealCoords(focusedTrip.originLat, focusedTrip.originLng)
+                        ? focusedTrip.originLat
+                        : 0,
                     hasRealCoords(focusedTrip.driverLat, focusedTrip.driverLng)
                       ? focusedTrip.driverLng!
-                      : focusedTrip.originLng,
+                      : hasRealCoords(focusedTrip.originLat, focusedTrip.originLng)
+                        ? focusedTrip.originLng
+                        : 0,
                     (focusedTrip.stops?.length
                       ? focusedTrip.stops
                       : [
@@ -649,15 +780,21 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                             latitude: focusedTrip.destinationLat,
                             longitude: focusedTrip.destinationLng,
                             address: focusedTrip.destinationAddress,
+                            mapsUrl: focusedTrip.destinationMapsUrl,
                             destinationName: focusedTrip.destinationName,
                           },
                         ]
-                    ).map((s) => ({
-                      lat: s.latitude,
-                      lng: s.longitude,
-                      address: s.address,
-                      name: s.destinationName,
-                    }))
+                    ).map((s) => {
+                      const parsed = s.mapsUrl ? resolveGoogleMapsCoordsFromText(s.mapsUrl) : null;
+                      const lat = hasRealCoords(s.latitude, s.longitude) ? s.latitude : parsed?.lat || 0;
+                      const lng = hasRealCoords(s.latitude, s.longitude) ? s.longitude : parsed?.lng || 0;
+                      return {
+                        lat,
+                        lng,
+                        address: s.address || s.destinationName,
+                        name: s.destinationName,
+                      };
+                    })
                   )}
                   target="_blank"
                   rel="noreferrer"
@@ -798,6 +935,26 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                         Completar
                       </button>
                     )}
+                    {(t.status === 'PROGRAMADO' || t.status === 'EN_RUTA') && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditTripModal(t)}
+                          className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary"
+                          title="Editar viaje"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCancelTarget(t)}
+                          className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                          title="Cancelar viaje y liberar notas"
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => printTransportSheetDocument(t, company, snapshot.noteTemplates)}
@@ -838,6 +995,37 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
           )}
 
           <div className="space-y-2.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-extrabold uppercase text-kalpe-inkMuted">Modo de Punto de Salida</span>
+              <div className="inline-flex rounded-xl border border-kalpe-border bg-kalpe-surface p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => void snapOriginToCurrentGps(false)}
+                  className={`rounded-lg px-2.5 py-1 font-bold ${originMode === 'GPS' ? 'bg-kalpe-teal text-white' : 'text-kalpe-inkMuted'}`}
+                >
+                  Mi Ubicación GPS Actual
+                </button>
+                <button
+                  type="button"
+                  onClick={applyCompanyOrigin}
+                  className={`rounded-lg px-2.5 py-1 font-bold ${originMode === 'COMPANY' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'text-kalpe-inkMuted'}`}
+                >
+                  Sede de la Empresa
+                </button>
+              </div>
+            </div>
+            {gpsErrorBanner && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kalpe-amber/50 bg-kalpe-amber/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+                <span>{gpsErrorBanner}</span>
+                <button
+                  type="button"
+                  onClick={() => void snapOriginToCurrentGps(false)}
+                  className="rounded-lg bg-kalpe-amber px-2.5 py-1 font-bold text-white"
+                >
+                  Permitir GPS / Reintentar
+                </button>
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-4">
               <div className="sm:col-span-2">
                 <Field label="Punto de Salida (Origen)">
@@ -1125,6 +1313,16 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
           </div>
         </form>
       </ModalDialog>
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title={`Cancelar viaje ${cancelTarget?.tripCode || ''}`}
+        message="Al cancelar este viaje, todas las Notas de Entrega vinculadas volverán a quedar disponibles (SIN_DESPACHO) para otro despacho."
+        confirmLabel="Cancelar viaje y liberar notas"
+        danger
+        onCancel={() => setCancelTarget(null)}
+        onConfirm={() => void confirmCancelTrip()}
+      />
 
       <LocationPinPickerModal
         open={Boolean(pinTarget)}

@@ -1,11 +1,15 @@
 import {
+  collection,
   deleteDoc,
   deleteField,
   doc,
   getDoc,
+  getDocs,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type Firestore,
 } from 'firebase/firestore';
@@ -29,9 +33,11 @@ import type {
   MachineryServiceConfig,
   MachineryTechnician,
   MaintenanceTask,
+  MarketConnection,
   MarketListing,
   MarketOrder,
   MarketRfq,
+  MarketRfqQuote,
   MarketVendor,
   NoteTemplateConfig,
   Product,
@@ -39,6 +45,8 @@ import type {
   QuoteDraftDocument,
   RecruitmentCandidate,
   SalesOpportunity,
+  SpecialService,
+  SpecialServiceInventoryItem,
   Supplier,
   SupplierPriceEntry,
   TransportRouteStop,
@@ -59,6 +67,7 @@ import {
   stripBase64Prefix,
   todayIso,
 } from './formatters';
+import { getNextAtomicCorrelativeCloud } from './cloudFunctionsService';
 
 function wsDoc(db: Firestore, workspaceId: string, col: string, id: string) {
   return doc(db, 'workspaces', workspaceId, col, id);
@@ -459,6 +468,8 @@ export async function updateWorkspaceSettings(
   user: User,
   patch: {
     bcvRate?: number;
+    bcvLastSyncDate?: string;
+    bcvSource?: string;
     activeCompanyId?: string;
     customStockCategories?: string[];
     customMachineryCategories?: string[];
@@ -471,8 +482,8 @@ export async function updateWorkspaceSettings(
     await setDoc(ref, {
       userId: user.uid,
       bcvRate: patch.bcvRate ?? 45,
-      bcvLastSyncDate: todayIso(),
-      bcvSource: 'MANUAL',
+      bcvLastSyncDate: patch.bcvLastSyncDate ?? todayIso(),
+      bcvSource: patch.bcvSource ?? 'MANUAL',
       activeCompanyId: patch.activeCompanyId ?? '',
       seeded: true,
       ...(patch.customStockCategories ? { customStockCategories: patch.customStockCategories } : {}),
@@ -484,8 +495,8 @@ export async function updateWorkspaceSettings(
     return;
   }
   await updateDoc(ref, {
-    ...patch,
     ...(patch.bcvRate ? { bcvLastSyncDate: todayIso(), bcvSource: 'MANUAL' } : {}),
+    ...patch,
     updatedAt: serverTimestamp(),
   });
 }
@@ -860,19 +871,37 @@ export async function issueDeliveryNote(
     specialServiceName?: string;
     assignedWorkers?: AssignedWorkerRef[];
     items: Array<{ product: Product; quantity: number }>;
+    returnableItems?: Array<{ item: SpecialServiceInventoryItem; quantity: number }>;
   }
 ): Promise<string> {
-  const controlNumber = `${company.prefixNe || 'NE'}-${String(company.nextNeNumber || 1).padStart(5, '0')}`;
+  const docType = input.noteType === 'RETORNO' ? 'RETURN_NOTE' : 'DELIVERY_NOTE';
+  const defaultPrefix = input.noteType === 'RETORNO' ? 'RT' : company.prefixNe || 'NE';
+  const atomic = await getNextAtomicCorrelativeCloud(workspaceId, docType, defaultPrefix);
+  const controlNumber =
+    atomic?.code || `${defaultPrefix}-${String(company.nextNeNumber || 1).padStart(5, '0')}`;
   const noteId = makeSafeId('ne');
-  const docItems: DocumentLineItem[] = input.items.map(({ product, quantity }) => ({
-    productId: product.id,
-    sku: product.sku,
-    description: product.description,
-    uom: product.uom,
-    quantity,
-    unitCostUsd: product.averageCostUsd,
-    ivaPercent: product.ivaPercent,
-  }));
+  const docItems: DocumentLineItem[] = [
+    ...input.items.map(({ product, quantity }) => ({
+      productId: product.id,
+      sku: product.sku,
+      description: product.description,
+      uom: product.uom,
+      quantity,
+      unitCostUsd: product.averageCostUsd,
+      ivaPercent: product.ivaPercent,
+      inventorySource: 'PRINCIPAL',
+    })),
+    ...(input.returnableItems || []).map(({ item, quantity }) => ({
+      productId: item.id,
+      sku: item.code,
+      description: item.name,
+      uom: item.uom,
+      quantity,
+      unitCostUsd: item.unitValueUsd || 0,
+      ivaPercent: 0,
+      inventorySource: 'RETORNABLE',
+    })),
+  ];
   const totalUsd = Number(
     docItems.reduce((acc, it) => acc + it.quantity * it.unitCostUsd, 0).toFixed(2)
   );
@@ -911,7 +940,7 @@ export async function issueDeliveryNote(
   });
 
   batch.update(wsDoc(db, workspaceId, 'companies', company.id), {
-    nextNeNumber: (company.nextNeNumber || 1) + 1,
+    nextNeNumber: Math.max((company.nextNeNumber || 1) + 1, (atomic?.seq || 0) + 1),
     updatedAt: serverTimestamp(),
   });
 
@@ -936,6 +965,33 @@ export async function issueDeliveryNote(
       unitCostUsd: product.averageCostUsd,
       resultingStock: nextStock,
       notes: `${input.noteType === 'RETORNO' ? 'Retorno' : 'Entrega'} a ${input.clientName}`,
+      actorName: actor,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  for (const { item, quantity } of input.returnableItems || []) {
+    const nextAvail =
+      input.noteType === 'RETORNO'
+        ? Math.min(item.totalQuantity, Number((item.availableQuantity + quantity).toFixed(2)))
+        : Math.max(0, Number((item.availableQuantity - quantity).toFixed(2)));
+    batch.update(wsDoc(db, workspaceId, 'special_service_inventory', item.id), {
+      availableQuantity: nextAvail,
+      conditionStatus: nextAvail < item.totalQuantity ? 'EN_SERVICIO' : 'DISPONIBLE',
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(wsDoc(db, workspaceId, 'kardex', makeSafeId('kdx')), {
+      userId: user.uid,
+      companyId: company.id,
+      productId: item.id,
+      productSku: item.code,
+      productName: `[RETORNABLE] ${item.name}`,
+      movementType: input.noteType === 'RETORNO' ? 'RETORNO' : 'SALIDA_ENTREGA',
+      documentRef: controlNumber,
+      quantity,
+      unitCostUsd: item.unitValueUsd || 0,
+      resultingStock: nextAvail,
+      notes: `Inventario Retornable (${input.noteType}) — ${input.clientName}`,
       actorName: actor,
       createdAt: serverTimestamp(),
     });
@@ -1255,7 +1311,13 @@ export async function createPurchaseRequest(
     autoApprove?: boolean;
   }
 ): Promise<string> {
-  const requestCode = `${company.prefixOc || 'OC'}-${String(company.nextOcNumber || 1).padStart(5, '0')}`;
+  const atomic = await getNextAtomicCorrelativeCloud(
+    workspaceId,
+    'PURCHASE_REQUEST',
+    company.prefixOc || 'OC'
+  );
+  const requestCode =
+    atomic?.code || `${company.prefixOc || 'OC'}-${String(company.nextOcNumber || 1).padStart(5, '0')}`;
   const subtotalUsd = Number(input.items.reduce((s, i) => s + i.quantity * i.unitCostUsd, 0).toFixed(2));
   const ivaUsd = Number(
     input.items.reduce((s, i) => s + i.quantity * i.unitCostUsd * ((i.ivaPercent ?? 16) / 100), 0).toFixed(2)
@@ -1290,7 +1352,7 @@ export async function createPurchaseRequest(
     updatedAt: serverTimestamp(),
   });
   batch.update(wsDoc(db, workspaceId, 'companies', company.id), {
-    nextOcNumber: (company.nextOcNumber || 1) + 1,
+    nextOcNumber: Math.max((company.nextOcNumber || 1) + 1, (atomic?.seq || 0) + 1),
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
@@ -1718,6 +1780,7 @@ export async function registerMachineryMovement(
     transportName: string;
     receiverName: string;
     reason: string;
+    evidenceUrl?: string;
     notes: string;
   }
 ): Promise<string> {
@@ -1740,6 +1803,7 @@ export async function registerMachineryMovement(
     receiverName: input.receiverName.trim(),
     dispatcherName: actor,
     reason: input.reason.trim(),
+    ...(input.evidenceUrl ? { evidenceUrl: input.evidenceUrl.trim() } : {}),
     notes: input.notes.trim(),
     createdAt: serverTimestamp(),
   });
@@ -2229,6 +2293,8 @@ export async function publishMarketListing(
     includesIva: boolean;
     minQty: number;
     availability: MarketListing['availability'];
+    priceValidUntil?: string;
+    linkedProductId?: string;
   }
 ): Promise<void> {
   const tokens = `${input.title} ${input.sku} ${input.category} ${vendor.companyName}`
@@ -2254,7 +2320,8 @@ export async function publishMarketListing(
     availability: input.availability,
     coverageZones: vendor.coverageZones || [],
     searchTokens: tokens,
-    priceValidUntil: '',
+    priceValidUntil: input.priceValidUntil || '',
+    ...(input.linkedProductId ? { linkedProductId: input.linkedProductId } : {}),
     active: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -2298,9 +2365,13 @@ export async function createMarketRfq(
     notes: string;
     sourceModule: 'COMPRAS' | 'VENTAS';
     items: Array<{ sku: string; description: string; uom: string; quantity: number }>;
+    isOpenMarket?: boolean;
+    invitedVendorIds?: string[];
+    invitedVendorOwnerUids?: string[];
   }
 ): Promise<string> {
-  const rfqCode = `RFQ-${String(Date.now()).slice(-6)}`;
+  const atomic = await getNextAtomicCorrelativeCloud(workspaceId, 'MARKET_RFQ', 'RFQ');
+  const rfqCode = atomic?.code || `RFQ-${String(Date.now()).slice(-6)}`;
   await setDoc(doc(db, 'market_rfqs', makeSafeId('rfq')), {
     rfqCode,
     buyerWorkspaceId: workspaceId,
@@ -2313,9 +2384,9 @@ export async function createMarketRfq(
     requiredDate: input.requiredDate || todayIso(),
     notes: input.notes.trim(),
     items: input.items,
-    invitedVendorIds: [],
-    invitedVendorOwnerUids: [],
-    isOpenMarket: true,
+    invitedVendorIds: input.invitedVendorIds || [],
+    invitedVendorOwnerUids: input.invitedVendorOwnerUids || [],
+    isOpenMarket: input.isOpenMarket ?? true,
     status: 'ABIERTA',
     awardedVendorId: '',
     createdAt: serverTimestamp(),
@@ -2331,10 +2402,13 @@ export async function createMarketOrderFromListing(
   listing: MarketListing,
   vendor: MarketVendor | undefined,
   qty: number,
-  deliveryAddress: string
+  deliveryAddress: string,
+  overrideUnitPriceUsd?: number
 ): Promise<string> {
-  const orderCode = `MKT-${String(Date.now()).slice(-6)}`;
-  const subtotal = Number((listing.publicPriceUsd * qty).toFixed(2));
+  const atomic = await getNextAtomicCorrelativeCloud(workspaceId, 'MARKET_ORDER', 'ORD');
+  const orderCode = atomic?.code || `MKT-${String(Date.now()).slice(-6)}`;
+  const unitPrice = overrideUnitPriceUsd !== undefined ? overrideUnitPriceUsd : listing.publicPriceUsd;
+  const subtotal = Number((unitPrice * qty).toFixed(2));
   const iva = listing.includesIva ? 0 : Number((subtotal * 0.16).toFixed(2));
   const freight = vendor?.logisticsMode === 'FLETE_FIJO' ? vendor.fixedFreightUsd : 0;
   const total = Number((subtotal + iva + freight).toFixed(2));
@@ -2354,7 +2428,7 @@ export async function createMarketOrderFromListing(
         description: listing.title,
         uom: listing.uom,
         quantity: qty,
-        unitPriceUsd: listing.publicPriceUsd,
+        unitPriceUsd: unitPrice,
       },
     ],
     subtotalUsd: subtotal,
@@ -2433,6 +2507,7 @@ export async function updateMarketListing(
     includesIva: boolean;
     minQty: number;
     availability: MarketListing['availability'];
+    priceValidUntil?: string;
     active?: boolean;
   }
 ): Promise<void> {
@@ -2455,6 +2530,7 @@ export async function updateMarketListing(
     includesIva: input.includesIva,
     minQty: Math.max(1, Number(input.minQty) || 1),
     availability: input.availability,
+    priceValidUntil: input.priceValidUntil || '',
     coverageZones: vendor.coverageZones || [],
     searchTokens: tokens,
     active: input.active ?? true,
@@ -2472,13 +2548,15 @@ export async function respondMarketConnection(
   vendorName: string,
   status: 'VIP_APROBADO' | 'CONECTADO' | 'BLOQUEADO',
   vipDiscountPercent = 0,
-  approvedCreditDays = 0
+  approvedCreditDays = 0,
+  customPrices?: Record<string, number>
 ): Promise<void> {
   await updateDoc(doc(db, 'market_connections', connId), {
     vendorName,
     status,
     vipDiscountPercent: Math.max(0, Math.min(90, Number(vipDiscountPercent) || 0)),
     approvedCreditDays: Math.max(0, Math.min(180, Math.round(Number(approvedCreditDays) || 0))),
+    ...(customPrices !== undefined ? { customPrices } : {}),
     updatedAt: serverTimestamp(),
   });
 }
@@ -2489,7 +2567,14 @@ export async function submitMarketRfqQuote(
   rfq: MarketRfq,
   vendor: MarketVendor,
   input: {
-    items: Array<{ sku: string; description: string; uom: string; quantity: number; unitPriceUsd: number }>;
+    items: Array<{
+      sku: string;
+      description: string;
+      uom: string;
+      quantity: number;
+      unitPriceUsd: number;
+      includesIva?: boolean;
+    }>;
     freightUsd: number;
     deliveryDays: number;
     paymentTerms: string;
@@ -2497,8 +2582,21 @@ export async function submitMarketRfqQuote(
     notes: string;
   }
 ): Promise<void> {
-  const subtotal = Number(input.items.reduce((s, it) => s + it.quantity * it.unitPriceUsd, 0).toFixed(2));
-  const iva = Number((subtotal * 0.16).toFixed(2));
+  let subtotal = 0;
+  let iva = 0;
+  for (const it of input.items) {
+    const line = it.quantity * it.unitPriceUsd;
+    if (it.includesIva) {
+      const base = line / 1.16;
+      subtotal += base;
+      iva += line - base;
+    } else {
+      subtotal += line;
+      iva += line * 0.16;
+    }
+  }
+  subtotal = Number(subtotal.toFixed(2));
+  iva = Number(iva.toFixed(2));
   const freight = Math.max(0, Number(input.freightUsd) || 0);
   const total = Number((subtotal + iva + freight).toFixed(2));
   await setDoc(doc(db, 'market_rfqs', rfq.id, 'quotes', vendor.id), {
@@ -3357,4 +3455,712 @@ export async function generateLeaderMonthlyCleaningBatch(
   }
   return created;
 }
+
+// ---------- APK PARITY EXTENSIONS (AUTH, SPECIAL SERVICES, PURCHASES, FINANCE, MARKET, HR) ----------
+
+/**
+ * Verifies a collaborator's assigned `@username` + SHA-256 password against
+ * `workspaces/{workspaceId}/member_credentials/{uid}` (1:1 mirror of APK ProjectSelectorScreen).
+ */
+export async function verifyMemberLoginCredential(
+  db: Firestore,
+  workspaceId: string,
+  memberUid: string,
+  rawUsername: string,
+  rawPassword: string
+): Promise<{ ok: boolean; reason?: string; requiresCredential: boolean }> {
+  const snap = await getDoc(doc(db, 'workspaces', workspaceId, 'member_credentials', memberUid));
+  if (!snap.exists()) {
+    // Legacy member without explicit credential record can enter directly
+    return { ok: true, requiresCredential: false };
+  }
+  const data = snap.data();
+  if (data.active === false) {
+    return {
+      ok: false,
+      requiresCredential: true,
+      reason: 'Tu credencial de colaborador fue desactivada por Gerencia.',
+    };
+  }
+  const cleanUser = normalizeUsername(rawUsername);
+  const expectedUser = normalizeUsername(String(data.username || ''));
+  if (!cleanUser || cleanUser !== expectedUser) {
+    return {
+      ok: false,
+      requiresCredential: true,
+      reason: 'El @usuario ingresado no coincide con tu credencial asignada.',
+    };
+  }
+  const salt = String(data.passwordSalt || '');
+  const storedHash = String(data.passwordHash || '').toLowerCase();
+  const computed = (await hashMemberPasswordSha256(salt, rawPassword.trim())).toLowerCase();
+  if (computed !== storedHash) {
+    return {
+      ok: false,
+      requiresCredential: true,
+      reason: 'Contraseña incorrecta. Verifica con Gerencia si necesitas restablecerla.',
+    };
+  }
+  return { ok: true, requiresCredential: true };
+}
+
+export async function checkMemberRequiresCredential(
+  db: Firestore,
+  workspaceId: string,
+  memberUid: string
+): Promise<{ requiresCredential: boolean; expectedUsername?: string; active?: boolean }> {
+  try {
+    const snap = await getDoc(doc(db, 'workspaces', workspaceId, 'member_credentials', memberUid));
+    if (!snap.exists()) return { requiresCredential: false };
+    const data = snap.data();
+    return {
+      requiresCredential: true,
+      expectedUsername: String(data.username || ''),
+      active: data.active !== false,
+    };
+  } catch {
+    return { requiresCredential: false };
+  }
+}
+
+export async function resetWorkspacePinAsOwner(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  newPin: string
+): Promise<void> {
+  await setWorkspaceAdminPin(db, workspaceId, user, newPin);
+}
+
+/**
+ * Closes a Special Service with line-by-line return/consumption reconciliation
+ * back into Principal or Returnable stock + Kardex entries (1:1 APK SpecialServicesTab).
+ */
+export async function closeSpecialServiceWithReconciliation(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  service: SpecialService,
+  products: Product[],
+  returnables: SpecialServiceInventoryItem[],
+  lines: Array<{
+    productId: string;
+    sku: string;
+    description: string;
+    deliveredQty: number;
+    returnedQty: number;
+    destination: 'PRINCIPAL' | 'RETORNABLE';
+  }>,
+  notes: string
+): Promise<void> {
+  const actor = (user.displayName || user.email || 'Operaciones').slice(0, 100);
+  const batch = writeBatch(db);
+  batch.update(wsDoc(db, workspaceId, 'special_services', service.id), {
+    status: 'COMPLETADO',
+    closedAt: todayIso(),
+    reconciliationNotes: notes.trim(),
+    updatedAt: serverTimestamp(),
+  });
+
+  for (const line of lines) {
+    if (line.returnedQty <= 0) continue;
+    if (line.destination === 'RETORNABLE') {
+      const ret = returnables.find((r) => r.id === line.productId || r.code === line.sku);
+      if (ret) {
+        const nextAvail = Math.min(ret.totalQuantity, Number((ret.availableQuantity + line.returnedQty).toFixed(2)));
+        batch.update(wsDoc(db, workspaceId, 'special_service_inventory', ret.id), {
+          availableQuantity: nextAvail,
+          conditionStatus: nextAvail < ret.totalQuantity ? 'EN_SERVICIO' : 'DISPONIBLE',
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(wsDoc(db, workspaceId, 'kardex', makeSafeId('kdx')), {
+          userId: user.uid,
+          companyId: service.companyId,
+          productId: ret.id,
+          productSku: ret.code,
+          productName: `[RETORNABLE] ${ret.name}`,
+          movementType: 'RETORNO',
+          documentRef: service.serviceCode,
+          quantity: line.returnedQty,
+          unitCostUsd: ret.unitValueUsd || 0,
+          resultingStock: nextAvail,
+          notes: `Cierre Servicio Especial ${service.serviceCode} (Retornó ${line.returnedQty}/${line.deliveredQty})`,
+          actorName: actor,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } else {
+      const prod = products.find((p) => p.id === line.productId || p.sku === line.sku);
+      if (prod) {
+        const nextStock = Number((prod.currentStock + line.returnedQty).toFixed(2));
+        batch.update(wsDoc(db, workspaceId, 'products', prod.id), {
+          currentStock: nextStock,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(wsDoc(db, workspaceId, 'kardex', makeSafeId('kdx')), {
+          userId: user.uid,
+          companyId: service.companyId,
+          productId: prod.id,
+          productSku: prod.sku,
+          productName: prod.description,
+          movementType: 'RETORNO',
+          documentRef: service.serviceCode,
+          quantity: line.returnedQty,
+          unitCostUsd: prod.averageCostUsd,
+          resultingStock: nextStock,
+          notes: `Cierre Servicio Especial ${service.serviceCode} (Retornó ${line.returnedQty}/${line.deliveredQty})`,
+          actorName: actor,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+  }
+
+  await batch.commit();
+  await logAudit(
+    db,
+    workspaceId,
+    user,
+    service.companyId,
+    role,
+    'NOTES',
+    'CIERRE_SERVICIO_ESPECIAL',
+    service.serviceCode,
+    `Servicio culminado y conciliado (${lines.length} líneas). ${notes.trim()}`
+  );
+}
+
+export async function updatePurchaseRequestPaymentRefund(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  req: PurchaseRequest,
+  payload: {
+    paymentMethod: string;
+    paymentBank: string;
+    paymentReference: string;
+    paymentDate: string;
+    paidAmountUsd: number;
+    refundUsd: number;
+    refundRef: string;
+    refundReason: string;
+  }
+): Promise<void> {
+  await updateDoc(wsDoc(db, workspaceId, 'purchase_requests', req.id), {
+    paymentMethod: payload.paymentMethod.trim(),
+    paymentBank: payload.paymentBank.trim(),
+    paymentReference: payload.paymentReference.trim(),
+    paymentDate: payload.paymentDate || todayIso(),
+    paidAmountUsd: Math.max(0, Number(payload.paidAmountUsd) || 0),
+    refundUsd: Math.max(0, Number(payload.refundUsd) || 0),
+    refundRef: payload.refundRef.trim(),
+    refundReason: payload.refundReason.trim(),
+    updatedAt: serverTimestamp(),
+  });
+  await logAudit(
+    db,
+    workspaceId,
+    user,
+    req.companyId,
+    role,
+    'PURCHASES',
+    'PAGO_REINTEGRO_OC',
+    req.requestCode,
+    `Pago $${payload.paidAmountUsd.toFixed(2)} (${payload.paymentMethod}) · Reintegro $${payload.refundUsd.toFixed(2)}`
+  );
+}
+
+export async function updatePurchaseRequestGerencia(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  company: Company,
+  req: PurchaseRequest,
+  patch: {
+    title: string;
+    supplierId: string;
+    supplierName: string;
+    urgency: PurchaseRequest['urgency'];
+    justification: string;
+    items: DocumentLineItem[];
+  }
+): Promise<void> {
+  const subtotalUsd = Number(patch.items.reduce((s, i) => s + i.quantity * i.unitCostUsd, 0).toFixed(2));
+  const ivaUsd = Number(
+    patch.items.reduce((s, i) => s + i.quantity * i.unitCostUsd * ((i.ivaPercent ?? 16) / 100), 0).toFixed(2)
+  );
+  const withholdingUsd = company.withholdingAgent
+    ? Number((ivaUsd * (company.withholdingPercent / 100)).toFixed(2))
+    : 0;
+  const totalUsd = Number((subtotalUsd + ivaUsd - withholdingUsd).toFixed(2));
+  await updateDoc(wsDoc(db, workspaceId, 'purchase_requests', req.id), {
+    title: patch.title.trim(),
+    supplierId: patch.supplierId,
+    supplierName: patch.supplierName,
+    urgency: patch.urgency,
+    justification: patch.justification.trim(),
+    items: patch.items,
+    subtotalUsd,
+    ivaUsd,
+    withholdingUsd,
+    totalUsd,
+    updatedAt: serverTimestamp(),
+  });
+  await logAudit(
+    db,
+    workspaceId,
+    user,
+    req.companyId,
+    role,
+    'PURCHASES',
+    'EDITAR_OC_GERENCIA',
+    req.requestCode,
+    `OC editada por Gerencia · Nuevo total $${totalUsd.toFixed(2)}`
+  );
+}
+
+export async function sendPurchaseRequestToMarket(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  company: Company,
+  req: PurchaseRequest,
+  vendor: MarketVendor
+): Promise<string> {
+  const atomic = await getNextAtomicCorrelativeCloud(workspaceId, 'MARKET_ORDER', 'ORD');
+  const orderCode = atomic?.code || `MKT-${String(Date.now()).slice(-6)}`;
+  const orderId = makeSafeId('mord');
+  const freight = vendor.logisticsMode === 'FLETE_FIJO' ? vendor.fixedFreightUsd : 0;
+  const total = Number((req.subtotalUsd + req.ivaUsd + freight).toFixed(2));
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'market_orders', orderId), {
+    orderCode,
+    buyerWorkspaceId: workspaceId,
+    buyerName: company.name,
+    buyerRif: company.rif,
+    buyerPurchaseRequestId: req.id,
+    vendorId: vendor.id,
+    vendorOwnerUid: vendor.ownerUid,
+    vendorName: vendor.companyName,
+    items: req.items.map((it) => ({
+      sku: it.sku,
+      description: it.description,
+      uom: it.uom,
+      quantity: it.quantity,
+      unitPriceUsd: it.unitCostUsd,
+    })),
+    subtotalUsd: req.subtotalUsd,
+    ivaUsd: req.ivaUsd,
+    freightUsd: freight,
+    totalUsd: total,
+    deliveryAddress: company.fiscalAddress,
+    deliveryMapsUrl: company.mapsUrl || '',
+    paymentTerms: vendor.paymentTerms || 'CONTADO',
+    status: 'ENVIADA',
+    vendorInvoiceNumber: '',
+    vendorControlNumber: '',
+    notes: `Generada desde Orden de Compra ${req.requestCode}`,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(wsDoc(db, workspaceId, 'purchase_requests', req.id), {
+    marketOrderId: orderId,
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+  await logAudit(db, workspaceId, user, req.companyId, role, 'PURCHASES', 'ENVIAR_OC_MARKET', req.requestCode, `Enviada a Kálpe Market (${orderCode}) -> ${vendor.companyName}`);
+  return orderCode;
+}
+
+export async function registerVendorInvoiceRefund(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  inv: VendorInvoice,
+  refundUsd: number,
+  refundRef: string,
+  refundReason: string
+): Promise<void> {
+  const nextNet = Math.max(0, Number((inv.netPayableUsd - refundUsd).toFixed(2)));
+  const nextStatus: VendorInvoice['status'] =
+    inv.paidUsd >= nextNet && nextNet > 0 ? 'PAGADA' : inv.paidUsd > 0 ? 'ABONADA' : inv.status;
+  await updateDoc(wsDoc(db, workspaceId, 'vendor_invoices', inv.id), {
+    refundUsd: Number(((inv.refundUsd || 0) + refundUsd).toFixed(2)),
+    refundRef: refundRef.trim(),
+    refundReason: refundReason.trim(),
+    netPayableUsd: nextNet,
+    status: nextStatus,
+    updatedAt: serverTimestamp(),
+  });
+  await logAudit(
+    db,
+    workspaceId,
+    user,
+    inv.companyId,
+    role,
+    'FINANCE',
+    'REINTEGRO_CXP',
+    inv.invoiceNumber,
+    `Nota de Crédito / Reintegro -$${refundUsd.toFixed(2)} (Ref: ${refundRef || 'N/A'}): ${refundReason}`
+  );
+}
+
+export async function fetchMarketRfqQuotes(
+  db: Firestore,
+  rfqId: string
+): Promise<MarketRfqQuote[]> {
+  const snap = await getDocs(collection(db, 'market_rfqs', rfqId, 'quotes'));
+  return snap.docs.map((d) => ({
+    id: d.id,
+    ...(d.data() as Omit<MarketRfqQuote, 'id'>),
+  }));
+}
+
+export async function awardMarketRfqQuote(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  company: Company,
+  rfq: MarketRfq,
+  quote: MarketRfqQuote
+): Promise<{ orderCode: string; ocCode: string }> {
+  const atomicOrd = await getNextAtomicCorrelativeCloud(workspaceId, 'MARKET_ORDER', 'ORD');
+  const orderCode = atomicOrd?.code || `MKT-${String(Date.now()).slice(-6)}`;
+  const atomicOc = await getNextAtomicCorrelativeCloud(
+    workspaceId,
+    'PURCHASE_REQUEST',
+    company.prefixOc || 'OC'
+  );
+  const ocCode =
+    atomicOc?.code || `${company.prefixOc || 'OC'}-${String(company.nextOcNumber || 1).padStart(5, '0')}`;
+
+  const orderId = makeSafeId('mord');
+  const ocId = makeSafeId('oc');
+  const withholdingUsd = company.withholdingAgent
+    ? Number((quote.ivaUsd * (company.withholdingPercent / 100)).toFixed(2))
+    : 0;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'market_rfqs', rfq.id), {
+    status: 'ADJUDICADA',
+    awardedVendorId: quote.vendorId,
+    awardedVendorName: quote.vendorName,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'market_rfqs', rfq.id, 'quotes', quote.id), {
+    status: 'ADJUDICADA',
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'market_orders', orderId), {
+    orderCode,
+    buyerWorkspaceId: workspaceId,
+    buyerName: company.name,
+    buyerRif: company.rif,
+    buyerPurchaseRequestId: ocId,
+    vendorId: quote.vendorId,
+    vendorOwnerUid: quote.vendorOwnerUid || '',
+    vendorName: quote.vendorName,
+    items: quote.items,
+    subtotalUsd: quote.subtotalUsd,
+    ivaUsd: quote.ivaUsd,
+    freightUsd: quote.freightUsd,
+    totalUsd: quote.totalUsd,
+    deliveryAddress: company.fiscalAddress,
+    deliveryMapsUrl: company.mapsUrl || '',
+    paymentTerms: quote.paymentTerms || 'CONTADO',
+    status: 'ENVIADA',
+    vendorInvoiceNumber: '',
+    vendorControlNumber: '',
+    notes: `Adjudicada desde licitación ${rfq.rfqCode || rfq.id}`,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(wsDoc(db, workspaceId, 'purchase_requests', ocId), {
+    userId: user.uid,
+    companyId: company.id,
+    requestCode: ocCode,
+    title: `Adjudicación RFQ ${rfq.rfqCode || ''} — ${rfq.title || ''}`.trim(),
+    requesterName: (user.displayName || user.email || 'Compras').slice(0, 100),
+    supplierId: quote.vendorId,
+    supplierName: quote.vendorName,
+    urgency: 'ALTA',
+    status: 'APROBADA',
+    justification: `Adjudicada en Kálpe Market B2B (${orderCode}) · Entrega ${quote.deliveryDays} días`,
+    items: quote.items.map((it) => ({
+      productId: '',
+      sku: it.sku,
+      description: it.description,
+      uom: it.uom,
+      quantity: it.quantity,
+      unitCostUsd: it.unitPriceUsd,
+      ivaPercent: it.includesIva ? 0 : 16,
+    })),
+    subtotalUsd: quote.subtotalUsd,
+    ivaUsd: quote.ivaUsd,
+    withholdingUsd,
+    totalUsd: Number((quote.totalUsd - withholdingUsd).toFixed(2)),
+    approverNotes: `Adjudicación automática Market (${orderCode})`,
+    marketOrderId: orderId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(wsDoc(db, workspaceId, 'companies', company.id), {
+    nextOcNumber: Math.max((company.nextOcNumber || 1) + 1, (atomicOc?.seq || 0) + 1),
+    updatedAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+  await logAudit(
+    db,
+    workspaceId,
+    user,
+    company.id,
+    role,
+    'PURCHASES',
+    'ADJUDICAR_RFQ',
+    rfq.rfqCode || rfq.id,
+    `Adjudicada a ${quote.vendorName} por $${quote.totalUsd.toFixed(2)} -> ${orderCode} / ${ocCode}`
+  );
+  return { orderCode, ocCode };
+}
+
+export async function syncMarketVendorPricesToErp(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  vendor: MarketVendor,
+  listings: MarketListing[],
+  connection: MarketConnection | undefined,
+  existingSuppliers: Supplier[],
+  existingPrices: SupplierPriceEntry[]
+): Promise<{ supplierName: string; syncedCount: number }> {
+  // Ensure local Supplier exists
+  let localSupplier = existingSuppliers.find(
+    (s) =>
+      s.id === connection?.localSupplierId ||
+      (s.rif && vendor.rif && s.rif.toUpperCase() === vendor.rif.toUpperCase()) ||
+      s.name.toLowerCase() === vendor.companyName.toLowerCase()
+  );
+  let supplierId = localSupplier?.id || '';
+  if (!supplierId) {
+    supplierId = makeSafeId('sup');
+    await setDoc(wsDoc(db, workspaceId, 'suppliers', supplierId), {
+      userId: user.uid,
+      name: vendor.companyName,
+      rif: vendor.rif,
+      paymentTerms: vendor.paymentTerms || 'CONTADO',
+      pricesIncludeIva: false,
+      minOrderUsd: vendor.minOrderUsd || 0,
+      logisticsMode: vendor.logisticsMode || 'DELIVERY_GRATIS',
+      fixedFreightUsd: vendor.fixedFreightUsd || 0,
+      corridor: (vendor.coverageZones || []).join(', '),
+      distanceKm: 0,
+      travelMinutes: 0,
+      phone: vendor.phone || '',
+      emails: vendor.emails || [],
+      address: vendor.address || '',
+      mapsUrl: vendor.mapsUrl || '',
+      latitude: vendor.latitude || 0,
+      longitude: vendor.longitude || 0,
+      notes: 'Sincronizado desde Kálpe Market B2B',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    if (connection) {
+      await updateDoc(doc(db, 'market_connections', connection.id), {
+        localSupplierId: supplierId,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  const vendorListings = listings.filter((l) => l.vendorId === vendor.id && l.active !== false && l.publicPriceUsd > 0);
+  const vipPct = connection?.status === 'VIP_APROBADO' ? Number(connection.vipDiscountPercent || 0) : 0;
+  const customPrices = connection?.customPrices || {};
+  let syncedCount = 0;
+
+  const batch = writeBatch(db);
+  for (const l of vendorListings) {
+    const custom = customPrices[l.sku] ?? customPrices[l.id];
+    const finalPrice =
+      custom !== undefined && custom > 0
+        ? Number(custom.toFixed(4))
+        : Number((l.publicPriceUsd * (1 - vipPct / 100)).toFixed(4));
+    const existing = existingPrices.find(
+      (p) => p.supplierId === supplierId && p.productSku.toUpperCase() === l.sku.toUpperCase()
+    );
+    const entryId = existing?.id || makeSafeId('spr');
+    batch.set(
+      wsDoc(db, workspaceId, 'supplier_prices', entryId),
+      {
+        userId: user.uid,
+        productSku: l.sku.toUpperCase(),
+        productDescription: l.title,
+        supplierId,
+        supplierName: vendor.companyName,
+        unitPriceUsd: finalPrice,
+        includesIva: Boolean(l.includesIva),
+        presentation: l.uom || 'UND',
+        notes:
+          custom !== undefined
+            ? 'Precio VIP por SKU (Kálpe Market)'
+            : vipPct > 0
+              ? `Sincronizado Kálpe Market (-${vipPct}% VIP)`
+              : 'Sincronizado Kálpe Market B2B',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    syncedCount++;
+  }
+  if (syncedCount > 0) {
+    await batch.commit();
+  }
+  return { supplierName: vendor.companyName, syncedCount };
+}
+
+export async function rateMarketOrderByBuyer(
+  db: Firestore,
+  order: MarketOrder,
+  rating: number,
+  notes: string
+): Promise<void> {
+  await updateDoc(doc(db, 'market_orders', order.id), {
+    status: 'ENTREGADA',
+    buyerRating: Math.max(1, Math.min(5, Math.round(rating))),
+    buyerRatingNotes: notes.trim().slice(0, 240),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function rateMarketOrderPaymentByVendor(
+  db: Firestore,
+  order: MarketOrder,
+  paymentRating: 'A_TIEMPO' | 'TARDE'
+): Promise<void> {
+  await updateDoc(doc(db, 'market_orders', order.id), {
+    vendorPaymentRating: paymentRating,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function createMultiItemInterCompanyRequest(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  fromCompany: Company,
+  toCompany: Company,
+  items: Array<{ product: Product; quantity: number }>,
+  notes: string
+): Promise<number> {
+  const requesterName = (user.displayName || user.email || 'Almacén').slice(0, 100);
+  const batch = writeBatch(db);
+  for (const { product, quantity } of items) {
+    if (quantity <= 0) continue;
+    batch.set(wsDoc(db, workspaceId, 'inter_company_requests', makeSafeId('icr')), {
+      userId: user.uid,
+      fromCompanyId: fromCompany.id,
+      fromCompanyName: fromCompany.name,
+      toCompanyId: toCompany.id,
+      toCompanyName: toCompany.name,
+      productId: product.id,
+      productSku: product.sku,
+      productDescription: product.description,
+      uom: product.uom,
+      quantity,
+      unitCostUsd: product.averageCostUsd,
+      status: 'PENDIENTE',
+      requesterName,
+      notes: notes.trim(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  await batch.commit();
+  return items.length;
+}
+
+export async function createBatchPayrollForSite(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  companyId: string,
+  siteName: string,
+  workers: Worker[],
+  input: {
+    periodLabel: string;
+    paymentDate: string;
+    bcvRate: number;
+    defaultBaseSalaryUsd: number;
+    defaultCestaticketUsd: number;
+    defaultBonusUsd: number;
+    defaultDeductionsUsd?: number;
+  }
+): Promise<number> {
+  const batch = writeBatch(db);
+  let created = 0;
+  const rate = input.bcvRate > 0 ? input.bcvRate : 45;
+  const periodMonth = (input.paymentDate || todayIso()).slice(0, 7);
+  for (const w of workers) {
+    if (w.status !== 'ACTIVO') continue;
+    const baseUsd = Math.max(0, Number((input.defaultBaseSalaryUsd || 0).toFixed(2)));
+    const cestaUsd = Math.max(0, Number((input.defaultCestaticketUsd || 0).toFixed(2)));
+    const bonusUsd = Math.max(0, Number((input.defaultBonusUsd || 0).toFixed(2)));
+    const deductions = Math.max(0, Number((input.defaultDeductionsUsd || 0).toFixed(2)));
+    const netUsd = Math.max(0, Number((baseUsd + cestaUsd + bonusUsd - deductions).toFixed(2)));
+    batch.set(wsDoc(db, workspaceId, 'payroll_records', makeSafeId('pay')), {
+      userId: user.uid,
+      companyId,
+      workerId: w.id,
+      workerCedula: w.cedula,
+      workerName: w.fullName,
+      role: w.role || 'OPERARIO',
+      workCenter: w.workCenter || siteName,
+      periodLabel: input.periodLabel.trim(),
+      periodMonth,
+      baseSalaryUsd: baseUsd,
+      cestaticketUsd: cestaUsd,
+      nonSalaryBonusesUsd: 0,
+      weekendHolidayBonusUsd: 0,
+      vacationPayUsd: 0,
+      prestacionesUsd: 0,
+      liquidationUsd: 0,
+      bonusesUsd: bonusUsd,
+      deductionsUsd: deductions,
+      netPayUsd: netUsd,
+      bcvRate: rate,
+      settlementReason: 'REGULAR',
+      weekendDaysWorked: 0,
+      holidaysWorked: 0,
+      paymentRef: '',
+      status: 'BORRADOR',
+      notes: `Lote de nómina generado para ${siteName} (${input.paymentDate || todayIso()})`,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    created++;
+  }
+  if (created > 0) await batch.commit();
+  return created;
+}
+
+export async function fetchMyAccessRequestsOnce(
+  db: Firestore,
+  userUid: string
+): Promise<WorkspaceAccessRequest[]> {
+  const snap = await getDocs(
+    query(collection(db, 'workspace_access_requests'), where('applicantUid', '==', userUid))
+  );
+  return snap.docs.map((d) => ({
+    id: d.id,
+    ...(d.data() as Omit<WorkspaceAccessRequest, 'id'>),
+  }));
+}
+
 

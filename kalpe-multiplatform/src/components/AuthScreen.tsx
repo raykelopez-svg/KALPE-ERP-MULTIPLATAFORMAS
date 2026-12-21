@@ -4,9 +4,13 @@ import {
   ShieldCheck,
   CheckCircle2,
   AlertTriangle,
-  Smartphone,
-  Monitor,
+  Building2,
+  BarChart3,
+  Sparkles,
+  HardHat,
   Layers,
+  Lightbulb,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_PROJECT_METADATA,
@@ -16,12 +20,17 @@ import {
   signInWithGoogleKalpe,
 } from '../lib/firebase';
 import { SpotlightTourOverlay } from './tools/SpotlightTourOverlay';
+import { LegalPrivacyModal } from './tools/LegalPrivacyModal';
 
 interface AuthScreenProps {
   onConfigSaved: () => void;
+  checkingSession?: boolean;
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({
+  onConfigSaved,
+  checkingSession = false,
+}) => {
   const existing = loadFirebaseConfig();
   const [configured, setConfigured] = useState(() => isFirebaseConfigured(existing));
   const [apiKey, setApiKey] = useState(existing.apiKey);
@@ -31,6 +40,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [tourOpen, setTourOpen] = useState(false);
+  const [tipsOpen, setTipsOpen] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
 
   const handleSaveConfig = (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,7 +77,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
 
   return (
     <div className="safe-top safe-bottom relative flex min-h-screen flex-col bg-kalpe-bg text-kalpe-ink">
-      <header className="flex items-center justify-between border-b border-kalpe-border/60 px-6 py-4">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-kalpe-border/60 px-6 py-4">
         <div className="flex items-center gap-3">
           <img
             src="/kalpe-logo-192.png"
@@ -74,17 +85,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
             className="h-10 w-10 rounded-xl bg-white object-contain p-1 shadow-sm"
           />
           <div>
-            <div className="text-sm font-bold tracking-tight">Kalpe ERP</div>
+            <div className="text-sm font-bold tracking-tight">Kálpe ERP</div>
             <div className="font-mono text-[11px] text-kalpe-inkMuted">
-              Android · Windows · macOS · iOS
+              Android · Windows · macOS · Web · iOS
             </div>
           </div>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={() => setTipsOpen(true)}
+            className="flex h-10 items-center gap-1.5 rounded-xl border border-kalpe-amber/40 bg-kalpe-amber-soft px-3.5 text-xs font-semibold text-kalpe-amber transition hover:opacity-90"
+          >
+            <Lightbulb className="h-4 w-4" />
+            Consejos rápidos
+          </button>
+          <button
+            type="button"
             onClick={() => setTourOpen(true)}
-            className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/40 bg-kalpe-primary-soft px-3.5 py-2 text-xs font-semibold text-kalpe-primary transition hover:opacity-90"
+            className="flex h-10 items-center gap-1.5 rounded-xl border border-kalpe-primary/40 bg-kalpe-primary-soft px-3.5 text-xs font-semibold text-kalpe-primary transition hover:opacity-90"
           >
             <HelpCircle className="h-4 w-4" />
             Ayuda interactiva
@@ -97,7 +116,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
           <div className="flex flex-col justify-center space-y-6 lg:col-span-7">
             <div className="inline-flex w-fit items-center gap-2 rounded-full border border-kalpe-border bg-kalpe-surface px-3 py-1 text-xs font-semibold text-kalpe-amber">
               <Layers className="h-3.5 w-3.5" />
-              Mismo Firebase y Firestore en tiempo real
+              Ecosistema corporativo sincronizado en tiempo real
             </div>
             <h1 className="text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">
               Control corporativo multiempresa desde tu PC, Mac, iPhone o Android.
@@ -105,13 +124,31 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
             <p className="max-w-xl text-sm leading-relaxed text-kalpe-inkMuted">
               Inicia sesión con la misma cuenta de Google que utilizas en Android para acceder al
               instante a tus proyectos, empresas separadas, inventario Kardex, compras, entregas,
-              finanzas, transporte, RRHH y auditoría.
+              finanzas, transporte, RRHH, Kálpe Market B2B y auditoría.
             </p>
-            <div data-tour-id="auth_capabilities_grid" className="grid gap-3 sm:grid-cols-3">
+            {/* 2x2 Executive Pillars Grid (1:1 APK AuthScreen) */}
+            <div data-tour-id="auth_capabilities_grid" className="grid gap-3 sm:grid-cols-2">
               {[
-                { icon: ShieldCheck, title: 'Aislamiento estricto', desc: 'Cada empresa conserva sus códigos, personal y stock.' },
-                { icon: Monitor, title: 'Escritorio nativo', desc: 'Instaladores .exe para Windows y .dmg para macOS.' },
-                { icon: Smartphone, title: 'Listo para iOS', desc: 'Instalable en iPhone y iPad desde Safari como app.' },
+                {
+                  icon: Building2,
+                  title: 'Multiempresa y Fiscal',
+                  desc: 'Aislamiento estricto por empresa, logos PDF, retenciones SENIAT y tasa BCV.',
+                },
+                {
+                  icon: BarChart3,
+                  title: 'Kardex y MRP',
+                  desc: 'Notas de entrega/retorno, inventario retornable y proyección mensual de insumos.',
+                },
+                {
+                  icon: Sparkles,
+                  title: 'Compras, Market e IA',
+                  desc: 'Cotizador comparativo, licitaciones B2B y asistente gerencial con Gemini.',
+                },
+                {
+                  icon: HardHat,
+                  title: 'EPP, Flota y Operaciones',
+                  desc: 'Actas LOPCYMAT, cronograma de maquinaria, rutas GPS, nómina y auditoría.',
+                },
               ].map((item) => (
                 <div
                   key={item.title}
@@ -201,12 +238,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
                   <div>
                     <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-kalpe-emerald-soft px-2.5 py-1 text-[11px] font-semibold text-kalpe-emerald">
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Sincronización segura lista
+                      {checkingSession ? 'Buscando sesión guardada...' : 'Sincronización segura lista'}
                     </div>
                     <h2 className="text-xl font-bold">Iniciar sesión</h2>
                     <p className="mt-1 text-xs text-kalpe-inkMuted">
-                      Accede con tu cuenta de Google para sincronizar tus proyectos Kalpe o abrir tu
-                      Portal de Proveedores.
+                      Accede con tu cuenta de Google para abrir tus proyectos corporativos o crear tu
+                      Portal de Proveedor B2B gratuito.
                     </p>
                   </div>
 
@@ -239,11 +276,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
 
                   <div
                     data-tour-id="auth_security_footer"
-                    className="rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3.5 text-[11px] leading-relaxed text-kalpe-inkMuted"
+                    className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3.5 text-[11px] leading-relaxed text-kalpe-inkMuted"
                   >
-                    <strong className="text-kalpe-ink">Consejo rápido:</strong> Si estás en iPhone o
-                    iPad, pulsa <em>Compartir → Agregar a pantalla de inicio</em> en Safari para
-                    instalar Kalpe como aplicación independiente.
+                    <div>
+                      <strong className="text-kalpe-ink">Consejo rápido:</strong> Si estás en iPhone o
+                      iPad, pulsa <em>Compartir → Agregar a pantalla de inicio</em> en Safari para
+                      instalar Kálpe como app independiente.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLegalOpen(true)}
+                      className="inline-flex items-center gap-1 font-bold text-kalpe-primary hover:underline"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Política de Privacidad, Seguridad y Términos
+                    </button>
                   </div>
                 </div>
               )}
@@ -252,6 +299,71 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
         </div>
       </main>
 
+      {/* Quick Tips Modal (1:1 APK AuthScreen) */}
+      {tipsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-kalpe-border bg-kalpe-surface p-6 text-xs shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-extrabold">
+                <Lightbulb className="h-5 w-5 text-kalpe-amber" />
+                Consejos rápidos para empezar en Kálpe
+              </div>
+              <button
+                type="button"
+                onClick={() => setTipsOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-kalpe-inkMuted hover:bg-kalpe-surfaceAlt"
+                aria-label="Cerrar consejos"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              <div className="rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3">
+                <div className="font-bold text-kalpe-primary">1. Si eres Dueño o Gerencia</div>
+                <p className="mt-0.5 text-kalpe-inkMuted">
+                  Inicia sesión con Google, crea tu espacio corporativo (o abre uno ya sincronizado
+                  desde Android) y configura tu PIN administrativo para proteger cambios críticos.
+                </p>
+              </div>
+              <div className="rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3">
+                <div className="font-bold text-kalpe-amber">2. Si eres Colaborador de una Empresa</div>
+                <p className="mt-0.5 text-kalpe-inkMuted">
+                  Pulsa «Unirme con código / QR» en el Hub, escanea el QR entregado por Gerencia y
+                  cuando te aprueben ingresa usando tu @usuario y contraseña asignada.
+                </p>
+              </div>
+              <div className="rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3">
+                <div className="font-bold text-kalpe-emerald">3. Si eres Proveedor B2B (Gratis)</div>
+                <p className="mt-0.5 text-kalpe-inkMuted">
+                  No necesitas crear un ERP: tras iniciar sesión abre el Portal de Proveedores B2B
+                  gratuito para publicar catálogo, responder licitaciones RFQ y configurar clientes VIP.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTipsOpen(false);
+                  setTourOpen(true);
+                }}
+                className="rounded-xl border border-kalpe-primary/40 bg-kalpe-primary-soft px-3.5 py-2 font-bold text-kalpe-primary"
+              >
+                Ver tour interactivo
+              </button>
+              <button
+                type="button"
+                onClick={() => setTipsOpen(false)}
+                className="rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk"
+              >
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <LegalPrivacyModal open={legalOpen} onClose={() => setLegalOpen(false)} />
       <SpotlightTourOverlay open={tourOpen} onClose={() => setTourOpen(false)} context="auth" />
     </div>
   );
