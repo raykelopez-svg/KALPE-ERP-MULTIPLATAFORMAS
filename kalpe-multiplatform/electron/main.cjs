@@ -88,7 +88,7 @@ function buildAppMenu() {
           click: () => mainWindow?.webContents.print(),
         },
         { type: 'separator' },
-        { role: 'quit', label: 'Salir de Kálpe ERP' },
+        { role: 'quit', label: 'Salir de Kalpe ERP' },
       ],
     },
     {
@@ -138,7 +138,7 @@ async function createWindow() {
     height: 860,
     minWidth: 960,
     minHeight: 640,
-    title: 'Kálpe ERP — Escritorio',
+    title: 'Kalpe ERP — Escritorio',
     icon: windowIcon,
     backgroundColor: '#111318',
     autoHideMenuBar: false,

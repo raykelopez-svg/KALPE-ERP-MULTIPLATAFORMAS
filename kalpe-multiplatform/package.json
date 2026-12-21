@@ -2,7 +2,7 @@
   "name": "kalpe-multiplatform",
   "version": "1.0.0",
   "author": "Kalpe ERP",
-  "description": "Kálpe ERP — Aplicación compañera para Windows PC, macOS e iOS (PWA) conectada en tiempo real al mismo Firebase de Android",
+  "description": "Kalpe ERP — Aplicación compañera para Windows PC, macOS e iOS (PWA) conectada en tiempo real al mismo Firebase de Android",
   "private": true,
   "main": "electron/main.cjs",
   "scripts": {
@@ -45,7 +45,7 @@
   "build": {
     "appId": "com.kalpe.desktop",
     "productName": "Kalpe ERP",
-    "copyright": "Copyright © 2026 Kálpe ERP",
+    "copyright": "Copyright © 2026 Kalpe ERP",
     "directories": {
       "output": "release",
       "buildResources": "resources"
@@ -74,7 +74,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Kálpe ERP",
+      "shortcutName": "Kalpe ERP",
       "installerIcon": "resources/icon.ico",
       "uninstallerIcon": "resources/icon.ico",
       "installerHeaderIcon": "resources/icon.ico",

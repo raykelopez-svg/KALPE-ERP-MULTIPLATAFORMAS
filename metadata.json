@@ -1,6 +1,6 @@
 {
-  "name": "Kálpe",
-  "description": "Kálpe ERP y Kálpe Market: plataforma multiempresa SaaS de gestión operativa, inventarios, compras, RRHH, logística y marketplace B2B ERP-a-ERP.",
+  "name": "Kalpe",
+  "description": "Kalpe ERP y Kalpe Market: plataforma multiempresa SaaS de gestión operativa, inventarios, compras, RRHH, logística y marketplace B2B ERP-a-ERP.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

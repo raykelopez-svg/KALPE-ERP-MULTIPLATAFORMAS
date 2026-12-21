@@ -5,6 +5,8 @@ import { getKalpeFirebase, signOutKalpe } from './lib/firebase';
 import type {
   AccountingEntry,
   AuditLogEntry,
+  CleaningScheduleItem,
+  ClientDotationItem,
   ClientInvoice,
   ClientSite,
   Company,
@@ -13,10 +15,14 @@ import type {
   EppRecord,
   ErpModuleId,
   ErpSnapshot,
+  InterCompanyStockRequest,
   KardexMovement,
   MachineryAsset,
+  MachineryMovement,
   MaintenanceTask,
   MarketListing,
+  MarketOrder,
+  MarketRfq,
   OperationSupervision,
   PayrollRecord,
   Product,
@@ -26,6 +32,7 @@ import type {
   SalesOpportunity,
   SharedWorkspace,
   SpecialService,
+  SpecialServiceInventoryItem,
   Supplier,
   SupplierPriceEntry,
   TransportTrip,
@@ -40,24 +47,19 @@ import { updateWorkspaceSettings } from './lib/erpService';
 import { AuthScreen } from './components/AuthScreen';
 import { ProjectHubScreen } from './components/ProjectHubScreen';
 import { AppShell } from './components/AppShell';
-import {
-  CatalogsModule,
-  DashboardModule,
-  DeliveryNotesModule,
-  PurchasesModule,
-} from './components/ErpModulesCore';
-import {
-  FinanceModule,
-  MachineryModule,
-  OperationsModule,
-  TransportModule,
-} from './components/ErpModulesFinanceOps';
-import {
-  HrModule,
-  ReceptionModule,
-  SalesModule,
-  TeamAuditModule,
-} from './components/ErpModulesPeopleAdmin';
+import { DashboardModule } from './components/modules/DashboardModule';
+import { DeliveryNotesModule } from './components/modules/DeliveryNotesModule';
+import { PurchasesModule } from './components/modules/PurchasesModule';
+import { CatalogsModule } from './components/modules/CatalogsModule';
+import { FinanceModule } from './components/modules/FinanceModule';
+import { OperationsModule } from './components/modules/OperationsModule';
+import { TransportModule } from './components/modules/TransportModule';
+import { MachineryModule } from './components/modules/MachineryModule';
+import { HrModule } from './components/modules/HrModule';
+import { ReceptionModule } from './components/modules/ReceptionModule';
+import { SalesModule } from './components/modules/SalesModule';
+import { GroupLoansModule } from './components/modules/GroupLoansModule';
+import { TeamAuditModule } from './components/modules/TeamAuditModule';
 
 const EMPTY_SNAPSHOT: ErpSnapshot = {
   workspace: null,
@@ -71,26 +73,33 @@ const EMPTY_SNAPSHOT: ErpSnapshot = {
   deliveryNotes: [],
   purchaseRequests: [],
   supplierPrices: [],
+  clientDotations: [],
   vendorInvoices: [],
   clientInvoices: [],
   accountingEntries: [],
   fixedAssets: [],
   workers: [],
   workerLoans: [],
+  interCompanyRequests: [],
   eppRecords: [],
   payrollRecords: [],
   candidates: [],
   receptionLogs: [],
   transportTrips: [],
   machineryAssets: [],
+  machineryMovements: [],
   maintenanceTasks: [],
   supervisions: [],
+  cleaningSchedules: [],
   specialServices: [],
+  specialServiceInventory: [],
   salesOpportunities: [],
   inviteCodes: [],
   accessRequests: [],
   auditLogs: [],
   marketListings: [],
+  marketRfqs: [],
+  marketOrders: [],
 };
 
 export function App() {
@@ -144,7 +153,6 @@ export function App() {
     localStorage.setItem('kalpe_theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
-  // Auth listener
   useEffect(() => {
     if (!fb) {
       setAuthReady(true);
@@ -158,7 +166,6 @@ export function App() {
     return () => unsub();
   }, [fb]);
 
-  // Workspaces list listener (gated strictly behind auth)
   useEffect(() => {
     if (!fb || !user) {
       setWorkspaces([]);
@@ -181,7 +188,6 @@ export function App() {
     return () => unsub();
   }, [fb, user, notify]);
 
-  // Active workspace real-time listeners (strictly gated behind auth + selectedWorkspaceId)
   useEffect(() => {
     if (!fb || !user || !selectedWorkspaceId) {
       setSnapshot(EMPTY_SNAPSHOT);
@@ -200,17 +206,16 @@ export function App() {
       notify(`Aviso de sincronización (${label}): ${err?.message || 'sin acceso'}.`, 'error');
     };
 
-    const bindCol = <T extends { id: string }>(
-      colName: string,
-      key: keyof ErpSnapshot
-    ) => {
+    const bindCol = <T extends { id: string }>(colName: string, key: keyof ErpSnapshot, silent = false) => {
       const u = onSnapshot(
         collection(fb.db, 'workspaces', wsId, colName),
         (snap) => {
           const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
           setSnapshot((prev) => ({ ...prev, [key]: items }));
         },
-        (err) => reportListenerError(colName, err)
+        (err) => {
+          if (!silent) reportListenerError(colName, err);
+        }
       );
       unsubs.push(u);
     };
@@ -236,6 +241,7 @@ export function App() {
       )
     );
 
+    // Prefer Android's canonical settings/global document (fallback to 'main', then first doc)
     unsubs.push(
       onSnapshot(
         collection(fb.db, 'workspaces', wsId, 'settings'),
@@ -243,8 +249,11 @@ export function App() {
         (snap) => {
           setSyncFromCache(snap.metadata.fromCache);
           setHasPendingWrites(snap.metadata.hasPendingWrites);
-          const main = snap.docs.find((d) => d.id === 'main') || snap.docs[0];
-          const settings = main ? ({ id: main.id, ...main.data() } as WorkspaceSettings) : null;
+          const chosen =
+            snap.docs.find((d) => d.id === 'global') ||
+            snap.docs.find((d) => d.id === 'main') ||
+            snap.docs[0];
+          const settings = chosen ? ({ id: chosen.id, ...chosen.data() } as WorkspaceSettings) : null;
           setSnapshot((prev) => ({ ...prev, settings }));
         },
         (err) => reportListenerError('configuración', err)
@@ -259,25 +268,29 @@ export function App() {
     bindCol<DeliveryNote>('delivery_notes', 'deliveryNotes');
     bindCol<PurchaseRequest>('purchase_requests', 'purchaseRequests');
     bindCol<SupplierPriceEntry>('supplier_prices', 'supplierPrices');
+    bindCol<ClientDotationItem>('client_dotations', 'clientDotations', true);
     bindCol<VendorInvoice>('vendor_invoices', 'vendorInvoices');
     bindCol<ClientInvoice>('client_invoices', 'clientInvoices');
     bindCol<AccountingEntry>('accounting_entries', 'accountingEntries');
     bindCol<CompanyFixedAsset>('company_fixed_assets', 'fixedAssets');
     bindCol<Worker>('workers', 'workers');
     bindCol<WorkerLoan>('worker_loans', 'workerLoans');
+    bindCol<InterCompanyStockRequest>('inter_company_requests', 'interCompanyRequests', true);
     bindCol<EppRecord>('epp_records', 'eppRecords');
     bindCol<PayrollRecord>('payroll_records', 'payrollRecords');
     bindCol<RecruitmentCandidate>('recruitment_candidates', 'candidates');
     bindCol<ReceptionLog>('reception_logs', 'receptionLogs');
     bindCol<TransportTrip>('transport_trips', 'transportTrips');
     bindCol<MachineryAsset>('machinery_assets', 'machineryAssets');
+    bindCol<MachineryMovement>('machinery_movements', 'machineryMovements', true);
     bindCol<MaintenanceTask>('maintenance_tasks', 'maintenanceTasks');
     bindCol<OperationSupervision>('operation_supervisions', 'supervisions');
+    bindCol<CleaningScheduleItem>('cleaning_schedules', 'cleaningSchedules', true);
     bindCol<SpecialService>('special_services', 'specialServices');
+    bindCol<SpecialServiceInventoryItem>('special_service_inventory', 'specialServiceInventory', true);
     bindCol<SalesOpportunity>('sales_opportunities', 'salesOpportunities');
     bindCol<AuditLogEntry>('audit_logs', 'auditLogs');
 
-    // Invite codes & pending access requests owned by current user
     unsubs.push(
       onSnapshot(
         query(collection(fb.db, 'invite_codes'), where('ownerUid', '==', user.uid)),
@@ -315,10 +328,32 @@ export function App() {
       )
     );
 
+    unsubs.push(
+      onSnapshot(
+        collection(fb.db, 'market_rfqs'),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketRfq, 'id'>) }));
+          setSnapshot((prev) => ({ ...prev, marketRfqs: list }));
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        collection(fb.db, 'market_orders'),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketOrder, 'id'>) }));
+          setSnapshot((prev) => ({ ...prev, marketOrders: list }));
+        },
+        () => {}
+      )
+    );
+
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [fb, user, selectedWorkspaceId]);
+  }, [fb, user, selectedWorkspaceId, notify]);
 
   const resolvedSnapshot: ErpSnapshot = useMemo(() => {
     const activeCompany =
@@ -328,7 +363,6 @@ export function App() {
     return { ...snapshot, activeCompany };
   }, [snapshot]);
 
-  // Notify when another connected device switches the shared active company
   useEffect(() => {
     const remoteCompany = resolvedSnapshot.activeCompany;
     if (!remoteCompany) return;
@@ -361,7 +395,7 @@ export function App() {
   if (!authReady) {
     return (
       <div className="flex h-screen items-center justify-center bg-kalpe-bg text-sm font-semibold text-kalpe-inkMuted">
-        Iniciando Kálpe ERP...
+        Iniciando Kalpe ERP...
       </div>
     );
   }
@@ -446,26 +480,10 @@ export function App() {
             onRequestSwitchCompany={handleSwitchCompany}
           />
         )}
-        {activeModule === 'deliveries' && (
-          <DeliveryNotesModule
-            {...commonProps}
-            onNavigate={setActiveModule}
-            onRequestSwitchCompany={handleSwitchCompany}
-          />
-        )}
-        {activeModule === 'purchases' && (
-          <PurchasesModule
-            {...commonProps}
-            onNavigate={setActiveModule}
-            onRequestSwitchCompany={handleSwitchCompany}
-          />
-        )}
+        {activeModule === 'deliveries' && <DeliveryNotesModule {...commonProps} />}
+        {activeModule === 'purchases' && <PurchasesModule {...commonProps} />}
         {activeModule === 'catalogs' && (
-          <CatalogsModule
-            {...commonProps}
-            onNavigate={setActiveModule}
-            onRequestSwitchCompany={handleSwitchCompany}
-          />
+          <CatalogsModule {...commonProps} onRequestSwitchCompany={handleSwitchCompany} />
         )}
         {activeModule === 'finance' && <FinanceModule {...commonProps} />}
         {activeModule === 'operations' && <OperationsModule {...commonProps} />}
@@ -474,6 +492,7 @@ export function App() {
         {activeModule === 'hr' && <HrModule {...commonProps} />}
         {activeModule === 'reception' && <ReceptionModule {...commonProps} />}
         {activeModule === 'sales' && <SalesModule {...commonProps} />}
+        {activeModule === 'group_loans' && <GroupLoansModule {...commonProps} />}
         {activeModule === 'team' && <TeamAuditModule {...commonProps} />}
       </AppShell>
 

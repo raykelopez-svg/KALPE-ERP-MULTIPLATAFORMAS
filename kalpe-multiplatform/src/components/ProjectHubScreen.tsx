@@ -101,11 +101,11 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
           <div className="flex items-center gap-3">
             <img
               src="/kalpe-logo-192.png"
-              alt="Kálpe"
+              alt="Kalpe"
               className="h-10 w-10 rounded-xl bg-white object-contain p-1 shadow-sm"
             />
             <div>
-              <h1 className="text-base font-bold">Hub de Proyectos Kálpe</h1>
+              <h1 className="text-base font-bold">Hub de Proyectos Kalpe</h1>
               <p className="text-xs text-kalpe-inkMuted">{user.displayName || user.email}</p>
             </div>
           </div>
@@ -214,7 +214,7 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
             onSubmit={handleCreate}
             className="w-full max-w-lg space-y-4 rounded-2xl border border-kalpe-border bg-kalpe-surface p-6 shadow-2xl"
           >
-            <h3 className="text-lg font-bold">Crear nuevo proyecto Kálpe</h3>
+            <h3 className="text-lg font-bold">Crear nuevo proyecto Kalpe</h3>
             <button
               type="button"
               onClick={() => setShowCreateTip((v) => !v)}

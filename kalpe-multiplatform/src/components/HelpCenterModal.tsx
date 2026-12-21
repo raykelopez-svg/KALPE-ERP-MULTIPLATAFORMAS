@@ -34,7 +34,7 @@ const HELP_GUIDES = [
     title: 'Separación estricta de empresas y préstamos interempresa',
     steps: [
       'Cada empresa mantiene aislados sus productos, clientes, notas de entrega, facturas, personal y códigos de acceso.',
-      'Al cambiar de empresa en la barra superior, Kálpe siempre pedirá confirmación para evitar mezclar registros.',
+      'Al cambiar de empresa en la barra superior, Kalpe siempre pedirá confirmación para evitar mezclar registros.',
       'Un trabajador de otra empresa solo aparecerá si tiene un Préstamo de Personal activo hacia la empresa actual.',
     ],
   },
@@ -61,7 +61,7 @@ const HELP_GUIDES = [
   {
     id: 'multiplatform-sync',
     category: '4 Plataformas',
-    title: 'Cómo usar Kálpe en Android, Windows, Mac e iOS al mismo tiempo',
+    title: 'Cómo usar Kalpe en Android, Windows, Mac e iOS al mismo tiempo',
     steps: [
       'Los 4 dispositivos usan exactamente el mismo Firebase/Firestore en tiempo real con la misma cuenta de Google.',
       'En Windows y Mac puedes usar el instalador nativo (.exe / .dmg) generado con el script local o GitHub Actions.',
@@ -92,7 +92,7 @@ export const HelpCenterModal: React.FC<HelpCenterModalProps> = ({ open, onClose,
               <HelpCircle className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-kalpe-ink">Centro de Ayuda Kálpe</h2>
+              <h2 className="text-lg font-bold text-kalpe-ink">Centro de Ayuda Kalpe</h2>
               <p className="text-xs text-kalpe-inkMuted">
                 {context === 'auth'
                   ? 'Guía de acceso y conexión multiplataforma'

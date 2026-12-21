@@ -172,7 +172,11 @@ export function formatFirebaseAuthError(err: unknown): string {
     return 'Sin conexión a internet. Verifica tu red e intenta iniciar sesión nuevamente.';
   }
   if (rawCode === 'auth/unauthorized-domain') {
-    return 'Este dominio aún no está autorizado en Firebase Console → Authentication → Settings → Authorized domains.';
+    const host =
+      typeof window !== 'undefined' && window.location?.hostname
+        ? window.location.hostname
+        : 'localhost';
+    return `El dominio «${host}» no está autorizado todavía. Agrégalo una sola vez en Firebase Console → Authentication → Settings → Authorized domains → Add domain («${host}»).`;
   }
   if (
     rawCode === 'auth/api-key-not-valid' ||

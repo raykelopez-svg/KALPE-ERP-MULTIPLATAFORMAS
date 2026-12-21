@@ -73,11 +73,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
         <div className="flex items-center gap-3">
           <img
             src="/kalpe-logo-192.png"
-            alt="Kálpe ERP"
+            alt="Kalpe ERP"
             className="h-10 w-10 rounded-xl bg-white object-contain p-1 shadow-sm"
           />
           <div>
-            <div className="text-sm font-bold tracking-tight">Kálpe ERP</div>
+            <div className="text-sm font-bold tracking-tight">Kalpe ERP</div>
             <div className="font-mono text-[11px] text-kalpe-inkMuted">
               Android · Windows · macOS · iOS
             </div>
@@ -203,7 +203,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
                     {configured && (
                       <button
                         type="button"
-                        onClick={() => setShowConfigForm(false)}
+                        onClick={() => {
+                          setError('');
+                          setShowConfigForm(false);
+                        }}
                         className="rounded-xl border border-kalpe-border px-3 py-2.5 text-xs font-semibold text-kalpe-inkMuted"
                       >
                         Cancelar
@@ -220,7 +223,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
                     </div>
                     <h2 className="text-xl font-bold">Iniciar sesión</h2>
                     <p className="mt-1 text-xs text-kalpe-inkMuted">
-                      Accede con tu cuenta de Google para sincronizar tus proyectos Kálpe.
+                      Accede con tu cuenta de Google para sincronizar tus proyectos Kalpe.
                     </p>
                   </div>
 
@@ -252,12 +255,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onConfigSaved }) => {
                   <div className="rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3.5 text-[11px] leading-relaxed text-kalpe-inkMuted">
                     <strong className="text-kalpe-ink">Consejo rápido:</strong> Si estás en iPhone o
                     iPad, pulsa <em>Compartir → Agregar a pantalla de inicio</em> en Safari para
-                    instalar Kálpe como aplicación independiente.
+                    instalar Kalpe como aplicación independiente.
                   </div>
                   <div className="text-center">
                     <button
                       type="button"
-                      onClick={() => setShowConfigForm(true)}
+                      onClick={() => {
+                        setError('');
+                        setShowConfigForm(true);
+                      }}
                       className="inline-flex items-center gap-1 text-[11px] text-kalpe-inkMuted underline-offset-2 hover:text-kalpe-ink hover:underline"
                     >
                       <Settings2 className="h-3 w-3" />

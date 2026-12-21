@@ -43,8 +43,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.png', 'kalpe-logo-180.png', 'kalpe-logo-192.png', 'kalpe-logo-512.png'],
       manifest: {
-        name: 'Kálpe ERP — Gestión Corporativa',
-        short_name: 'Kálpe ERP',
+        name: 'Kalpe ERP — Gestión Corporativa',
+        short_name: 'Kalpe ERP',
         description:
           'ERP multiempresa para inventario, compras, entregas, finanzas, RRHH, transporte, operaciones y auditoría sincronizado en tiempo real.',
         theme_color: '#111318',

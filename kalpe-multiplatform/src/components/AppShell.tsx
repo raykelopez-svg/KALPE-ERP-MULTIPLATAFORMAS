@@ -25,9 +25,10 @@ import {
   Wifi,
   WifiOff,
   RefreshCw,
+  ArrowLeftRight,
 } from 'lucide-react';
 import type { Company, ErpModuleId, ErpRole, ErpSnapshot } from '../lib/types';
-import { belongsToCompanyInviteCode } from '../lib/formatters';
+import { belongsToCompanyAccessRequest } from '../lib/formatters';
 import { HelpCenterModal } from './HelpCenterModal';
 
 export const ERP_NAV_ITEMS: Array<{
@@ -48,6 +49,7 @@ export const ERP_NAV_ITEMS: Array<{
   { id: 'hr', label: 'RRHH, Nómina y EPP', shortLabel: 'RRHH', icon: Users, group: 'Talento' },
   { id: 'reception', label: 'Recepción', shortLabel: 'Recepción', icon: PhoneIncoming, group: 'Talento' },
   { id: 'sales', label: 'Ventas y Market B2B', shortLabel: 'Ventas', icon: TrendingUp, group: 'Comercial' },
+  { id: 'group_loans', label: 'Préstamos y Grupo', shortLabel: 'Grupo', icon: ArrowLeftRight, group: 'Control' },
   { id: 'team', label: 'Equipo, Códigos y Auditoría', shortLabel: 'Equipo', icon: ShieldCheck, group: 'Control' },
 ];
 
@@ -103,17 +105,35 @@ export const AppShell: React.FC<AppShellProps> = ({
   const pendingPurchases = snapshot.purchaseRequests.filter(
     (p) => p.companyId === activeCompany?.id && p.status === 'PENDIENTE'
   ).length;
-  const activeCompanyCodes = new Set(
-    snapshot.inviteCodes
-      .filter((c) => belongsToCompanyInviteCode(c, activeCompany))
-      .map((c) => c.code.toUpperCase())
-  );
+  const pendingInvoices = snapshot.vendorInvoices.filter(
+    (i) => i.companyId === activeCompany?.id && (i.status === 'PENDIENTE' || i.status === 'ABONADA')
+  ).length;
+  const repairMachinery = snapshot.machineryAssets.filter(
+    (m) => m.companyId === activeCompany?.id && m.status === 'POR_REPARAR'
+  ).length;
+  const pendingLoans =
+    snapshot.workerLoans.filter(
+      (l) =>
+        l.status === 'PENDIENTE' &&
+        (l.hiringCompanyId === activeCompany?.id || l.borrowingCompanyId === activeCompany?.id)
+    ).length +
+    snapshot.interCompanyRequests.filter(
+      (r) =>
+        r.status === 'PENDIENTE' &&
+        (r.sourceCompanyId === activeCompany?.id || r.requestingCompanyId === activeCompany?.id)
+    ).length;
   const pendingCompanyRequests = snapshot.accessRequests.filter(
     (r) =>
       r.status === 'PENDIENTE' &&
-      (activeCompanyCodes.size === 0 || activeCompanyCodes.has((r.inviteCode || '').toUpperCase()))
+      belongsToCompanyAccessRequest(r, activeCompany, snapshot.inviteCodes)
   ).length;
-  const totalAlerts = lowStockCount + pendingPurchases + pendingCompanyRequests;
+  const totalAlerts =
+    lowStockCount +
+    pendingPurchases +
+    pendingInvoices +
+    repairMachinery +
+    pendingLoans +
+    pendingCompanyRequests;
 
   const handleRequestSwitch = (company: Company) => {
     setCompanyDropdownOpen(false);
@@ -147,11 +167,11 @@ export const AppShell: React.FC<AppShellProps> = ({
         <div className="flex items-center gap-3 border-b border-kalpe-border px-4 py-4">
           <img
             src="/kalpe-logo-192.png"
-            alt="Kálpe"
+            alt="Kalpe"
             className="h-10 w-10 rounded-xl bg-white object-contain p-1 shadow-sm"
           />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-extrabold">{snapshot.workspace?.name || 'Kálpe ERP'}</div>
+            <div className="truncate text-sm font-extrabold">{snapshot.workspace?.name || 'Kalpe ERP'}</div>
             <div className="truncate font-mono text-[10px] font-semibold text-kalpe-primary">
               {userRole} · {userName}
             </div>
@@ -372,7 +392,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         <div className="fixed inset-0 z-50 flex bg-black/70 lg:hidden">
           <div className="flex h-full w-72 flex-col bg-kalpe-surface p-4 shadow-2xl">
             <div className="mb-3 flex items-center justify-between border-b border-kalpe-border pb-3">
-              <div className="text-sm font-bold">{snapshot.workspace?.name || 'Kálpe ERP'}</div>
+              <div className="text-sm font-bold">{snapshot.workspace?.name || 'Kalpe ERP'}</div>
               <button
                 onClick={() => setMobileMenuOpen(false)}
                 className="flex h-9 w-9 items-center justify-center rounded-xl text-kalpe-inkMuted"
@@ -527,6 +547,36 @@ export const AppShell: React.FC<AppShellProps> = ({
               >
                 <span>Compras pendientes de aprobación</span>
                 <span className="font-mono font-bold text-kalpe-amber">{pendingPurchases}</span>
+              </button>
+              <button
+                onClick={() => {
+                  onSelectModule('finance');
+                  setAlertsOpen(false);
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3 text-left"
+              >
+                <span>Facturas CxP abiertas</span>
+                <span className="font-mono font-bold text-kalpe-amber">{pendingInvoices}</span>
+              </button>
+              <button
+                onClick={() => {
+                  onSelectModule('machinery');
+                  setAlertsOpen(false);
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3 text-left"
+              >
+                <span>Maquinaria por reparar</span>
+                <span className="font-mono font-bold text-kalpe-amber">{repairMachinery}</span>
+              </button>
+              <button
+                onClick={() => {
+                  onSelectModule('group_loans');
+                  setAlertsOpen(false);
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-kalpe-border bg-kalpe-bg/60 p-3 text-left"
+              >
+                <span>Préstamos interempresa pendientes</span>
+                <span className="font-mono font-bold text-kalpe-primary">{pendingLoans}</span>
               </button>
               <button
                 onClick={() => {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { X } from 'lucide-react';
+import { X, Search } from 'lucide-react';
 
 export const SectionHeader: React.FC<{
   title: string;
@@ -19,18 +19,26 @@ export const StatTile: React.FC<{
   label: string;
   value: string;
   helper?: string;
-  tone?: 'default' | 'amber' | 'emerald' | 'crimson';
-}> = ({ label, value, helper, tone = 'default' }) => {
+  tone?: 'default' | 'primary' | 'amber' | 'emerald' | 'crimson';
+  onClick?: () => void;
+}> = ({ label, value, helper, tone = 'default', onClick }) => {
   const toneStyle =
-    tone === 'amber'
-      ? 'text-kalpe-amber'
-      : tone === 'emerald'
-        ? 'text-kalpe-emerald'
-        : tone === 'crimson'
-          ? 'text-kalpe-crimson'
-          : 'text-kalpe-ink';
+    tone === 'primary'
+      ? 'text-kalpe-primary'
+      : tone === 'amber'
+        ? 'text-kalpe-amber'
+        : tone === 'emerald'
+          ? 'text-kalpe-emerald'
+          : tone === 'crimson'
+            ? 'text-kalpe-crimson'
+            : 'text-kalpe-ink';
   return (
-    <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4">
+    <div
+      onClick={onClick}
+      className={`rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 transition ${
+        onClick ? 'cursor-pointer hover:border-kalpe-primary/60 hover:bg-kalpe-surfaceAlt/50' : ''
+      }`}
+    >
       <div className="text-[11px] font-semibold uppercase tracking-wider text-kalpe-inkMuted">
         {label}
       </div>
@@ -52,7 +60,7 @@ export const StatusBadge: React.FC<{
     crimson: 'bg-kalpe-crimson-soft text-kalpe-crimson',
   }[tone];
   return (
-    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold ${cls}`}>
+    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide ${cls}`}>
       {label}
     </span>
   );
@@ -74,21 +82,29 @@ export const ModalDialog: React.FC<{
   open: boolean;
   title: string;
   subtitle?: string;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
   onClose: () => void;
   children: React.ReactNode;
-}> = ({ open, title, subtitle, onClose, children }) => {
+}> = ({ open, title, subtitle, size = 'md', onClose, children }) => {
   if (!open) return null;
+  const maxW = {
+    sm: 'max-w-md',
+    md: 'max-w-xl',
+    lg: 'max-w-3xl',
+    xl: 'max-w-5xl',
+  }[size];
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-kalpe-border bg-kalpe-surface shadow-2xl">
-        <div className="flex items-center justify-between border-b border-kalpe-border px-5 py-4">
-          <div>
-            <h3 className="text-base font-bold text-kalpe-ink">{title}</h3>
-            {subtitle && <p className="text-xs text-kalpe-inkMuted">{subtitle}</p>}
+      <div className={`flex max-h-[92vh] w-full ${maxW} flex-col overflow-hidden rounded-2xl border border-kalpe-border bg-kalpe-surface shadow-2xl`}>
+        <div className="flex items-center justify-between border-b border-kalpe-border px-5 py-3.5">
+          <div className="min-w-0 pr-3">
+            <h3 className="truncate text-base font-bold text-kalpe-ink">{title}</h3>
+            {subtitle && <p className="truncate text-xs text-kalpe-inkMuted">{subtitle}</p>}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-xl text-kalpe-inkMuted hover:bg-kalpe-surfaceAlt hover:text-kalpe-ink"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-kalpe-inkMuted hover:bg-kalpe-surfaceAlt hover:text-kalpe-ink"
             aria-label="Cerrar"
           >
             <X className="h-4 w-4" />
@@ -100,6 +116,40 @@ export const ModalDialog: React.FC<{
   );
 };
 
+export const ConfirmDialog: React.FC<{
+  open: boolean;
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}> = ({ open, title, message, confirmLabel = 'Confirmar', danger = false, busy = false, onConfirm, onCancel }) => (
+  <ModalDialog open={open} title={title} size="sm" onClose={onCancel}>
+    <p className="text-xs leading-relaxed text-kalpe-inkMuted">{message}</p>
+    <div className="mt-5 flex justify-end gap-2">
+      <button
+        type="button"
+        onClick={onCancel}
+        className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold hover:bg-kalpe-surfaceAlt"
+      >
+        Cancelar
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onConfirm}
+        className={`rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-60 ${
+          danger ? 'bg-kalpe-crimson text-white' : 'bg-kalpe-primary text-kalpe-primaryInk'
+        }`}
+      >
+        {busy ? 'Procesando...' : confirmLabel}
+      </button>
+    </div>
+  </ModalDialog>
+);
+
 export const TabPills: React.FC<{
   tabs: Array<{ id: string; label: string; count?: number }>;
   active: string;
@@ -109,11 +159,12 @@ export const TabPills: React.FC<{
     {tabs.map((tab) => (
       <button
         key={tab.id}
+        type="button"
         onClick={() => onChange(tab.id)}
         className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
           active === tab.id
-            ? 'bg-kalpe-primary text-kalpe-primaryInk'
-            : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:text-kalpe-ink'
+            ? 'bg-kalpe-primary text-kalpe-primaryInk shadow-sm'
+            : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:border-kalpe-primary/50 hover:text-kalpe-ink'
         }`}
       >
         <span>{tab.label}</span>
@@ -130,3 +181,78 @@ export const TabPills: React.FC<{
     ))}
   </div>
 );
+
+export const SearchFilterBar: React.FC<{
+  search: string;
+  onSearchChange: (val: string) => void;
+  placeholder?: string;
+  children?: React.ReactNode;
+  resultCount?: number;
+}> = ({ search, onSearchChange, placeholder = 'Buscar...', children, resultCount }) => (
+  <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-2.5">
+    <div className="relative min-w-[200px] flex-1">
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-kalpe-inkMuted" />
+      <input
+        value={search}
+        onChange={(e) => onSearchChange(e.target.value)}
+        placeholder={placeholder}
+        className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt py-2 pl-9 pr-8 text-xs text-kalpe-ink outline-none focus:border-kalpe-primary"
+      />
+      {search && (
+        <button
+          type="button"
+          onClick={() => onSearchChange('')}
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-kalpe-inkMuted hover:text-kalpe-ink"
+          aria-label="Limpiar búsqueda"
+        >
+          <X className="h-3 w-3" />
+        </button>
+      )}
+    </div>
+    {children}
+    {typeof resultCount === 'number' && (
+      <span className="px-2 font-mono text-[11px] font-semibold text-kalpe-inkMuted">
+        {resultCount} reg.
+      </span>
+    )}
+  </div>
+);
+
+export const InlineBarChart: React.FC<{
+  items: Array<{ label: string; value: number; displayValue?: string; colorClass?: string }>;
+}> = ({ items }) => {
+  const max = Math.max(1, ...items.map((i) => i.value));
+  return (
+    <div className="space-y-3">
+      {items.map((item) => {
+        const pct = Math.max(2, Math.round((item.value / max) * 100));
+        return (
+          <div key={item.label} className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="truncate font-semibold text-kalpe-ink">{item.label}</span>
+              <span className="font-mono font-bold tabular-nums text-kalpe-inkMuted">
+                {item.displayValue ?? item.value}
+              </span>
+            </div>
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-kalpe-surfaceAlt">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${item.colorClass || 'bg-kalpe-primary'}`}
+                style={{ width: `${item.value === 0 ? 0 : pct}%` }}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+export const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <label className="block space-y-1">
+    <span className="block text-[11px] font-semibold text-kalpe-inkMuted">{label}</span>
+    {children}
+  </label>
+);
+
+export const inputCls =
+  'w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2 text-xs text-kalpe-ink outline-none focus:border-kalpe-primary';

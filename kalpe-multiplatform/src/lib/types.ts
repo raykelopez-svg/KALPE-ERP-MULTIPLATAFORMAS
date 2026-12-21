@@ -22,7 +22,20 @@ export type ErpModuleId =
   | 'hr'
   | 'reception'
   | 'sales'
+  | 'group_loans'
   | 'team';
+
+export const BUILTIN_ROLES: Array<{ code: ErpRole; label: string }> = [
+  { code: 'GERENCIA', label: 'Gerencia General' },
+  { code: 'ADMINISTRACION', label: 'Administración y Finanzas' },
+  { code: 'COMPRAS', label: 'Compras y Cotizaciones' },
+  { code: 'ALMACEN', label: 'Almacén e Inventario' },
+  { code: 'OPERACIONES', label: 'Operaciones y Líderes' },
+  { code: 'MANTENIMIENTO', label: 'Maquinaria y Mantenimiento' },
+  { code: 'TRANSPORTE', label: 'Transporte y Flota' },
+  { code: 'RRHH', label: 'RRHH, Nómina y Selección' },
+  { code: 'VENTAS', label: 'Ventas y Licitaciones' },
+];
 
 export interface SharedWorkspace {
   id: string;
@@ -35,6 +48,8 @@ export interface SharedWorkspace {
   memberNames: Record<string, string>;
   memberEmails: Record<string, string>;
   memberCompanyIds?: Record<string, string>;
+  blockedUids?: string[];
+  blockedEmails?: string[];
   lastJoinCode: string;
   active: boolean;
   createdAt?: unknown;
@@ -49,6 +64,9 @@ export interface WorkspaceSettings {
   bcvSource?: string;
   activeCompanyId: string;
   seeded: boolean;
+  dataVersion?: string;
+  customStockCategories?: string[];
+  customMachineryCategories?: string[];
 }
 
 export interface Company {
@@ -66,6 +84,10 @@ export interface Company {
   prefixNe: string;
   nextNeNumber: number;
   nextOcNumber: number;
+  pdfHeaderNote?: string;
+  pdfFooterNote?: string;
+  pdfDeliveryIntro?: string;
+  pdfMachineryIntro?: string;
 }
 
 export interface Product {
@@ -81,6 +103,7 @@ export interface Product {
   minStock: number;
   currentStock: number;
   specs: string;
+  updatedAt?: unknown;
 }
 
 export interface Supplier {
@@ -97,10 +120,14 @@ export interface Supplier {
   distanceKm: number;
   travelMinutes: number;
   phone: string;
+  whatsapp?: string;
+  emails?: string[];
   address?: string;
   mapsUrl?: string;
   contactName?: string;
   category?: string;
+  bankDetails?: string;
+  notes?: string;
 }
 
 export interface ClientSite {
@@ -114,8 +141,19 @@ export interface ClientSite {
   contactName: string;
   contactPhone: string;
   dotationSummary: string;
-  rif?: string;
+  assignedLeaderName?: string;
   operatorCount?: number;
+  utilityCount?: number;
+  vacationerCount?: number;
+  uniformType?: string;
+  eppFrequency?: string;
+  workStartTime?: string;
+  workEndTime?: string;
+  workDaysPattern?: string;
+  rif?: string;
+  legalName?: string;
+  paymentTerms?: string;
+  commercialNotes?: string;
 }
 
 export interface KardexMovement {
@@ -131,7 +169,8 @@ export interface KardexMovement {
     | 'AJUSTE_POSITIVO'
     | 'AJUSTE_NEGATIVO'
     | 'RETORNO'
-    | 'REVERSO_ANULACION';
+    | 'REVERSO_ANULACION'
+    | string;
   documentRef: string;
   quantity: number;
   unitCostUsd: number;
@@ -149,6 +188,10 @@ export interface DocumentLineItem {
   quantity: number;
   unitCostUsd: number;
   ivaPercent?: number;
+  rubro?: string;
+  operationMode?: string;
+  inventorySource?: string;
+  itemObservation?: string;
 }
 
 export interface DeliveryNote {
@@ -159,6 +202,12 @@ export interface DeliveryNote {
   noteType?: 'ENTREGA' | 'RETORNO';
   noteScope?: 'MATERIALES' | 'EPP_UNIFORMES' | 'MIXTO';
   serviceType?: 'FIJO' | 'SERVICIO_NO_FIJO' | 'SERVICIO_ESPECIAL';
+  specialServiceCode?: string;
+  specialServiceName?: string;
+  returnReason?: string;
+  referenceNoteCode?: string;
+  workerName?: string;
+  workerCedula?: string;
   clientId: string;
   clientName: string;
   receiverName: string;
@@ -171,6 +220,7 @@ export interface DeliveryNote {
   items: DocumentLineItem[];
   totalUsd: number;
   bcvRateAtIssue: number;
+  transportTripCode?: string;
   createdAt?: unknown;
 }
 
@@ -191,9 +241,9 @@ export interface PurchaseRequest {
   ivaUsd: number;
   withholdingUsd: number;
   totalUsd: number;
-  aiRecommendation: string;
-  aiRecommendedSupplier: string;
-  aiDecisionScore: number;
+  aiRecommendation?: string;
+  aiRecommendedSupplier?: string;
+  aiDecisionScore?: number;
   approverNotes: string;
   paymentMethod?: string;
   paymentReference?: string;
@@ -212,6 +262,20 @@ export interface SupplierPriceEntry {
   includesIva: boolean;
   presentation: string;
   notes: string;
+  updatedAt?: unknown;
+}
+
+export interface ClientDotationItem {
+  id: string;
+  userId: string;
+  companyId: string;
+  clientId: string;
+  clientName: string;
+  productSku: string;
+  productDescription: string;
+  monthlyQuantity: number;
+  uom: string;
+  notes?: string;
 }
 
 export interface VendorInvoice {
@@ -238,7 +302,10 @@ export interface VendorInvoice {
   status: 'PENDIENTE' | 'ABONADA' | 'PAGADA' | 'ANULADA';
   workflowStage?: string;
   lastPaymentRef: string;
+  paymentProofRef?: string;
+  voidReason?: string;
   notes: string;
+  createdAt?: unknown;
 }
 
 export interface ClientInvoice {
@@ -262,6 +329,7 @@ export interface ClientInvoice {
   paymentMethod?: string;
   paymentRef?: string;
   notes: string;
+  createdAt?: unknown;
 }
 
 export interface AccountingEntry {
@@ -278,6 +346,7 @@ export interface AccountingEntry {
   bcvRate: number;
   linkedServiceId: string;
   notes: string;
+  createdAt?: unknown;
 }
 
 export interface CompanyFixedAsset {
@@ -311,6 +380,9 @@ export interface Worker {
   shirtSize: string;
   pantsSize: string;
   bootSize: string;
+  workStartTime?: string;
+  workEndTime?: string;
+  workDaysPattern?: string;
 }
 
 export interface WorkerLoan {
@@ -330,7 +402,28 @@ export interface WorkerLoan {
   startDate: string;
   endDate: string;
   status: 'PENDIENTE' | 'ACTIVO' | 'RECHAZADO' | 'FINALIZADO';
+  approvedBy?: string;
+  rejectionReason?: string;
   notes: string;
+  createdAt?: unknown;
+}
+
+export interface InterCompanyStockRequest {
+  id: string;
+  userId: string;
+  requestCode: string;
+  requestingCompanyId: string;
+  requestingCompanyName: string;
+  sourceCompanyId: string;
+  sourceCompanyName: string;
+  requesterName: string;
+  approverName?: string;
+  status: 'PENDIENTE' | 'APROBADA' | 'RECHAZADA' | 'DESPACHADA';
+  items: DocumentLineItem[];
+  linkedDeliveryNoteId?: string;
+  linkedDeliveryNoteCode?: string;
+  notes: string;
+  createdAt?: unknown;
 }
 
 export interface EppRecord {
@@ -353,6 +446,7 @@ export interface EppRecord {
   notes: string;
   deliveredBy: string;
   recordDate?: string;
+  createdAt?: unknown;
 }
 
 export interface PayrollRecord {
@@ -365,14 +459,20 @@ export interface PayrollRecord {
   role: string;
   workCenter: string;
   periodLabel: string;
+  periodMonth?: string;
   baseSalaryUsd: number;
+  cestaticketUsd?: number;
+  nonSalaryBonusesUsd?: number;
   bonusesUsd: number;
   deductionsUsd: number;
   netPayUsd: number;
   bcvRate: number;
+  settlementReason?: string;
   paymentRef: string;
   status: 'BORRADOR' | 'APROBADA' | 'PAGADA' | 'ANULADA';
+  voidReason?: string;
   notes: string;
+  createdAt?: unknown;
 }
 
 export interface RecruitmentCandidate {
@@ -383,6 +483,7 @@ export interface RecruitmentCandidate {
   cedula: string;
   phone: string;
   email: string;
+  address?: string;
   targetRole: string;
   targetWorkCenter: string;
   stage:
@@ -395,8 +496,16 @@ export interface RecruitmentCandidate {
     | 'CONTRATADO'
     | 'NO_CALIFICO'
     | 'DESCARTADO';
+  decisionReason?: string;
+  interviewDate?: string;
   interviewNotes: string;
   salaryExpectationUsd: number;
+  technicalTestScore?: number;
+  medicalExamStatus?: string;
+  declaredShirtSize?: string;
+  declaredPantsSize?: string;
+  declaredBootSize?: string;
+  createdAt?: unknown;
 }
 
 export interface ReceptionLog {
@@ -408,6 +517,8 @@ export interface ReceptionLog {
   exitTime?: string;
   logType: 'VISITANTE' | 'LLAMADA' | 'CORRESPONDENCIA' | 'PAQUETE' | 'CITA';
   direction?: 'ENTRADA' | 'SALIDA' | 'SEDE';
+  linkedModule?: string;
+  documentRef?: string;
   personName: string;
   organization: string;
   phone: string;
@@ -416,6 +527,7 @@ export interface ReceptionLog {
   status: 'EN_ESPERA' | 'ATENDIDO' | 'ENTREGADO' | 'CERRADO';
   recordedBy: string;
   notes: string;
+  createdAt?: unknown;
 }
 
 export interface TransportTrip {
@@ -436,15 +548,19 @@ export interface TransportTrip {
   destinationLat: number;
   destinationLng: number;
   purpose: string;
+  linkedDocumentRef?: string;
   tripDate?: string;
   departureTime: string;
   arrivalTime: string;
   returnTime: string;
   distanceKm: number;
+  estimatedMinutes?: number;
   fuelCostUsd?: number;
   tollCostUsd?: number;
   status: 'PROGRAMADO' | 'EN_RUTA' | 'LLEGO' | 'RETORNANDO' | 'COMPLETADO' | 'CANCELADO';
+  cancelReason?: string;
   notes: string;
+  createdAt?: unknown;
 }
 
 export interface MachineryAsset {
@@ -460,6 +576,26 @@ export interface MachineryAsset {
   currentLocation: string;
   status: 'OPERATIVA' | 'POR_REPARAR' | 'SIN_REPARACION';
   observations: string;
+}
+
+export interface MachineryMovement {
+  id: string;
+  userId: string;
+  companyId: string;
+  controlNumber: string;
+  movementType: 'TRASLADO' | 'RETIRO';
+  assetId: string;
+  assetCode: string;
+  assetDescription: string;
+  originLocation: string;
+  destinationLocation: string;
+  resultingStatus: 'OPERATIVA' | 'POR_REPARAR' | 'SIN_REPARACION';
+  transportName: string;
+  receiverName: string;
+  dispatcherName: string;
+  reason: string;
+  notes: string;
+  createdAt?: unknown;
 }
 
 export interface MaintenanceTask {
@@ -494,6 +630,34 @@ export interface OperationSupervision {
   checklistSummary: string;
   incidents: string;
   actionsTaken: string;
+  createdAt?: unknown;
+}
+
+export interface CleaningScheduleItem {
+  id: string;
+  userId: string;
+  companyId: string;
+  clientId: string;
+  clientName: string;
+  leaderName: string;
+  areaName: string;
+  taskDescription: string;
+  activityType?: string;
+  frequency: 'DIARIA' | 'INTERDIARIA' | 'SEMANAL' | 'QUINCENAL' | 'MENSUAL' | 'PROFUNDA';
+  dayOfWeek: string;
+  shift: string;
+  assignedOperatorNames: string;
+  coverageStatus:
+    | 'ASIGNADO'
+    | 'FALTA_CUBIERTA_BACKUP'
+    | 'FALTA_NO_CUBIERTA'
+    | 'VACANTE_CUBIERTA_BACKUP'
+    | 'VACANTE_NO_CUBIERTA';
+  backupWorkerName?: string;
+  scheduledVisitDate?: string;
+  scheduledTimeRange?: string;
+  status: 'PENDIENTE' | 'EN_PROCESO' | 'EJECUTADO';
+  notes: string;
 }
 
 export interface SpecialService {
@@ -505,10 +669,27 @@ export interface SpecialService {
   siteLocation: string;
   serviceDescription: string;
   scheduledDate: string;
+  durationDays?: number;
+  endDate?: string;
   supervisorName: string;
   estimatedCostUsd: number;
   billedAmountUsd: number;
   status: 'COTIZADO' | 'PROGRAMADO' | 'EN_EJECUCION' | 'COMPLETADO' | 'FACTURADO' | 'CANCELADO';
+  notes: string;
+}
+
+export interface SpecialServiceInventoryItem {
+  id: string;
+  userId: string;
+  companyId: string;
+  code: string;
+  name: string;
+  category: string;
+  uom: string;
+  totalQuantity: number;
+  availableQuantity: number;
+  unitValueUsd: number;
+  conditionStatus: 'DISPONIBLE' | 'EN_SERVICIO' | 'EN_REVISION';
   notes: string;
 }
 
@@ -530,6 +711,7 @@ export interface SalesOpportunity {
   costBaseUsd?: number;
   marginPercent?: number;
   notes: string;
+  createdAt?: unknown;
 }
 
 export interface WorkspaceInviteCode {
@@ -537,6 +719,8 @@ export interface WorkspaceInviteCode {
   code: string;
   workspaceId: string;
   workspaceName: string;
+  companyId?: string;
+  companyName?: string;
   ownerUid: string;
   assignedRole: ErpRole;
   label: string;
@@ -544,12 +728,15 @@ export interface WorkspaceInviteCode {
   active: boolean;
   maxUses: number;
   usedCount: number;
+  createdAt?: unknown;
 }
 
 export interface WorkspaceAccessRequest {
   id: string;
   workspaceId: string;
   workspaceName: string;
+  companyId?: string;
+  companyName?: string;
   ownerUid: string;
   applicantUid: string;
   applicantEmail: string;
@@ -559,6 +746,7 @@ export interface WorkspaceAccessRequest {
   status: 'PENDIENTE' | 'APROBADA' | 'RECHAZADA';
   assignedUsername?: string;
   rejectionReason?: string;
+  createdAt?: unknown;
 }
 
 export interface AuditLogEntry {
@@ -590,6 +778,27 @@ export interface MarketListing {
   availability: 'EN_STOCK' | 'BAJO_PEDIDO' | 'AGOTADO';
 }
 
+export interface MarketRfq {
+  id: string;
+  rfqCode?: string;
+  title?: string;
+  companyId?: string;
+  buyerName?: string;
+  status?: string;
+  totalEstimatedUsd?: number;
+  createdAt?: unknown;
+}
+
+export interface MarketOrder {
+  id: string;
+  orderCode?: string;
+  vendorName?: string;
+  companyId?: string;
+  status?: string;
+  totalUsd?: number;
+  createdAt?: unknown;
+}
+
 export interface ErpSnapshot {
   workspace: SharedWorkspace | null;
   settings: WorkspaceSettings | null;
@@ -602,24 +811,31 @@ export interface ErpSnapshot {
   deliveryNotes: DeliveryNote[];
   purchaseRequests: PurchaseRequest[];
   supplierPrices: SupplierPriceEntry[];
+  clientDotations: ClientDotationItem[];
   vendorInvoices: VendorInvoice[];
   clientInvoices: ClientInvoice[];
   accountingEntries: AccountingEntry[];
   fixedAssets: CompanyFixedAsset[];
   workers: Worker[];
   workerLoans: WorkerLoan[];
+  interCompanyRequests: InterCompanyStockRequest[];
   eppRecords: EppRecord[];
   payrollRecords: PayrollRecord[];
   candidates: RecruitmentCandidate[];
   receptionLogs: ReceptionLog[];
   transportTrips: TransportTrip[];
   machineryAssets: MachineryAsset[];
+  machineryMovements: MachineryMovement[];
   maintenanceTasks: MaintenanceTask[];
   supervisions: OperationSupervision[];
+  cleaningSchedules: CleaningScheduleItem[];
   specialServices: SpecialService[];
+  specialServiceInventory: SpecialServiceInventoryItem[];
   salesOpportunities: SalesOpportunity[];
   inviteCodes: WorkspaceInviteCode[];
   accessRequests: WorkspaceAccessRequest[];
   auditLogs: AuditLogEntry[];
   marketListings: MarketListing[];
+  marketRfqs: MarketRfq[];
+  marketOrders: MarketOrder[];
 }
