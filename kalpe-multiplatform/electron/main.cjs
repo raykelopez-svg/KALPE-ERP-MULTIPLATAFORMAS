@@ -5,10 +5,19 @@ const https = require('https');
 const fs = require('fs');
 const crypto = require('crypto');
 
+// Prevent Chromium/Electron 34 GPU black-screen freezes on Windows GPUs, laptops & RDP sessions
+if (process.platform === 'win32') {
+  app.disableHardwareAcceleration();
+}
+// Ensure system proxies or VPNs on Windows never intercept the local bundle server
+app.commandLine.appendSwitch('proxy-bypass-list', '<local>;localhost;127.0.0.1;[::1]');
+
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 const APP_ICON_PATH = path.join(__dirname, 'icon.png');
 const PREFERRED_PORT = 49173;
 let staticServer = null;
+let staticServerIpv6 = null;
+let staticServerPort = null;
 let staticServerUrl = null;
 let mainWindow = null;
 
@@ -18,6 +27,7 @@ const printHtmlStore = new Map();
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -29,6 +39,32 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
+// Self-unregistering stub served to Electron instead of Workbox SW so desktop upgrades NEVER hit stale caches
+const ELECTRON_NO_SW_SCRIPT = `
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then(function(regs) {
+    regs.forEach(function(r) { r.unregister(); });
+  }).catch(function() {});
+}
+`;
+
+const ELECTRON_KILL_SW_SCRIPT = `
+self.addEventListener('install', function() { self.skipWaiting(); });
+self.addEventListener('activate', function(e) {
+  e.waitUntil(
+    caches.keys().then(function(keys) {
+      return Promise.all(keys.map(function(k) { return caches.delete(k); }));
+    }).then(function() {
+      return self.registration.unregister();
+    }).then(function() {
+      return self.clients.matchAll({ type: 'window' });
+    }).then(function(clients) {
+      clients.forEach(function(c) { c.navigate(c.url); });
+    })
+  );
+});
+`;
+
 const ALLOWED_LOCAL_PERMISSIONS = new Set([
   'geolocation',
   'media',
@@ -36,7 +72,10 @@ const ALLOWED_LOCAL_PERMISSIONS = new Set([
   'notifications',
   'clipboard-read',
   'clipboard-sanitized-write',
+  'clipboard-write',
   'fullscreen',
+  'storage-access',
+  'top-level-storage-access',
 ]);
 
 function isTrustedLocalOrigin(url) {
@@ -53,7 +92,7 @@ function isTrustedLocalOrigin(url) {
  * Using a FIXED localhost port guarantees Firebase Auth Google Sign-In sessions
  * (localStorage) and Firestore IndexedDB offline cache survive app restarts.
  */
-function listenOnPort(server, port) {
+function listenOnPort(server, port, host) {
   return new Promise((resolve, reject) => {
     const onError = (err) => {
       server.removeListener('listening', onListening);
@@ -65,7 +104,95 @@ function listenOnPort(server, port) {
     };
     server.once('error', onError);
     server.once('listening', onListening);
-    server.listen(port, '127.0.0.1');
+    server.listen(port, host);
+  });
+}
+
+function handleStaticRequest(req, res) {
+  let reqUrl = '/';
+  try {
+    reqUrl = decodeURIComponent((req.url || '/').split('?')[0]);
+  } catch {
+    reqUrl = (req.url || '/').split('?')[0];
+  }
+
+  // Disable Service Workers inside Electron desktop so upgrades always load fresh bundle files
+  if (reqUrl === '/registerSW.js') {
+    res.writeHead(200, {
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+    });
+    res.end(ELECTRON_NO_SW_SCRIPT);
+    return;
+  }
+  if (reqUrl === '/sw.js') {
+    res.writeHead(200, {
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+    });
+    res.end(ELECTRON_KILL_SW_SCRIPT);
+    return;
+  }
+
+  // Serve ephemeral HTML documents for native Windows print/PDF jobs
+  if (reqUrl.startsWith('/__kalpe_print/')) {
+    const token = reqUrl.slice('/__kalpe_print/'.length);
+    const html = printHtmlStore.get(token);
+    if (html) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(html);
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Documento de impresión expirado.');
+    return;
+  }
+
+  const normalizedRel = reqUrl.replace(/^\/+/, '');
+  const requestedPath = path.resolve(DIST_DIR, normalizedRel || 'index.html');
+  const distRootResolved = path.resolve(DIST_DIR);
+  const insideDist =
+    requestedPath === distRootResolved || requestedPath.startsWith(distRootResolved + path.sep);
+
+  let targetPath = requestedPath;
+  let existsAsFile = false;
+  if (insideDist) {
+    try {
+      existsAsFile = fs.existsSync(requestedPath) && fs.statSync(requestedPath).isFile();
+    } catch {
+      existsAsFile = false;
+    }
+  }
+
+  if (!existsAsFile) {
+    // NEVER return index.html for missing JS/CSS/image assets (causes MIME error & black screen)
+    const reqExt = path.extname(reqUrl).toLowerCase();
+    if (reqUrl.startsWith('/assets/') || (reqExt && reqExt !== '.html')) {
+      res.writeHead(404, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end('Asset no encontrado');
+      return;
+    }
+    targetPath = path.join(DIST_DIR, 'index.html');
+  }
+
+  const ext = path.extname(targetPath).toLowerCase();
+  fs.readFile(targetPath, (err, data) => {
+    if (err) {
+      res.writeHead(500, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(`Error cargando archivo local: ${err.message}`);
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+    });
+    res.end(data);
   });
 }
 
@@ -74,46 +201,47 @@ async function startLocalBundleServer() {
     return staticServerUrl;
   }
 
-  const server = http.createServer((req, res) => {
-    const reqUrl = (req.url || '/').split('?')[0];
-
-    // Serve ephemeral HTML documents for native Windows print/PDF jobs
-    if (reqUrl.startsWith('/__kalpe_print/')) {
-      const token = reqUrl.slice('/__kalpe_print/'.length);
-      const html = printHtmlStore.get(token);
-      if (html) {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(html);
-        return;
-      }
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Documento de impresión expirado.');
-      return;
-    }
-
-    let targetPath = path.join(DIST_DIR, reqUrl === '/' ? 'index.html' : reqUrl);
-    if (!targetPath.startsWith(DIST_DIR) || !fs.existsSync(targetPath) || fs.statSync(targetPath).isDirectory()) {
-      targetPath = path.join(DIST_DIR, 'index.html');
-    }
-    const ext = path.extname(targetPath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
-    fs.createReadStream(targetPath).pipe(res);
-  });
-
+  const server = http.createServer(handleStaticRequest);
   let address;
   try {
-    address = await listenOnPort(server, PREFERRED_PORT);
+    address = await listenOnPort(server, PREFERRED_PORT, '127.0.0.1');
   } catch (err) {
     if (err && err.code === 'EADDRINUSE') {
-      address = await listenOnPort(server, 0);
+      address = await listenOnPort(server, 0, '127.0.0.1');
     } else {
       throw err;
     }
   }
 
   staticServer = server;
+  staticServerPort = address.port;
   staticServerUrl = `http://localhost:${address.port}`;
+
+  // Also bind IPv6 ::1 on the same port (best-effort) so Windows localhost (which prefers ::1) responds instantly
+  try {
+    const server6 = http.createServer(handleStaticRequest);
+    await listenOnPort(server6, address.port, '::1');
+    staticServerIpv6 = server6;
+  } catch {
+    // IPv6 loopback optional; IPv4 127.0.0.1 is already active
+  }
+
   return staticServerUrl;
+}
+
+async function clearStaleCachesAndReload() {
+  try {
+    await session.defaultSession.clearStorageData({
+      storages: ['serviceworkers', 'cachestorage'],
+    });
+    await session.defaultSession.clearCache();
+  } catch {
+    // Non-fatal
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const appUrl = process.env.KALPE_DEV_URL || (await startLocalBundleServer());
+    void mainWindow.loadURL(appUrl);
+  }
 }
 
 function buildAppMenu() {
@@ -146,11 +274,22 @@ function buildAppMenu() {
       label: 'Ver',
       submenu: [
         { role: 'reload', label: 'Recargar' },
+        {
+          label: 'Limpiar caché y recargar',
+          accelerator: 'CmdOrCtrl+Shift+R',
+          click: () => void clearStaleCachesAndReload(),
+        },
+        { type: 'separator' },
         { role: 'zoomIn', label: 'Acercar' },
         { role: 'zoomOut', label: 'Alejar' },
         { role: 'resetZoom', label: 'Tamaño real' },
         { type: 'separator' },
         { role: 'togglefullscreen', label: 'Pantalla completa' },
+        {
+          label: 'Diagnóstico (DevTools)',
+          accelerator: 'F12',
+          click: () => mainWindow?.webContents.toggleDevTools(),
+        },
       ],
     },
   ];
@@ -162,6 +301,26 @@ function focusMainWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+function buildLoadFailureHtml(reason, retryUrl) {
+  const safeReason = String(reason || 'No se pudo cargar la aplicación local.').replace(/[<>&"]/g, '');
+  const safeUrl = String(retryUrl || '').replace(/[<>&"]/g, '');
+  return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Kalpe ERP — Recuperación</title>
+<style>
+  body { margin:0; font-family: "Segoe UI", system-ui, sans-serif; background:#111318; color:#f4f6fb; display:flex; align-items:center; justify-content:center; height:100vh; }
+  .card { max-width:520px; background:#1a1e29; border:1px solid #2e3445; border-radius:16px; padding:28px; text-align:center; }
+  h1 { font-size:18px; margin:0 0 8px; }
+  p { font-size:13px; color:#9aa4bd; margin:0 0 14px; line-height:1.5; }
+  code { display:block; background:#0f121a; color:#f87171; padding:10px; border-radius:10px; font-size:12px; margin-bottom:16px; word-break:break-word; }
+  button { background:#2563eb; color:#fff; border:0; border-radius:10px; padding:10px 18px; font-weight:700; cursor:pointer; }
+</style></head><body><div class="card">
+  <h1>Kalpe ERP encontró un problema al abrir</h1>
+  <p>Si actualizaste la aplicación recientemente, pulsa el botón para recargar con caché limpia.</p>
+  <code>${safeReason}</code>
+  <button onclick="location.href='${safeUrl}'">Reintentar ahora</button>
+</div></body></html>`)}`;
 }
 
 async function createWindow() {
@@ -177,6 +336,7 @@ async function createWindow() {
     height: 860,
     minWidth: 960,
     minHeight: 640,
+    show: false,
     title: 'Kalpe ERP — Escritorio',
     icon: windowIcon,
     backgroundColor: '#111318',
@@ -187,6 +347,44 @@ async function createWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  const revealTimer = setTimeout(() => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+  }, 2500);
+
+  mainWindow.once('ready-to-show', () => {
+    clearTimeout(revealTimer);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+    }
+  });
+
+  let triedIpv4Fallback = false;
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return; // -3 = ERR_ABORTED (normal navigation cancel)
+    if (!triedIpv4Fallback && staticServerPort && validatedURL.startsWith('http://localhost:')) {
+      triedIpv4Fallback = true;
+      void mainWindow?.loadURL(`http://127.0.0.1:${staticServerPort}`);
+      return;
+    }
+    const fallbackUrl = staticServerUrl || `http://127.0.0.1:${staticServerPort || PREFERRED_PORT}`;
+    void mainWindow?.loadURL(buildLoadFailureHtml(`${errorCode}: ${errorDescription}`, fallbackUrl));
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+  });
+
+  mainWindow.webContents.on('render-process-gone', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          void mainWindow.loadURL(appUrl);
+        }
+      }, 600);
+    }
   });
 
   // Allow Google Auth popups (520x680) and printable blank windows (960x780); route external URLs to OS browser
@@ -244,10 +442,17 @@ async function createWindow() {
   });
 
   mainWindow.on('closed', () => {
+    clearTimeout(revealTimer);
     mainWindow = null;
   });
 
-  await mainWindow.loadURL(appUrl);
+  try {
+    await mainWindow.loadURL(appUrl);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || 'Error de carga');
+    void mainWindow.loadURL(buildLoadFailureHtml(msg, appUrl));
+    if (!mainWindow.isVisible()) mainWindow.show();
+  }
   buildAppMenu();
 }
 
@@ -507,23 +712,49 @@ ipcMain.handle('kalpe:printHtml', async (_evt, payload) => {
   });
 });
 
+function closeStaticServers() {
+  if (staticServer) {
+    try { staticServer.close(); } catch {}
+    staticServer = null;
+  }
+  if (staticServerIpv6) {
+    try { staticServerIpv6.close(); } catch {}
+    staticServerIpv6 = null;
+  }
+  staticServerPort = null;
+  staticServerUrl = null;
+}
+
 // Single-instance lock: prevent multiple desktop windows fighting over localhost port and Firestore offline cache
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
       focusMainWindow();
     } else {
       void createWindow();
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    // Purge stale Workbox service workers & HTTP caches from previous versions (keeps localStorage + IndexedDB login)
+    try {
+      await session.defaultSession.clearStorageData({
+        storages: ['serviceworkers', 'cachestorage'],
+      });
+      await session.defaultSession.clearCache();
+    } catch {
+      // Non-fatal
+    }
+
     session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
       const originUrl = requestingOrigin || webContents?.getURL() || '';
       if (isTrustedLocalOrigin(originUrl) && ALLOWED_LOCAL_PERMISSIONS.has(permission)) {
+        return true;
+      }
+      if (permission === 'storage-access' || permission === 'top-level-storage-access') {
         return true;
       }
       return false;
@@ -538,7 +769,7 @@ if (!gotSingleInstanceLock) {
       callback(false);
     });
 
-    void createWindow();
+    await createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         void createWindow();
@@ -551,20 +782,12 @@ if (!gotSingleInstanceLock) {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
-    if (staticServer) {
-      staticServer.close();
-      staticServer = null;
-      staticServerUrl = null;
-    }
+    closeStaticServers();
     app.quit();
   }
 });
 
 app.on('before-quit', () => {
   printHtmlStore.clear();
-  if (staticServer) {
-    staticServer.close();
-    staticServer = null;
-    staticServerUrl = null;
-  }
+  closeStaticServers();
 });

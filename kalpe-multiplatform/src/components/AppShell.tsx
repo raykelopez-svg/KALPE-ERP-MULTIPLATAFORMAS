@@ -62,8 +62,8 @@ export const APK_DEPARTMENT_ORDER: string[] = [
   'Principal',
   'Almacén, Inventario y Logística',
   'Compras, Administración y Contabilidad',
-  'Operaciones, EPP y Flota',
-  'Talento Humano, Recepción y Comercial',
+  'Operaciones y Flota',
+  'Talento Humano, Nómina y Comercial',
   'Formatos PDF, Seguridad y Auditoría',
 ];
 
@@ -189,7 +189,7 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     label: 'Recepción y Vigilancia',
     shortLabel: 'Recepción',
     icon: PhoneIncoming,
-    group: 'Talento Humano, Recepción y Comercial',
+    group: 'Talento Humano, Nómina y Comercial',
     description: 'Visitas, paquetes y validación de salidas internas',
   },
   {
@@ -197,7 +197,7 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     label: 'Ventas y Licitaciones',
     shortLabel: 'Ventas',
     icon: TrendingUp,
-    group: 'Talento Humano, Recepción y Comercial',
+    group: 'Talento Humano, Nómina y Comercial',
     description: 'Cotización con inventario, solicitudes a Compras y propuestas PDF',
   },
   // Departamento 5: Formatos PDF, Seguridad y Auditoría (2 módulos)

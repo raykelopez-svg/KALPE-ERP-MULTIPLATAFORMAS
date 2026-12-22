@@ -266,11 +266,12 @@ jobs:
             exit 1
           fi
           if gh release view latest-kalpe --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release delete-asset latest-kalpe "Kalpe-ERP-Windows-1.0.0-Portable-x64.exe" --repo "$GH_REPO" --yes >/dev/null 2>&1 || true
             gh release upload latest-kalpe "${FILES[@]}" --repo "$GH_REPO" --clobber
           else
             gh release create latest-kalpe "${FILES[@]}" \
               --repo "$GH_REPO" \
               --target "${{ github.sha }}" \
               --title "Kalpe ERP (Todas las Plataformas)" \
-              --notes "Instaladores generados en un solo flujo para Android (.apk), Windows (.exe), macOS (.dmg), Web/iOS PWA (.zip) y proyecto Xcode iOS (.zip)."
+              --notes "Instaladores generados en un solo flujo para Android (.apk), Windows Setup (.exe), macOS (.dmg), Web/iOS PWA (.zip) y proyecto Xcode iOS (.zip)."
           fi
