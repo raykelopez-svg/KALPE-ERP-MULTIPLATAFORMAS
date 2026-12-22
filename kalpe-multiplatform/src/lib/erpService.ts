@@ -1030,6 +1030,7 @@ export async function issueDeliveryNote(
     serviceType?: 'FIJO' | 'SERVICIO_NO_FIJO' | 'SERVICIO_ESPECIAL';
     returnReason?: string;
     referenceNoteCode?: string;
+    linkedSourceNoteId?: string;
     specialServiceId?: string;
     specialServiceCode?: string;
     specialServiceName?: string;
@@ -1082,6 +1083,7 @@ export async function issueDeliveryNote(
     serviceType: input.serviceType || 'FIJO',
     ...(input.returnReason ? { returnReason: input.returnReason.trim() } : {}),
     ...(input.referenceNoteCode ? { referenceNoteCode: input.referenceNoteCode.trim() } : {}),
+    ...(input.linkedSourceNoteId ? { linkedSourceNoteId: input.linkedSourceNoteId } : {}),
     ...(input.specialServiceId ? { specialServiceId: input.specialServiceId } : {}),
     ...(input.specialServiceCode ? { specialServiceCode: input.specialServiceCode } : {}),
     ...(input.specialServiceName ? { specialServiceName: input.specialServiceName } : {}),

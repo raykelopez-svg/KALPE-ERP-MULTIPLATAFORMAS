@@ -1263,6 +1263,7 @@ private fun EppSurfaceCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorkerCard(
     worker: Worker,
@@ -1272,12 +1273,15 @@ private fun WorkerCard(
     onDeliver: () -> Unit,
     onReturn: () -> Unit
 ) {
+    val displayName = worker.fullName.ifBlank { worker.cedula.ifBlank { "Trabajador" } }
+    val isBackup = worker.role.contains("BACKUP", ignoreCase = true) ||
+        worker.workCenter.contains("BACKUP", ignoreCase = true)
     EppSurfaceCard(onClick = onOpenProfile) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 Row(
                     modifier = Modifier.weight(1f),
@@ -1285,16 +1289,16 @@ private fun WorkerCard(
                 ) {
                     Icon(Icons.Rounded.Badge, contentDescription = null, tint = kalpeColors.navy, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = worker.fullName,
+                            text = displayName,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${worker.cedula} • ${worker.role}",
+                            text = "${worker.cedula} • ${worker.role.ifBlank { "Personal" }}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1302,15 +1306,27 @@ private fun WorkerCard(
                         )
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                val isBackup = worker.role.contains("BACKUP", ignoreCase = true) ||
-                    worker.workCenter.contains("BACKUP", ignoreCase = true)
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StatusPill(
-                        label = worker.statusEnum().label,
-                        containerColor = if (worker.isActive()) EmeraldContainer else CrimsonContainer,
-                        contentColor = if (worker.isActive()) EmeraldSuccess else CrimsonDanger
-                    )
+                Spacer(Modifier.width(8.dp))
+                StatusPill(
+                    label = worker.statusEnum().label,
+                    containerColor = if (worker.isActive()) EmeraldContainer else CrimsonContainer,
+                    contentColor = if (worker.isActive()) EmeraldSuccess else CrimsonDanger
+                )
+            }
+
+            Text(
+                text = "${worker.workCenter.ifBlank { "Sin sede" }} • C:${worker.shirtSize} P:${worker.pantsSize} B:${worker.bootSize}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (isBackup || overdueCount > 0 || activeGearCount > 0) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     if (isBackup) {
                         StatusPill(
                             label = "Backup • ${worker.companyName.ifBlank { "Empresa Origen" }}",
@@ -1318,34 +1334,19 @@ private fun WorkerCard(
                             contentColor = kalpeColors.navy
                         )
                     }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${worker.workCenter.ifBlank { "Sin sede" }} • C:${worker.shirtSize} P:${worker.pantsSize} B:${worker.bootSize}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (overdueCount > 0) {
-                    StatusPill(
-                        label = "$overdueCount vencido${if (overdueCount == 1) "" else "s"}",
-                        containerColor = kalpeColors.dangerContainer,
-                        contentColor = kalpeColors.danger
-                    )
-                } else if (activeGearCount > 0) {
-                    StatusPill(
-                        label = "$activeGearCount activo${if (activeGearCount == 1) "" else "s"}",
-                        containerColor = kalpeColors.slateContainer,
-                        contentColor = kalpeColors.slate
-                    )
+                    if (overdueCount > 0) {
+                        StatusPill(
+                            label = "$overdueCount vencido${if (overdueCount == 1) "" else "s"}",
+                            containerColor = kalpeColors.dangerContainer,
+                            contentColor = kalpeColors.danger
+                        )
+                    } else if (activeGearCount > 0) {
+                        StatusPill(
+                            label = "$activeGearCount activo${if (activeGearCount == 1) "" else "s"}",
+                            containerColor = kalpeColors.slateContainer,
+                            contentColor = kalpeColors.slate
+                        )
+                    }
                 }
             }
 
@@ -1394,10 +1395,10 @@ private fun EppGroupedNoteCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "N° ${note.controlNumber} • ${note.workerName}",
+                        text = "N° ${note.controlNumber} • ${note.workerName.ifBlank { note.workerCedula.ifBlank { "Trabajador" } }}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(

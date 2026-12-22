@@ -102,6 +102,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const [specialServiceId, setSpecialServiceId] = useState('');
   const [returnReason, setReturnReason] = useState('');
   const [referenceNoteCode, setReferenceNoteCode] = useState('');
+  const [sourceNoteId, setSourceNoteId] = useState('');
   const [clientId, setClientId] = useState('');
   const [customClientName, setCustomClientName] = useState('');
   const [receiverName, setReceiverName] = useState('');
@@ -245,54 +246,153 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     setPdfReceiver(n.receiverName || '');
   };
 
-  const openReturnFromNote = (n: DeliveryNote) => {
-    setNoteType('RETORNO');
-    setNoteScope(n.noteScope || 'MATERIALES');
-    setServiceType(n.serviceType || 'FIJO');
-    setSpecialServiceId(n.specialServiceId || '');
-    setClientId(n.clientId && companyClients.some((c) => c.id === n.clientId) ? n.clientId : '');
-    setCustomClientName(n.clientName);
-    setReceiverName(n.receiverName || '');
-    setCarrierName(n.carrierName || '');
-    setReferenceNoteCode(n.controlNumber);
-    setReturnReason(`Retorno de entrega ${n.controlNumber}`);
-    setSelectedWorkers(n.assignedWorkers || []);
+  const outboundNotes = useMemo(
+    () =>
+      companyNotes.filter(
+        (n) => n.status === 'EMITIDA' && (n.noteType || 'ENTREGA') === 'ENTREGA' && (n.items?.length || 0) > 0
+      ),
+    [companyNotes]
+  );
+
+  const selectedSourceNote = useMemo(
+    () => outboundNotes.find((n) => n.id === sourceNoteId) || null,
+    [outboundNotes, sourceNoteId]
+  );
+
+  const getRemainingForSourceLine = (
+    src: DeliveryNote,
+    dItem: DeliveryNote['items'][number]
+  ): { alreadyReturned: number; remaining: number } => {
+    const priorReturns = companyNotes.filter(
+      (n) =>
+        n.status === 'EMITIDA' &&
+        n.noteType === 'RETORNO' &&
+        ((n.linkedSourceNoteId && n.linkedSourceNoteId === src.id) ||
+          (n.referenceNoteCode && n.referenceNoteCode.trim().toUpperCase() === src.controlNumber.trim().toUpperCase()))
+    );
+    let alreadyReturned = 0;
+    for (const rn of priorReturns) {
+      for (const rItem of rn.items || []) {
+        const sameProd =
+          (dItem.productId && rItem.productId === dItem.productId) ||
+          (dItem.sku && rItem.sku.trim().toUpperCase() === dItem.sku.trim().toUpperCase());
+        if (sameProd) {
+          alreadyReturned += rItem.quantity;
+        }
+      }
+    }
+    const remaining = Math.max(0, Number((dItem.quantity - alreadyReturned).toFixed(2)));
+    return { alreadyReturned: Number(alreadyReturned.toFixed(2)), remaining };
+  };
+
+  const resolveProductForNoteItem = (item: DeliveryNote['items'][number]): Product =>
+    companyProducts.find((p) => p.id === item.productId || p.sku === item.sku) ||
+    ({
+      id: item.productId,
+      userId: user.uid,
+      companyId: cid,
+      sku: item.sku,
+      category: 'GENERAL',
+      description: item.description,
+      uom: item.uom,
+      ivaPercent: 16,
+      averageCostUsd: item.unitCostUsd,
+      minStock: 0,
+      currentStock: 0,
+      specs: '',
+    } as Product);
+
+  const selectSourceNoteForReturn = (src: DeliveryNote | null) => {
+    if (!src) {
+      setSourceNoteId('');
+      setReferenceNoteCode('');
+      setCart([]);
+      setRetCart([]);
+      return;
+    }
+    setSourceNoteId(src.id);
+    setReferenceNoteCode(src.controlNumber);
+    setNoteScope(src.noteScope || 'MATERIALES');
+    setServiceType(src.serviceType || 'FIJO');
+    setSpecialServiceId(src.specialServiceId || '');
+    setClientId(src.clientId && companyClients.some((c) => c.id === src.clientId) ? src.clientId : '');
+    setCustomClientName(src.clientName);
+    if (!receiverName.trim()) setReceiverName(src.receiverName || '');
+    setCarrierName(src.carrierName || '');
+    if (!returnReason.trim()) setReturnReason(`Retorno de entrega ${src.controlNumber}`);
+    setSelectedWorkers(src.assignedWorkers || []);
+
     const matchedCart: Array<{ product: Product; quantity: number }> = [];
     const matchedRet: Array<{ item: SpecialServiceInventoryItem; quantity: number }> = [];
-    for (const item of n.items) {
+    for (const item of src.items || []) {
+      const { remaining } = getRemainingForSourceLine(src, item);
+      if (remaining <= 0.0001) continue;
       if (item.inventorySource === 'RETORNABLE') {
         const ret = companyReturnables.find((r) => r.id === item.productId || r.code === item.sku);
         if (ret) {
-          matchedRet.push({ item: ret, quantity: item.quantity });
+          matchedRet.push({ item: ret, quantity: remaining });
           continue;
         }
       }
-      const prod =
-        companyProducts.find((p) => p.id === item.productId || p.sku === item.sku) ||
-        ({
-          id: item.productId,
-          userId: user.uid,
-          companyId: cid,
-          sku: item.sku,
-          category: 'GENERAL',
-          description: item.description,
-          uom: item.uom,
-          ivaPercent: 16,
-          averageCostUsd: item.unitCostUsd,
-          minStock: 0,
-          currentStock: 0,
-          specs: '',
-        } as Product);
-      matchedCart.push({ product: prod, quantity: item.quantity });
+      matchedCart.push({ product: resolveProductForNoteItem(item), quantity: remaining });
     }
     setCart(matchedCart);
     setRetCart(matchedRet);
+  };
+
+  const openReturnFromNote = (n: DeliveryNote) => {
+    setNoteType('RETORNO');
+    setReturnReason(`Retorno de entrega ${n.controlNumber}`);
+    setReceiverName(n.receiverName || '');
+    selectSourceNoteForReturn(n);
     setCreateOpen(true);
   };
 
   const handleIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!company || !wsId) return;
+    if (noteType === 'RETORNO') {
+      if (!selectedSourceNote) {
+        onNotify('Debes seleccionar una Nota de Entrega de origen para registrar un retorno.', 'error');
+        return;
+      }
+      if (returnReason.trim().length < 2) {
+        onNotify('Indica el motivo del retorno.', 'error');
+        return;
+      }
+      for (const c of cart) {
+        const srcLine = (selectedSourceNote.items || []).find(
+          (d) =>
+            (d.inventorySource || 'PRINCIPAL') !== 'RETORNABLE' &&
+            ((d.productId && d.productId === c.product.id) || d.sku.trim().toUpperCase() === c.product.sku.trim().toUpperCase())
+        );
+        if (!srcLine) {
+          onNotify(`"${c.product.description}" no pertenece a la nota origen ${selectedSourceNote.controlNumber}.`, 'error');
+          return;
+        }
+        const { remaining } = getRemainingForSourceLine(selectedSourceNote, srcLine);
+        if (c.quantity <= 0 || c.quantity > remaining + 0.0001) {
+          onNotify(`La cantidad a retornar de "${c.product.description}" no puede exceder el pendiente (${formatQty(remaining)}).`, 'error');
+          return;
+        }
+      }
+      for (const r of retCart) {
+        const srcLine = (selectedSourceNote.items || []).find(
+          (d) =>
+            d.inventorySource === 'RETORNABLE' &&
+            ((d.productId && d.productId === r.item.id) || d.sku.trim().toUpperCase() === r.item.code.trim().toUpperCase())
+        );
+        if (!srcLine) {
+          onNotify(`"${r.item.name}" no pertenece a la nota origen ${selectedSourceNote.controlNumber}.`, 'error');
+          return;
+        }
+        const { remaining } = getRemainingForSourceLine(selectedSourceNote, srcLine);
+        if (r.quantity <= 0 || r.quantity > remaining + 0.0001) {
+          onNotify(`La cantidad a retornar de "${r.item.name}" no puede exceder el pendiente (${formatQty(remaining)}).`, 'error');
+          return;
+        }
+      }
+    }
     if (cart.length === 0 && retCart.length === 0) {
       onNotify('Agrega al menos un producto o equipo retornable a la nota.', 'error');
       return;
@@ -307,7 +407,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     setBusy(true);
     try {
       const code = await issueDeliveryNote(db, wsId, user, role, company, bcvRate, {
-        clientId: chosenClient?.id || linkedSs?.id || 'CLI-MANUAL',
+        clientId: chosenClient?.id || linkedSs?.id || selectedSourceNote?.clientId || 'CLI-MANUAL',
         clientName: finalClientName,
         receiverName: receiverName.trim().length >= 2 ? receiverName.trim() : 'Receptor Sede',
         carrierName,
@@ -316,7 +416,8 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
         noteScope,
         serviceType,
         returnReason: noteType === 'RETORNO' ? returnReason : undefined,
-        referenceNoteCode: noteType === 'RETORNO' ? referenceNoteCode : undefined,
+        referenceNoteCode: noteType === 'RETORNO' ? selectedSourceNote?.controlNumber || referenceNoteCode : undefined,
+        linkedSourceNoteId: noteType === 'RETORNO' ? selectedSourceNote?.id : undefined,
         specialServiceId: linkedSs?.id,
         specialServiceCode: linkedSs?.serviceCode,
         specialServiceName: linkedSs?.serviceDescription,
@@ -335,6 +436,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
       setCustomClientName('');
       setReturnReason('');
       setReferenceNoteCode('');
+      setSourceNoteId('');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error al emitir nota', 'error');
     } finally {
@@ -603,7 +705,19 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
             <button
               type="button"
               data-tour-id="emit_delivery_note_fab"
-              onClick={() => (tab === 'notes' ? setCreateOpen(true) : openSpecialServiceForm())}
+              onClick={() => {
+                if (tab === 'notes') {
+                  setNoteType('ENTREGA');
+                  setSourceNoteId('');
+                  setReferenceNoteCode('');
+                  setReturnReason('');
+                  setCart([]);
+                  setRetCart([]);
+                  setCreateOpen(true);
+                } else {
+                  openSpecialServiceForm();
+                }
+              }}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
               <Plus className="h-3.5 w-3.5" /> {tab === 'notes' ? 'Emitir Nota' : 'Nuevo Servicio Especial'}
@@ -929,7 +1043,27 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
         <form onSubmit={handleIssue} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Tipo de documento">
-              <select value={noteType} onChange={(e) => setNoteType(e.target.value as 'ENTREGA' | 'RETORNO')} className={inputCls}>
+              <select
+                value={noteType}
+                onChange={(e) => {
+                  const next = e.target.value as 'ENTREGA' | 'RETORNO';
+                  setNoteType(next);
+                  if (next === 'RETORNO') {
+                    const firstEligible =
+                      outboundNotes.find((o) =>
+                        (o.items || []).some((it) => getRemainingForSourceLine(o, it).remaining > 0.0001)
+                      ) || outboundNotes[0] || null;
+                    selectSourceNoteForReturn(firstEligible);
+                  } else {
+                    setSourceNoteId('');
+                    setReferenceNoteCode('');
+                    setReturnReason('');
+                    setCart([]);
+                    setRetCart([]);
+                  }
+                }}
+                className={inputCls}
+              >
                 <option value="ENTREGA">Nota de Entrega (Salida)</option>
                 <option value="RETORNO">Nota de Retorno (Entrada)</option>
               </select>
@@ -960,21 +1094,63 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
           )}
 
           {noteType === 'RETORNO' && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Motivo de retorno *"><input required value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Sobrante de obra / Cambio talla / Fin operativo" className={inputCls} /></Field>
-              <Field label="Nota de referencia (NE origen)"><input value={referenceNoteCode} onChange={(e) => setReferenceNoteCode(e.target.value)} placeholder="Ej: NE-00014" className={inputCls} /></Field>
+            <div className="space-y-3 rounded-xl border border-kalpe-amber/40 bg-kalpe-amber/5 p-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Nota de Entrega Origen (Salida obligatoria) *">
+                  <select
+                    required
+                    value={sourceNoteId}
+                    onChange={(e) => {
+                      const found = outboundNotes.find((o) => o.id === e.target.value) || null;
+                      selectSourceNoteForReturn(found);
+                    }}
+                    className={inputCls}
+                  >
+                    <option value="">-- Selecciona la Nota de Entrega de origen --</option>
+                    {outboundNotes.map((o) => {
+                      const pendingCount = (o.items || []).filter(
+                        (it) => getRemainingForSourceLine(o, it).remaining > 0.0001
+                      ).length;
+                      return (
+                        <option key={o.id} value={o.id}>
+                          {o.controlNumber} — {o.clientName} ({pendingCount > 0 ? `${pendingCount} pend.` : 'Completado'})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </Field>
+                <Field label="Motivo de retorno *">
+                  <input required value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Sobrante de obra / Cambio talla / Fin operativo" className={inputCls} />
+                </Field>
+              </div>
+              <div className="text-[11px] text-kalpe-inkMuted">
+                Solo se pueden retornar artículos entregados previamente en la Nota de Entrega seleccionada. Para ajustes manuales de inventario usa <strong>Kardex Almacén</strong>.
+              </div>
             </div>
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Cliente / Sede registrada">
-              <select value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputCls}>
+              <select
+                value={clientId}
+                disabled={noteType === 'RETORNO'}
+                onChange={(e) => setClientId(e.target.value)}
+                className={inputCls}
+              >
                 <option value="">-- Seleccionar o escribir abajo --</option>
                 {companyClients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </Field>
-            <Field label="O nombre libre de cliente / sede"><input value={customClientName} onChange={(e) => setCustomClientName(e.target.value)} placeholder="Solo si no está en la lista" className={inputCls} /></Field>
-            <Field label="Persona que recibe *"><input required minLength={2} value={receiverName} onChange={(e) => setReceiverName(e.target.value)} className={inputCls} /></Field>
+            <Field label="O nombre libre de cliente / sede">
+              <input
+                value={customClientName}
+                readOnly={noteType === 'RETORNO'}
+                onChange={(e) => setCustomClientName(e.target.value)}
+                placeholder="Solo si no está en la lista"
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Persona que recibe / devuelve *"><input required minLength={2} value={receiverName} onChange={(e) => setReceiverName(e.target.value)} className={inputCls} /></Field>
             <Field label="Transporte / Chofer"><input value={carrierName} onChange={(e) => setCarrierName(e.target.value)} placeholder="Opcional" className={inputCls} /></Field>
           </div>
 
@@ -1021,53 +1197,157 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
           )}
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-bold">Origen del Inventario</div>
-                <div className="inline-flex rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setPickerSource('PRINCIPAL')}
-                    className={`rounded-md px-2.5 py-1 font-bold ${pickerSource === 'PRINCIPAL' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'text-kalpe-inkMuted'}`}
-                  >
-                    Principal ({companyProducts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPickerSource('RETORNABLE')}
-                    className={`rounded-md px-2.5 py-1 font-bold ${pickerSource === 'RETORNABLE' ? 'bg-kalpe-amber text-white' : 'text-kalpe-inkMuted'}`}
-                  >
-                    Retornables ({companyReturnables.length})
-                  </button>
+            {noteType === 'RETORNO' ? (
+              <div className="space-y-2 rounded-xl border border-kalpe-amber/40 bg-kalpe-amber/5 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold">
+                    {selectedSourceNote
+                      ? `Artículos entregados en ${selectedSourceNote.controlNumber}`
+                      : 'Selecciona una Nota de Entrega Origen'}
+                  </div>
+                  {selectedSourceNote && (
+                    <button
+                      type="button"
+                      onClick={() => selectSourceNoteForReturn(selectedSourceNote)}
+                      className="rounded-lg border border-kalpe-amber px-2.5 py-1 text-[10px] font-bold text-kalpe-amber hover:bg-kalpe-amber hover:text-white"
+                    >
+                      Incluir todo pendiente
+                    </button>
+                  )}
+                </div>
+                {!selectedSourceNote ? (
+                  <div className="rounded-lg border border-dashed border-kalpe-crimson/40 bg-kalpe-surface p-4 text-center text-xs text-kalpe-crimson">
+                    {outboundNotes.length === 0
+                      ? 'No existen Notas de Entrega emitidas previas. Solo puedes registrar retornos sobre entregas ya emitidas.'
+                      : 'Selecciona la Nota de Entrega de origen arriba para listar exclusivamente los artículos despachados.'}
+                  </div>
+                ) : (
+                  <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                    {(selectedSourceNote.items || []).map((dItem, dIdx) => {
+                      const { alreadyReturned, remaining } = getRemainingForSourceLine(selectedSourceNote, dItem);
+                      const isRetPool = dItem.inventorySource === 'RETORNABLE';
+                      const matchedRet = isRetPool
+                        ? companyReturnables.find((r) => r.id === dItem.productId || r.code === dItem.sku)
+                        : undefined;
+                      const isIncluded = matchedRet
+                        ? retCart.some((r) => r.item.id === matchedRet.id)
+                        : cart.some(
+                            (c) =>
+                              (dItem.productId && c.product.id === dItem.productId) ||
+                              c.product.sku.trim().toUpperCase() === dItem.sku.trim().toUpperCase()
+                          );
+                      const toggleSourceItem = () => {
+                        if (remaining <= 0.0001) return;
+                        if (matchedRet) {
+                          if (isIncluded) {
+                            setRetCart((prev) => prev.filter((r) => r.item.id !== matchedRet.id));
+                          } else {
+                            setRetCart((prev) => [...prev, { item: matchedRet, quantity: remaining }]);
+                          }
+                        } else {
+                          const prod = resolveProductForNoteItem(dItem);
+                          if (isIncluded) {
+                            setCart((prev) =>
+                              prev.filter(
+                                (c) =>
+                                  c.product.id !== prod.id &&
+                                  c.product.sku.trim().toUpperCase() !== prod.sku.trim().toUpperCase()
+                              )
+                            );
+                          } else {
+                            setCart((prev) => [...prev, { product: prod, quantity: remaining }]);
+                          }
+                        }
+                      };
+                      return (
+                        <button
+                          key={`${dItem.productId || dItem.sku}_${dIdx}`}
+                          type="button"
+                          disabled={remaining <= 0.0001}
+                          onClick={toggleSourceItem}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] transition ${
+                            remaining <= 0.0001
+                              ? 'cursor-not-allowed border-kalpe-border bg-kalpe-surfaceAlt/50 opacity-60'
+                              : isIncluded
+                                ? 'border-kalpe-emerald bg-kalpe-emerald/10'
+                                : 'border-kalpe-border bg-kalpe-surface hover:border-kalpe-primary'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-semibold">{dItem.description || dItem.sku}</div>
+                            <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                              {dItem.sku} · Entregado: {formatQty(dItem.quantity)} · Ya retornado: {formatQty(alreadyReturned)} ·{' '}
+                              <strong className={remaining > 0 ? 'text-kalpe-primary' : 'text-kalpe-emerald'}>
+                                Pendiente: {formatQty(remaining)} {dItem.uom}
+                              </strong>
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                              remaining <= 0.0001
+                                ? 'bg-kalpe-surfaceAlt text-kalpe-inkMuted'
+                                : isIncluded
+                                  ? 'bg-kalpe-emerald text-white'
+                                  : 'border border-kalpe-primary text-kalpe-primary'
+                            }`}
+                          >
+                            {remaining <= 0.0001 ? 'Completado' : isIncluded ? '✓ Incluido' : '+ Incluir'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold">Origen del Inventario</div>
+                  <div className="inline-flex rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setPickerSource('PRINCIPAL')}
+                      className={`rounded-md px-2.5 py-1 font-bold ${pickerSource === 'PRINCIPAL' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'text-kalpe-inkMuted'}`}
+                    >
+                      Principal ({companyProducts.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPickerSource('RETORNABLE')}
+                      className={`rounded-md px-2.5 py-1 font-bold ${pickerSource === 'RETORNABLE' ? 'bg-kalpe-amber text-white' : 'text-kalpe-inkMuted'}`}
+                    >
+                      Retornables ({companyReturnables.length})
+                    </button>
+                  </div>
+                </div>
+                <input value={skuSearch} onChange={(e) => setSkuSearch(e.target.value)} placeholder="Buscar SKU, código o descripción..." className={inputCls} />
+                <div className="max-h-56 space-y-1 overflow-y-auto">
+                  {pickerSource === 'PRINCIPAL'
+                    ? pickerProducts.map((p) => (
+                        <button key={p.id} type="button" onClick={() => addToCart(p)} className="flex w-full items-center justify-between rounded-lg border border-kalpe-border bg-kalpe-bg/40 px-2.5 py-1.5 text-left text-[11px] hover:border-kalpe-primary">
+                          <div className="min-w-0 pr-2">
+                            <div className="truncate font-semibold">{p.description}</div>
+                            <div className="font-mono text-[10px] text-kalpe-inkMuted">{p.sku} · Stock: {formatQty(p.currentStock)} {p.uom}</div>
+                          </div>
+                          <span className="shrink-0 font-mono font-bold text-kalpe-primary">+ Agregar</span>
+                        </button>
+                      ))
+                    : pickerReturnables.map((r) => (
+                        <button key={r.id} type="button" onClick={() => addRetToCart(r)} className="flex w-full items-center justify-between rounded-lg border border-kalpe-amber/40 bg-kalpe-amber/5 px-2.5 py-1.5 text-left text-[11px] hover:border-kalpe-amber">
+                          <div className="min-w-0 pr-2">
+                            <div className="truncate font-semibold">{r.name}</div>
+                            <div className="font-mono text-[10px] text-kalpe-inkMuted">{r.code} · Disp: {formatQty(r.availableQuantity)}/{formatQty(r.totalQuantity)} {r.uom}</div>
+                          </div>
+                          <span className="shrink-0 font-mono font-bold text-kalpe-amber">+ Retornable</span>
+                        </button>
+                      ))}
                 </div>
               </div>
-              <input value={skuSearch} onChange={(e) => setSkuSearch(e.target.value)} placeholder="Buscar SKU, código o descripción..." className={inputCls} />
-              <div className="max-h-56 space-y-1 overflow-y-auto">
-                {pickerSource === 'PRINCIPAL'
-                  ? pickerProducts.map((p) => (
-                      <button key={p.id} type="button" onClick={() => addToCart(p)} className="flex w-full items-center justify-between rounded-lg border border-kalpe-border bg-kalpe-bg/40 px-2.5 py-1.5 text-left text-[11px] hover:border-kalpe-primary">
-                        <div className="min-w-0 pr-2">
-                          <div className="truncate font-semibold">{p.description}</div>
-                          <div className="font-mono text-[10px] text-kalpe-inkMuted">{p.sku} · Stock: {formatQty(p.currentStock)} {p.uom}</div>
-                        </div>
-                        <span className="shrink-0 font-mono font-bold text-kalpe-primary">+ Agregar</span>
-                      </button>
-                    ))
-                  : pickerReturnables.map((r) => (
-                      <button key={r.id} type="button" onClick={() => addRetToCart(r)} className="flex w-full items-center justify-between rounded-lg border border-kalpe-amber/40 bg-kalpe-amber/5 px-2.5 py-1.5 text-left text-[11px] hover:border-kalpe-amber">
-                        <div className="min-w-0 pr-2">
-                          <div className="truncate font-semibold">{r.name}</div>
-                          <div className="font-mono text-[10px] text-kalpe-inkMuted">{r.code} · Disp: {formatQty(r.availableQuantity)}/{formatQty(r.totalQuantity)} {r.uom}</div>
-                        </div>
-                        <span className="shrink-0 font-mono font-bold text-kalpe-amber">+ Retornable</span>
-                      </button>
-                    ))}
-              </div>
-            </div>
+            )}
 
             <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
               <div className="flex items-center justify-between text-xs font-bold">
-                <span>Líneas en la nota ({cart.length + retCart.length})</span>
+                <span>{noteType === 'RETORNO' ? `Artículos a retornar (${cart.length + retCart.length})` : `Líneas en la nota (${cart.length + retCart.length})`}</span>
                 <span className="font-mono text-kalpe-emerald">
                   {formatUsd(
                     cart.reduce((s, c) => s + c.quantity * c.product.averageCostUsd, 0) +
@@ -1076,32 +1356,94 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                 </span>
               </div>
               {cart.length === 0 && retCart.length === 0 ? (
-                <p className="py-8 text-center text-xs text-kalpe-inkMuted">Haz clic en los productos o retornables de la izquierda para agregarlos.</p>
+                <p className="py-8 text-center text-xs text-kalpe-inkMuted">
+                  {noteType === 'RETORNO'
+                    ? 'Selecciona de la izquierda los artículos de la Nota de Entrega que están retornando.'
+                    : 'Haz clic en los productos o retornables de la izquierda para agregarlos.'}
+                </p>
               ) : (
                 <div className="max-h-56 space-y-2 overflow-y-auto">
-                  {cart.map((c, idx) => (
-                    <div key={c.product.id} className="flex items-center gap-2 rounded-lg border border-kalpe-border bg-kalpe-bg/40 p-2 text-xs">
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-semibold">{c.product.description}</div>
-                        <div className="font-mono text-[10px] text-kalpe-inkMuted">{c.product.sku} · {formatUsd(c.product.averageCostUsd)}</div>
-                      </div>
-                      <input type="number" step="0.01" min="0.01" value={c.quantity} onChange={(e) => { const q = parseFloat(e.target.value) || 0; setCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it))); }} className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs" />
-                      <button type="button" onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))} className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"><Trash2 className="h-3.5 w-3.5" /></button>
-                    </div>
-                  ))}
-                  {retCart.map((r, idx) => (
-                    <div key={r.item.id} className="flex items-center gap-2 rounded-lg border border-kalpe-amber/40 bg-kalpe-amber/5 p-2 text-xs">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="rounded bg-kalpe-amber px-1.5 py-0.5 text-[9px] font-bold text-white">RET</span>
-                          <span className="truncate font-semibold">{r.item.name}</span>
+                  {cart.map((c, idx) => {
+                    const maxAllowed =
+                      noteType === 'RETORNO' && selectedSourceNote
+                        ? (() => {
+                            const srcLine = (selectedSourceNote.items || []).find(
+                              (d) =>
+                                (d.inventorySource || 'PRINCIPAL') !== 'RETORNABLE' &&
+                                ((d.productId && d.productId === c.product.id) ||
+                                  d.sku.trim().toUpperCase() === c.product.sku.trim().toUpperCase())
+                            );
+                            return srcLine ? getRemainingForSourceLine(selectedSourceNote, srcLine).remaining : c.quantity;
+                          })()
+                        : undefined;
+                    return (
+                      <div key={c.product.id} className="flex items-center gap-2 rounded-lg border border-kalpe-border bg-kalpe-bg/40 p-2 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-semibold">{c.product.description}</div>
+                          <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                            {c.product.sku} · {formatUsd(c.product.averageCostUsd)}
+                            {typeof maxAllowed === 'number' ? ` · Máx pend: ${formatQty(maxAllowed)}` : ''}
+                          </div>
                         </div>
-                        <div className="font-mono text-[10px] text-kalpe-inkMuted">{r.item.code} · Val: {formatUsd(r.item.unitValueUsd)}</div>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          max={maxAllowed}
+                          value={c.quantity}
+                          onChange={(e) => {
+                            const raw = Math.max(0.01, parseFloat(e.target.value) || 0.01);
+                            const q = typeof maxAllowed === 'number' ? Math.min(maxAllowed, raw) : raw;
+                            setCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it)));
+                          }}
+                          className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs"
+                        />
+                        <button type="button" onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))} className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"><Trash2 className="h-3.5 w-3.5" /></button>
                       </div>
-                      <input type="number" step="1" min="1" value={r.quantity} onChange={(e) => { const q = parseFloat(e.target.value) || 0; setRetCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it))); }} className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs" />
-                      <button type="button" onClick={() => setRetCart((prev) => prev.filter((_, i) => i !== idx))} className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"><Trash2 className="h-3.5 w-3.5" /></button>
-                    </div>
-                  ))}
+                    );
+                  })}
+                  {retCart.map((r, idx) => {
+                    const maxAllowed =
+                      noteType === 'RETORNO' && selectedSourceNote
+                        ? (() => {
+                            const srcLine = (selectedSourceNote.items || []).find(
+                              (d) =>
+                                d.inventorySource === 'RETORNABLE' &&
+                                ((d.productId && d.productId === r.item.id) ||
+                                  d.sku.trim().toUpperCase() === r.item.code.trim().toUpperCase())
+                            );
+                            return srcLine ? getRemainingForSourceLine(selectedSourceNote, srcLine).remaining : r.quantity;
+                          })()
+                        : undefined;
+                    return (
+                      <div key={r.item.id} className="flex items-center gap-2 rounded-lg border border-kalpe-amber/40 bg-kalpe-amber/5 p-2 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded bg-kalpe-amber px-1.5 py-0.5 text-[9px] font-bold text-white">RET</span>
+                            <span className="truncate font-semibold">{r.item.name}</span>
+                          </div>
+                          <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                            {r.item.code} · Val: {formatUsd(r.item.unitValueUsd)}
+                            {typeof maxAllowed === 'number' ? ` · Máx pend: ${formatQty(maxAllowed)}` : ''}
+                          </div>
+                        </div>
+                        <input
+                          type="number"
+                          step="1"
+                          min="1"
+                          max={maxAllowed}
+                          value={r.quantity}
+                          onChange={(e) => {
+                            const raw = Math.max(1, parseFloat(e.target.value) || 1);
+                            const q = typeof maxAllowed === 'number' ? Math.min(maxAllowed, raw) : raw;
+                            setRetCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it)));
+                          }}
+                          className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs"
+                        />
+                        <button type="button" onClick={() => setRetCart((prev) => prev.filter((_, i) => i !== idx))} className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"><Trash2 className="h-3.5 w-3.5" /></button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1110,7 +1452,13 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
           <Field label="Observaciones"><input value={notesText} onChange={(e) => setNotesText(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-5 py-2 text-xs font-bold text-kalpe-primaryInk">{busy ? 'Emitiendo...' : 'Emitir y descontar Kardex'}</button>
+            <button
+              type="submit"
+              disabled={busy || (noteType === 'RETORNO' && (!selectedSourceNote || (cart.length === 0 && retCart.length === 0)))}
+              className="rounded-xl bg-kalpe-primary px-5 py-2 text-xs font-bold text-kalpe-primaryInk disabled:opacity-50"
+            >
+              {busy ? 'Emitiendo...' : noteType === 'RETORNO' ? 'Registrar Retorno y Sumar Kardex' : 'Emitir y descontar Kardex'}
+            </button>
           </div>
         </form>
       </ModalDialog>

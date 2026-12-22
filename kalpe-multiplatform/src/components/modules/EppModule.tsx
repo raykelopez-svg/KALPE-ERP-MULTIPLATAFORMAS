@@ -70,6 +70,7 @@ interface EppCartLine {
   itemDescription: string;
   size: string;
   quantity: number;
+  maxHeldQty?: number;
 }
 
 interface WorkerHeldEppItem {
@@ -416,6 +417,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
           itemDescription: h.itemDescription,
           size: h.size || 'UNICA',
           quantity: Math.max(1, h.heldQty),
+          maxHeldQty: h.heldQty,
         }))
       );
     } else if (prefillHeldItem) {
@@ -426,6 +428,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
           itemDescription: prefillHeldItem.itemDescription,
           size: prefillHeldItem.size || 'UNICA',
           quantity: Math.max(1, prefillHeldItem.heldQty),
+          maxHeldQty: prefillHeldItem.heldQty,
         },
       ]);
     } else {
@@ -464,6 +467,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
         itemDescription: held.itemDescription,
         size: held.size || 'UNICA',
         quantity: Math.max(1, held.heldQty),
+        maxHeldQty: held.heldQty,
       },
     ]);
   };
@@ -477,6 +481,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
         itemDescription: h.itemDescription,
         size: h.size || 'UNICA',
         quantity: Math.max(1, h.heldQty),
+        maxHeldQty: h.heldQty,
       }))
     );
   };
@@ -498,6 +503,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
   };
 
   const addCurrentLineToCart = () => {
+    if (epType === 'RETORNO') return;
     if (!epDesc.trim()) {
       onNotify('Ingresa la descripción del ítem EPP antes de agregarlo.', 'error');
       return;
@@ -527,7 +533,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
       return;
     }
     const itemsToRecord: EppCartLine[] = [...epCart];
-    if (epDesc.trim()) {
+    if (epType === 'ENTREGA' && epDesc.trim()) {
       itemsToRecord.push({
         productId: epProductId,
         itemCode: (epCode || 'EPP').trim().toUpperCase(),
@@ -537,8 +543,32 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
       });
     }
     if (itemsToRecord.length === 0) {
-      onNotify('Agrega al menos un artículo EPP o uniforme al acta.', 'error');
+      onNotify(
+        epType === 'RETORNO'
+          ? 'Selecciona al menos un artículo entregado previamente al trabajador para retornar.'
+          : 'Agrega al menos un artículo EPP o uniforme al acta.',
+        'error'
+      );
       return;
+    }
+    if (epType === 'RETORNO') {
+      const heldForWorker = getHeldItemsForWorker(worker);
+      for (const line of itemsToRecord) {
+        const matchHeld = heldForWorker.find(
+          (h) =>
+            h.itemCode.toUpperCase() === line.itemCode.toUpperCase() &&
+            h.itemDescription.toUpperCase() === line.itemDescription.toUpperCase() &&
+            (h.size || 'UNICA').toUpperCase() === (line.size || 'UNICA').toUpperCase()
+        );
+        if (!matchHeld) {
+          onNotify(`"${line.itemDescription}" no figura entre los EPP entregados a ${worker.fullName || worker.cedula}.`, 'error');
+          return;
+        }
+        if (line.quantity <= 0 || line.quantity > matchHeld.heldQty + 0.0001) {
+          onNotify(`La cantidad a retornar de "${line.itemDescription}" no puede superar lo entregado (${formatQty(matchHeld.heldQty)}).`, 'error');
+          return;
+        }
+      }
     }
 
     setBusy(true);
@@ -761,18 +791,22 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                     const heldItems = getHeldItemsForWorker(w);
                     const totalHeldQty = heldItems.reduce((acc, x) => acc + x.heldQty, 0);
                     const isExpanded = Boolean(expandedWorkerIds[w.id]);
+                    const isBackup =
+                      (w.role || '').toUpperCase().includes('BACKUP') ||
+                      (w.workCenter || '').toUpperCase().includes('BACKUP');
+                    const displayName = (w.fullName || '').trim() || w.cedula || 'Trabajador';
                     return (
                       <React.Fragment key={w.id}>
                         <tr className="hover:bg-kalpe-surfaceAlt/40">
-                          <td className="px-4 py-2.5">
+                          <td className="min-w-[200px] px-4 py-2.5">
                             <button
                               type="button"
                               onClick={() => setExpandedWorkerIds((prev) => ({ ...prev, [w.id]: !prev[w.id] }))}
                               className="flex items-center gap-1.5 text-left"
                             >
-                              {isExpanded ? <ChevronUp className="h-3.5 w-3.5 text-kalpe-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-kalpe-inkMuted" />}
+                              {isExpanded ? <ChevronUp className="h-3.5 w-3.5 shrink-0 text-kalpe-primary" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0 text-kalpe-inkMuted" />}
                               <div>
-                                <div className="font-bold">{w.fullName}</div>
+                                <div className="font-bold text-kalpe-ink">{displayName}</div>
                                 <div className="font-mono text-[10px] text-kalpe-inkMuted">
                                   {w.cedula} · {heldItems.length > 0 ? <strong className="text-kalpe-primary">{formatQty(totalHeldQty)} prenda(s)/EPP en posesión</strong> : 'Sin EPP en poder'}
                                 </div>
@@ -792,6 +826,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                           <td className="px-4 py-2.5">
                             <div className="flex flex-wrap items-center gap-1">
                               <StatusBadge label={w.isLoanedIn ? 'PRÉSTAMO' : w.status} tone={w.isLoanedIn ? 'primary' : w.status === 'ACTIVO' ? 'emerald' : 'neutral'} />
+                              {isBackup && <StatusBadge label="BACKUP" tone="primary" />}
                               {(() => {
                                 const lastDate = workerLastDeliveryMap.get(w.id) || workerLastDeliveryMap.get(w.cedula.toUpperCase());
                                 if (!lastDate) return <StatusBadge label="Sin EPP" tone="amber" />;
@@ -1128,7 +1163,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                     const heldCount = getHeldItemsForWorker(w).length;
                     return (
                       <option key={w.id} value={w.id}>
-                        {w.fullName} ({w.cedula}){heldCount > 0 ? ` — ${heldCount} en poder` : ''}
+                        {(w.fullName || '').trim() || w.cedula} ({w.cedula}){heldCount > 0 ? ` — ${heldCount} en poder` : ''}
                       </option>
                     );
                   })}
@@ -1161,8 +1196,8 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
               </div>
 
               {selectedWorkerHeldItems.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-kalpe-border bg-kalpe-surface px-3 py-2.5 text-xs text-kalpe-inkMuted">
-                  Este trabajador no tiene artículos EPP pendientes de entrega previa registrados. Si necesitas registrar una devolución extraordinaria, agrégala manualmente abajo.
+                <div className="rounded-lg border border-dashed border-kalpe-crimson/40 bg-kalpe-surface px-3 py-2.5 text-xs text-kalpe-crimson">
+                  Este trabajador no tiene artículos EPP entregados pendientes de retorno. Solo se pueden retornar artículos entregados previamente al trabajador (los ajustes manuales de inventario se realizan en Catálogos / Kardex).
                 </div>
               ) : (
                 <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
@@ -1206,7 +1241,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
             </div>
           )}
 
-          {/* Selected Cart Summary (editable quantities) */}
+          {/* Selected Cart Summary (editable quantities, strictly capped at heldQty on RETORNO) */}
           {epCart.length > 0 && (
             <div className="space-y-1.5 rounded-xl border border-kalpe-primary/30 bg-kalpe-primary/5 p-3">
               <div className="flex items-center justify-between">
@@ -1225,15 +1260,23 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                 <div key={`${line.itemCode}_${line.size}_${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1.5 text-xs">
                   <span className="min-w-0 flex-1">
                     <strong className="font-mono text-kalpe-primary">{line.itemCode}</strong> · {line.itemDescription} · Talla <strong>{line.size}</strong>
+                    {epType === 'RETORNO' && typeof line.maxHeldQty === 'number' && (
+                      <span className="ml-1.5 text-[10px] text-kalpe-inkMuted">(Máx: {formatQty(line.maxHeldQty)})</span>
+                    )}
                   </span>
                   <div className="flex items-center gap-2">
                     <input
                       type="number"
                       min="1"
+                      max={epType === 'RETORNO' && typeof line.maxHeldQty === 'number' ? line.maxHeldQty : undefined}
                       step="1"
                       value={line.quantity}
                       onChange={(e) => {
-                        const nextQty = Math.max(1, parseFloat(e.target.value) || 1);
+                        const raw = Math.max(1, parseFloat(e.target.value) || 1);
+                        const nextQty =
+                          epType === 'RETORNO' && typeof line.maxHeldQty === 'number'
+                            ? Math.min(line.maxHeldQty, raw)
+                            : raw;
                         setEpCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: nextQty } : it)));
                       }}
                       className="w-16 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs"
@@ -1247,50 +1290,48 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
             </div>
           )}
 
-          {/* Manual / Warehouse Catalog Entry */}
-          <div className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
-            <div className="text-[11px] font-bold">
-              {epType === 'RETORNO'
-                ? 'Agregar artículo adicional o vincular con Inventario (opcional)'
-                : 'Agregar Artículos al Lote del Acta'}
-            </div>
-            <Field label="Vincular producto de Inventario (opcional)">
-              <select value={epProductId} onChange={(e) => handleSelectProduct(e.target.value)} className={inputCls}>
-                <option value="">-- Solo acta administrativa (sin mover Kardex) --</option>
-                {(eppProducts.length > 0 ? eppProducts : allCompanyProducts).map((p) => (
-                  <option key={p.id} value={p.id}>{p.sku} — {p.description} (Stock: {formatQty(p.currentStock)})</option>
-                ))}
-              </select>
-            </Field>
-            <div className="grid gap-2 sm:grid-cols-4">
-              <Field label="Código Ítem"><input value={epCode} onChange={(e) => setEpCode(e.target.value)} className={inputCls} /></Field>
-              <Field label="Talla"><input value={epSize} onChange={(e) => setEpSize(e.target.value)} className={inputCls} /></Field>
-              <Field label="Cantidad"><input type="number" min="1" step="1" value={epQty} onChange={(e) => setEpQty(e.target.value)} className={inputCls} /></Field>
-              <div className="flex items-end">
-                <button type="button" onClick={addCurrentLineToCart} className="w-full rounded-xl border border-kalpe-primary bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary">
-                  + Agregar al Lote
-                </button>
+          {/* Manual / Warehouse Catalog Entry — STRICTLY ENTREGA ONLY (Returns can only pick delivered items above) */}
+          {epType === 'ENTREGA' && (
+            <div className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
+              <div className="text-[11px] font-bold">Agregar Artículos al Lote del Acta</div>
+              <Field label="Vincular producto de Inventario (opcional)">
+                <select value={epProductId} onChange={(e) => handleSelectProduct(e.target.value)} className={inputCls}>
+                  <option value="">-- Solo acta administrativa (sin mover Kardex) --</option>
+                  {(eppProducts.length > 0 ? eppProducts : allCompanyProducts).map((p) => (
+                    <option key={p.id} value={p.id}>{p.sku} — {p.description} (Stock: {formatQty(p.currentStock)})</option>
+                  ))}
+                </select>
+              </Field>
+              <div className="grid gap-2 sm:grid-cols-4">
+                <Field label="Código Ítem"><input value={epCode} onChange={(e) => setEpCode(e.target.value)} className={inputCls} /></Field>
+                <Field label="Talla"><input value={epSize} onChange={(e) => setEpSize(e.target.value)} className={inputCls} /></Field>
+                <Field label="Cantidad"><input type="number" min="1" step="1" value={epQty} onChange={(e) => setEpQty(e.target.value)} className={inputCls} /></Field>
+                <div className="flex items-end">
+                  <button type="button" onClick={addCurrentLineToCart} className="w-full rounded-xl border border-kalpe-primary bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary">
+                    + Agregar al Lote
+                  </button>
+                </div>
               </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-[10px] font-bold text-kalpe-inkMuted">Tallas rápidas:</span>
+                {['S', 'M', 'L', 'XL', 'XXL', '32', '34', '36', '38', '40', '42', 'UNICA'].map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setEpSize(sz)}
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold ${
+                      epSize.toUpperCase() === sz
+                        ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk'
+                        : 'border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:border-kalpe-primary'
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
+              <Field label="Descripción Artículo EPP / Uniforme"><input value={epDesc} onChange={(e) => setEpDesc(e.target.value)} placeholder="Ej: Botas de seguridad puntera de acero" className={inputCls} /></Field>
             </div>
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10px] font-bold text-kalpe-inkMuted">Tallas rápidas:</span>
-              {['S', 'M', 'L', 'XL', 'XXL', '32', '34', '36', '38', '40', '42', 'UNICA'].map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => setEpSize(sz)}
-                  className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold ${
-                    epSize.toUpperCase() === sz
-                      ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk'
-                      : 'border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:border-kalpe-primary'
-                  }`}
-                >
-                  {sz}
-                </button>
-              ))}
-            </div>
-            <Field label="Descripción Artículo EPP / Uniforme"><input value={epDesc} onChange={(e) => setEpDesc(e.target.value)} placeholder="Ej: Botas de seguridad puntera de acero" className={inputCls} /></Field>
-          </div>
+          )}
 
           <div className="space-y-1.5">
             <Field label="Motivo (LOPCYMAT) *"><input required minLength={2} value={epReason} onChange={(e) => setEpReason(e.target.value)} className={inputCls} /></Field>
@@ -1329,7 +1370,11 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
           <Field label="Observaciones"><input value={epNotes} onChange={(e) => setEpNotes(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setEppModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">
+            <button
+              type="submit"
+              disabled={busy || (epType === 'RETORNO' && epCart.length === 0)}
+              className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk disabled:opacity-50"
+            >
               {busy ? 'Registrando...' : `Registrar ${epType === 'RETORNO' ? 'Retorno' : 'Entrega'} y Emitir Acta`}
             </button>
           </div>

@@ -1554,7 +1554,7 @@ private fun EmitDeliveryNoteDialog(
                     }
                 }
 
-                if (hasDotation) {
+                if (hasDotation && !isReturn) {
                     OutlinedButton(
                         onClick = {
                             stockError = null

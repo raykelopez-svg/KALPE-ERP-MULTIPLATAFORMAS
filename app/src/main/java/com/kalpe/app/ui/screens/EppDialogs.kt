@@ -413,9 +413,14 @@ fun EppBatchNoteDialog(
     val draftLines = remember {
         mutableStateListOf<EppBatchLineInput>().apply {
             if (initialReturnItem != null && initialType == EppRecordType.RETORNO) {
+                val matchedProd = realEppInventory.firstOrNull { prod ->
+                    (initialReturnItem.itemCode.isNotBlank() && prod.sku.equals(initialReturnItem.itemCode, ignoreCase = true)) ||
+                        prod.description.equals(initialReturnItem.itemDescription, ignoreCase = true)
+                }
                 add(
                     EppBatchLineInput(
-                        itemCode = initialReturnItem.itemCode.ifBlank { "NUEVO" },
+                        linkedProduct = matchedProd,
+                        itemCode = initialReturnItem.itemCode.ifBlank { "USADO" },
                         itemDescription = initialReturnItem.itemDescription,
                         size = initialReturnItem.size.ifBlank { "U" },
                         quantity = initialReturnItem.netQuantity,
@@ -431,6 +436,23 @@ fun EppBatchNoteDialog(
         val w = selectedWorker ?: return@remember emptyList()
         val wRecs = EppAnalyticsHelper.workerRecords(w, companyRecords)
         EppAnalyticsHelper.computeWorkerActiveEquipment(w, wRecs, catalogs)
+    }
+
+    fun matchEppInventoryProduct(code: String, desc: String): Product? =
+        realEppInventory.firstOrNull { prod ->
+            (code.isNotBlank() && prod.sku.equals(code, ignoreCase = true)) ||
+                prod.description.equals(desc, ignoreCase = true)
+        }
+
+    fun maxHeldQtyForLine(line: EppBatchLineInput): Double {
+        return activeEquipmentForWorker.firstOrNull { act ->
+            act.controlNumber == line.referenceControlNumber &&
+                act.itemDescription.equals(line.itemDescription, ignoreCase = true) &&
+                act.size.equals(line.size, ignoreCase = true)
+        }?.netQuantity ?: activeEquipmentForWorker.filter { act ->
+            act.itemDescription.equals(line.itemDescription, ignoreCase = true) &&
+                act.size.equals(line.size, ignoreCase = true)
+        }.sumOf { it.netQuantity }
     }
 
     val filteredWorkers = remember(workerSearch, workers) {
@@ -473,12 +495,19 @@ fun EppBatchNoteDialog(
                         FilterChip(
                             selected = recordType == t,
                             onClick = {
-                                recordType = t
-                                reason = if (t == EppRecordType.ENTREGA) {
-                                    catalogs.deliveryReasons.firstOrNull { it.contains("Semestral", ignoreCase = true) }
-                                        ?: catalogs.deliveryReasons.firstOrNull().orEmpty()
-                                } else {
-                                    catalogs.returnReasons.firstOrNull().orEmpty()
+                                if (recordType != t) {
+                                    recordType = t
+                                    draftLines.clear()
+                                    linkedProduct = null
+                                    itemDescription = ""
+                                    itemCode = if (t == EppRecordType.RETORNO) "USADO" else "NUEVO"
+                                    qtyText = "1"
+                                    reason = if (t == EppRecordType.ENTREGA) {
+                                        catalogs.deliveryReasons.firstOrNull { it.contains("Semestral", ignoreCase = true) }
+                                            ?: catalogs.deliveryReasons.firstOrNull().orEmpty()
+                                    } else {
+                                        catalogs.returnReasons.firstOrNull().orEmpty()
+                                    }
                                 }
                             },
                             label = { Text(if (t == EppRecordType.ENTREGA) "Nueva Entrega" else "Retorno") },
@@ -510,7 +539,7 @@ fun EppBatchNoteDialog(
                             modifier = Modifier.fillMaxWidth().testTag("epp_worker_picker_button")
                         ) {
                             Text(
-                                text = selectedWorker?.let { "${it.fullName} (${it.cedula})" } ?: "Seleccionar Trabajador",
+                                text = selectedWorker?.let { "${it.fullName.ifBlank { it.cedula }} (${it.cedula})" } ?: "Seleccionar Trabajador",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -543,6 +572,9 @@ fun EppBatchNoteDialog(
                                 filteredWorkers.forEach { w ->
                                     Surface(
                                         onClick = {
+                                            if (selectedWorker?.id != w.id && recordType == EppRecordType.RETORNO) {
+                                                draftLines.clear()
+                                            }
                                             selectedWorker = w
                                             showWorkerPicker = false
                                             workerSearch = ""
@@ -552,7 +584,7 @@ fun EppBatchNoteDialog(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(modifier = Modifier.padding(8.dp)) {
-                                            Text("${w.fullName} (${w.cedula})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${w.fullName.ifBlank { w.cedula }} (${w.cedula})", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("${w.workCenter} • ${w.statusEnum().label}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
@@ -562,55 +594,103 @@ fun EppBatchNoteDialog(
                     }
                 }
 
-                // When registering a RETURN, allow 1-tap selection from the worker's currently held items!
-                if (recordType == EppRecordType.RETORNO && activeEquipmentForWorker.isNotEmpty()) {
-                    Text(
-                        "Equipos actuales del trabajador (toca para agregar al retorno):",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = kalpeColors.navy
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        activeEquipmentForWorker.take(8).forEach { act ->
-                            val alreadyAdded = draftLines.any {
-                                it.referenceControlNumber == act.controlNumber &&
-                                    it.itemDescription.equals(act.itemDescription, ignoreCase = true) &&
-                                    it.size.equals(act.size, ignoreCase = true)
-                            }
-                            Surface(
+                // STRICT RETURN MODE: ONLY items previously delivered to the selected worker!
+                if (recordType == EppRecordType.RETORNO) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Equipos entregados al trabajador (toca para retornar):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = kalpeColors.navy,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (activeEquipmentForWorker.isNotEmpty()) {
+                            TextButton(
                                 onClick = {
-                                    if (!alreadyAdded) {
+                                    draftLines.clear()
+                                    activeEquipmentForWorker.forEach { act ->
                                         draftLines.add(
                                             EppBatchLineInput(
-                                                itemCode = act.itemCode.ifBlank { "NUEVO" },
+                                                linkedProduct = matchEppInventoryProduct(act.itemCode, act.itemDescription),
+                                                itemCode = act.itemCode.ifBlank { "USADO" },
                                                 itemDescription = act.itemDescription,
                                                 size = act.size.ifBlank { "U" },
                                                 quantity = act.netQuantity,
-                                                reason = reason.ifBlank { "Sustitución por Desgaste/Deterioro" },
+                                                reason = reason.ifBlank { catalogs.returnReasons.firstOrNull() ?: "Sustitución por Desgaste/Deterioro" },
                                                 referenceControlNumber = act.controlNumber
                                             )
                                         )
                                     }
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (alreadyAdded) EmeraldContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
+                                }
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                Text("Todo (${activeEquipmentForWorker.size})", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (activeEquipmentForWorker.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = kalpeColors.dangerContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Este trabajador no tiene artículos EPP entregados pendientes de retorno. Solo puedes retornar artículos entregados previamente (los ajustes manuales de inventario se realizan en Catálogos / Kardex).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = kalpeColors.danger,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            activeEquipmentForWorker.forEach { act ->
+                                val existingIdx = draftLines.indexOfFirst {
+                                    it.referenceControlNumber == act.controlNumber &&
+                                        it.itemDescription.equals(act.itemDescription, ignoreCase = true) &&
+                                        it.size.equals(act.size, ignoreCase = true)
+                                }
+                                val alreadyAdded = existingIdx >= 0
+                                Surface(
+                                    onClick = {
+                                        if (alreadyAdded) {
+                                            draftLines.removeAt(existingIdx)
+                                        } else {
+                                            draftLines.add(
+                                                EppBatchLineInput(
+                                                    linkedProduct = matchEppInventoryProduct(act.itemCode, act.itemDescription),
+                                                    itemCode = act.itemCode.ifBlank { "USADO" },
+                                                    itemDescription = act.itemDescription,
+                                                    size = act.size.ifBlank { "U" },
+                                                    quantity = act.netQuantity,
+                                                    reason = reason.ifBlank { catalogs.returnReasons.firstOrNull() ?: "Sustitución por Desgaste/Deterioro" },
+                                                    referenceControlNumber = act.controlNumber
+                                                )
+                                            )
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (alreadyAdded) EmeraldContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (alreadyAdded) EmeraldSuccess else MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(act.itemDescription, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("Control ${act.controlNumber} • ${act.itemCode} • Talla ${act.size} • ${act.daysElapsed} días", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(
+                                        modifier = Modifier.padding(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(act.itemDescription, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Control ${act.controlNumber} • ${act.itemCode} • Talla ${act.size} • Pendiente: ${formatQty(act.netQuantity)} (${act.daysElapsed}d)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        StatusPill(
+                                            label = if (alreadyAdded) "✓ En retorno" else "+ x${formatQty(act.netQuantity)}",
+                                            containerColor = if (alreadyAdded) kalpeColors.successContainer else kalpeColors.warningContainer,
+                                            contentColor = if (alreadyAdded) kalpeColors.success else kalpeColors.warning
+                                        )
                                     }
-                                    StatusPill(
-                                        label = if (alreadyAdded) "Listo" else "+ x${formatQty(act.netQuantity)}",
-                                        containerColor = if (alreadyAdded) kalpeColors.successContainer else kalpeColors.warningContainer,
-                                        contentColor = if (alreadyAdded) kalpeColors.success else kalpeColors.warning
-                                    )
                                 }
                             }
                         }
@@ -621,66 +701,97 @@ fun EppBatchNoteDialog(
                 if (draftLines.isNotEmpty()) {
                     HorizontalDivider()
                     Text(
-                        "Ítems en esta nota (${draftLines.size}):",
+                        if (recordType == EppRecordType.RETORNO) "Artículos a retornar (${draftLines.size}):" else "Ítems en esta nota (${draftLines.size}):",
                         style = MaterialTheme.typography.titleSmall,
                         color = kalpeColors.navy
                     )
                     draftLines.forEachIndexed { idx, line ->
+                        val maxAllowed = if (recordType == EppRecordType.RETORNO) maxHeldQtyForLine(line) else Double.MAX_VALUE
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = kalpeColors.slateContainer.copy(alpha = 0.45f),
                             border = BorderStroke(1.dp, CyanSecondary.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${idx + 1}. ${line.itemDescription}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val refTag = if (line.referenceControlNumber.isNotBlank()) " • Control ${line.referenceControlNumber}" else ""
-                                    Text(
-                                        text = "${line.itemCode} • Talla ${line.size} • Cantidad ${formatQty(line.quantity)} • ${line.reason}$refTag",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${idx + 1}. ${line.itemDescription}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val refTag = if (line.referenceControlNumber.isNotBlank()) " • Control ${line.referenceControlNumber}" else ""
+                                        Text(
+                                            text = "${line.itemCode} • Talla ${line.size} • Cant. ${formatQty(line.quantity)}${if (recordType == EppRecordType.RETORNO) " (Máx: ${formatQty(maxAllowed)})" else ""}$refTag",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (recordType == EppRecordType.RETORNO) {
+                                        var lineQtyTxt by remember(idx, line.referenceControlNumber, line.itemDescription, line.size) {
+                                            mutableStateOf(formatQty(line.quantity))
+                                        }
+                                        OutlinedTextField(
+                                            value = lineQtyTxt,
+                                            onValueChange = { txt ->
+                                                lineQtyTxt = txt
+                                                val parsed = txt.replace(',', '.').toDoubleOrNull()
+                                                if (parsed != null && parsed > 0.0) {
+                                                    val capped = parsed.coerceAtMost(maxAllowed)
+                                                    draftLines[idx] = line.copy(quantity = capped)
+                                                }
+                                            },
+                                            label = { Text("Cant.") },
+                                            singleLine = true,
+                                            modifier = Modifier.width(76.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { draftLines.removeAt(idx) }
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Quitar ítem", tint = kalpeColors.danger, modifier = Modifier.size(18.dp))
+                                    }
                                 }
-                                IconButton(
-                                    onClick = { draftLines.removeAt(idx) }
-                                ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Quitar ítem", tint = kalpeColors.danger, modifier = Modifier.size(18.dp))
+                                if (recordType == EppRecordType.RETORNO) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Condición reingreso:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        INTERNAL_CODES.forEach { condCode ->
+                                            FilterChip(
+                                                selected = line.itemCode.equals(condCode, ignoreCase = true) ||
+                                                    (condCode == "USADO" && !line.itemCode.equals("NUEVO", ignoreCase = true) && !line.itemCode.contains("UN24", ignoreCase = true)) ||
+                                                    (condCode == "NUEVO" && (line.itemCode.equals("NUEVO", ignoreCase = true) || line.itemCode.contains("UN24", ignoreCase = true))),
+                                                onClick = { draftLines[idx] = line.copy(itemCode = condCode) },
+                                                label = { Text(condCode, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Add Item Editor Card
-                HorizontalDivider()
-                Text(
-                    text = if (draftLines.isEmpty()) "Agregar Equipo / Prenda:" else "Agregar Otro Ítem a la Misma Nota:",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                // Strict real-inventory selector ("Para dar, tengo que tener")
-                val alreadyReservedForSelected = remember(draftLines.toList(), linkedProduct) {
-                    val pid = linkedProduct?.id ?: return@remember 0.0
-                    draftLines.filter { it.linkedProduct?.id == pid }.sumOf { it.quantity }
-                }
-                val remainingStock = ((linkedProduct?.currentStock ?: 0.0) - alreadyReservedForSelected).coerceAtLeast(0.0)
-                val requestedQtyNow = qtyText.replace(',', '.').toDoubleOrNull() ?: 0.0
-                val hasStockError = recordType == EppRecordType.ENTREGA && (
-                    linkedProduct == null || requestedQtyNow > remainingStock + 0.0001
+                if (recordType == EppRecordType.ENTREGA) {
+                    // Add Item Editor Card (STRICTLY ENTREGA ONLY — returns cannot select arbitrary inventory)
+                    HorizontalDivider()
+                    Text(
+                        text = if (draftLines.isEmpty()) "Agregar Equipo / Prenda:" else "Agregar Otro Ítem a la Misma Nota:",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
                     )
 
-                if (recordType == EppRecordType.ENTREGA) {
+                    // Strict real-inventory selector ("Para dar, tengo que tener")
+                    val alreadyReservedForSelected = remember(draftLines.toList(), linkedProduct) {
+                        val pid = linkedProduct?.id ?: return@remember 0.0
+                        draftLines.filter { it.linkedProduct?.id == pid }.sumOf { it.quantity }
+                    }
+                    val remainingStock = ((linkedProduct?.currentStock ?: 0.0) - alreadyReservedForSelected).coerceAtLeast(0.0)
+                    val requestedQtyNow = qtyText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                    val hasStockError = linkedProduct == null || requestedQtyNow > remainingStock + 0.0001
+
                     if (realEppInventory.isEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -719,94 +830,64 @@ fun EppBatchNoteDialog(
                             )
                         }
                     }
-                } else {
-                    // Return mode: allow selecting from real inventory OR keeping worker's returned item
-                    OutlinedButton(
-                        onClick = { showRealInventoryPicker = true },
-                        modifier = Modifier.fillMaxWidth().testTag("epp_return_inventory_picker_btn")
+
+                    // Condition / Code chips (Nuevo / Usado) + Quantity
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = linkedProduct?.let { "Reingresar a: ${it.sku} • ${it.description}" }
-                                ?: "Vincular a artículo de Inventario (para sumar stock)",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                        Text("Condición:", style = MaterialTheme.typography.labelMedium)
+                        INTERNAL_CODES.forEach { code ->
+                            val legacyCode = if (code == "NUEVO") "UN24" else "UM24"
+                            FilterChip(
+                                selected = itemCode.equals(code, ignoreCase = true) ||
+                                    itemCode.startsWith(code, ignoreCase = true) ||
+                                    itemCode.contains(legacyCode, ignoreCase = true),
+                                onClick = {},
+                                enabled = itemCode.startsWith(code, ignoreCase = true) ||
+                                    itemCode.contains(legacyCode, ignoreCase = true),
+                                label = { Text(code, fontWeight = FontWeight.Bold) },
+                                modifier = Modifier.testTag("epp_code_${code.lowercase()}")
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = qtyText,
+                            onValueChange = { qtyText = it },
+                            label = { Text("Cantidad") },
+                            isError = hasStockError && linkedProduct != null,
+                            singleLine = true,
+                            modifier = Modifier.width(84.dp)
                         )
-                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+
+                    // Size chips + manual input
+                    Text("Talla:", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        quickSizes.take(16).forEach { sz ->
+                            FilterChip(
+                                selected = size.equals(sz, ignoreCase = true),
+                                onClick = { size = sz },
+                                label = { Text(sz) }
+                            )
+                        }
                     }
                     OutlinedTextField(
-                        value = itemDescription,
-                        onValueChange = { if (linkedProduct == null) itemDescription = it },
-                        readOnly = linkedProduct != null,
-                        label = { Text("Descripción del artículo devuelto") },
+                        value = size,
+                        onValueChange = { size = it },
+                        label = { Text("Talla exacta (ej. 28..46, S..XXXL, U, S/N)") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("epp_item_desc_input")
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
-
-                // Condition / Code chips (Nuevo / Usado) + Quantity
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Condición:", style = MaterialTheme.typography.labelMedium)
-                    INTERNAL_CODES.forEach { code ->
-                        val legacyCode = if (code == "NUEVO") "UN24" else "UM24"
-                        FilterChip(
-                            selected = itemCode.equals(code, ignoreCase = true) ||
-                                itemCode.startsWith(code, ignoreCase = true) ||
-                                itemCode.contains(legacyCode, ignoreCase = true),
-                            onClick = {
-                                if (recordType == EppRecordType.RETORNO) {
-                                    itemCode = code
-                                }
-                            },
-                            enabled = recordType == EppRecordType.RETORNO ||
-                                itemCode.startsWith(code, ignoreCase = true) ||
-                                itemCode.contains(legacyCode, ignoreCase = true),
-                            label = { Text(code, fontWeight = FontWeight.Bold) },
-                            modifier = Modifier.testTag("epp_code_${code.lowercase()}")
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    OutlinedTextField(
-                        value = qtyText,
-                        onValueChange = { qtyText = it },
-                        label = { Text("Cantidad") },
-                        isError = hasStockError && linkedProduct != null,
-                        singleLine = true,
-                        modifier = Modifier.width(84.dp)
-                    )
-                }
-
-                // Size chips + manual input
-                Text("Talla:", style = MaterialTheme.typography.labelMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    quickSizes.take(16).forEach { sz ->
-                        FilterChip(
-                            selected = size.equals(sz, ignoreCase = true),
-                            onClick = { size = sz },
-                            label = { Text(sz) }
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = size,
-                    onValueChange = { size = it },
-                    label = { Text("Talla exacta (ej. 28..46, S..XXXL, U, S/N)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
 
                 // Official Reasons
                 Text(
-                    if (recordType == EppRecordType.ENTREGA) "Motivo de Entrega:" else "Motivo de Retorno:",
+                    if (recordType == EppRecordType.ENTREGA) "Motivo de Entrega:" else "Motivo de Retorno *:",
                     style = MaterialTheme.typography.labelMedium
                 )
                 FlowRow(
@@ -816,40 +897,51 @@ fun EppBatchNoteDialog(
                     reasonsList.forEach { r ->
                         FilterChip(
                             selected = reason == r,
-                            onClick = { reason = r },
+                            onClick = {
+                                reason = r
+                                if (recordType == EppRecordType.RETORNO) {
+                                    for (i in draftLines.indices) {
+                                        draftLines[i] = draftLines[i].copy(reason = r)
+                                    }
+                                }
+                            },
                             label = { Text(r, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                     }
                 }
 
-                val currentLineQty = qtyText.replace(',', '.').toDoubleOrNull() ?: 0.0
-                val lineAllowed = itemDescription.trim().length >= 2 &&
-                    currentLineQty > 0.0 &&
-                    reason.isNotBlank() &&
-                    (recordType == EppRecordType.RETORNO || (linkedProduct != null && currentLineQty <= remainingStock + 0.0001))
+                if (recordType == EppRecordType.ENTREGA) {
+                    val alreadyReserved = linkedProduct?.id?.let { pid -> draftLines.filter { it.linkedProduct?.id == pid }.sumOf { it.quantity } } ?: 0.0
+                    val remStock = ((linkedProduct?.currentStock ?: 0.0) - alreadyReserved).coerceAtLeast(0.0)
+                    val currentLineQty = qtyText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                    val lineAllowed = itemDescription.trim().length >= 2 &&
+                        currentLineQty > 0.0 &&
+                        reason.isNotBlank() &&
+                        linkedProduct != null &&
+                        currentLineQty <= remStock + 0.0001
 
-                FilledTonalButton(
-                    onClick = {
-                        draftLines.add(
-                            EppBatchLineInput(
-                                linkedProduct = linkedProduct,
-                                itemCode = itemCode.trim().ifBlank { "NUEVO" },
-                                itemDescription = itemDescription.trim(),
-                                size = size.trim().ifBlank { "U" },
-                                quantity = currentLineQty,
-                                reason = reason.trim().ifBlank { reasonsList.firstOrNull().orEmpty() },
-                                referenceControlNumber = if (recordType == EppRecordType.RETORNO) refControl else ""
+                    FilledTonalButton(
+                        onClick = {
+                            draftLines.add(
+                                EppBatchLineInput(
+                                    linkedProduct = linkedProduct,
+                                    itemCode = itemCode.trim().ifBlank { "NUEVO" },
+                                    itemDescription = itemDescription.trim(),
+                                    size = size.trim().ifBlank { "U" },
+                                    quantity = currentLineQty,
+                                    reason = reason.trim().ifBlank { reasonsList.firstOrNull().orEmpty() },
+                                    referenceControlNumber = ""
+                                )
                             )
-                        )
-                        refControl = ""
-                        qtyText = "1"
-                    },
-                    enabled = lineAllowed,
-                    modifier = Modifier.fillMaxWidth().testTag("add_epp_line_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Agregar Ítem a la Nota (${draftLines.size} agregados)")
+                            qtyText = "1"
+                        },
+                        enabled = lineAllowed,
+                        modifier = Modifier.fillMaxWidth().testTag("add_epp_line_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Agregar Ítem a la Nota (${draftLines.size} agregados)")
+                    }
                 }
 
                 OutlinedTextField(
@@ -886,17 +978,37 @@ fun EppBatchNoteDialog(
             val currentLineQty = qtyText.replace(',', '.').toDoubleOrNull() ?: 0.0
             val alreadyRes = linkedProduct?.id?.let { pid -> draftLines.filter { it.linkedProduct?.id == pid }.sumOf { it.quantity } } ?: 0.0
             val remStk = ((linkedProduct?.currentStock ?: 0.0) - alreadyRes).coerceAtLeast(0.0)
-            val canDirectSubmit = draftLines.isEmpty() &&
+            val canDirectSubmitDelivery = recordType == EppRecordType.ENTREGA &&
+                draftLines.isEmpty() &&
                 itemDescription.trim().length >= 2 &&
                 currentLineQty > 0.0 &&
                 reason.isNotBlank() &&
-                (recordType == EppRecordType.RETORNO || (linkedProduct != null && currentLineQty <= remStk + 0.0001))
-            val totalLinesCount = if (draftLines.isNotEmpty()) draftLines.size else if (canDirectSubmit) 1 else 0
+                linkedProduct != null &&
+                currentLineQty <= remStk + 0.0001
+            val returnValid = recordType == EppRecordType.RETORNO &&
+                draftLines.isNotEmpty() &&
+                reason.isNotBlank() &&
+                draftLines.all { ln ->
+                    val maxQ = maxHeldQtyForLine(ln)
+                    ln.quantity > 0.0 && ln.quantity <= maxQ + 0.0001
+                }
+            val totalLinesCount = when {
+                recordType == EppRecordType.RETORNO -> if (returnValid) draftLines.size else 0
+                draftLines.isNotEmpty() -> draftLines.size
+                canDirectSubmitDelivery -> 1
+                else -> 0
+            }
             Button(
                 onClick = {
                     val w = selectedWorker ?: return@Button
                     val finalLines = if (draftLines.isNotEmpty()) {
-                        draftLines.toList()
+                        draftLines.map { ln ->
+                            if (recordType == EppRecordType.RETORNO && ln.reason.isBlank()) {
+                                ln.copy(reason = reason.trim().ifBlank { reasonsList.firstOrNull().orEmpty() })
+                            } else {
+                                ln
+                            }
+                        }
                     } else {
                         listOf(
                             EppBatchLineInput(
@@ -906,7 +1018,7 @@ fun EppBatchNoteDialog(
                                 size = size.trim().ifBlank { "U" },
                                 quantity = currentLineQty,
                                 reason = reason.trim().ifBlank { reasonsList.firstOrNull().orEmpty() },
-                                referenceControlNumber = if (recordType == EppRecordType.RETORNO) refControl else ""
+                                referenceControlNumber = ""
                             )
                         )
                     }
@@ -933,12 +1045,8 @@ fun EppBatchNoteDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
 
-    if (showRealInventoryPicker) {
-        val selectableList = if (recordType == EppRecordType.ENTREGA) {
-            realEppInventory.filter { it.currentStock > 0.0 }
-        } else {
-            realEppInventory
-        }
+    if (showRealInventoryPicker && recordType == EppRecordType.ENTREGA) {
+        val selectableList = realEppInventory.filter { it.currentStock > 0.0 }
         com.kalpe.app.ui.components.ErpSearchableSelectorDialog(
             title = "Inventario Real EPP / Uniformes",
             items = selectableList,
@@ -952,11 +1060,7 @@ fun EppBatchNoteDialog(
                 val colors = if (rem > 0.0) com.kalpe.app.ui.theme.EmeraldContainer to com.kalpe.app.ui.theme.EmeraldSuccess else com.kalpe.app.ui.theme.CrimsonContainer to com.kalpe.app.ui.theme.CrimsonDanger
                 "Disp: ${formatQty(rem)} ${prod.uom}" to colors
             },
-            emptyMessage = if (recordType == EppRecordType.ENTREGA) {
-                "No hay artículos de EPP ni Uniformes con stock disponible (> 0). Registra existencias en Catálogos → Inventario Stock."
-            } else {
-                "No hay artículos de EPP o Uniformes en Catálogos."
-            },
+            emptyMessage = "No hay artículos de EPP ni Uniformes con stock disponible (> 0). Registra existencias en Catálogos → Inventario Stock.",
             searchPlaceholder = "Buscar por SKU, prenda, talla o categoría...",
             onSelect = { prod ->
                 linkedProduct = prod
