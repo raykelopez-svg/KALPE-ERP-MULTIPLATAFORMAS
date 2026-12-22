@@ -74,6 +74,7 @@ import {
   type InventoryExportGroup,
   normalizeSearch,
 } from '../../lib/formatters';
+import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
   CompanyLogoBadge,
   ConfirmDialog,
@@ -510,18 +511,36 @@ export const CatalogsModule: React.FC<Props> = ({
       onNotify('Esa categoría ya existe.', 'error');
       return;
     }
-    await updateWorkspaceSettings(db, wsId, user, { customStockCategories: [...current, clean] });
-    setNewCategoryName('');
-    onNotify(`Categoría "${clean}" agregada.`);
+    setBusy(true);
+    try {
+      await updateWorkspaceSettings(db, wsId, user, {
+        customStockCategories: [...current, clean],
+        settingsDocId: snapshot.settings?.id,
+      });
+      setNewCategoryName('');
+      onNotify(`Categoría "${clean}" agregada.`);
+    } catch (err) {
+      onNotify(formatFirestoreError(err), 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const removeCustomCategory = async (cat: string) => {
     if (!wsId) return;
     const current = snapshot.settings?.customStockCategories || [];
-    await updateWorkspaceSettings(db, wsId, user, {
-      customStockCategories: current.filter((c) => c !== cat),
-    });
-    onNotify(`Categoría "${cat}" eliminada.`);
+    setBusy(true);
+    try {
+      await updateWorkspaceSettings(db, wsId, user, {
+        customStockCategories: current.filter((c) => c !== cat),
+        settingsDocId: snapshot.settings?.id,
+      });
+      onNotify(`Categoría "${cat}" eliminada.`);
+    } catch (err) {
+      onNotify(formatFirestoreError(err), 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleExportXlsx = () => {
@@ -1361,7 +1380,9 @@ export const CatalogsModule: React.FC<Props> = ({
                 </div>
                 <div className="mt-2 flex justify-end gap-1.5">
                   <button type="button" onClick={() => openReturnableForm(r)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => void deleteGenericWorkspaceRecord(db, wsId, 'special_service_inventory', r.id).then(() => onNotify('Ítem retornable eliminado.'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                  {getRoleCapabilities(snapshot.workspace, user.uid, role).canDeleteSpecialInventory && (
+                    <button type="button" onClick={() => void deleteGenericWorkspaceRecord(db, wsId, 'special_service_inventory', r.id).then(() => onNotify('Ítem retornable eliminado.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                  )}
                 </div>
               </div>
             ))}
@@ -1397,7 +1418,7 @@ export const CatalogsModule: React.FC<Props> = ({
                     <td className="px-4 py-3 text-right">
                       <div className="flex justify-end gap-1">
                         <button type="button" onClick={() => openPriceForm(sp)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                        <button type="button" onClick={() => void deleteSupplierPrice(db, wsId, sp.id).then(() => onNotify('Precio eliminado.'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => void deleteSupplierPrice(db, wsId, sp.id).then(() => onNotify('Precio eliminado.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
                       </div>
                     </td>
                   </tr>
@@ -2355,9 +2376,9 @@ export const CatalogsModule: React.FC<Props> = ({
         onNotify={onNotify}
       />
 
-      <ConfirmDialog open={Boolean(delProd)} title={`Eliminar ${delProd?.sku || ''}`} message="¿Eliminar este producto del catálogo?" danger busy={busy} onCancel={() => setDelProd(null)} onConfirm={() => { if (!delProd) return; setBusy(true); void deleteProduct(db, wsId, user, role, delProd).then(() => { onNotify('Producto eliminado.'); setDelProd(null); }).finally(() => setBusy(false)); }} />
-      <ConfirmDialog open={Boolean(delCli)} title="Eliminar cliente / sede" message={`¿Eliminar ${delCli?.name || ''}?`} danger busy={busy} onCancel={() => setDelCli(null)} onConfirm={() => { if (!delCli) return; setBusy(true); void deleteClientSite(db, wsId, delCli.id).then(() => { onNotify('Cliente eliminado.'); setDelCli(null); }).finally(() => setBusy(false)); }} />
-      <ConfirmDialog open={Boolean(delSup)} title="Eliminar proveedor" message={`¿Eliminar ${delSup?.name || ''}?`} danger busy={busy} onCancel={() => setDelSup(null)} onConfirm={() => { if (!delSup) return; setBusy(true); void deleteSupplier(db, wsId, delSup.id).then(() => { onNotify('Proveedor eliminado.'); setDelSup(null); }).finally(() => setBusy(false)); }} />
+      <ConfirmDialog open={Boolean(delProd)} title={`Eliminar ${delProd?.sku || ''}`} message="¿Eliminar este producto del catálogo?" danger busy={busy} onCancel={() => setDelProd(null)} onConfirm={() => { if (!delProd) return; setBusy(true); void deleteProduct(db, wsId, user, role, delProd).then(() => { onNotify('Producto eliminado.'); setDelProd(null); }).catch((err) => onNotify(formatFirestoreError(err), 'error')).finally(() => setBusy(false)); }} />
+      <ConfirmDialog open={Boolean(delCli)} title="Eliminar cliente / sede" message={`¿Eliminar ${delCli?.name || ''}?`} danger busy={busy} onCancel={() => setDelCli(null)} onConfirm={() => { if (!delCli) return; setBusy(true); void deleteClientSite(db, wsId, delCli.id).then(() => { onNotify('Cliente eliminado.'); setDelCli(null); }).catch((err) => onNotify(formatFirestoreError(err), 'error')).finally(() => setBusy(false)); }} />
+      <ConfirmDialog open={Boolean(delSup)} title="Eliminar proveedor" message={`¿Eliminar ${delSup?.name || ''}?`} danger busy={busy} onCancel={() => setDelSup(null)} onConfirm={() => { if (!delSup) return; setBusy(true); void deleteSupplier(db, wsId, delSup.id).then(() => { onNotify('Proveedor eliminado.'); setDelSup(null); }).catch((err) => onNotify(formatFirestoreError(err), 'error')).finally(() => setBusy(false)); }} />
     </div>
   );
 };

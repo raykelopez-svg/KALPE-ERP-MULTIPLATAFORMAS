@@ -57,6 +57,7 @@ import {
   type AiPurchaseDecision,
   type AiQuoteOptimization,
 } from '../../lib/aiService';
+import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
   buildGoogleMapsDirectionsUrl,
   formatQty,
@@ -990,12 +991,12 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   <button type="button" onClick={() => printQuoteDraftDocument(d, company, bcvRate, snapshot.noteTemplates)} className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1.5 font-bold"><Printer className="h-3.5 w-3.5" /> PDF</button>
                   <button type="button" onClick={() => openDraftModal(d)} className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1.5 font-bold"><Edit3 className="h-3.5 w-3.5" /> Editar</button>
 
-                  {(d.status === 'EN_PROCESO' || d.status === 'POR_APROBACION') && (
+                  {(d.status === 'EN_PROCESO' || d.status === 'POR_APROBACION') && getRoleCapabilities(snapshot.workspace, user.uid, role).canApprovePurchases && (
                     <>
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void updateQuoteDraftStatus(db, wsId, user, role, d, 'APROBADA', 'Aprobada por Gerencia').then(() => onNotify(`${d.quoteCode} aprobada.`))}
+                        onClick={() => void updateQuoteDraftStatus(db, wsId, user, role, d, 'APROBADA', 'Aprobada por Gerencia').then(() => onNotify(`${d.quoteCode} aprobada.`)).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                         className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2.5 py-1.5 font-bold text-white"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" /> Aprobar
@@ -1044,7 +1045,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void updateQuoteDraftStatus(db, wsId, user, role, d, 'CANCELADA', 'Cancelada desde Compras').then(() => onNotify(`${d.quoteCode} cancelada.`))}
+                      onClick={() => void updateQuoteDraftStatus(db, wsId, user, role, d, 'CANCELADA', 'Cancelada desde Compras').then(() => onNotify(`${d.quoteCode} cancelada.`)).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                       className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2.5 py-1.5 font-bold text-kalpe-inkMuted"
                     >
                       <Ban className="h-3.5 w-3.5" /> Cancelar
@@ -1587,6 +1588,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 onNotify(`${rejectDraftTarget.quoteCode} rechazada.`);
                 setRejectDraftTarget(null);
               })
+              .catch((err) => onNotify(formatFirestoreError(err), 'error'))
               .finally(() => setBusy(false));
           }}
           className="space-y-3"

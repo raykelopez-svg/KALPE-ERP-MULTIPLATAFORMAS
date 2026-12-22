@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, Printer, Table2, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import type { Company } from '../../lib/types';
-import { exportRowsToCsv, resolveCompanyLogoSrc } from '../../lib/formatters';
+import { exportRowsToCsv, printHtmlDocument, resolveCompanyLogoSrc } from '../../lib/formatters';
 
 export interface UniversalExportDataset {
   id: string;
@@ -160,13 +160,7 @@ export const UniversalExportModal: React.FC<Props> = ({
       <div class="ftr"><span>Generado desde Kalpe ERP — Exportador Universal</span><span>Emitido: ${new Date().toLocaleString('es-VE')}</span></div>
       <script>window.onload=()=>window.print();</script></body></html>`;
 
-    const win = window.open('', '_blank', 'width=1024,height=740');
-    if (win) {
-      win.document.write(html);
-      win.document.close();
-    } else {
-      window.print();
-    }
+    printHtmlDocument(`${title} — ${activeDataset.label}`, html);
     onNotify?.('Vista de impresión / PDF corporativo abierta.');
   };
 

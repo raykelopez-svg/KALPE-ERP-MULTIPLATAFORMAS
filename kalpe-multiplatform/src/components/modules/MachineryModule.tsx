@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import {
@@ -58,6 +58,11 @@ import {
   printMachineryScheduleDocument,
   todayIso,
 } from '../../lib/formatters';
+import {
+  getRoleCapabilities,
+  loadLocalMachineryServiceConfigs,
+  saveLocalMachineryServiceConfig,
+} from '../../lib/permissions';
 import {
   ConfirmDialog,
   EmptyState,
@@ -286,12 +291,32 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [tcActive, setTcActive] = useState(true);
   const [tcNotes, setTcNotes] = useState('');
 
+  const roleCaps = useMemo(
+    () => getRoleCapabilities(snapshot.workspace, user.uid, role),
+    [snapshot.workspace, user.uid, role]
+  );
   const customCats = snapshot.settings?.customMachineryCategories || [];
   const allCategories = useMemo(
     () => Array.from(new Set([...BASE_MACHINERY_CATEGORIES, ...customCats])),
     [customCats]
   );
-  const savedConfigs = snapshot.settings?.machineryServiceConfigs || [];
+  const [localServiceConfigMap, setLocalServiceConfigMap] = useState<Record<string, MachineryServiceConfig>>(() => {
+    const legacy: Record<string, MachineryServiceConfig> = {};
+    for (const cfg of snapshot.settings?.machineryServiceConfigs || []) {
+      if (cfg?.location) legacy[cfg.location.toUpperCase()] = cfg;
+    }
+    return loadLocalMachineryServiceConfigs(wsId, cid, legacy);
+  });
+
+  useEffect(() => {
+    const legacy: Record<string, MachineryServiceConfig> = {};
+    for (const cfg of snapshot.settings?.machineryServiceConfigs || []) {
+      if (cfg?.location) legacy[cfg.location.toUpperCase()] = cfg;
+    }
+    setLocalServiceConfigMap(loadLocalMachineryServiceConfigs(wsId, cid, legacy));
+  }, [wsId, cid, snapshot.settings?.machineryServiceConfigs]);
+
+  const savedConfigs = useMemo(() => Object.values(localServiceConfigMap), [localServiceConfigMap]);
 
   const fleet = useMemo(() => snapshot.machineryAssets.filter((m) => m.companyId === cid), [snapshot.machineryAssets, cid]);
   const movements = useMemo(() => snapshot.machineryMovements.filter((m) => m.companyId === cid), [snapshot.machineryMovements, cid]);
@@ -672,7 +697,8 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
 
   const toggleSiteIncluded = async (location: string, nextIncluded: boolean) => {
     if (!wsId) return;
-    const existing = savedConfigs.find((c) => c.location.toUpperCase() === location.toUpperCase());
+    const key = location.trim().toUpperCase();
+    const existing = savedConfigs.find((c) => c.location.toUpperCase() === key);
     const fallbackTech = technicians.find((t) => t.active)?.fullName || '';
     const nextCfg: MachineryServiceConfig = {
       location,
@@ -685,25 +711,15 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       shiftV2: existing?.frequency === 'QUINCENAL' ? (existing?.shiftV2 || 'TARDE') : '',
       techV2: existing?.frequency === 'QUINCENAL' ? (existing?.techV2 || fallbackTech) : '',
     };
-    const nextList = [
-      ...savedConfigs.filter((c) => c.location.toUpperCase() !== location.toUpperCase()),
-      nextCfg,
-    ];
-    setBusy(true);
-    try {
-      await updateWorkspaceSettings(db, wsId, user, { machineryServiceConfigs: nextList });
-      onNotify(`${location} ${nextIncluded ? 'incluida en' : 'excluida de'} la generación mensual.`);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error actualizando sede', 'error');
-    } finally {
-      setBusy(false);
-    }
+    const nextMap = saveLocalMachineryServiceConfig(wsId, cid, key, nextCfg);
+    setLocalServiceConfigMap(nextMap);
+    onNotify(`${location} ${nextIncluded ? 'incluida en' : 'excluida de'} la generación mensual.`);
   };
 
   const saveSiteRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!wsId || !ruleModalLoc) return;
-    setBusy(true);
+    const key = ruleModalLoc.trim().toUpperCase();
     const isBiweekly = ruleFreq === 'QUINCENAL';
     const nextCfg: MachineryServiceConfig = {
       location: ruleModalLoc,
@@ -716,19 +732,10 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       shiftV2: isBiweekly ? ruleShift2 : '',
       techV2: isBiweekly ? ruleTech2.trim() : '',
     };
-    const nextList = [
-      ...savedConfigs.filter((c) => c.location.toUpperCase() !== ruleModalLoc.toUpperCase()),
-      nextCfg,
-    ];
-    try {
-      await updateWorkspaceSettings(db, wsId, user, { machineryServiceConfigs: nextList });
-      onNotify(`Regla de mantenimiento guardada para ${ruleModalLoc}.`);
-      setRuleModalLoc(null);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error guardando regla de sede', 'error');
-    } finally {
-      setBusy(false);
-    }
+    const nextMap = saveLocalMachineryServiceConfig(wsId, cid, key, nextCfg);
+    setLocalServiceConfigMap(nextMap);
+    onNotify(`Regla de mantenimiento guardada para ${ruleModalLoc}.`);
+    setRuleModalLoc(null);
   };
 
   const addCustomCategory = async () => {
@@ -742,6 +749,7 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     try {
       await updateWorkspaceSettings(db, wsId, user, {
         customMachineryCategories: [...customCats, clean],
+        settingsDocId: snapshot.settings?.id,
       });
       setNewCategoryName('');
       onNotify(`Categoría ${clean} agregada.`);
@@ -758,6 +766,7 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     try {
       await updateWorkspaceSettings(db, wsId, user, {
         customMachineryCategories: customCats.filter((x) => x !== cat),
+        settingsDocId: snapshot.settings?.id,
       });
       onNotify(`Categoría ${cat} eliminada.`);
     } catch (err) {
@@ -991,14 +1000,16 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   <button type="button" onClick={() => openAssetForm(m)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar equipo">
                     <Edit3 className="h-3.5 w-3.5" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget({ col: 'machinery_assets', id: m.id, label: m.code })}
-                    className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
-                    title="Eliminar equipo"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {roleCaps.canDeleteMachinery && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget({ col: 'machinery_assets', id: m.id, label: m.code })}
+                      className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                      title="Eliminar equipo"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </td>
             </tr>
@@ -1038,9 +1049,11 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 <button type="button" onClick={() => { setBatchMonth(monthFilter); setBatchModal(true); }} className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary">
                   <Wand2 className="h-3.5 w-3.5" /> Generar Mes
                 </button>
-                <button type="button" onClick={() => openTechForm()} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
-                  <UserCog className="h-3.5 w-3.5" /> + Técnico
-                </button>
+                {roleCaps.canManageTechnicians && (
+                  <button type="button" onClick={() => openTechForm()} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
+                    <UserCog className="h-3.5 w-3.5" /> + Técnico
+                  </button>
+                )}
                 <button type="button" onClick={() => printMachineryScheduleDocument(filteredTasks, technicians, fleet, monthFilter || 'General', company, snapshot.noteTemplates)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold">
                   <Printer className="h-3.5 w-3.5" /> PDF Cronograma
                 </button>
@@ -1506,7 +1519,9 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
           <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-3.5 text-xs">
             <div className="mb-2 flex items-center justify-between">
               <span className="font-bold">Técnicos Asignados (Leyenda del Cronograma PDF)</span>
-              <button type="button" onClick={() => openTechForm()} className="text-[11px] font-bold text-kalpe-primary hover:underline">+ Agregar Técnico</button>
+              {roleCaps.canManageTechnicians && (
+                <button type="button" onClick={() => openTechForm()} className="text-[11px] font-bold text-kalpe-primary hover:underline">+ Agregar Técnico</button>
+              )}
             </div>
             {technicians.length === 0 ? (
               <p className="text-[11px] text-kalpe-inkMuted">Agrega técnicos de mantenimiento con su símbolo identificador (● ▲ ■ ◆ ★ ✚).</p>
@@ -1519,8 +1534,12 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                       <div className="font-bold">{tc.fullName}</div>
                       <div className="text-[10px] text-kalpe-inkMuted">{tc.specialty} · {formatTechWeekdays(tc)}</div>
                     </div>
-                    <button type="button" onClick={() => openTechForm(tc)} className="rounded p-1 hover:bg-kalpe-border/40" title="Editar técnico"><Edit3 className="h-3 w-3" /></button>
-                    <button type="button" onClick={() => setDeleteTarget({ col: 'machinery_technicians', id: tc.id, label: tc.fullName })} className="rounded p-1 text-kalpe-crimson hover:bg-kalpe-crimson/10" title="Eliminar técnico"><Trash2 className="h-3 w-3" /></button>
+                    {roleCaps.canManageTechnicians && (
+                      <button type="button" onClick={() => openTechForm(tc)} className="rounded p-1 hover:bg-kalpe-border/40" title="Editar técnico"><Edit3 className="h-3 w-3" /></button>
+                    )}
+                    {roleCaps.canDeleteTechnicians && (
+                      <button type="button" onClick={() => setDeleteTarget({ col: 'machinery_technicians', id: tc.id, label: tc.fullName })} className="rounded p-1 text-kalpe-crimson hover:bg-kalpe-crimson/10" title="Eliminar técnico"><Trash2 className="h-3 w-3" /></button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1615,14 +1634,16 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     <button type="button" onClick={() => openTaskForm(t)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar visita">
                       <Edit3 className="h-3.5 w-3.5" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget({ col: 'maintenance_tasks', id: t.id, label: t.assetCode })}
-                      className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
-                      title="Eliminar visita"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {roleCaps.canDeleteMachinery && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget({ col: 'maintenance_tasks', id: t.id, label: t.assetCode })}
+                        className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                        title="Eliminar visita"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

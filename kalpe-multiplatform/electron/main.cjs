@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, shell, ipcMain, session } = require('electron'
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
+const crypto = require('crypto');
 
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 const APP_ICON_PATH = path.join(__dirname, 'icon.png');
@@ -9,6 +10,9 @@ const PREFERRED_PORT = 49173;
 let staticServer = null;
 let staticServerUrl = null;
 let mainWindow = null;
+
+// Ephemeral in-memory print documents served over localhost so large base64 logos & tables print cleanly on Windows
+const printHtmlStore = new Map();
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -23,6 +27,25 @@ const MIME_TYPES = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.woff2': 'font/woff2',
 };
+
+const ALLOWED_LOCAL_PERMISSIONS = new Set([
+  'geolocation',
+  'media',
+  'mediaKeySystem',
+  'notifications',
+  'clipboard-read',
+  'clipboard-sanitized-write',
+  'fullscreen',
+]);
+
+function isTrustedLocalOrigin(url) {
+  if (!url || typeof url !== 'string') return false;
+  return (
+    url.startsWith(`http://localhost:${PREFERRED_PORT}`) ||
+    url.startsWith('http://localhost:') ||
+    url.startsWith('http://127.0.0.1:')
+  );
+}
 
 /**
  * Serves the compiled Vite bundle from http://localhost:49173 inside Electron.
@@ -52,6 +75,21 @@ async function startLocalBundleServer() {
 
   const server = http.createServer((req, res) => {
     const reqUrl = (req.url || '/').split('?')[0];
+
+    // Serve ephemeral HTML documents for native Windows print/PDF jobs
+    if (reqUrl.startsWith('/__kalpe_print/')) {
+      const token = reqUrl.slice('/__kalpe_print/'.length);
+      const html = printHtmlStore.get(token);
+      if (html) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(html);
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Documento de impresión expirado.');
+      return;
+    }
+
     let targetPath = path.join(DIST_DIR, reqUrl === '/' ? 'index.html' : reqUrl);
     if (!targetPath.startsWith(DIST_DIR) || !fs.existsSync(targetPath) || fs.statSync(targetPath).isDirectory()) {
       targetPath = path.join(DIST_DIR, 'index.html');
@@ -85,7 +123,7 @@ function buildAppMenu() {
         {
           label: 'Imprimir / Guardar PDF',
           accelerator: 'CmdOrCtrl+P',
-          click: () => mainWindow?.webContents.print(),
+          click: () => mainWindow?.webContents.print({ silent: false, printBackground: true }),
         },
         { type: 'separator' },
         { role: 'quit', label: 'Salir de Kalpe ERP' },
@@ -150,13 +188,14 @@ async function createWindow() {
     },
   });
 
-  // Allow Google Auth popups inside a controlled window while opening external Maps/docs links in OS browser
+  // Allow Google Auth popups (520x680) and printable blank windows (960x780); route external URLs to OS browser
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (
+    const isAuthPopup =
       url.startsWith('https://accounts.google.com') ||
       url.includes('firebaseapp.com/__/auth') ||
-      url.startsWith('about:blank')
-    ) {
+      url.startsWith('https://apis.google.com');
+
+    if (isAuthPopup) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -172,7 +211,32 @@ async function createWindow() {
         },
       };
     }
-    shell.openExternal(url);
+
+    if (url.startsWith('about:blank') || isTrustedLocalOrigin(url)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 980,
+          height: 800,
+          icon: windowIcon,
+          autoHideMenuBar: true,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        },
+      };
+    }
+
+    if (
+      url.startsWith('https://') ||
+      url.startsWith('http://') ||
+      url.startsWith('mailto:') ||
+      url.startsWith('tel:')
+    ) {
+      void shell.openExternal(url);
+    }
     return { action: 'deny' };
   });
 
@@ -185,14 +249,86 @@ async function createWindow() {
 }
 
 ipcMain.handle('kalpe:openExternal', (_evt, url) => {
-  if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
+  if (
+    typeof url === 'string' &&
+    (url.startsWith('https://') ||
+      url.startsWith('http://') ||
+      url.startsWith('mailto:') ||
+      url.startsWith('tel:'))
+  ) {
     return shell.openExternal(url);
   }
   return undefined;
 });
 
 ipcMain.handle('kalpe:print', () => {
-  mainWindow?.webContents.print();
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  return new Promise((resolve) => {
+    mainWindow.webContents.print({ silent: false, printBackground: true }, (success) => {
+      resolve(Boolean(success));
+    });
+  });
+});
+
+ipcMain.handle('kalpe:printHtml', async (_evt, payload) => {
+  const html = typeof payload?.html === 'string' ? payload.html : '';
+  const title = typeof payload?.title === 'string' ? payload.title : 'Kalpe ERP — Documento';
+  if (!html) return { ok: false, reason: 'HTML vacío' };
+
+  const baseUrl = await startLocalBundleServer();
+  const token = crypto.randomBytes(12).toString('hex');
+  printHtmlStore.set(token, html);
+
+  const windowIcon = fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined;
+  const printWin = new BrowserWindow({
+    show: false,
+    width: 980,
+    height: 820,
+    title,
+    icon: windowIcon,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      printHtmlStore.delete(token);
+      if (!printWin.isDestroyed()) {
+        printWin.destroy();
+      }
+      resolve(result);
+    };
+
+    const timeout = setTimeout(() => {
+      finish({ ok: false, reason: 'Tiempo de espera agotado preparando el documento.' });
+    }, 30000);
+
+    printWin.webContents.once('did-fail-load', (_e, _code, desc) => {
+      clearTimeout(timeout);
+      finish({ ok: false, reason: desc || 'No se pudo cargar la vista previa de impresión.' });
+    });
+
+    printWin.webContents.once('did-finish-load', () => {
+      setTimeout(() => {
+        if (printWin.isDestroyed()) return;
+        printWin.webContents.print({ silent: false, printBackground: true }, (success, failureReason) => {
+          clearTimeout(timeout);
+          finish({ ok: Boolean(success), reason: failureReason || '' });
+        });
+      }, 250);
+    });
+
+    void printWin.loadURL(`${baseUrl}/__kalpe_print/${token}`).catch((err) => {
+      clearTimeout(timeout);
+      finish({ ok: false, reason: err instanceof Error ? err.message : 'Error cargando documento' });
+    });
+  });
 });
 
 // Single-instance lock: prevent multiple desktop windows fighting over localhost port and Firestore offline cache
@@ -209,15 +345,23 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
-    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-      const originUrl = webContents?.getURL() || '';
-      const isLocalOrigin = originUrl.startsWith(`http://localhost:${PREFERRED_PORT}`) || originUrl.startsWith('http://localhost:');
-      if (isLocalOrigin && (permission === 'geolocation' || permission === 'media' || permission === 'notifications')) {
+    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+      const originUrl = requestingOrigin || webContents?.getURL() || '';
+      if (isTrustedLocalOrigin(originUrl) && ALLOWED_LOCAL_PERMISSIONS.has(permission)) {
+        return true;
+      }
+      return false;
+    });
+
+    session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      const originUrl = (details && details.requestingUrl) || webContents?.getURL() || '';
+      if (isTrustedLocalOrigin(originUrl) && ALLOWED_LOCAL_PERMISSIONS.has(permission)) {
         callback(true);
         return;
       }
       callback(false);
     });
+
     void createWindow();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -241,6 +385,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  printHtmlStore.clear();
   if (staticServer) {
     staticServer.close();
     staticServer = null;

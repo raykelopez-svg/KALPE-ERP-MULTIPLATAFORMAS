@@ -42,6 +42,7 @@ import {
   printOperationsScheduleDocument,
   todayIso,
 } from '../../lib/formatters';
+import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
   ConfirmDialog,
   EmptyState,
@@ -92,7 +93,7 @@ function formatYearMonthLabel(ym: string): string {
   return `${MONTH_NAMES_ES[mIdx]} ${yStr}`;
 }
 
-export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify }) => {
+export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
@@ -717,14 +718,16 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
                         {!a.checkOutTime && (
                           <button
                             type="button"
-                            onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'worker_attendance', a.id, { checkOutTime: nowTimeHm() }).then(() => onNotify('Salida marcada.'))}
+                            onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'worker_attendance', a.id, { checkOutTime: nowTimeHm() }).then(() => onNotify('Salida marcada.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                             className="rounded-lg bg-kalpe-emerald px-2 py-1 text-[10px] font-bold text-white"
                           >
                             Salida
                           </button>
                         )}
                         <button type="button" onClick={() => openAttForm(a)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                        <button type="button" onClick={() => setDeleteTarget({ col: 'worker_attendance', id: a.id, label: a.workerName })} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                        {getRoleCapabilities(snapshot.workspace, user.uid, role).canDeleteOperations && (
+                          <button type="button" onClick={() => setDeleteTarget({ col: 'worker_attendance', id: a.id, label: a.workerName })} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -897,7 +900,9 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
                           onClick={() =>
                             void updateGenericWorkspaceRecord(db, wsId, 'cleaning_schedules', c.id, {
                               status: c.status === 'PENDIENTE' ? 'EN_PROCESO' : 'EJECUTADO',
-                            }).then(() => onNotify('Estado actualizado.'))
+                            })
+                              .then(() => onNotify('Estado actualizado.'))
+                              .catch((err) => onNotify(formatFirestoreError(err), 'error'))
                           }
                           className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
                         >
@@ -905,7 +910,9 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
                         </button>
                       )}
                       <button type="button" onClick={() => openClnForm(c)} className="rounded-lg border border-kalpe-border p-2"><Edit3 className="h-3.5 w-3.5" /></button>
-                      <button type="button" onClick={() => setDeleteTarget({ col: 'cleaning_schedules', id: c.id, label: c.areaName })} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                      {getRoleCapabilities(snapshot.workspace, user.uid, role).canDeleteOperations && (
+                        <button type="button" onClick={() => setDeleteTarget({ col: 'cleaning_schedules', id: c.id, label: c.areaName })} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                      )}
                     </div>
                   </div>
                 );
@@ -1338,6 +1345,7 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
               onNotify(`Se vaciaron ${n} actividades de ${formatYearMonthLabel(calendarMonth)}.`);
               setClearMonthOpen(false);
             })
+            .catch((err) => onNotify(formatFirestoreError(err), 'error'))
             .finally(() => setBusy(false));
         }}
       />
@@ -1357,6 +1365,7 @@ export const OperationsModule: React.FC<Props> = ({ db, user, snapshot, onNotify
               onNotify('Registro eliminado.');
               setDeleteTarget(null);
             })
+            .catch((err) => onNotify(formatFirestoreError(err), 'error'))
             .finally(() => setBusy(false));
         }}
       />

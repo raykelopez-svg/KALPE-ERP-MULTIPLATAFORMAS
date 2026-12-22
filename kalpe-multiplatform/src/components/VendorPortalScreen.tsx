@@ -53,6 +53,7 @@ import {
   updateMarketVendorProfile,
 } from '../lib/erpService';
 import { formatUsd, getCurrentBrowserPosition, normalizeSearch, todayIso } from '../lib/formatters';
+import { formatFirestoreError } from '../lib/permissions';
 import { EmptyState, Field, ModalDialog, StatusBadge, inputCls } from './UiPrimitives';
 import { LocationPinPickerModal } from './tools/InteractiveMapComponents';
 
@@ -757,14 +758,14 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
                               <>
                                 <button
                                   type="button"
-                                  onClick={() => void updateMarketOrderStatus(db, o, 'ACEPTADA_PROVEEDOR').then(() => onNotify('Pedido aceptado.'))}
+                                  onClick={() => void updateMarketOrderStatus(db, o, 'ACEPTADA_PROVEEDOR').then(() => onNotify('Pedido aceptado.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                                   className="rounded-lg bg-kalpe-emerald px-3 py-1.5 font-bold text-white"
                                 >
                                   Aceptar
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => void updateMarketOrderStatus(db, o, 'RECHAZADA_PROVEEDOR').then(() => onNotify('Pedido rechazado.'))}
+                                  onClick={() => void updateMarketOrderStatus(db, o, 'RECHAZADA_PROVEEDOR').then(() => onNotify('Pedido rechazado.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                                   className="rounded-lg bg-kalpe-crimson px-3 py-1.5 font-bold text-white"
                                 >
                                   Rechazar
@@ -774,7 +775,7 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
                             {o.status === 'ACEPTADA_PROVEEDOR' && (
                               <button
                                 type="button"
-                                onClick={() => void updateMarketOrderStatus(db, o, 'EN_DESPACHO').then(() => onNotify('Pedido en despacho.'))}
+                                onClick={() => void updateMarketOrderStatus(db, o, 'EN_DESPACHO').then(() => onNotify('Pedido en despacho.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                                 className="flex items-center gap-1 rounded-lg bg-kalpe-primary px-3 py-1.5 font-bold text-kalpe-primaryInk"
                               >
                                 <Truck className="h-3.5 w-3.5" /> Despachar
@@ -798,9 +799,9 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    void rateMarketOrderPaymentByVendor(db, o, 'A_TIEMPO').then(() =>
-                                      onNotify('Comprador calificado: Pagó a Tiempo.')
-                                    )
+                                    void rateMarketOrderPaymentByVendor(db, o, 'A_TIEMPO')
+                                      .then(() => onNotify('Comprador calificado: Pagó a Tiempo.'))
+                                      .catch((err) => onNotify(formatFirestoreError(err), 'error'))
                                   }
                                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${
                                     o.vendorPaymentRating === 'A_TIEMPO'
@@ -813,9 +814,9 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    void rateMarketOrderPaymentByVendor(db, o, 'TARDE').then(() =>
-                                      onNotify('Comprador calificado: Pago Tarde.')
-                                    )
+                                    void rateMarketOrderPaymentByVendor(db, o, 'TARDE')
+                                      .then(() => onNotify('Comprador calificado: Pago Tarde.'))
+                                      .catch((err) => onNotify(formatFirestoreError(err), 'error'))
                                   }
                                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${
                                     o.vendorPaymentRating === 'TARDE'

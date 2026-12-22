@@ -53,6 +53,7 @@ import type {
   WorkspaceSettings,
 } from './lib/types';
 import { updateWorkspaceSettings } from './lib/erpService';
+import { formatFirestoreError, getRoleCapabilities } from './lib/permissions';
 import { AuthScreen } from './components/AuthScreen';
 import { ProjectHubScreen } from './components/ProjectHubScreen';
 import { VendorPortalScreen } from './components/VendorPortalScreen';
@@ -61,6 +62,7 @@ import { QrScannerModal } from './components/tools/QrScannerModal';
 import { ImportCenterModal } from './components/tools/ImportCenterModal';
 import { LegalPrivacyModal } from './components/tools/LegalPrivacyModal';
 import { SuperAdminModal } from './components/tools/SuperAdminModal';
+import { ModuleErrorBoundary } from './components/tools/ModuleErrorBoundary';
 import { DashboardModule } from './components/modules/DashboardModule';
 import { DeliveryNotesModule } from './components/modules/DeliveryNotesModule';
 import { PurchasesModule } from './components/modules/PurchasesModule';
@@ -161,6 +163,18 @@ export function App() {
   const lastListenerErrorAtRef = useRef<number>(0);
 
   const notify = useCallback((msg: string, tone: 'success' | 'error' = 'success') => {
+    if (tone === 'error') {
+      const lower = String(msg || '').toLowerCase();
+      const isRawFirebase =
+        lower.includes('missing or insufficient permissions') ||
+        lower.includes('permission_denied') ||
+        lower.includes('unsupported field value') ||
+        lower.includes('firebaseerror') ||
+        lower.includes('function updatedoc()') ||
+        lower.includes('function setdoc()');
+      setToast({ msg: isRawFirebase ? formatFirestoreError(new Error(msg)) : msg, tone });
+      return;
+    }
     setToast({ msg, tone });
   }, []);
 
@@ -224,12 +238,19 @@ export function App() {
         setLoadingWorkspaces(false);
       },
       (err) => {
-        notify(`Error leyendo proyectos: ${err.message}`, 'error');
+        notify(formatFirestoreError(err, 'No se pudieron cargar los proyectos'), 'error');
         setLoadingWorkspaces(false);
       }
     );
     return () => unsub();
   }, [fb, user, notify]);
+
+  const activeWorkspaceFromList = useMemo(
+    () => workspaces.find((w) => w.id === selectedWorkspaceId) || null,
+    [workspaces, selectedWorkspaceId]
+  );
+  const activeRoleKey = activeWorkspaceFromList?.memberRoles?.[user?.uid || ''] || '';
+  const activeOwnerUid = activeWorkspaceFromList?.ownerUid || '';
 
   useEffect(() => {
     if (!fb || !user || !selectedWorkspaceId) {
@@ -240,19 +261,23 @@ export function App() {
       lastLocalCompanySwitchRef.current = null;
       return;
     }
+    let disposed = false;
     const wsId = selectedWorkspaceId;
+    const roleCaps = getRoleCapabilities(activeWorkspaceFromList, user.uid, activeRoleKey);
     const unsubs: Unsubscribe[] = [];
-    const reportListenerError = (label: string, err: { message?: string }) => {
+    const reportListenerError = (label: string, err: { code?: string; message?: string }) => {
+      if (disposed) return;
       const now = Date.now();
-      if (now - lastListenerErrorAtRef.current < 10000) return;
+      if (now - lastListenerErrorAtRef.current < 12000) return;
       lastListenerErrorAtRef.current = now;
-      notify(`Aviso de sincronización (${label}): ${err?.message || 'sin acceso'}.`, 'error');
+      notify(formatFirestoreError(err, `Sincronización (${label})`), 'error');
     };
 
     const bindCol = <T extends { id: string }>(colName: string, key: keyof ErpSnapshot, silent = false) => {
       const u = onSnapshot(
         collection(fb.db, 'workspaces', wsId, colName),
         (snap) => {
+          if (disposed) return;
           const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
           setSnapshot((prev) => ({ ...prev, [key]: items }));
         },
@@ -335,39 +360,50 @@ export function App() {
     bindCol<SpecialServiceInventoryItem>('special_service_inventory', 'specialServiceInventory', true);
     bindCol<SalesOpportunity>('sales_opportunities', 'salesOpportunities');
     bindCol<NoteTemplateConfig>('note_templates', 'noteTemplates', true);
-    bindCol<WorkspaceMemberCredential>('member_credentials', 'memberCredentials', true);
-    bindCol<AuditLogEntry>('audit_logs', 'auditLogs');
+    if (roleCaps.canListMemberCredentials) {
+      bindCol<WorkspaceMemberCredential>('member_credentials', 'memberCredentials', true);
+    } else {
+      setSnapshot((prev) => ({ ...prev, memberCredentials: [] }));
+    }
+    bindCol<AuditLogEntry>('audit_logs', 'auditLogs', true);
 
-    unsubs.push(
-      onSnapshot(
-        query(collection(fb.db, 'invite_codes'), where('ownerUid', '==', user.uid)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => ({ id: d.id, ...(d.data() as Omit<WorkspaceInviteCode, 'id'>) }))
-            .filter((c) => c.workspaceId === wsId);
-          setSnapshot((prev) => ({ ...prev, inviteCodes: list }));
-        },
-        () => {}
-      )
-    );
+    if (roleCaps.isOwner || roleCaps.isGerencia) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(fb.db, 'invite_codes'), where('ownerUid', '==', user.uid)),
+          (snap) => {
+            if (disposed) return;
+            const list = snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<WorkspaceInviteCode, 'id'>) }))
+              .filter((c) => c.workspaceId === wsId);
+            setSnapshot((prev) => ({ ...prev, inviteCodes: list }));
+          },
+          () => {}
+        )
+      );
 
-    unsubs.push(
-      onSnapshot(
-        query(collection(fb.db, 'workspace_access_requests'), where('ownerUid', '==', user.uid)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => ({ id: d.id, ...(d.data() as Omit<WorkspaceAccessRequest, 'id'>) }))
-            .filter((r) => r.workspaceId === wsId);
-          setSnapshot((prev) => ({ ...prev, accessRequests: list }));
-        },
-        () => {}
-      )
-    );
+      unsubs.push(
+        onSnapshot(
+          query(collection(fb.db, 'workspace_access_requests'), where('ownerUid', '==', user.uid)),
+          (snap) => {
+            if (disposed) return;
+            const list = snap.docs
+              .map((d) => ({ id: d.id, ...(d.data() as Omit<WorkspaceAccessRequest, 'id'>) }))
+              .filter((r) => r.workspaceId === wsId);
+            setSnapshot((prev) => ({ ...prev, accessRequests: list }));
+          },
+          () => {}
+        )
+      );
+    } else {
+      setSnapshot((prev) => ({ ...prev, inviteCodes: [], accessRequests: [] }));
+    }
 
     unsubs.push(
       onSnapshot(
         collection(fb.db, 'market_vendors'),
         (snap) => {
+          if (disposed) return;
           const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketVendor, 'id'>) }));
           setSnapshot((prev) => ({ ...prev, marketVendors: list }));
         },
@@ -375,16 +411,21 @@ export function App() {
       )
     );
 
-    unsubs.push(
-      onSnapshot(
-        query(collection(fb.db, 'market_connections'), where('buyerWorkspaceId', '==', wsId)),
-        (snap) => {
-          const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketConnection, 'id'>) }));
-          setSnapshot((prev) => ({ ...prev, marketConnections: list }));
-        },
-        () => {}
-      )
-    );
+    if (roleCaps.canListMarketConnections) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(fb.db, 'market_connections'), where('buyerWorkspaceId', '==', wsId)),
+          (snap) => {
+            if (disposed) return;
+            const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MarketConnection, 'id'>) }));
+            setSnapshot((prev) => ({ ...prev, marketConnections: list }));
+          },
+          () => {}
+        )
+      );
+    } else {
+      setSnapshot((prev) => ({ ...prev, marketConnections: [] }));
+    }
 
     unsubs.push(
       onSnapshot(
@@ -444,9 +485,10 @@ export function App() {
     );
 
     return () => {
+      disposed = true;
       unsubs.forEach((u) => u());
     };
-  }, [fb, user, selectedWorkspaceId, notify]);
+  }, [fb, user, selectedWorkspaceId, activeRoleKey, activeOwnerUid, notify]);
 
   const resolvedSnapshot: ErpSnapshot = useMemo(() => {
     const nat = (a?: string, b?: string) =>
@@ -663,18 +705,30 @@ export function App() {
   const userRole = activeWorkspace.memberRoles?.[user.uid] || 'GERENCIA';
 
   const handleSwitchCompany = async (company: Company) => {
-    lastLocalCompanySwitchRef.current = company.id;
-    await updateWorkspaceSettings(fb.db, activeWorkspace.id, user, { activeCompanyId: company.id });
-    notify(`Empresa activa sincronizada a ${company.name}.`);
+    try {
+      lastLocalCompanySwitchRef.current = company.id;
+      await updateWorkspaceSettings(fb.db, activeWorkspace.id, user, {
+        activeCompanyId: company.id,
+        settingsDocId: resolvedSnapshot.settings?.id,
+      });
+      notify(`Empresa activa sincronizada a ${company.name}.`);
+    } catch (err) {
+      notify(formatFirestoreError(err, 'No se pudo cambiar la empresa activa'), 'error');
+    }
   };
 
   const handleUpdateBcv = async (rate: number) => {
-    await updateWorkspaceSettings(fb.db, activeWorkspace.id, user, {
-      bcvRate: rate,
-      bcvLastSyncDate: new Date().toISOString().slice(0, 10),
-      bcvSource: 'Manual',
-    });
-    notify(`Tasa BCV actualizada a Bs. ${rate.toFixed(2)}.`);
+    try {
+      await updateWorkspaceSettings(fb.db, activeWorkspace.id, user, {
+        bcvRate: rate,
+        bcvLastSyncDate: new Date().toISOString().slice(0, 10),
+        bcvSource: 'Manual',
+        settingsDocId: resolvedSnapshot.settings?.id,
+      });
+      notify(`Tasa BCV actualizada a Bs. ${rate.toFixed(2)}.`);
+    } catch (err) {
+      notify(formatFirestoreError(err, 'No se pudo actualizar la tasa BCV'), 'error');
+    }
   };
 
   const handleSyncBcv = async (): Promise<number | null> => {
@@ -684,11 +738,12 @@ export function App() {
         bcvRate: res.rate,
         bcvLastSyncDate: res.effectiveDate,
         bcvSource: res.source,
+        settingsDocId: resolvedSnapshot.settings?.id,
       });
       notify(`Tasa oficial BCV sincronizada: Bs. ${res.rate.toFixed(2)} (${res.source}).`);
       return res.rate;
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Error sincronizando tasa BCV', 'error');
+      notify(formatFirestoreError(err, 'Error sincronizando tasa BCV'), 'error');
       return null;
     }
   };
@@ -728,6 +783,7 @@ export function App() {
         }}
         onSignOut={() => void handleSignOut()}
       >
+        <ModuleErrorBoundary key={activeModule} moduleName={activeModule}>
         {activeModule === 'dashboard' && (
           <DashboardModule
             {...commonProps}
@@ -768,6 +824,7 @@ export function App() {
         {activeModule === 'team' && (
           <TeamAuditModule {...commonProps} onOpenQrScanner={() => setQrOpen(true)} />
         )}
+        </ModuleErrorBoundary>
       </AppShell>
 
       <QrScannerModal

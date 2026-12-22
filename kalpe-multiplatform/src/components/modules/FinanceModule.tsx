@@ -49,6 +49,7 @@ import {
   printSeniatWithholdingVoucherPdf,
   todayIso,
 } from '../../lib/formatters';
+import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
   ConfirmDialog,
   EmptyState,
@@ -708,10 +709,14 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
                     {inv.status !== 'PAGADA' && inv.status !== 'ANULADA' && (
                       <>
                         {inv.workflowStage === 'CARGADA_COMPRAS' && (
-                          <button type="button" onClick={() => void updateVendorInvoice(db, wsId, inv.id, { workflowStage: 'SOLICITUD_PAGO_ADMIN' }).then(() => onNotify('Solicitud de pago enviada a Gerencia.'))} className="rounded-lg border border-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primary">Solicitar Pago</button>
+                          <button type="button" onClick={() => void updateVendorInvoice(db, wsId, inv.id, { workflowStage: 'SOLICITUD_PAGO_ADMIN' }).then(() => onNotify('Solicitud de pago enviada a Gerencia.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="rounded-lg border border-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primary">Solicitar Pago</button>
                         )}
-                        <button type="button" onClick={() => { setPayTarget(inv); setPayAmount(bal.toFixed(2)); setPayRef(''); setPayVoucher(inv.withholdingVoucherNo || ''); }} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-3 py-1.5 text-[11px] font-bold text-white"><CreditCard className="h-3.5 w-3.5" /> Pagar / Abonar</button>
-                        <button type="button" onClick={() => { setVoidApTarget(inv); setVoidReason(''); }} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Anular"><Ban className="h-3.5 w-3.5" /></button>
+                        {getRoleCapabilities(snapshot.workspace, user.uid, role).canPayInvoices && (
+                          <>
+                            <button type="button" onClick={() => { setPayTarget(inv); setPayAmount(bal.toFixed(2)); setPayRef(''); setPayVoucher(inv.withholdingVoucherNo || ''); }} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-3 py-1.5 text-[11px] font-bold text-white"><CreditCard className="h-3.5 w-3.5" /> Pagar / Abonar</button>
+                            <button type="button" onClick={() => { setVoidApTarget(inv); setVoidReason(''); }} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Anular"><Ban className="h-3.5 w-3.5" /></button>
+                          </>
+                        )}
                       </>
                     )}
                     {inv.withholdingUsd > 0 && inv.status !== 'ANULADA' && (
@@ -736,9 +741,9 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
                             const body = encodeURIComponent(`Estimados ${inv.supplierName},\n\nAdjuntamos comprobante de retención IVA correspondiente a la factura ${inv.invoiceNumber} (${inv.issueDate}).\nMonto retenido: ${formatUsd(inv.withholdingUsd)} (${inv.withholdingPercent}%).\n\nSaludos,\n${company?.name || ''}`);
                             window.open(`mailto:${email}?subject=${subject}&body=${body}`, '_blank');
                           }
-                          void updateVendorInvoice(db, wsId, inv.id, { workflowStage: 'RETENCION_ENVIADA', retencionSentAt: todayIso() }).then(() =>
-                            onNotify('Comprobante emitido y retención marcada como enviada.')
-                          );
+                          void updateVendorInvoice(db, wsId, inv.id, { workflowStage: 'RETENCION_ENVIADA', retencionSentAt: todayIso() })
+                            .then(() => onNotify('Comprobante emitido y retención marcada como enviada.'))
+                            .catch((err) => onNotify(formatFirestoreError(err), 'error'));
                         }}
                         className="flex items-center gap-1 rounded-lg border border-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-kalpe-emerald"
                       >
@@ -1134,7 +1139,7 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
       </ModalDialog>
 
       <ModalDialog open={Boolean(voidApTarget)} title={`Anular Fac. ${voidApTarget?.invoiceNumber || ''}`} size="sm" onClose={() => setVoidApTarget(null)}>
-        <form onSubmit={(e) => { e.preventDefault(); if (!voidApTarget) return; setBusy(true); void voidVendorInvoice(db, wsId, user, role, voidApTarget, voidReason).then(() => { onNotify('Factura anulada.'); setVoidApTarget(null); }).finally(() => setBusy(false)); }} className="space-y-3">
+        <form onSubmit={(e) => { e.preventDefault(); if (!voidApTarget) return; setBusy(true); void voidVendorInvoice(db, wsId, user, role, voidApTarget, voidReason).then(() => { onNotify('Factura anulada.'); setVoidApTarget(null); }).catch((err) => onNotify(formatFirestoreError(err), 'error')).finally(() => setBusy(false)); }} className="space-y-3">
           <Field label="Motivo *"><input required value={voidReason} onChange={(e) => setVoidReason(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2"><button type="button" onClick={() => setVoidApTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-crimson px-4 py-2 text-xs font-bold text-white">Anular</button></div>
         </form>
@@ -1301,6 +1306,7 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
                 onNotify('Factura de cliente anulada.');
                 setVoidArTarget(null);
               })
+              .catch((err) => onNotify(formatFirestoreError(err), 'error'))
               .finally(() => setBusy(false));
           }}
           className="space-y-3"
@@ -1361,11 +1367,12 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
           setBusy(true);
           void deleteClientInvoice(db, wsId, user, role, delArTarget)
             .then(() => { onNotify('Factura eliminada.'); setDelArTarget(null); })
+            .catch((err) => onNotify(formatFirestoreError(err), 'error'))
             .finally(() => setBusy(false));
         }}
       />
-      <ConfirmDialog open={Boolean(delLed)} title="Eliminar asiento" message={`¿Eliminar "${delLed?.concept || ''}"?`} danger busy={busy} onCancel={() => setDelLed(null)} onConfirm={() => { if (!delLed) return; setBusy(true); void deleteAccountingEntry(db, wsId, user, role, delLed).then(() => { onNotify('Asiento eliminado.'); setDelLed(null); }).finally(() => setBusy(false)); }} />
-      <ConfirmDialog open={Boolean(delAsset)} title="Eliminar activo fijo" message={`¿Eliminar ${delAsset?.name || ''}?`} danger busy={busy} onCancel={() => setDelAsset(null)} onConfirm={() => { if (!delAsset) return; setBusy(true); void deleteGenericWorkspaceRecord(db, wsId, 'company_fixed_assets', delAsset.id).then(() => { onNotify('Activo eliminado.'); setDelAsset(null); }).finally(() => setBusy(false)); }} />
+      <ConfirmDialog open={Boolean(delLed)} title="Eliminar asiento" message={`¿Eliminar "${delLed?.concept || ''}"?`} danger busy={busy} onCancel={() => setDelLed(null)} onConfirm={() => { if (!delLed) return; setBusy(true); void deleteAccountingEntry(db, wsId, user, role, delLed).then(() => { onNotify('Asiento eliminado.'); setDelLed(null); }).catch((err) => onNotify(formatFirestoreError(err), 'error')).finally(() => setBusy(false)); }} />
+      <ConfirmDialog open={Boolean(delAsset)} title="Eliminar activo fijo" message={`¿Eliminar ${delAsset?.name || ''}?`} danger busy={busy} onCancel={() => setDelAsset(null)} onConfirm={() => { if (!delAsset) return; setBusy(true); void deleteGenericWorkspaceRecord(db, wsId, 'company_fixed_assets', delAsset.id).then(() => { onNotify('Activo eliminado.'); setDelAsset(null); }).catch((err) => onNotify(formatFirestoreError(err), 'error')).finally(() => setBusy(false)); }} />
 
       <UniversalExportModal
         open={exportOpen}

@@ -40,6 +40,7 @@ import {
   updateMarketOrderStatus,
 } from '../../lib/erpService';
 import { formatUsd, normalizeSearch, todayIso } from '../../lib/formatters';
+import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
   EmptyState,
   Field,
@@ -538,12 +539,12 @@ export const MarketModule: React.FC<Props> = ({ db, user, role, snapshot, onNoti
                           <RefreshCw className="h-3.5 w-3.5" /> Sincronizar Precios al ERP
                         </button>
                       </>
-                    ) : (
+                    ) : getRoleCapabilities(snapshot.workspace, user.uid, role).canManageMarketConnections ? (
                       <div className="flex gap-1.5">
-                        <button type="button" disabled={busy} onClick={() => void createMarketConnection(db, wsId, company?.name || '', v, false).then(() => onNotify('Proveedor conectado.'))} className="rounded-lg border border-kalpe-primary px-2.5 py-1 text-[11px] font-bold text-kalpe-primary">Conectar</button>
-                        <button type="button" disabled={busy} onClick={() => void createMarketConnection(db, wsId, company?.name || '', v, true).then(() => onNotify('Solicitud VIP enviada.'))} className="rounded-lg bg-kalpe-amber px-2.5 py-1 text-[11px] font-bold text-slate-950">Solicitar VIP</button>
+                        <button type="button" disabled={busy} onClick={() => void createMarketConnection(db, wsId, company?.name || '', v, false).then(() => onNotify('Proveedor conectado.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="rounded-lg border border-kalpe-primary px-2.5 py-1 text-[11px] font-bold text-kalpe-primary">Conectar</button>
+                        <button type="button" disabled={busy} onClick={() => void createMarketConnection(db, wsId, company?.name || '', v, true).then(() => onNotify('Solicitud VIP enviada.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="rounded-lg bg-kalpe-amber px-2.5 py-1 text-[11px] font-bold text-slate-950">Solicitar VIP</button>
                       </div>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               );
@@ -613,12 +614,12 @@ export const MarketModule: React.FC<Props> = ({ db, user, role, snapshot, onNoti
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="mr-2 font-mono text-sm font-bold text-kalpe-emerald">{formatUsd(o.totalUsd || 0)}</div>
                     {isVendorOwner && o.status === 'ENVIADA' && (
-                      <button type="button" onClick={() => void updateMarketOrderStatus(db, o, 'ACEPTADA_PROVEEDOR').then(() => onNotify('Orden aceptada.'))} className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 font-bold text-white">Aceptar Pedido</button>
+                      <button type="button" onClick={() => void updateMarketOrderStatus(db, o, 'ACEPTADA_PROVEEDOR').then(() => onNotify('Orden aceptada.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 font-bold text-white">Aceptar Pedido</button>
                     )}
                     {isVendorOwner && o.status === 'ACEPTADA_PROVEEDOR' && (
-                      <button type="button" onClick={() => void updateMarketOrderStatus(db, o, 'EN_DESPACHO').then(() => onNotify('En despacho.'))} className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 font-bold text-kalpe-primaryInk">Despachar</button>
+                      <button type="button" onClick={() => void updateMarketOrderStatus(db, o, 'EN_DESPACHO').then(() => onNotify('En despacho.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 font-bold text-kalpe-primaryInk">Despachar</button>
                     )}
-                    {o.buyerWorkspaceId === wsId && (o.status === 'EN_DESPACHO' || o.status === 'FACTURADA') && (
+                    {o.buyerWorkspaceId === wsId && (o.status === 'EN_DESPACHO' || o.status === 'FACTURADA') && getRoleCapabilities(snapshot.workspace, user.uid, role).canUpdateMarketOrdersAsBuyer && (
                       <button
                         type="button"
                         onClick={() => { setRateOrderTarget(o); setRateStars(5); setRateNotes(''); }}

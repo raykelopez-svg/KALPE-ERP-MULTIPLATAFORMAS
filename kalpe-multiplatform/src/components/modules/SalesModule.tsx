@@ -31,6 +31,7 @@ import {
   printSalesProposalDocument,
   todayIso,
 } from '../../lib/formatters';
+import { formatFirestoreError } from '../../lib/permissions';
 import {
   ConfirmDialog,
   EmptyState,
@@ -733,7 +734,7 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
         onNotify={onNotify}
       />
 
-      <ConfirmDialog open={Boolean(deleteTarget)} title="Eliminar propuesta" message={`¿Eliminar ${deleteTarget?.proposalCode || ''}?`} danger busy={busy} onCancel={() => setDeleteTarget(null)} onConfirm={() => { if (!deleteTarget) return; setBusy(true); void deleteGenericWorkspaceRecord(db, wsId, 'sales_opportunities', deleteTarget.id).then(() => { onNotify('Eliminada.'); setDeleteTarget(null); }).finally(() => setBusy(false)); }} />
+      <ConfirmDialog open={Boolean(deleteTarget)} title="Eliminar propuesta" message={`¿Eliminar ${deleteTarget?.proposalCode || ''}?`} danger busy={busy} onCancel={() => setDeleteTarget(null)} onConfirm={() => { if (!deleteTarget) return; setBusy(true); void deleteGenericWorkspaceRecord(db, wsId, 'sales_opportunities', deleteTarget.id).then(() => { onNotify('Eliminada.'); setDeleteTarget(null); }).catch((err) => onNotify(formatFirestoreError(err), 'error')).finally(() => setBusy(false)); }} />
     </div>
   );
 };

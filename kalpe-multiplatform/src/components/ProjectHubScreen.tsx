@@ -184,8 +184,26 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
   }, [qrCamOn, showJoin, onNotify]);
 
   const startQrCamera = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      onNotify('Este equipo no expone cámara web. Sube una imagen QR o escribe el código manualmente.', 'error');
+      return;
+    }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      let stream: MediaStream | null = null;
+      for (const constraints of [
+        { video: { facingMode: { ideal: 'environment' } }, audio: false },
+        { video: true, audio: false },
+      ]) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+          break;
+        } catch {
+          // Try next camera profile on Windows webcams
+        }
+      }
+      if (!stream) {
+        throw new Error('No se detectó una cámara web disponible en Windows.');
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -193,7 +211,7 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
       }
       setQrCamOn(true);
     } catch {
-      onNotify('No se pudo abrir la cámara. Sube una imagen QR o escribe el código manualmente.', 'error');
+      onNotify('No se pudo abrir la cámara web en Windows. Verifica permisos de cámara o sube una imagen QR.', 'error');
     }
   };
 

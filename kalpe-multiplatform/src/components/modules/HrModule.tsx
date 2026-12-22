@@ -35,10 +35,12 @@ import {
   formatUsd,
   getCompanyScopedWorkers,
   normalizeSearch,
+  printHtmlDocument,
   printPayrollReceiptDocument,
   resolveCompanyLogoSrc,
   todayIso,
 } from '../../lib/formatters';
+import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
   ConfirmDialog,
   EmptyState,
@@ -274,13 +276,7 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
       </table>
       <div class="tot">Total Neto Sede: ${formatUsd(totalUsd)} · ${formatBs(totalUsd, bcvRate)}</div>
       <script>window.onload=()=>window.print();</script></body></html>`;
-    const win = window.open('', '_blank', 'width=1040,height=720');
-    if (win) {
-      win.document.write(html);
-      win.document.close();
-    } else {
-      window.print();
-    }
+    printHtmlDocument(`Planilla Resumen — ${sede}`, html);
   };
 
   const submitBatchPayroll = async (e: React.FormEvent) => {
@@ -704,15 +700,19 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
                         <div className="text-[10px] text-kalpe-inkMuted">{formatBs(p.netPayUsd, p.bcvRate || bcvRate)}</div>
                       </div>
                       <button type="button" onClick={() => printPayrollReceiptDocument(p, company, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border p-1.5" title="Imprimir recibo"><Printer className="h-3.5 w-3.5" /></button>
-                      <button type="button" onClick={() => openPayForm(p)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar"><Edit3 className="h-3.5 w-3.5" /></button>
-                      {p.status === 'BORRADOR' && <button type="button" onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'payroll_records', p.id, { status: 'APROBADA' }).then(() => onNotify('Nómina aprobada.'))} className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk">Aprobar</button>}
-                      {p.status === 'APROBADA' && <button type="button" onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'payroll_records', p.id, { status: 'PAGADA' }).then(() => onNotify('Nómina marcada pagada.'))} className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"><CheckCircle2 className="inline h-3 w-3" /> Pagar</button>}
-                      {p.status !== 'ANULADA' && (
-                        <button type="button" onClick={() => { setVoidTarget(p); setVoidReason(''); }} className="rounded-lg border border-kalpe-amber/50 p-1.5 text-kalpe-amber" title="Anular recibo">
-                          <Ban className="h-3.5 w-3.5" />
-                        </button>
+                      {getRoleCapabilities(snapshot.workspace, user.uid, role).canManagePayroll && (
+                        <>
+                          <button type="button" onClick={() => openPayForm(p)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar"><Edit3 className="h-3.5 w-3.5" /></button>
+                          {p.status === 'BORRADOR' && <button type="button" onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'payroll_records', p.id, { status: 'APROBADA' }).then(() => onNotify('Nómina aprobada.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk">Aprobar</button>}
+                          {p.status === 'APROBADA' && <button type="button" onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'payroll_records', p.id, { status: 'PAGADA' }).then(() => onNotify('Nómina marcada pagada.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"><CheckCircle2 className="inline h-3 w-3" /> Pagar</button>}
+                          {p.status !== 'ANULADA' && (
+                            <button type="button" onClick={() => { setVoidTarget(p); setVoidReason(''); }} className="rounded-lg border border-kalpe-amber/50 p-1.5 text-kalpe-amber" title="Anular recibo">
+                              <Ban className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <button type="button" onClick={() => setDeleteTarget({ col: 'payroll_records', id: p.id, label: p.workerName })} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
+                        </>
                       )}
-                      <button type="button" onClick={() => setDeleteTarget({ col: 'payroll_records', id: p.id, label: p.workerName })} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
                     </div>
                   </div>
                 ))}
@@ -770,29 +770,33 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
                       <PackageCheck className="h-3 w-3" /> Solicitar Uniforme
                     </button>
                   )}
-                  {c.stage !== 'CONTRATADO' && c.stage !== 'DESCARTADO' && c.stage !== 'NO_CALIFICO' && (
+                  {c.stage !== 'CONTRATADO' && c.stage !== 'DESCARTADO' && c.stage !== 'NO_CALIFICO' && getRoleCapabilities(snapshot.workspace, user.uid, role).canManageCandidates && (
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'recruitment_candidates', c.id, { stage: 'DESCARTADO' }).then(() => onNotify(`${c.fullName} movido al Archivo de Entrevistas.`))}
+                      onClick={() => void updateGenericWorkspaceRecord(db, wsId, 'recruitment_candidates', c.id, { stage: 'DESCARTADO' }).then(() => onNotify(`${c.fullName} movido al Archivo de Entrevistas.`)).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                       className="flex items-center gap-1 rounded-lg border border-kalpe-amber/60 px-2 py-1.5 text-[11px] font-bold text-kalpe-amber"
                       title="Archivar / Descartar"
                     >
                       <Archive className="h-3 w-3" /> Archivar
                     </button>
                   )}
-                  {c.stage !== 'CONTRATADO' && company && (
+                  {c.stage !== 'CONTRATADO' && company && getRoleCapabilities(snapshot.workspace, user.uid, role).canManageCandidates && (
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void hireCandidateToWorker(db, wsId, user, role, company, c).then(() => onNotify(`${c.fullName} contratado e incorporado al módulo Personal y EPP.`))}
+                      onClick={() => void hireCandidateToWorker(db, wsId, user, role, company, c).then(() => onNotify(`${c.fullName} contratado e incorporado al módulo Personal y EPP.`)).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                       className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
                     >
                       <UserPlus className="h-3 w-3" /> Contratar
                     </button>
                   )}
-                  <button type="button" onClick={() => openCandForm(c)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar"><Edit3 className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => setDeleteTarget({ col: 'recruitment_candidates', id: c.id, label: c.fullName })} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
+                  {getRoleCapabilities(snapshot.workspace, user.uid, role).canManageCandidates && (
+                    <>
+                      <button type="button" onClick={() => openCandForm(c)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar"><Edit3 className="h-3.5 w-3.5" /></button>
+                      <button type="button" onClick={() => setDeleteTarget({ col: 'recruitment_candidates', id: c.id, label: c.fullName })} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </>
+                  )}
                 </div>
               </div>
             ))}
@@ -1012,6 +1016,7 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
               onNotify('Eliminado.');
               setDeleteTarget(null);
             })
+            .catch((err) => onNotify(formatFirestoreError(err), 'error'))
             .finally(() => setBusy(false));
         }}
       />

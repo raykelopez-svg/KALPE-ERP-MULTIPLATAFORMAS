@@ -29,7 +29,6 @@ import type {
 } from '../../lib/types';
 import {
   createGenericWorkspaceRecord,
-  deleteGenericWorkspaceRecord,
   recordEppDeliveryOrReturn,
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
@@ -88,7 +87,6 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
   const [busy, setBusy] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [dossierWorker, setDossierWorker] = useState<Worker | null>(null);
-  const [deleteEppTarget, setDeleteEppTarget] = useState<EppRecord | null>(null);
 
   // Worker CRUD modal (owned strictly by Personal & EPP module, 1:1 APK)
   const [workerModal, setWorkerModal] = useState(false);
@@ -664,14 +662,6 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                         >
                           <Printer className="h-3.5 w-3.5" /> Acta PDF
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteEppTarget(e)}
-                          className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
-                          title="Anular / Eliminar registro EPP"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
                       </div>
                     </td>
                   </tr>
@@ -919,25 +909,6 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
           );
         })()}
       </ModalDialog>
-
-      <ConfirmDialog
-        open={Boolean(deleteEppTarget)}
-        title={`Eliminar registro EPP ${deleteEppTarget?.controlNumber || ''}`}
-        message={`¿Eliminar permanentemente el registro de "${deleteEppTarget?.itemDescription || ''}" para ${deleteEppTarget?.workerName || ''}?`}
-        danger
-        busy={busy}
-        onCancel={() => setDeleteEppTarget(null)}
-        onConfirm={() => {
-          if (!deleteEppTarget) return;
-          setBusy(true);
-          void deleteGenericWorkspaceRecord(db, wsId, 'epp_records', deleteEppTarget.id)
-            .then(() => {
-              onNotify('Registro EPP eliminado.');
-              setDeleteEppTarget(null);
-            })
-            .finally(() => setBusy(false));
-        }}
-      />
 
       {/* Exportador Multiset EPP (4 Datasets 1:1 APK) */}
       <UniversalExportModal

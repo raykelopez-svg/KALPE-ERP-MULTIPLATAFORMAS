@@ -79,6 +79,9 @@ function wsDoc(db: Firestore, workspaceId: string, col: string, id: string) {
  * Timestamp instances, and Date objects.
  */
 export function stripUndefinedDeep<T>(value: T): T {
+  if (typeof value === 'number') {
+    return (Number.isFinite(value) ? value : 0) as unknown as T;
+  }
   if (value === null || value === undefined || typeof value !== 'object') {
     return value;
   }
@@ -502,35 +505,86 @@ export async function updateWorkspaceSettings(
     customStockCategories?: string[];
     customMachineryCategories?: string[];
     machineryServiceConfigs?: MachineryServiceConfig[];
+    settingsDocId?: string;
   }
 ): Promise<void> {
-  const ref = wsDoc(db, workspaceId, 'settings', 'global');
-  const existing = await getDoc(ref);
-  const safePatch = stripUndefinedDeep(patch);
+  const preferredDocId = (patch.settingsDocId || '').trim() || 'global';
+  let ref = wsDoc(db, workspaceId, 'settings', preferredDocId);
+  let existing = await getDoc(ref);
+  if (!existing.exists() && preferredDocId === 'global') {
+    const mainRef = wsDoc(db, workspaceId, 'settings', 'main');
+    const mainSnap = await getDoc(mainRef);
+    if (mainSnap.exists()) {
+      ref = mainRef;
+      existing = mainSnap;
+    }
+  }
+
+  // Strictly allow only fields permitted by firestore.rules on settings/{settingId}
+  // (machineryServiceConfigs is persisted locally per workspace/company matching Android APK)
+  const allowedPatch: Record<string, unknown> = {};
+  if (typeof patch.bcvRate === 'number' && Number.isFinite(patch.bcvRate) && patch.bcvRate > 0) {
+    allowedPatch.bcvRate = Math.min(1000000, Number(patch.bcvRate.toFixed(4)));
+  }
+  if (typeof patch.bcvLastSyncDate === 'string') {
+    allowedPatch.bcvLastSyncDate = patch.bcvLastSyncDate.trim().slice(0, 30);
+  }
+  if (typeof patch.bcvSource === 'string') {
+    allowedPatch.bcvSource = patch.bcvSource.trim().slice(0, 60);
+  }
+  if (typeof patch.activeCompanyId === 'string') {
+    allowedPatch.activeCompanyId = patch.activeCompanyId.trim().slice(0, 128);
+  }
+  if (Array.isArray(patch.customStockCategories)) {
+    allowedPatch.customStockCategories = patch.customStockCategories
+      .map((c) => String(c || '').trim())
+      .filter(Boolean)
+      .slice(0, 80);
+  }
+  if (Array.isArray(patch.customMachineryCategories)) {
+    allowedPatch.customMachineryCategories = patch.customMachineryCategories
+      .map((c) => String(c || '').trim())
+      .filter(Boolean)
+      .slice(0, 80);
+  }
+
+  if (Object.keys(allowedPatch).length === 0) {
+    return;
+  }
+
   if (!existing.exists()) {
     await setDoc(
       ref,
       stripUndefinedDeep({
         userId: user.uid,
-        bcvRate: safePatch.bcvRate ?? 45,
-        bcvLastSyncDate: safePatch.bcvLastSyncDate ?? todayIso(),
-        bcvSource: safePatch.bcvSource ?? 'MANUAL',
-        activeCompanyId: safePatch.activeCompanyId ?? '',
+        bcvRate: typeof allowedPatch.bcvRate === 'number' ? allowedPatch.bcvRate : 45,
+        bcvLastSyncDate: typeof allowedPatch.bcvLastSyncDate === 'string' ? allowedPatch.bcvLastSyncDate : todayIso(),
+        bcvSource: typeof allowedPatch.bcvSource === 'string' ? allowedPatch.bcvSource : 'MANUAL',
+        activeCompanyId: typeof allowedPatch.activeCompanyId === 'string' ? allowedPatch.activeCompanyId : '',
         seeded: true,
-        ...(safePatch.customStockCategories ? { customStockCategories: safePatch.customStockCategories } : {}),
-        ...(safePatch.customMachineryCategories ? { customMachineryCategories: safePatch.customMachineryCategories } : {}),
-        ...(safePatch.machineryServiceConfigs ? { machineryServiceConfigs: safePatch.machineryServiceConfigs } : {}),
+        ...(Array.isArray(allowedPatch.customStockCategories)
+          ? { customStockCategories: allowedPatch.customStockCategories }
+          : {}),
+        ...(Array.isArray(allowedPatch.customMachineryCategories)
+          ? { customMachineryCategories: allowedPatch.customMachineryCategories }
+          : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       })
     );
     return;
   }
+
   await updateDoc(
     ref,
     stripUndefinedDeep({
-      ...(safePatch.bcvRate ? { bcvLastSyncDate: todayIso(), bcvSource: 'MANUAL' } : {}),
-      ...safePatch,
+      ...(typeof allowedPatch.bcvRate === 'number' && !allowedPatch.bcvLastSyncDate
+        ? { bcvLastSyncDate: todayIso() }
+        : {}),
+      ...(typeof allowedPatch.bcvRate === 'number' && !allowedPatch.bcvSource
+        ? { bcvSource: 'MANUAL' }
+        : {}),
+      ...allowedPatch,
       updatedAt: serverTimestamp(),
     })
   );
@@ -602,6 +656,8 @@ export async function updateCompany(
   delete clean.id;
   delete clean.userId;
   delete clean.createdAt;
+  delete clean.nextNeNumber;
+  delete clean.nextOcNumber;
   if ('customLogoBase64' in clean) {
     clean.customLogoBase64 = stripBase64Prefix(patch.customLogoBase64).slice(0, 250000);
   }
@@ -758,11 +814,13 @@ export async function createClientSite(
       uniformType: (input.uniformType || '').trim().slice(0, 120),
       eppFrequency: (input.eppFrequency || '').trim().slice(0, 40),
       eppProfileNotes: (input.eppProfileNotes || '').trim().slice(0, 300),
-      workStartTime: (input.workStartTime || '').trim().slice(0, 20),
-      workEndTime: (input.workEndTime || '').trim().slice(0, 20),
+      workStartTime: (input.workStartTime || '').trim().slice(0, 16),
+      workEndTime: (input.workEndTime || '').trim().slice(0, 16),
       workDaysPattern: (input.workDaysPattern || '').trim().slice(0, 60),
       isInterdiario: Boolean(input.isInterdiario),
-      visitDurationMinutes: Math.max(0, Math.round(Number(input.visitDurationMinutes || 0))),
+      ...(typeof input.visitDurationMinutes === 'number' && Number.isFinite(input.visitDurationMinutes) && input.visitDurationMinutes > 0
+        ? { visitDurationMinutes: Math.max(15, Math.min(480, Math.round(input.visitDurationMinutes))) }
+        : {}),
       rif: (input.rif || '').trim().toUpperCase().slice(0, 30),
       legalName: (input.legalName || '').trim().slice(0, 160),
       fiscalAddress: (input.fiscalAddress || '').trim().slice(0, 250),
@@ -786,6 +844,7 @@ export async function updateClientSite(
   const clean: Record<string, unknown> = stripUndefinedDeep({ ...patch, updatedAt: serverTimestamp() });
   delete clean.id;
   delete clean.userId;
+  delete clean.companyId;
   delete clean.createdAt;
   if (typeof clean.name === 'string') clean.name = clean.name.trim().slice(0, 120);
   if (typeof clean.address === 'string') clean.address = clean.address.trim().slice(0, 250);
@@ -797,11 +856,20 @@ export async function updateClientSite(
   if (typeof clean.uniformType === 'string') clean.uniformType = clean.uniformType.trim().slice(0, 120);
   if (typeof clean.eppFrequency === 'string') clean.eppFrequency = clean.eppFrequency.trim().slice(0, 40);
   if (typeof clean.eppProfileNotes === 'string') clean.eppProfileNotes = clean.eppProfileNotes.trim().slice(0, 300);
+  if (typeof clean.workStartTime === 'string') clean.workStartTime = clean.workStartTime.trim().slice(0, 16);
+  if (typeof clean.workEndTime === 'string') clean.workEndTime = clean.workEndTime.trim().slice(0, 16);
+  if (typeof clean.workDaysPattern === 'string') clean.workDaysPattern = clean.workDaysPattern.trim().slice(0, 60);
   if (typeof clean.commercialNotes === 'string') clean.commercialNotes = clean.commercialNotes.trim().slice(0, 500);
   if (typeof clean.operatorCount === 'number') clean.operatorCount = Math.max(0, Math.min(5000, Math.round(clean.operatorCount)));
   if (typeof clean.utilityCount === 'number') clean.utilityCount = Math.max(0, Math.min(5000, Math.round(clean.utilityCount)));
   if (typeof clean.vacationerCount === 'number') clean.vacationerCount = Math.max(0, Math.min(5000, Math.round(clean.vacationerCount)));
-  if (typeof clean.visitDurationMinutes === 'number') clean.visitDurationMinutes = Math.max(0, Math.round(clean.visitDurationMinutes));
+  if (typeof clean.visitDurationMinutes === 'number') {
+    if (clean.visitDurationMinutes > 0) {
+      clean.visitDurationMinutes = Math.max(15, Math.min(480, Math.round(clean.visitDurationMinutes)));
+    } else {
+      delete clean.visitDurationMinutes;
+    }
+  }
   await updateDoc(wsDoc(db, workspaceId, 'clients', clientId), clean);
 }
 
@@ -898,23 +966,23 @@ export async function createOrUpdateSupplierPrice(
   }
 ): Promise<void> {
   const id = entry.id || makeSafeId('spr');
-  const payload = {
-    userId: user.uid,
-    productSku: entry.productSku.trim().toUpperCase(),
-    productDescription: entry.productDescription.trim(),
+  const mutableFields = stripUndefinedDeep({
+    productSku: entry.productSku.trim().toUpperCase().slice(0, 40),
+    productDescription: entry.productDescription.trim().slice(0, 160),
     supplierId: entry.supplierId,
-    supplierName: entry.supplierName,
-    unitPriceUsd: Math.max(0, Number(entry.unitPriceUsd)),
+    supplierName: entry.supplierName.trim().slice(0, 120),
+    unitPriceUsd: Math.max(0, Number(entry.unitPriceUsd) || 0),
     includesIva: Boolean(entry.includesIva),
-    presentation: (entry.presentation || '').trim(),
-    notes: (entry.notes || '').trim(),
+    presentation: (entry.presentation || '').trim().slice(0, 40),
+    notes: (entry.notes || '').trim().slice(0, 160),
     updatedAt: serverTimestamp(),
-  };
+  });
   if (entry.id) {
-    await updateDoc(wsDoc(db, workspaceId, 'supplier_prices', id), payload);
+    await updateDoc(wsDoc(db, workspaceId, 'supplier_prices', id), mutableFields);
   } else {
     await setDoc(wsDoc(db, workspaceId, 'supplier_prices', id), {
-      ...payload,
+      userId: user.uid,
+      ...mutableFields,
       createdAt: serverTimestamp(),
     });
   }
@@ -1115,9 +1183,10 @@ export async function voidDeliveryNote(
   }
   const actor = (user.displayName || user.email || 'Gerencia').slice(0, 100);
   const batch = writeBatch(db);
+  const safeReason = reason.trim().length >= 3 ? reason.trim().slice(0, 240) : 'Anulada por Gerencia';
   batch.update(wsDoc(db, workspaceId, 'delivery_notes', note.id), {
     status: 'ANULADA',
-    voidReason: reason.trim(),
+    voidReason: safeReason,
     updatedAt: serverTimestamp(),
   });
   for (const item of note.items) {
@@ -1574,34 +1643,37 @@ export async function saveQuoteDraft(
 ): Promise<string> {
   const id = draft.id || makeSafeId('qdr');
   const quoteCode = draft.quoteCode || `COT-${String(Date.now()).slice(-5)}`;
-  const payload = {
-    userId: user.uid,
+  const mutableFields = stripUndefinedDeep({
     companyId: draft.companyId,
     quoteCode,
-    title: draft.title.trim(),
+    title: draft.title.trim().slice(0, 140),
     status: draft.status || 'EN_PROCESO',
     batchMode: draft.batchMode || 'PUNTUAL',
     requesterName: (draft.requesterName || user.displayName || user.email || 'Compras').slice(0, 100),
-    observation: (draft.observation || '').trim(),
+    observation: (draft.observation || '').trim().slice(0, 500),
     items: draft.items,
-    subtotalUsd: Number(draft.subtotalUsd || 0),
-    ivaUsd: Number(draft.ivaUsd || 0),
-    withholdingUsd: Number(draft.withholdingUsd || 0),
-    totalUsd: Number(draft.totalUsd || 0),
+    subtotalUsd: Math.max(0, Number(draft.subtotalUsd || 0)),
+    ivaUsd: Math.max(0, Number(draft.ivaUsd || 0)),
+    withholdingUsd: Math.max(0, Number(draft.withholdingUsd || 0)),
+    totalUsd: Math.max(0, Number(draft.totalUsd || 0)),
     respectMinOrder: draft.respectMinOrder ?? true,
-    proximityWeight: Number(draft.proximityWeight ?? 0.3),
-    approverNotes: (draft.approverNotes || '').trim(),
-    rejectionReason: (draft.rejectionReason || '').trim(),
-    cancelReason: (draft.cancelReason || '').trim(),
-    linkedPurchaseCodes: draft.linkedPurchaseCodes || [],
+    proximityWeight: Math.max(0, Math.min(1, Number(draft.proximityWeight ?? 0.3))),
+    approverNotes: (draft.approverNotes || '').trim().slice(0, 300),
+    rejectionReason: (draft.rejectionReason || '').trim().slice(0, 300),
+    cancelReason: (draft.cancelReason || '').trim().slice(0, 300),
+    linkedPurchaseCodes: Array.isArray(draft.linkedPurchaseCodes) ? draft.linkedPurchaseCodes : [],
     updatedAt: serverTimestamp(),
-  };
+  });
   if (draft.id) {
-    await updateDoc(wsDoc(db, workspaceId, 'quote_drafts', id), payload);
+    await updateDoc(wsDoc(db, workspaceId, 'quote_drafts', id), mutableFields);
   } else {
-    await setDoc(wsDoc(db, workspaceId, 'quote_drafts', id), { ...payload, createdAt: serverTimestamp() });
+    await setDoc(wsDoc(db, workspaceId, 'quote_drafts', id), {
+      userId: user.uid,
+      ...mutableFields,
+      createdAt: serverTimestamp(),
+    });
   }
-  await logAudit(db, workspaceId, user, draft.companyId, role, 'PURCHASES', 'GUARDAR_COTIZACION', quoteCode, `${draft.title} ($${payload.totalUsd.toFixed(2)})`);
+  await logAudit(db, workspaceId, user, draft.companyId, role, 'PURCHASES', 'GUARDAR_COTIZACION', quoteCode, `${draft.title} ($${mutableFields.totalUsd.toFixed(2)})`);
   return id;
 }
 
@@ -1700,9 +1772,11 @@ export async function updateVendorInvoice(
   invId: string,
   patch: Partial<VendorInvoice>
 ): Promise<void> {
-  const clean: Record<string, unknown> = { ...patch, updatedAt: serverTimestamp() };
+  const clean: Record<string, unknown> = stripUndefinedDeep({ ...patch, updatedAt: serverTimestamp() });
   delete clean.id;
   delete clean.userId;
+  delete clean.companyId;
+  delete clean.createdAt;
   await updateDoc(wsDoc(db, workspaceId, 'vendor_invoices', invId), clean);
 }
 
@@ -1714,12 +1788,14 @@ export async function voidVendorInvoice(
   inv: VendorInvoice,
   reason: string
 ): Promise<void> {
+  const safeReason = reason.trim().length >= 3 ? reason.trim().slice(0, 240) : 'Anulada por Administración';
   await updateDoc(wsDoc(db, workspaceId, 'vendor_invoices', inv.id), {
     status: 'ANULADA',
-    voidReason: reason.trim(),
+    workflowStage: 'ANULADA',
+    voidReason: safeReason,
     updatedAt: serverTimestamp(),
   });
-  await logAudit(db, workspaceId, user, inv.companyId, role, 'FINANCE', 'ANULAR_CXP', inv.invoiceNumber, `Anulada CxP: ${reason}`);
+  await logAudit(db, workspaceId, user, inv.companyId, role, 'FINANCE', 'ANULAR_CXP', inv.invoiceNumber, `Anulada CxP: ${safeReason}`);
 }
 
 export async function registerVendorInvoicePayment(
@@ -1918,6 +1994,14 @@ export async function registerMachineryMovement(
   const controlNumber = `${prefix}-${company.shortName || 'KP'}-${String(Date.now()).slice(-5)}`;
   const actor = (user.displayName || user.email || 'Mantenimiento').slice(0, 100);
   const batch = writeBatch(db);
+  const mergedNotes = [
+    input.notes.trim(),
+    input.evidenceUrl?.trim() ? `Evidencia: ${input.evidenceUrl.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+    .slice(0, 300);
+
   batch.set(wsDoc(db, workspaceId, 'machinery_movements', makeSafeId('mmv')), {
     userId: user.uid,
     companyId: company.id,
@@ -1926,19 +2010,18 @@ export async function registerMachineryMovement(
     assetId: asset.id,
     assetCode: asset.code,
     assetDescription: asset.description,
-    originLocation: asset.currentLocation || 'Almacén',
-    destinationLocation: input.destinationLocation.trim(),
+    originLocation: (asset.currentLocation || 'Almacén').slice(0, 120),
+    destinationLocation: input.destinationLocation.trim().slice(0, 120),
     resultingStatus: input.resultingStatus,
-    transportName: input.transportName.trim(),
-    receiverName: input.receiverName.trim(),
+    transportName: input.transportName.trim().slice(0, 100),
+    receiverName: input.receiverName.trim().slice(0, 100),
     dispatcherName: actor,
-    reason: input.reason.trim(),
-    ...(input.evidenceUrl ? { evidenceUrl: input.evidenceUrl.trim() } : {}),
-    notes: input.notes.trim(),
+    reason: input.reason.trim().slice(0, 240),
+    notes: mergedNotes,
     createdAt: serverTimestamp(),
   });
   batch.update(wsDoc(db, workspaceId, 'machinery_assets', asset.id), {
-    currentLocation: input.destinationLocation.trim(),
+    currentLocation: input.destinationLocation.trim().slice(0, 120),
     status: input.resultingStatus,
     updatedAt: serverTimestamp(),
   });
@@ -1954,23 +2037,26 @@ export async function saveMachineryTechnician(
   tech: Partial<MachineryTechnician> & { companyId: string; fullName: string }
 ): Promise<void> {
   const id = tech.id || makeSafeId('mtec');
-  const payload = {
-    userId: user.uid,
+  const mutableFields = stripUndefinedDeep({
     companyId: tech.companyId,
-    fullName: tech.fullName.trim(),
-    phone: (tech.phone || '').trim(),
-    specialty: (tech.specialty || 'Mantenimiento Preventivo y Correctivo').trim(),
-    notes: (tech.notes || '').trim(),
+    fullName: tech.fullName.trim().slice(0, 100),
+    phone: (tech.phone || '').trim().slice(0, 40),
+    specialty: (tech.specialty || 'Mantenimiento Preventivo y Correctivo').trim().slice(0, 120),
+    notes: (tech.notes || '').trim().slice(0, 300),
     active: tech.active ?? true,
     availableWeekdays: tech.availableWeekdays?.length ? tech.availableWeekdays : [1, 2, 3, 4, 5],
     allowWeekends: Boolean(tech.allowWeekends),
-    printSymbol: tech.printSymbol || '●',
+    printSymbol: (tech.printSymbol || '●').slice(0, 6),
     updatedAt: serverTimestamp(),
-  };
+  });
   if (tech.id) {
-    await updateDoc(wsDoc(db, workspaceId, 'machinery_technicians', id), payload);
+    await updateDoc(wsDoc(db, workspaceId, 'machinery_technicians', id), mutableFields);
   } else {
-    await setDoc(wsDoc(db, workspaceId, 'machinery_technicians', id), { ...payload, createdAt: serverTimestamp() });
+    await setDoc(wsDoc(db, workspaceId, 'machinery_technicians', id), {
+      userId: user.uid,
+      ...mutableFields,
+      createdAt: serverTimestamp(),
+    });
   }
 }
 
@@ -2353,19 +2439,18 @@ export async function saveNoteTemplateConfig(
   const docId = `${tpl.companyId}_${tpl.templateType}`;
   const ref = wsDoc(db, workspaceId, 'note_templates', docId);
   const existing = await getDoc(ref);
-  const payload = {
-    userId: user.uid,
+  const mutableFields = stripUndefinedDeep({
     companyId: tpl.companyId,
     templateType: tpl.templateType,
-    customTitle: tpl.customTitle.trim(),
-    customSubtitle: tpl.customSubtitle.trim(),
-    headerNote: tpl.headerNote.trim(),
-    introText: tpl.introText.trim(),
-    legalClause: tpl.legalClause.trim(),
-    footerNote: tpl.footerNote.trim(),
-    signatureLeftLabel: tpl.signatureLeftLabel.trim(),
-    signatureCenterLabel: tpl.signatureCenterLabel.trim(),
-    signatureRightLabel: tpl.signatureRightLabel.trim(),
+    customTitle: tpl.customTitle.trim().slice(0, 120),
+    customSubtitle: tpl.customSubtitle.trim().slice(0, 160),
+    headerNote: tpl.headerNote.trim().slice(0, 300),
+    introText: tpl.introText.trim().slice(0, 600),
+    legalClause: tpl.legalClause.trim().slice(0, 800),
+    footerNote: tpl.footerNote.trim().slice(0, 300),
+    signatureLeftLabel: tpl.signatureLeftLabel.trim().slice(0, 80),
+    signatureCenterLabel: tpl.signatureCenterLabel.trim().slice(0, 80),
+    signatureRightLabel: tpl.signatureRightLabel.trim().slice(0, 80),
     logoPosition: tpl.logoPosition || 'LEFT',
     logoScale: Math.max(0.5, Math.min(2.0, Number(tpl.logoScale) || 1.0)),
     fontScale: Math.max(0.7, Math.min(1.5, Number(tpl.fontScale) || 1.0)),
@@ -2375,11 +2460,11 @@ export async function saveNoteTemplateConfig(
     showCodes: Boolean(tpl.showCodes),
     showSignatures: Boolean(tpl.showSignatures),
     updatedAt: serverTimestamp(),
-  };
+  });
   if (existing.exists()) {
-    await updateDoc(ref, payload);
+    await updateDoc(ref, mutableFields);
   } else {
-    await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+    await setDoc(ref, { userId: user.uid, ...mutableFields, createdAt: serverTimestamp() });
   }
   await logAudit(db, workspaceId, user, tpl.companyId, role, 'NOTE_EDITOR', 'GUARDAR_PLANTILLA', tpl.templateType, `Plantilla ${tpl.templateType} actualizada`);
 }
@@ -2450,8 +2535,8 @@ export async function publishMarketListing(
     availability: input.availability,
     coverageZones: vendor.coverageZones || [],
     searchTokens: tokens,
-    priceValidUntil: input.priceValidUntil || '',
-    ...(input.linkedProductId ? { linkedProductId: input.linkedProductId } : {}),
+    priceValidUntil: (input.priceValidUntil || '').trim().slice(0, 30),
+    ...(input.linkedProductId ? { sourceProductId: input.linkedProductId.trim().slice(0, 128) } : {}),
     active: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -2778,7 +2863,21 @@ export async function updateGenericWorkspaceRecord(
 ): Promise<void> {
   const clean = stripUndefinedDeep({ ...patch });
   delete clean.id;
+  delete clean.userId;
   delete clean.createdAt;
+  const immutableCompanyCollections = new Set([
+    'products',
+    'clients',
+    'delivery_notes',
+    'purchase_requests',
+    'client_dotations',
+    'vendor_invoices',
+    'special_services',
+    'special_service_inventory',
+  ]);
+  if (immutableCompanyCollections.has(collectionName)) {
+    delete clean.companyId;
+  }
   await updateDoc(wsDoc(db, workspaceId, collectionName, docId), {
     ...clean,
     updatedAt: serverTimestamp(),
@@ -3737,10 +3836,16 @@ export async function closeSpecialServiceWithReconciliation(
 ): Promise<void> {
   const actor = (user.displayName || user.email || 'Operaciones').slice(0, 100);
   const batch = writeBatch(db);
+  const trimmedNotes = notes.trim();
+  const mergedServiceNotes = [service.notes || '', trimmedNotes ? `[Cierre ${todayIso()}] ${trimmedNotes}` : '']
+    .filter(Boolean)
+    .join(' · ')
+    .slice(0, 400);
   batch.update(wsDoc(db, workspaceId, 'special_services', service.id), {
     status: 'COMPLETADO',
-    closedAt: todayIso(),
-    reconciliationNotes: notes.trim(),
+    returnClosed: true,
+    missingObservation: trimmedNotes.slice(0, 300),
+    notes: mergedServiceNotes,
     updatedAt: serverTimestamp(),
   });
 
@@ -3829,17 +3934,22 @@ export async function updatePurchaseRequestPaymentRefund(
     refundReason: string;
   }
 ): Promise<void> {
-  await updateDoc(wsDoc(db, workspaceId, 'purchase_requests', req.id), {
-    paymentMethod: payload.paymentMethod.trim(),
-    paymentBank: payload.paymentBank.trim(),
-    paymentReference: payload.paymentReference.trim(),
-    paymentDate: payload.paymentDate || todayIso(),
-    paidAmountUsd: Math.max(0, Number(payload.paidAmountUsd) || 0),
-    refundUsd: Math.max(0, Number(payload.refundUsd) || 0),
-    refundRef: payload.refundRef.trim(),
-    refundReason: payload.refundReason.trim(),
-    updatedAt: serverTimestamp(),
-  });
+  const refundAmount = Math.max(0, Number(payload.refundUsd) || 0);
+  await updateDoc(
+    wsDoc(db, workspaceId, 'purchase_requests', req.id),
+    stripUndefinedDeep({
+      paymentMethod: payload.paymentMethod.trim().slice(0, 40),
+      paymentBank: payload.paymentBank.trim().slice(0, 80),
+      paymentReference: payload.paymentReference.trim().slice(0, 120),
+      paymentDate: (payload.paymentDate || todayIso()).slice(0, 30),
+      paidAmountUsd: Math.max(0, Number(payload.paidAmountUsd) || 0),
+      refundAmountUsd: refundAmount,
+      refundReference: payload.refundRef.trim().slice(0, 120),
+      refundReason: payload.refundReason.trim().slice(0, 240),
+      ...(refundAmount > 0 ? { refundDate: todayIso() } : {}),
+      updatedAt: serverTimestamp(),
+    })
+  );
   await logAudit(
     db,
     workspaceId,
@@ -3944,12 +4054,8 @@ export async function sendPurchaseRequestToMarket(
     status: 'ENVIADA',
     vendorInvoiceNumber: '',
     vendorControlNumber: '',
-    notes: `Generada desde Orden de Compra ${req.requestCode}`,
+    notes: `Generada desde Orden de Compra ${req.requestCode}`.slice(0, 400),
     createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  batch.update(wsDoc(db, workspaceId, 'purchase_requests', req.id), {
-    marketOrderId: orderId,
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
@@ -3967,15 +4073,14 @@ export async function registerVendorInvoiceRefund(
   refundRef: string,
   refundReason: string
 ): Promise<void> {
-  const nextNet = Math.max(0, Number((inv.netPayableUsd - refundUsd).toFixed(2)));
-  const nextStatus: VendorInvoice['status'] =
-    inv.paidUsd >= nextNet && nextNet > 0 ? 'PAGADA' : inv.paidUsd > 0 ? 'ABONADA' : inv.status;
+  const safeRefund = Math.max(0, Number(((inv.refundUsd || 0) + refundUsd).toFixed(2)));
+  const noteSuffix = `Reintegro -$${refundUsd.toFixed(2)} (${refundRef.trim() || 'S/R'}): ${refundReason.trim()}`;
+  const mergedNotes = [inv.notes || '', noteSuffix].filter(Boolean).join(' · ').slice(0, 300);
   await updateDoc(wsDoc(db, workspaceId, 'vendor_invoices', inv.id), {
-    refundUsd: Number(((inv.refundUsd || 0) + refundUsd).toFixed(2)),
-    refundRef: refundRef.trim(),
-    refundReason: refundReason.trim(),
-    netPayableUsd: nextNet,
-    status: nextStatus,
+    refundUsd: safeRefund,
+    refundRef: refundRef.trim().slice(0, 120),
+    refundReason: refundReason.trim().slice(0, 240),
+    notes: mergedNotes,
     updatedAt: serverTimestamp(),
   });
   await logAudit(
@@ -4031,34 +4136,34 @@ export async function awardMarketRfqQuote(
   batch.update(doc(db, 'market_rfqs', rfq.id), {
     status: 'ADJUDICADA',
     awardedVendorId: quote.vendorId,
-    awardedVendorName: quote.vendorName,
     updatedAt: serverTimestamp(),
   });
   batch.update(doc(db, 'market_rfqs', rfq.id, 'quotes', quote.id), {
-    status: 'ADJUDICADA',
+    status: 'SELECCIONADA',
     updatedAt: serverTimestamp(),
   });
   batch.set(doc(db, 'market_orders', orderId), {
     orderCode,
     buyerWorkspaceId: workspaceId,
-    buyerName: company.name,
-    buyerRif: company.rif,
+    buyerName: company.name.slice(0, 120),
+    buyerRif: (company.rif || '').slice(0, 30),
     buyerPurchaseRequestId: ocId,
     vendorId: quote.vendorId,
     vendorOwnerUid: quote.vendorOwnerUid || '',
-    vendorName: quote.vendorName,
+    vendorName: quote.vendorName.slice(0, 120),
+    sourceRfqId: rfq.id,
     items: quote.items,
-    subtotalUsd: quote.subtotalUsd,
-    ivaUsd: quote.ivaUsd,
-    freightUsd: quote.freightUsd,
-    totalUsd: quote.totalUsd,
-    deliveryAddress: company.fiscalAddress,
-    deliveryMapsUrl: company.mapsUrl || '',
-    paymentTerms: quote.paymentTerms || 'CONTADO',
+    subtotalUsd: Math.max(0, Number(quote.subtotalUsd || 0)),
+    ivaUsd: Math.max(0, Number(quote.ivaUsd || 0)),
+    freightUsd: Math.max(0, Number(quote.freightUsd || 0)),
+    totalUsd: Math.max(0, Number(quote.totalUsd || 0)),
+    deliveryAddress: (company.fiscalAddress || '').slice(0, 250),
+    deliveryMapsUrl: (company.mapsUrl || '').slice(0, 350),
+    paymentTerms: (quote.paymentTerms || 'CONTADO').slice(0, 60),
     status: 'ENVIADA',
     vendorInvoiceNumber: '',
     vendorControlNumber: '',
-    notes: `Adjudicada desde licitación ${rfq.rfqCode || rfq.id}`,
+    notes: `Adjudicada desde licitación ${rfq.rfqCode || rfq.id}`.slice(0, 400),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -4066,13 +4171,13 @@ export async function awardMarketRfqQuote(
     userId: user.uid,
     companyId: company.id,
     requestCode: ocCode,
-    title: `Adjudicación RFQ ${rfq.rfqCode || ''} — ${rfq.title || ''}`.trim(),
+    title: `Adjudicación RFQ ${rfq.rfqCode || ''} — ${rfq.title || ''}`.trim().slice(0, 140),
     requesterName: (user.displayName || user.email || 'Compras').slice(0, 100),
     supplierId: quote.vendorId,
-    supplierName: quote.vendorName,
+    supplierName: quote.vendorName.slice(0, 120),
     urgency: 'ALTA',
-    status: 'APROBADA',
-    justification: `Adjudicada en Kálpe Market B2B (${orderCode}) · Entrega ${quote.deliveryDays} días`,
+    status: role === 'GERENCIA' ? 'APROBADA' : 'PENDIENTE',
+    justification: `Adjudicada en Kálpe Market B2B (${orderCode}) · Entrega ${quote.deliveryDays} días`.slice(0, 400),
     items: quote.items.map((it) => ({
       productId: '',
       sku: it.sku,
@@ -4082,12 +4187,14 @@ export async function awardMarketRfqQuote(
       unitCostUsd: it.unitPriceUsd,
       ivaPercent: it.includesIva ? 0 : 16,
     })),
-    subtotalUsd: quote.subtotalUsd,
-    ivaUsd: quote.ivaUsd,
+    subtotalUsd: Math.max(0, Number(quote.subtotalUsd || 0)),
+    ivaUsd: Math.max(0, Number(quote.ivaUsd || 0)),
     withholdingUsd,
-    totalUsd: Number((quote.totalUsd - withholdingUsd).toFixed(2)),
-    approverNotes: `Adjudicación automática Market (${orderCode})`,
-    marketOrderId: orderId,
+    totalUsd: Math.max(0, Number((quote.totalUsd - withholdingUsd).toFixed(2))),
+    aiRecommendation: '',
+    aiRecommendedSupplier: '',
+    aiDecisionScore: 0,
+    approverNotes: `Adjudicación Market (${orderCode})`.slice(0, 300),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -4122,7 +4229,7 @@ export async function syncMarketVendorPricesToErp(
   existingPrices: SupplierPriceEntry[]
 ): Promise<{ supplierName: string; syncedCount: number }> {
   // Ensure local Supplier exists
-  let localSupplier = existingSuppliers.find(
+  const localSupplier = existingSuppliers.find(
     (s) =>
       s.id === connection?.localSupplierId ||
       (s.rif && vendor.rif && s.rif.toUpperCase() === vendor.rif.toUpperCase()) ||
@@ -4131,24 +4238,25 @@ export async function syncMarketVendorPricesToErp(
   let supplierId = localSupplier?.id || '';
   if (!supplierId) {
     supplierId = makeSafeId('sup');
+    const safeRif = (vendor.rif || '').trim().toUpperCase();
     await setDoc(wsDoc(db, workspaceId, 'suppliers', supplierId), {
       userId: user.uid,
-      name: vendor.companyName,
-      rif: vendor.rif,
-      paymentTerms: vendor.paymentTerms || 'CONTADO',
+      name: vendor.companyName.slice(0, 120),
+      rif: (safeRif.length >= 4 ? safeRif : 'J-00000000-0').slice(0, 30),
+      paymentTerms: (vendor.paymentTerms || 'CONTADO').slice(0, 50),
       pricesIncludeIva: false,
-      minOrderUsd: vendor.minOrderUsd || 0,
+      minOrderUsd: Math.max(0, Number(vendor.minOrderUsd || 0)),
       logisticsMode: vendor.logisticsMode || 'DELIVERY_GRATIS',
-      fixedFreightUsd: vendor.fixedFreightUsd || 0,
-      corridor: (vendor.coverageZones || []).join(', '),
+      fixedFreightUsd: Math.max(0, Number(vendor.fixedFreightUsd || 0)),
+      corridor: (vendor.coverageZones || []).join(', ').slice(0, 80),
       distanceKm: 0,
       travelMinutes: 0,
-      phone: vendor.phone || '',
-      emails: vendor.emails || [],
-      address: vendor.address || '',
-      mapsUrl: vendor.mapsUrl || '',
-      latitude: vendor.latitude || 0,
-      longitude: vendor.longitude || 0,
+      phone: (vendor.phone || '').slice(0, 40),
+      emails: Array.isArray(vendor.emails) ? vendor.emails.slice(0, 10) : [],
+      address: (vendor.address || '').slice(0, 250),
+      mapsUrl: (vendor.mapsUrl || '').slice(0, 350),
+      latitude: Number(vendor.latitude || 0),
+      longitude: Number(vendor.longitude || 0),
       notes: 'Sincronizado desde Kálpe Market B2B',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -4176,28 +4284,32 @@ export async function syncMarketVendorPricesToErp(
     const existing = existingPrices.find(
       (p) => p.supplierId === supplierId && p.productSku.toUpperCase() === l.sku.toUpperCase()
     );
-    const entryId = existing?.id || makeSafeId('spr');
-    batch.set(
-      wsDoc(db, workspaceId, 'supplier_prices', entryId),
-      {
+    const mutableFields = {
+      productSku: l.sku.trim().toUpperCase().slice(0, 40),
+      productDescription: l.title.trim().slice(0, 160),
+      supplierId,
+      supplierName: vendor.companyName.trim().slice(0, 120),
+      unitPriceUsd: Math.max(0, finalPrice),
+      includesIva: Boolean(l.includesIva),
+      presentation: (l.uom || 'UND').trim().slice(0, 40),
+      notes: (
+        custom !== undefined
+          ? 'Precio VIP por SKU (Kálpe Market)'
+          : vipPct > 0
+            ? `Sincronizado Kálpe Market (-${vipPct}% VIP)`
+            : 'Sincronizado Kálpe Market B2B'
+      ).slice(0, 160),
+      updatedAt: serverTimestamp(),
+    };
+    if (existing?.id) {
+      batch.update(wsDoc(db, workspaceId, 'supplier_prices', existing.id), mutableFields);
+    } else {
+      batch.set(wsDoc(db, workspaceId, 'supplier_prices', makeSafeId('spr')), {
         userId: user.uid,
-        productSku: l.sku.toUpperCase(),
-        productDescription: l.title,
-        supplierId,
-        supplierName: vendor.companyName,
-        unitPriceUsd: finalPrice,
-        includesIva: Boolean(l.includesIva),
-        presentation: l.uom || 'UND',
-        notes:
-          custom !== undefined
-            ? 'Precio VIP por SKU (Kálpe Market)'
-            : vipPct > 0
-              ? `Sincronizado Kálpe Market (-${vipPct}% VIP)`
-              : 'Sincronizado Kálpe Market B2B',
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
+    }
     syncedCount++;
   }
   if (syncedCount > 0) {
@@ -4212,10 +4324,23 @@ export async function rateMarketOrderByBuyer(
   rating: number,
   notes: string
 ): Promise<void> {
-  await updateDoc(doc(db, 'market_orders', order.id), {
-    status: 'ENTREGADA',
-    buyerRating: Math.max(1, Math.min(5, Math.round(rating))),
-    buyerRatingNotes: notes.trim().slice(0, 240),
+  const orderRef = doc(db, 'market_orders', order.id);
+  // Step 1: If order is in dispatch or invoiced, transition status to ENTREGADA first (firestore.rules separates status transition & rating update)
+  if (order.status === 'EN_DESPACHO' || order.status === 'FACTURADA') {
+    await updateDoc(orderRef, {
+      status: 'ENTREGADA',
+      updatedAt: serverTimestamp(),
+    });
+  }
+  const mergedNotes = [order.notes || '', notes.trim() ? `Calificación (${rating}/5): ${notes.trim()}` : `Calificación comprador: ${rating}/5`]
+    .filter(Boolean)
+    .join(' · ')
+    .slice(0, 400);
+  // Step 2: Persist buyer confirmation & on-time boolean
+  await updateDoc(orderRef, {
+    buyerConfirmedAt: serverTimestamp(),
+    buyerRatingDeliveredOnTime: Math.round(rating) >= 4,
+    notes: mergedNotes,
     updatedAt: serverTimestamp(),
   });
 }
@@ -4226,7 +4351,7 @@ export async function rateMarketOrderPaymentByVendor(
   paymentRating: 'A_TIEMPO' | 'TARDE'
 ): Promise<void> {
   await updateDoc(doc(db, 'market_orders', order.id), {
-    vendorPaymentRating: paymentRating,
+    vendorRatingPaidOnTime: paymentRating === 'A_TIEMPO',
     updatedAt: serverTimestamp(),
   });
 }
@@ -4240,31 +4365,35 @@ export async function createMultiItemInterCompanyRequest(
   items: Array<{ product: Product; quantity: number }>,
   notes: string
 ): Promise<number> {
+  const validItems = items.filter((it) => it.quantity > 0);
+  if (validItems.length === 0) return 0;
   const requesterName = (user.displayName || user.email || 'Almacén').slice(0, 100);
-  const batch = writeBatch(db);
-  for (const { product, quantity } of items) {
-    if (quantity <= 0) continue;
-    batch.set(wsDoc(db, workspaceId, 'inter_company_requests', makeSafeId('icr')), {
-      userId: user.uid,
-      fromCompanyId: fromCompany.id,
-      fromCompanyName: fromCompany.name,
-      toCompanyId: toCompany.id,
-      toCompanyName: toCompany.name,
+  const requestCode = `ICR-${String(Date.now()).slice(-6)}`;
+  await setDoc(wsDoc(db, workspaceId, 'inter_company_requests', makeSafeId('icr')), {
+    userId: user.uid,
+    requestCode,
+    requestingCompanyId: toCompany.id,
+    requestingCompanyName: toCompany.name.slice(0, 120),
+    sourceCompanyId: fromCompany.id,
+    sourceCompanyName: fromCompany.name.slice(0, 120),
+    requesterName,
+    approverName: '',
+    status: 'PENDIENTE',
+    items: validItems.map(({ product, quantity }) => ({
       productId: product.id,
-      productSku: product.sku,
-      productDescription: product.description,
+      sku: product.sku,
+      description: product.description,
       uom: product.uom,
-      quantity,
-      unitCostUsd: product.averageCostUsd,
-      status: 'PENDIENTE',
-      requesterName,
-      notes: notes.trim(),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-  await batch.commit();
-  return items.length;
+      quantity: Number(quantity),
+      unitCostUsd: Number(product.averageCostUsd || 0),
+    })),
+    linkedDeliveryNoteId: '',
+    linkedDeliveryNoteCode: '',
+    notes: notes.trim().slice(0, 300),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return validItems.length;
 }
 
 export async function createBatchPayrollForSite(

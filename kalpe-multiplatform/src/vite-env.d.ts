@@ -20,7 +20,8 @@ interface Window {
   kalpeDesktop?: {
     platform: string;
     openExternal: (url: string) => Promise<void>;
-    print: () => Promise<void>;
+    print: () => Promise<boolean>;
+    printHtml?: (title: string, html: string) => Promise<{ ok: boolean; reason?: string }>;
   };
 }
 

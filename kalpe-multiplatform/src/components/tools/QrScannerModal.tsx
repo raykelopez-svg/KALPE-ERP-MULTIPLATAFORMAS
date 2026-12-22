@@ -15,7 +15,7 @@ import type {
   Worker,
   WorkspaceInviteCode,
 } from '../../lib/types';
-import { formatQty, formatUsd } from '../../lib/formatters';
+import { formatQty, formatUsd, printHtmlDocument } from '../../lib/formatters';
 
 interface QrScannerModalProps {
   open: boolean;
@@ -64,22 +64,45 @@ export function QrScannerModal({ open, snapshot, onClose, onNavigateModule }: Qr
 
   const startCamera = async () => {
     setCameraError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Este equipo Windows no expone acceso a cámara web. Puedes subir una imagen QR o usar un lector USB / búsqueda manual.');
+      return;
+    }
+    const attempts: MediaStreamConstraints[] = [
+      { video: { facingMode: { ideal: 'environment' } } },
+      { video: true },
+    ];
+    let stream: MediaStream | null = null;
+    let lastErr: unknown = null;
+    for (const constraints of attempts) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!stream) {
+      const name = String((lastErr as { name?: string })?.name || '');
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setCameraError('Permiso de cámara denegado en Windows. Actívalo en Configuración → Privacidad → Cámara o usa «Subir Imagen QR».');
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setCameraError('No se detectó ninguna webcam conectada en este PC. Puedes subir una imagen QR o escanear con lector USB en el campo manual.');
+      } else {
+        setCameraError('No se pudo activar la cámara en este equipo. Puedes subir una imagen QR o escribir/escanear el código abajo.');
+      }
+      return;
+    }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-      });
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
       setCameraActive(true);
-    } catch (e) {
-      setCameraError(
-        e instanceof Error
-          ? `No se pudo abrir la cámara (${e.message}). Puedes subir una imagen QR o buscar por código.`
-          : 'Cámara no disponible en este dispositivo.'
-      );
+    } catch {
+      stopCamera();
+      setCameraError('La cámara está ocupada por otra aplicación en Windows. Cierra otras apps de video o sube una imagen QR.');
     }
   };
 
@@ -508,16 +531,15 @@ export function QrLabelModal({ open, code, title, subtitle, qrPayload, onClose }
   if (!open) return null;
 
   const handlePrint = () => {
-    const win = window.open('', '_blank', 'width=420,height=480');
-    if (!win) return;
-    win.document.write(`<html><body style="font-family:sans-serif;text-align:center;padding:24px;">
-      <img src="${dataUrl}" style="width:200px;height:200px;" />
-      <h2 style="margin:8px 0 4px;font-family:monospace;">${code}</h2>
-      <div style="font-weight:bold;">${title}</div>
-      <div style="color:#555;font-size:12px;margin-top:4px;">${subtitle || ''}</div>
-      <script>window.onload = () => window.print();</script>
-    </body></html>`);
-    win.document.close();
+    printHtmlDocument(
+      `Etiqueta QR ${code}`,
+      `<div style="text-align:center;padding:24px;">
+        <img src="${dataUrl}" style="width:200px;height:200px;" alt="${code}" />
+        <h2 style="margin:8px 0 4px;font-family:monospace;">${code}</h2>
+        <div style="font-weight:bold;">${title}</div>
+        <div style="color:#555;font-size:12px;margin-top:4px;">${subtitle || ''}</div>
+      </div>`
+    );
   };
 
   return (

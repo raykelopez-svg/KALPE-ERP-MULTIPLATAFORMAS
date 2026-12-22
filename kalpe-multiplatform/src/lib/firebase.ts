@@ -194,7 +194,15 @@ export function getKalpeFirebase(): {
         config.databaseId
       );
     } catch {
-      cachedDb = getFirestore(cachedApp, config.databaseId);
+      try {
+        cachedDb = initializeFirestore(
+          cachedApp,
+          { ignoreUndefinedProperties: true },
+          config.databaseId
+        );
+      } catch {
+        cachedDb = getFirestore(cachedApp, config.databaseId);
+      }
     }
   }
 

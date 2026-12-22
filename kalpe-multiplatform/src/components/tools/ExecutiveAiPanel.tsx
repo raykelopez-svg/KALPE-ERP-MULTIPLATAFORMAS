@@ -18,7 +18,7 @@ import {
   streamExecutiveBriefing,
   type UserEnergyLevel,
 } from '../../lib/aiService';
-import { todayIso } from '../../lib/formatters';
+import { printHtmlDocument, todayIso } from '../../lib/formatters';
 
 interface Props {
   snapshot: ErpSnapshot;
@@ -157,20 +157,17 @@ export const ExecutiveAiPanel: React.FC<Props> = ({ snapshot, onNotify, compact 
 
   const printAiBriefWindow = () => {
     if (!aiOutput) return;
-    const win = window.open('', '_blank', 'width=900,height=720');
-    if (!win) {
-      onNotify?.('Permite ventanas emergentes para imprimir el informe IA.', 'error');
-      return;
-    }
     const escaped = aiOutput
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/\n/g, '<br/>');
-    win.document.write(
-      `<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>Briefing IA — ${company?.shortName || 'Kalpe'}</title><style>body{font-family:'Plus Jakarta Sans',system-ui,sans-serif;padding:28px 36px;color:#111827;line-height:1.55;}h1{color:#1B365D;border-bottom:2px solid #1B365D;padding-bottom:8px;font-size:18px;}</style></head><body><h1>Asesor Gerencial IA — ${company?.name || 'Kalpe'} (${todayIso()})</h1><p><strong>Modo:</strong> ${activeModeMeta.label} · <strong>Energía:</strong> ${aiEnergy} · <strong>Tasa BCV:</strong> Bs. ${bcvRate.toFixed(2)}</p><div>${escaped}</div><script>window.onload=()=>window.print();</script></body></html>`
+    printHtmlDocument(
+      `Briefing IA — ${company?.shortName || 'Kalpe'}`,
+      `<h1 style="color:#1B365D;border-bottom:2px solid #1B365D;padding-bottom:8px;font-size:18px;">Asesor Gerencial IA — ${company?.name || 'Kalpe'} (${todayIso()})</h1>
+       <p><strong>Modo:</strong> ${activeModeMeta.label} · <strong>Energía:</strong> ${aiEnergy} · <strong>Tasa BCV:</strong> Bs. ${bcvRate.toFixed(2)}</p>
+       <div style="line-height:1.55;">${escaped}</div>`
     );
-    win.document.close();
   };
 
   return (

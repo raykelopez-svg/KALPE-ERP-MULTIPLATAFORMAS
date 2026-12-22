@@ -388,11 +388,12 @@ export async function hashWorkspacePinSha256(workspaceId: string, rawPin: string
 }
 
 // ---------- GEO & MAPS HELPERS ----------
-export async function getCurrentBrowserPosition(timeoutMs = 9000): Promise<{ lat: number; lng: number }> {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    throw new Error('Geolocalización no disponible en este navegador o dispositivo.');
-  }
+function requestGeoOnce(options: PositionOptions): Promise<{ lat: number; lng: number }> {
   return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      reject(new Error('Geolocalización no disponible.'));
+      return;
+    }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         resolve({
@@ -400,18 +401,94 @@ export async function getCurrentBrowserPosition(timeoutMs = 9000): Promise<{ lat
           lng: Number(pos.coords.longitude.toFixed(6)),
         });
       },
-      (err) => {
-        const msg =
-          err.code === 1
-            ? 'Permiso de ubicación denegado. Activa el GPS/ubicación en tu navegador.'
-            : err.code === 3
-            ? 'Tiempo agotado obteniendo señal GPS. Verifica tu ubicación e intenta de nuevo.'
-            : 'No se pudo obtener la ubicación GPS actual.';
-        reject(new Error(msg));
-      },
-      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 15000 }
+      (err) => reject(err),
+      options
     );
   });
+}
+
+async function fetchApproxIpPosition(timeoutMs = 4500): Promise<{ lat: number; lng: number } | null> {
+  const endpoints = [
+    { url: 'https://ipwho.is/', parse: (d: Record<string, unknown>) => ({ lat: Number(d.latitude), lng: Number(d.longitude) }) },
+    { url: 'https://ipapi.co/json/', parse: (d: Record<string, unknown>) => ({ lat: Number(d.latitude), lng: Number(d.longitude) }) },
+  ];
+  for (const ep of endpoints) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(ep.url, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const data = (await res.json()) as Record<string, unknown>;
+      const parsed = ep.parse(data);
+      if (
+        Number.isFinite(parsed.lat) &&
+        Number.isFinite(parsed.lng) &&
+        (parsed.lat !== 0 || parsed.lng !== 0) &&
+        parsed.lat >= -90 &&
+        parsed.lat <= 90 &&
+        parsed.lng >= -180 &&
+        parsed.lng <= 180
+      ) {
+        return {
+          lat: Number(parsed.lat.toFixed(6)),
+          lng: Number(parsed.lng.toFixed(6)),
+        };
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
+export async function getCurrentBrowserPosition(
+  timeoutMs = 7000,
+  fallbackCoords?: { lat?: number; lng?: number } | null
+): Promise<{ lat: number; lng: number; source?: 'GPS' | 'NETWORK' | 'FALLBACK' }> {
+  // 1. Native GPS / High Accuracy
+  try {
+    const pos = await requestGeoOnce({
+      enableHighAccuracy: true,
+      timeout: Math.min(timeoutMs, 6000),
+      maximumAge: 30000,
+    });
+    return { ...pos, source: 'GPS' };
+  } catch {
+    // 2. Low-accuracy / Wi-Fi system location
+    try {
+      const pos = await requestGeoOnce({
+        enableHighAccuracy: false,
+        timeout: 4500,
+        maximumAge: 120000,
+      });
+      return { ...pos, source: 'GPS' };
+    } catch {
+      // 3. Windows desktop Electron lacks Google Geolocation API key -> fallback to IP network geolocation
+      const ipPos = await fetchApproxIpPosition(4500);
+      if (ipPos) {
+        return { ...ipPos, source: 'NETWORK' };
+      }
+      // 4. Company warehouse saved coordinates fallback
+      if (
+        fallbackCoords &&
+        typeof fallbackCoords.lat === 'number' &&
+        typeof fallbackCoords.lng === 'number' &&
+        Number.isFinite(fallbackCoords.lat) &&
+        Number.isFinite(fallbackCoords.lng) &&
+        (fallbackCoords.lat !== 0 || fallbackCoords.lng !== 0)
+      ) {
+        return {
+          lat: Number(fallbackCoords.lat.toFixed(6)),
+          lng: Number(fallbackCoords.lng.toFixed(6)),
+          source: 'FALLBACK',
+        };
+      }
+      throw new Error(
+        'Windows no devolvió señal GPS automática. Puedes hacer clic directo sobre el mapa o pegar un enlace de Google Maps.'
+      );
+    }
+  }
 }
 
 export function distanceKmHaversine(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -862,19 +939,19 @@ export function wrapDocumentHtml(
   `;
 }
 
-function openPrintWindow(title: string, bodyHtml: string): void {
-  const win = window.open('', '_blank', 'width=960,height=780');
-  if (!win) {
-    window.print();
-    return;
-  }
-  win.document.write(`<!doctype html>
+export function printHtmlDocument(title: string, bodyHtml: string): void {
+  const safeTitle = title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const trimmed = bodyHtml.trimStart();
+  const isFullDoc = /^<!doctype\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed);
+  const fullHtml = isFullDoc
+    ? bodyHtml
+    : `<!doctype html>
   <html lang="es">
   <head>
     <meta charset="utf-8" />
-    <title>${title}</title>
+    <title>${safeTitle}</title>
     <style>
-      body { margin: 0; padding: 26px 32px; background: #fff; }
+      body { margin: 0; padding: 26px 32px; background: #fff; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #111827; }
       table { width:100%; border-collapse:collapse; margin-top:10px; font-size:0.92em; }
       th { background:#1B365D; color:#fff; text-align:left; padding:7px 8px; }
       td { padding:6px 8px; border-bottom:1px solid #D0D5DD; vertical-align:top; }
@@ -882,9 +959,75 @@ function openPrintWindow(title: string, bodyHtml: string): void {
       @media print { body { padding: 10px; } }
     </style>
   </head>
-  <body>${bodyHtml}<script>window.onload = () => { window.print(); };</script></body>
-  </html>`);
+  <body>${bodyHtml}</body>
+  </html>`;
+
+  const cleanForElectron = fullHtml.replace(
+    /<script>\s*window\.onload\s*=\s*\(\)\s*=>\s*\{?\s*window\.print\(\);?\s*\}?;?\s*<\/script>/gi,
+    ''
+  );
+
+  // 1. Native Windows/macOS Desktop Electron print/PDF bridge (zero popup blocking, full logo/table support)
+  if (typeof window !== 'undefined' && window.kalpeDesktop?.printHtml) {
+    void window.kalpeDesktop.printHtml(title, cleanForElectron).then((res) => {
+      if (!res?.ok) {
+        printViaHiddenIframe(cleanForElectron);
+      }
+    }).catch(() => {
+      printViaHiddenIframe(cleanForElectron);
+    });
+    return;
+  }
+
+  // 2. Web / PWA: open print window with hidden-iframe fallback if popups are blocked
+  const win = window.open('', '_blank', 'width=960,height=780');
+  if (!win) {
+    printViaHiddenIframe(cleanForElectron);
+    return;
+  }
+  const hasOnloadPrint = /window\.print\(\)/i.test(fullHtml);
+  win.document.write(
+    hasOnloadPrint
+      ? fullHtml
+      : fullHtml.replace('</body>', '<script>window.onload = () => { window.print(); };</script></body>')
+  );
   win.document.close();
+}
+
+function printViaHiddenIframe(fullHtml: string): void {
+  if (typeof document === 'undefined') return;
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+  const doc = iframe.contentWindow?.document;
+  if (!doc) {
+    document.body.removeChild(iframe);
+    window.print();
+    return;
+  }
+  doc.open();
+  doc.write(fullHtml);
+  doc.close();
+  setTimeout(() => {
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } catch {
+      window.print();
+    }
+    setTimeout(() => {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    }, 4000);
+  }, 300);
+}
+
+function openPrintWindow(title: string, bodyHtml: string): void {
+  printHtmlDocument(title, bodyHtml);
 }
 
 export function printDeliveryNoteDocument(

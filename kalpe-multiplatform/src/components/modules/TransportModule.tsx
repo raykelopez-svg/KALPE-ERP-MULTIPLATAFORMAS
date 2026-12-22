@@ -51,6 +51,7 @@ import {
   resolveGoogleMapsCoordsFromText,
   todayIso,
 } from '../../lib/formatters';
+import { getRoleCapabilities } from '../../lib/permissions';
 import {
   ConfirmDialog,
   EmptyState,
@@ -386,18 +387,37 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     return `GPS ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   };
 
+  const roleCaps = useMemo(
+    () => getRoleCapabilities(snapshot.workspace, user.uid, role),
+    [snapshot.workspace, user.uid, role]
+  );
+
+  const companyFallbackCoords = useMemo(() => {
+    const parsed = company?.mapsUrl ? resolveGoogleMapsCoordsFromText(company.mapsUrl) : null;
+    const lat = hasRealCoords(company?.latitude, company?.longitude) ? company!.latitude! : parsed?.lat || 0;
+    const lng = hasRealCoords(company?.latitude, company?.longitude) ? company!.longitude! : parsed?.lng || 0;
+    return hasRealCoords(lat, lng) ? { lat, lng } : undefined;
+  }, [company?.latitude, company?.longitude, company?.mapsUrl]);
+
   const snapOriginToCurrentGps = async (silent = false) => {
     setOriginGpsBusy(true);
     setGpsErrorBanner('');
     try {
-      const pos = await getCurrentBrowserPosition();
+      const pos = await getCurrentBrowserPosition(8000, companyFallbackCoords);
+      const isApprox = pos.source !== 'GPS';
       const addr = await reverseGeocodeAddress(pos.lat, pos.lng);
       setOriginMode('GPS');
       setOriginLat(pos.lat);
       setOriginLng(pos.lng);
       setOriginAddress(addr);
-      setOriginName('Mi Ubicación GPS Actual');
-      if (!silent) onNotify(`Origen fijado en tu ubicación GPS actual: ${addr}`);
+      setOriginName(isApprox ? 'Ubicación Aproximada (Red/Sede)' : 'Mi Ubicación GPS Actual');
+      if (!silent) {
+        onNotify(
+          isApprox
+            ? `Origen fijado por red/sede (PC sin GPS nativo): ${addr}`
+            : `Origen fijado en tu ubicación GPS actual: ${addr}`
+        );
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Permiso de ubicación GPS denegado o no disponible.';
       setGpsErrorBanner(msg);
@@ -867,12 +887,17 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const captureSingleGpsForTrip = async (trip: TransportTrip) => {
     setCapturingGps(true);
     try {
-      const pos = await getCurrentBrowserPosition();
+      const pos = await getCurrentBrowserPosition(8000, companyFallbackCoords);
+      const isApprox = pos.source !== 'GPS';
       const addr = await reverseGeocodeAddress(pos.lat, pos.lng);
       const stamp = `${todayIso()} ${nowTimeHm()}`;
       await updateTransportTripDriverLocation(db, wsId, trip.id, pos.lat, pos.lng, addr, stamp);
       setSelectedTripId(trip.id);
-      onNotify(`Ubicación GPS actualizada para ${trip.tripCode}: ${addr}`);
+      onNotify(
+        isApprox
+          ? `Ubicación aproximada registrada para ${trip.tripCode}: ${addr}`
+          : `Ubicación GPS actualizada para ${trip.tripCode}: ${addr}`
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'No se pudo obtener la señal GPS actual.', 'error');
     } finally {
@@ -887,70 +912,92 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       onNotify(`GPS en tiempo real detenido para ${trip.tripCode}.`);
       return;
     }
-    if (!navigator.geolocation) {
-      onNotify('Este navegador o dispositivo no soporta seguimiento GPS en tiempo real.', 'error');
-      return;
-    }
     setSelectedTripId(trip.id);
-    setLiveGpsBanner(`Conectando señal GPS en vivo para ${trip.tripCode}...`);
+    setLiveGpsBanner(`Conectando señal de ubicación para ${trip.tripCode}...`);
     setLiveTripId(trip.id);
-    onNotify(`Transmitiendo GPS en tiempo real para ${trip.tripCode}.`);
+    onNotify(`Transmitiendo ubicación para ${trip.tripCode}.`);
   };
 
   useEffect(() => {
     if (!liveTripId || !wsId) return;
-    if (!navigator.geolocation) {
-      setLiveTripId(null);
-      return;
-    }
     let cancelled = false;
-    const watchId = navigator.geolocation.watchPosition(
-      async (pos) => {
+    let watchId: number | null = null;
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+
+    const pushCoords = async (lat: number, lng: number, approximate: boolean) => {
+      if (cancelled) return;
+      const nowMs = Date.now();
+      const movedKm =
+        lastPushRef.current.syncAt > 0
+          ? distanceKmHaversine(lastPushRef.current.lat, lastPushRef.current.lng, lat, lng)
+          : 999;
+      if (nowMs - lastPushRef.current.syncAt < 6000 && movedKm < 0.015) return;
+      let addr = lastPushRef.current.address;
+      if (!addr || movedKm >= 0.06 || nowMs - lastPushRef.current.geoAt >= 25000) {
+        addr = await reverseGeocodeAddress(lat, lng);
         if (cancelled) return;
-        const nowMs = Date.now();
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        const movedKm =
-          lastPushRef.current.syncAt > 0
-            ? distanceKmHaversine(lastPushRef.current.lat, lastPushRef.current.lng, lat, lng)
-            : 999;
-        if (nowMs - lastPushRef.current.syncAt < 6000 && movedKm < 0.015) return;
-        let addr = lastPushRef.current.address;
-        if (!addr || movedKm >= 0.06 || nowMs - lastPushRef.current.geoAt >= 25000) {
-          addr = await reverseGeocodeAddress(lat, lng);
-          if (cancelled) return;
-          lastPushRef.current.address = addr;
-          lastPushRef.current.geoAt = nowMs;
-        }
-        lastPushRef.current.lat = lat;
-        lastPushRef.current.lng = lng;
-        lastPushRef.current.syncAt = nowMs;
-        const stamp = `${todayIso()} ${nowTimeHm()}`;
-        setLiveGpsBanner(`GPS en vivo (${lat.toFixed(5)}, ${lng.toFixed(5)}) · ${addr}`);
+        lastPushRef.current.address = addr;
+        lastPushRef.current.geoAt = nowMs;
+      }
+      lastPushRef.current.lat = lat;
+      lastPushRef.current.lng = lng;
+      lastPushRef.current.syncAt = nowMs;
+      const stamp = `${todayIso()} ${nowTimeHm()}`;
+      setLiveGpsBanner(
+        `${approximate ? 'Ubicación aprox. (Red/Sede)' : 'GPS en vivo'} (${lat.toFixed(5)}, ${lng.toFixed(5)}) · ${addr}`
+      );
+      try {
+        await updateTransportTripDriverLocation(db, wsId, liveTripId, lat, lng, addr, stamp);
+      } catch {
+        // Retry on next tick
+      }
+    };
+
+    const startNetworkFallback = () => {
+      if (cancelled || fallbackTimer) return;
+      const runOnce = async () => {
         try {
-          await updateTransportTripDriverLocation(db, wsId, liveTripId, lat, lng, addr, stamp);
+          const pos = await getCurrentBrowserPosition(8000, companyFallbackCoords);
+          await pushCoords(pos.lat, pos.lng, pos.source !== 'GPS');
         } catch {
-          // Retry on next GPS tick
+          if (!cancelled) {
+            setLiveGpsBanner('PC sin sensor GPS activo. Usa "Marcar GPS" o selecciona un punto en el mapa.');
+          }
         }
-      },
-      (err) => {
-        if (cancelled) return;
-        setLiveTripId(null);
-        setLiveGpsBanner('');
-        onNotify(
-          err.code === 1
-            ? 'Permiso de ubicación denegado. Autoriza la ubicación en tu equipo para transmitir en tiempo real.'
-            : 'Señal GPS interrumpida en tiempo real.',
-          'error'
-        );
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 3000 }
-    );
+      };
+      void runOnce();
+      fallbackTimer = setInterval(() => void runOnce(), 30000);
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          void pushCoords(lat, lng, false);
+        },
+        () => {
+          if (cancelled) return;
+          if (watchId !== null && navigator.geolocation) {
+            navigator.geolocation.clearWatch(watchId);
+            watchId = null;
+          }
+          startNetworkFallback();
+        },
+        { enableHighAccuracy: false, timeout: 12000, maximumAge: 10000 }
+      );
+    } else {
+      startNetworkFallback();
+    }
+
     return () => {
       cancelled = true;
-      navigator.geolocation.clearWatch(watchId);
+      if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+      }
+      if (fallbackTimer) clearInterval(fallbackTimer);
     };
-  }, [liveTripId, wsId, db, onNotify]);
+  }, [liveTripId, wsId, db, companyFallbackCoords]);
 
   useEffect(() => {
     if (!liveTripId) return;
@@ -1521,7 +1568,7 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                         </button>
                       </>
                     )}
-                    {(t.status === 'PROGRAMADO' || t.status === 'COMPLETADO' || t.status === 'CANCELADO') && (
+                    {roleCaps.canDeleteTransport && (t.status === 'PROGRAMADO' || t.status === 'COMPLETADO' || t.status === 'CANCELADO') && (
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(t)}

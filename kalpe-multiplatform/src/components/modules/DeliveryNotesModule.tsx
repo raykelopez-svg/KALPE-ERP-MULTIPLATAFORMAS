@@ -45,6 +45,7 @@ import {
   printDeliveryNoteDocument,
   todayIso,
 } from '../../lib/formatters';
+import { formatFirestoreError } from '../../lib/permissions';
 import {
   ConfirmDialog,
   EmptyState,
@@ -1283,10 +1284,12 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
         onCancel={() => setDelSs(null)}
         onConfirm={() => {
           if (!delSs) return;
-          void deleteGenericWorkspaceRecord(db, wsId, 'special_services', delSs.id).then(() => {
-            onNotify('Servicio especial eliminado.');
-            setDelSs(null);
-          });
+          void deleteGenericWorkspaceRecord(db, wsId, 'special_services', delSs.id)
+            .then(() => {
+              onNotify('Servicio especial eliminado.');
+              setDelSs(null);
+            })
+            .catch((err) => onNotify(formatFirestoreError(err), 'error'));
         }}
       />
 

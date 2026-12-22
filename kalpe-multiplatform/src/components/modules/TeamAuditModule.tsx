@@ -55,6 +55,7 @@ import {
   normalizeSearch,
   resolveCustomRolesList,
 } from '../../lib/formatters';
+import { formatFirestoreError } from '../../lib/permissions';
 import {
   CompanyLogoBadge,
   ConfirmDialog,
@@ -495,7 +496,7 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                         <button type="button" onClick={() => openApproveModal(r)} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-3 py-1.5 font-bold text-white">
                           <CheckCircle2 className="h-3.5 w-3.5" /> Aprobar + Credencial
                         </button>
-                        <button type="button" onClick={() => void rejectAccessRequest(db, r.id, 'Rechazado por Gerencia').then(() => onNotify('Solicitud rechazada.'))} className="flex items-center gap-1 rounded-lg bg-kalpe-crimson px-3 py-1.5 font-bold text-white">
+                        <button type="button" onClick={() => void rejectAccessRequest(db, r.id, 'Rechazado por Gerencia').then(() => onNotify('Solicitud rechazada.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="flex items-center gap-1 rounded-lg bg-kalpe-crimson px-3 py-1.5 font-bold text-white">
                           <XCircle className="h-3.5 w-3.5" /> Rechazar
                         </button>
                       </div>
@@ -528,7 +529,7 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       <button type="button" onClick={() => { void navigator.clipboard.writeText(c.code); onNotify(`Código ${c.code} copiado.`); }} className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2 py-1"><Copy className="h-3 w-3" /> Copiar</button>
                       <button type="button" onClick={() => setQrCodeItem(c)} className="flex items-center gap-1 rounded-lg border border-kalpe-border px-2 py-1"><QrCode className="h-3 w-3" /> QR</button>
-                      <button type="button" onClick={() => void toggleInviteCodeActive(db, c.code, !c.active).then(() => onNotify(c.active ? 'Código pausado.' : 'Código reactivado.'))} className="rounded-lg border border-kalpe-border px-2 py-1">{c.active ? 'Pausar' : 'Activar'}</button>
+                      <button type="button" onClick={() => void toggleInviteCodeActive(db, c.code, !c.active).then(() => onNotify(c.active ? 'Código pausado.' : 'Código reactivado.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))} className="rounded-lg border border-kalpe-border px-2 py-1">{c.active ? 'Pausar' : 'Activar'}</button>
                       <button type="button" onClick={() => setDeleteCodeTarget(c)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3 w-3" /></button>
                     </div>
                   </div>
@@ -559,14 +560,14 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     <select
                       value={m.role}
                       disabled={m.isOwner}
-                      onChange={(e) => void updateWorkspaceMemberRole(db, wsId, m.uid, e.target.value).then(() => onNotify('Rol actualizado.'))}
+                      onChange={(e) => void updateWorkspaceMemberRole(db, wsId, m.uid, e.target.value).then(() => onNotify('Rol actualizado.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                       className="rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-[11px]"
                     >
                       {allRoleOptions.map((br) => <option key={br.code} value={br.code}>{br.code}</option>)}
                     </select>
                     <select
                       value={m.companyId}
-                      onChange={(e) => void assignWorkspaceMemberCompany(db, wsId, m.uid, e.target.value).then(() => onNotify('Empresa asignada.'))}
+                      onChange={(e) => void assignWorkspaceMemberCompany(db, wsId, m.uid, e.target.value).then(() => onNotify('Empresa asignada.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                       className="rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-[11px]"
                     >
                       <option value="">Todas</option>
@@ -681,7 +682,7 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     </div>
                     <button
                       type="button"
-                      onClick={() => void unblockWorkspaceUser(db, wsId, b.uid || null, b.email || null).then(() => onNotify('Usuario desbloqueado.'))}
+                      onClick={() => void unblockWorkspaceUser(db, wsId, b.uid || null, b.email || null).then(() => onNotify('Usuario desbloqueado.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                       className="rounded-lg border border-kalpe-emerald/60 bg-kalpe-surface px-3 py-1.5 font-bold text-kalpe-emerald"
                     >
                       Desbloquear
@@ -708,7 +709,7 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 disabled={matrixRole === 'GERENCIA' || busy}
                 onClick={() => {
                   const def = BUILTIN_ROLE_DEFAULT_MODULE_CODES[matrixRole] || Object.values(MODULE_CODE_MAP);
-                  void updateWorkspaceRolePermissions(db, wsId, matrixRole, def).then(() => onNotify(`Permisos base restaurados para ${matrixRole}.`));
+                  void updateWorkspaceRolePermissions(db, wsId, matrixRole, def).then(() => onNotify(`Permisos base restaurados para ${matrixRole}.`)).catch((err) => onNotify(formatFirestoreError(err), 'error'));
                 }}
                 className="rounded-xl border border-kalpe-border px-3 py-1.5 text-[11px] font-bold disabled:opacity-50"
               >
@@ -1037,7 +1038,7 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         onNotify={onNotify}
       />
 
-      <ConfirmDialog open={Boolean(deleteCodeTarget)} title={`Eliminar código ${deleteCodeTarget?.code || ''}`} message="Los usuarios ya no podrán usarlo para solicitar ingreso." danger busy={busy} onCancel={() => setDeleteCodeTarget(null)} onConfirm={() => { if (!deleteCodeTarget) return; setBusy(true); void deleteInviteCode(db, deleteCodeTarget.code).then(() => { onNotify('Código eliminado.'); setDeleteCodeTarget(null); }).finally(() => setBusy(false)); }} />
+      <ConfirmDialog open={Boolean(deleteCodeTarget)} title={`Eliminar código ${deleteCodeTarget?.code || ''}`} message="Los usuarios ya no podrán usarlo para solicitar ingreso." danger busy={busy} onCancel={() => setDeleteCodeTarget(null)} onConfirm={() => { if (!deleteCodeTarget) return; setBusy(true); void deleteInviteCode(db, deleteCodeTarget.code).then(() => { onNotify('Código eliminado.'); setDeleteCodeTarget(null); }).catch((err) => onNotify(formatFirestoreError(err), 'error')).finally(() => setBusy(false)); }} />
 
       <ConfirmDialog
         open={Boolean(confirmSecurityAction)}

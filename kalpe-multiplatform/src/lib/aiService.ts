@@ -118,12 +118,48 @@ Combina de forma ultra-ejecutiva y ordenada:
 - [3 IDEAS FRESCAS DE ALTO IMPACTO] Postura contraria + Playbook práctico + Lo que nadie ve.
 Evita tablas Markdown complejas; usa encabezados cortos y viñetas limpias.`;
 
+function formatAiError(err: unknown): Error {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+  if (lower.includes('appid') || lower.includes('app-id') || lower.includes('no-app-id')) {
+    return new Error(
+      'Falta configurar el Web App ID de Firebase (VITE_FIREBASE_APP_ID) para activar el Asesor IA en Windows. Agrégalo en GitHub Secrets o en la configuración de conexión.'
+    );
+  }
+  if (lower.includes('api_key') || lower.includes('api key') || lower.includes('referer') || lower.includes('blocked')) {
+    return new Error(
+      'La clave Web de Firebase tiene restricciones que bloquean Gemini en escritorio. Verifica que VITE_FIREBASE_API_KEY permita la API Firebase AI Logic sin restricción exclusiva de Android.'
+    );
+  }
+  if (lower.includes('app-check') || lower.includes('appcheck') || lower.includes('401') || lower.includes('403')) {
+    return new Error(
+      'Firebase AI Logic rechazó la solicitud en Windows por App Check o permisos de clave. Verifica que App Check para Firebase AI Logic no esté forzado sin token de escritorio.'
+    );
+  }
+  if (lower.includes('quota') || lower.includes('429') || lower.includes('resource_exhausted')) {
+    return new Error('El Asesor IA alcanzó temporalmente el límite de consultas. Espera unos segundos e intenta de nuevo.');
+  }
+  if (lower.includes('network') || lower.includes('failed to fetch') || lower.includes('offline')) {
+    return new Error('Sin conexión a internet para consultar al Asesor IA. Verifica tu red e intenta nuevamente.');
+  }
+  return new Error(raw || 'No se pudo obtener respuesta de Gemini IA.');
+}
+
 function requireAi() {
   const fb = getKalpeFirebase();
   if (!fb) {
     throw new Error('Firebase no está inicializado para ejecutar Asesoría IA.');
   }
-  return getAI(fb.app, { backend: new GoogleAIBackend() });
+  if (!fb.app.options.appId) {
+    throw new Error(
+      'Falta el Web App ID de Firebase (VITE_FIREBASE_APP_ID) en este ejecutable de Windows para conectar con Gemini IA. Configúralo en GitHub Secrets.'
+    );
+  }
+  try {
+    return getAI(fb.app, { backend: new GoogleAIBackend() });
+  } catch (err) {
+    throw formatAiError(err);
+  }
 }
 
 function cleanJsonBlock(raw: string): string {
@@ -145,9 +181,7 @@ async function runWithFallback<T>(
       lastError = err;
     }
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error('No se pudo obtener respuesta de Gemini IA.');
+  throw formatAiError(lastError);
 }
 
 export async function prepareAttachedAiDocument(file: File): Promise<AttachedAiDocument> {

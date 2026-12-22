@@ -11,7 +11,8 @@ import {
   finalizeWorkerLoan,
   rejectInterCompanyRequest,
 } from '../../lib/erpService';
-import { formatQty, formatUsd, normalizeSearch, resolveCompanyLogoSrc, todayIso } from '../../lib/formatters';
+import { formatQty, formatUsd, normalizeSearch, printHtmlDocument, resolveCompanyLogoSrc, todayIso } from '../../lib/formatters';
+import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
   EmptyState,
   Field,
@@ -262,13 +263,7 @@ export const GroupLoansModule: React.FC<Props> = ({ db, user, role, snapshot, on
       <div style="text-align:right;margin-top:12px;font-size:14px;font-weight:800;">Total Valor Transferido: ${formatUsd(totalUsd)}</div>
       <div class="sigs"><div class="sigline">Entregado por (${req.sourceCompanyName})</div><div class="sigline">Aprobado por Gerencia</div><div class="sigline">Recibido por (${req.requestingCompanyName})</div></div>
       <script>window.onload=()=>window.print();</script></body></html>`;
-    const win = window.open('', '_blank', 'width=860,height=680');
-    if (win) {
-      win.document.write(html);
-      win.document.close();
-    } else {
-      window.print();
-    }
+    printHtmlDocument(`Nota Interna ${req.requestCode}`, html);
   };
 
   return (
@@ -357,12 +352,12 @@ export const GroupLoansModule: React.FC<Props> = ({ db, user, role, snapshot, on
                   {l.notes && <div className="text-[11px] text-kalpe-inkMuted">{l.notes}</div>}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {l.status === 'PENDIENTE' && (
+                  {l.status === 'PENDIENTE' && getRoleCapabilities(snapshot.workspace, user.uid, role).canManageWorkerLoans && (
                     <>
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void decideWorkerLoan(db, wsId, user, role, l, 'ACTIVO').then(() => onNotify('Préstamo aprobado.'))}
+                        onClick={() => void decideWorkerLoan(db, wsId, user, role, l, 'ACTIVO').then(() => onNotify('Préstamo aprobado.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                         className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" /> Aprobar
@@ -370,18 +365,18 @@ export const GroupLoansModule: React.FC<Props> = ({ db, user, role, snapshot, on
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void decideWorkerLoan(db, wsId, user, role, l, 'RECHAZADO').then(() => onNotify('Préstamo rechazado.'))}
+                        onClick={() => void decideWorkerLoan(db, wsId, user, role, l, 'RECHAZADO').then(() => onNotify('Préstamo rechazado.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                         className="flex items-center gap-1 rounded-lg bg-kalpe-crimson px-2.5 py-1.5 text-[11px] font-bold text-white"
                       >
                         <XCircle className="h-3.5 w-3.5" /> Rechazar
                       </button>
                     </>
                   )}
-                  {l.status === 'ACTIVO' && (
+                  {l.status === 'ACTIVO' && getRoleCapabilities(snapshot.workspace, user.uid, role).canManageWorkerLoans && (
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void finalizeWorkerLoan(db, wsId, user, role, l).then(() => onNotify('Trabajador retornado a su empresa de origen.'))}
+                      onClick={() => void finalizeWorkerLoan(db, wsId, user, role, l).then(() => onNotify('Trabajador retornado a su empresa de origen.')).catch((err) => onNotify(formatFirestoreError(err), 'error'))}
                       className="flex items-center gap-1 rounded-lg border border-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primary"
                     >
                       <RotateCcw className="h-3.5 w-3.5" /> Finalizar retorno

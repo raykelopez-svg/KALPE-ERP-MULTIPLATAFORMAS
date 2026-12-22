@@ -19,7 +19,8 @@ import {
   deleteGenericWorkspaceRecord,
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
-import { normalizeSearch, nowTimeHm, resolveCompanyLogoSrc, todayIso } from '../../lib/formatters';
+import { normalizeSearch, nowTimeHm, printHtmlDocument, resolveCompanyLogoSrc, todayIso } from '../../lib/formatters';
+import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
   ConfirmDialog,
   EmptyState,
@@ -53,7 +54,7 @@ const LINKED_MODULES = [
   { value: 'RRHH', label: 'RRHH / Selección' },
 ];
 
-export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify, onOpenQrScanner }) => {
+export const ReceptionModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, onOpenQrScanner }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
@@ -227,13 +228,7 @@ export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify,
       </table>
       <div class="sig"><div>Recepcionista / Oficial de Garita</div><div>Supervisión / Administración</div></div>
       <script>window.onload=()=>window.print();</script></body></html>`;
-    const win = window.open('', '_blank', 'width=1024,height=720');
-    if (win) {
-      win.document.write(html);
-      win.document.close();
-    } else {
-      window.print();
-    }
+    printHtmlDocument(`Bitácora Diaria de Recepción — ${today}`, html);
   };
 
   return (
@@ -342,7 +337,9 @@ export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify,
                   <button type="button" onClick={() => void advanceStatus(l, 'CERRADO')} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"><CheckCircle2 className="h-3.5 w-3.5" /> Cerrar / Salida</button>
                 )}
                 <button type="button" onClick={() => openForm(l)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                <button type="button" onClick={() => setDeleteTarget(l)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                {getRoleCapabilities(snapshot.workspace, user.uid, role).canDeleteReception && (
+                  <button type="button" onClick={() => setDeleteTarget(l)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                )}
               </div>
             </div>
           ))}
@@ -449,6 +446,7 @@ export const ReceptionModule: React.FC<Props> = ({ db, user, snapshot, onNotify,
               onNotify('Eliminado.');
               setDeleteTarget(null);
             })
+            .catch((err) => onNotify(formatFirestoreError(err), 'error'))
             .finally(() => setBusy(false));
         }}
       />
