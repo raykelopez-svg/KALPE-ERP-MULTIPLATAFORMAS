@@ -131,7 +131,7 @@ class KalpeRobolectricCujTest {
                     onRefreshProjects = {},
                     onOpenProject = {},
                     onVerifyAndOpenMemberProject = { _, _, _, _ -> },
-                    onCreateBlankProject = { _, _, _, _ -> },
+                    onCreateBlankProject = { _, _, _, _, _, _ -> },
                     onCreateDemoProject = {},
                     onSetProjectPin = { _, _, _ -> },
                     onVerifyProjectPin = { _, _, _ -> },

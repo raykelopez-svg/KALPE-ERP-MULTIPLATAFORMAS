@@ -13,6 +13,19 @@ import com.kalpe.app.data.model.ReceptionStatus
 import com.kalpe.app.data.model.SalesOpportunityType
 import com.kalpe.app.data.model.SalesStage
 import com.kalpe.app.data.model.SupervisionStatus
+import com.kalpe.app.data.industrial.BatchExpirySemaphore
+import com.kalpe.app.data.industrial.BatchQaStatus
+import com.kalpe.app.data.industrial.FefoBatchEngine
+import com.kalpe.app.data.industrial.InventoryBatch
+import com.kalpe.app.data.industrial.ProductionOrder
+import com.kalpe.app.data.industrial.ProductionOrderStatus
+import com.kalpe.app.data.distribution.ComodatoAsset
+import com.kalpe.app.data.distribution.ComodatoStatus
+import com.kalpe.app.data.distribution.DispatchLoad
+import com.kalpe.app.data.distribution.DispatchLoadStatus
+import com.kalpe.app.data.distribution.ReturnableContainerAccount
+import com.kalpe.app.data.distribution.SalesOrder
+import com.kalpe.app.data.distribution.SalesOrderStatus
 import com.kalpe.app.data.model.WorkspaceAccessRequest
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -52,7 +65,13 @@ object ErpAlertsEngine {
         activeRole: ErpUserRole,
         pendingAccessRequests: List<WorkspaceAccessRequest> = emptyList(),
         canApprovePurchases: Boolean = activeRole == ErpUserRole.GERENCIA,
-        canPayInvoices: Boolean = activeRole.canPayInvoices
+        canPayInvoices: Boolean = activeRole.canPayInvoices,
+        batches: List<InventoryBatch> = emptyList(),
+        productionOrders: List<ProductionOrder> = emptyList(),
+        salesOrders: List<SalesOrder> = emptyList(),
+        dispatchLoads: List<DispatchLoad> = emptyList(),
+        returnableAccounts: List<ReturnableContainerAccount> = emptyList(),
+        comodatoAssets: List<ComodatoAsset> = emptyList()
     ): List<ErpAlertItem> {
         if (snapshot == null) return emptyList()
         val companyName = snapshot.activeCompany?.shortName
@@ -385,6 +404,143 @@ object ErpAlertsEngine {
                     companyName = companyName,
                     targetDestination = ErpDestination.RECEPTION,
                     actionLabel = "Validar Recepción"
+                )
+            }
+        }
+
+        // 10. Alertas Industriales FEFO, Cuarentena QA y Manufactura (solo si el perfil habilita el módulo)
+        val companyBatches = batches.filter { activeCompanyId.isBlank() || it.companyId == activeCompanyId }
+        if (ErpDestination.WAREHOUSES_BATCHES in allowedDestinations && companyBatches.isNotEmpty()) {
+            val activeCompanyBatches = companyBatches.filter { it.availableQty > 0.0 }
+            val expiredCount = activeCompanyBatches.count {
+                FefoBatchEngine.evaluateSemaphore(it.expirationDate, todayIso) == BatchExpirySemaphore.VENCIDO
+            }
+            val critical30dCount = activeCompanyBatches.count {
+                FefoBatchEngine.evaluateSemaphore(it.expirationDate, todayIso) == BatchExpirySemaphore.CRITICO_30D
+            }
+            if (expiredCount > 0 || critical30dCount > 0) {
+                alerts += ErpAlertItem(
+                    id = "alert_fefo_expiry",
+                    severity = if (expiredCount > 0) ErpAlertSeverity.CRITICA else ErpAlertSeverity.ALTA,
+                    category = ErpAlertCategory.OPERACIONES_STOCK,
+                    title = if (expiredCount > 0) "$expiredCount lote(s) vencidos y $critical30dCount por vencer (<=30d)"
+                    else "$critical30dCount lote(s) en alerta FEFO <= 30 días",
+                    detail = "Revisa la pestaña Lotes FEFO para priorizar despacho o retirar productos caducados.",
+                    companyName = companyName,
+                    targetDestination = ErpDestination.WAREHOUSES_BATCHES,
+                    actionLabel = "Ver Lotes FEFO"
+                )
+            }
+        }
+        if (ErpDestination.MANUFACTURING in allowedDestinations) {
+            val qaBatches = companyBatches.filter { it.qaEnum() == BatchQaStatus.CUARENTENA && it.availableQty > 0.0 }
+            if (qaBatches.isNotEmpty()) {
+                alerts += ErpAlertItem(
+                    id = "alert_qa_quarantine",
+                    severity = ErpAlertSeverity.ALTA,
+                    category = ErpAlertCategory.OPERACIONES_STOCK,
+                    title = "${qaBatches.size} lote(s) en Cuarentena QA",
+                    detail = "Esperando inspección de Calidad y dictamen para liberar stock vendible.",
+                    companyName = companyName,
+                    targetDestination = ErpDestination.MANUFACTURING,
+                    actionLabel = "Inspeccionar QA"
+                )
+            }
+            val qaOps = productionOrders.filter {
+                (activeCompanyId.isBlank() || it.companyId == activeCompanyId) &&
+                    it.statusEnum() == ProductionOrderStatus.EN_CUARENTENA_QA
+            }
+            if (qaOps.isNotEmpty()) {
+                alerts += ErpAlertItem(
+                    id = "alert_mfg_op_qa",
+                    severity = ErpAlertSeverity.INFO,
+                    category = ErpAlertCategory.OPERACIONES_STOCK,
+                    title = "${qaOps.size} Orden(es) de Producción esperando liberación QA",
+                    detail = "Valida parámetros de laboratorio y adjunta certificado COA.",
+                    companyName = companyName,
+                    targetDestination = ErpDestination.MANUFACTURING,
+                    actionLabel = "Abrir Manufactura"
+                )
+            }
+        }
+
+        // 11. Alertas Distribución DSD, Envases Retornables y Comodatos (solo si el perfil habilita el módulo)
+        if (ErpDestination.DISTRIBUTION_DSD in allowedDestinations) {
+            val openLoads = dispatchLoads.filter {
+                (activeCompanyId.isBlank() || it.companyId == activeCompanyId) &&
+                    (it.statusEnum() == DispatchLoadStatus.EN_RUTA || it.statusEnum() == DispatchLoadStatus.PENDIENTE_LIQUIDACION)
+            }
+            if (openLoads.isNotEmpty()) {
+                alerts += ErpAlertItem(
+                    id = "alert_dsd_open_loads",
+                    severity = ErpAlertSeverity.ALTA,
+                    category = ErpAlertCategory.OPERACIONES_STOCK,
+                    title = "${openLoads.size} carga(s) DSD en ruta sin liquidar",
+                    detail = "Registra retornos buenos, averías y cuadre de cobranza al retorno del camión.",
+                    companyName = companyName,
+                    targetDestination = ErpDestination.DISTRIBUTION_DSD,
+                    actionLabel = "Liquidar Rutas"
+                )
+            }
+            val blockedClients = snapshot.clients.count {
+                it.creditBlocked || (it.creditLimitUsd > 0.0 && it.currentBalanceUsd > it.creditLimitUsd)
+            }
+            if (blockedClients > 0) {
+                alerts += ErpAlertItem(
+                    id = "alert_dsd_credit_clients",
+                    severity = ErpAlertSeverity.ALTA,
+                    category = ErpAlertCategory.COMPRAS_CXP,
+                    title = "$blockedClients cliente(s) con límite de crédito excedido o bloqueado",
+                    detail = "Solo Gerencia/Administración puede autorizar excepciones de despacho.",
+                    companyName = companyName,
+                    targetDestination = ErpDestination.DISTRIBUTION_DSD,
+                    actionLabel = "Ver Preventas"
+                )
+            }
+        }
+        if (ErpDestination.RETURNABLES_ASSETS in allowedDestinations) {
+            val highEnvases = returnableAccounts.filter {
+                (activeCompanyId.isBlank() || it.companyId == activeCompanyId) && it.balanceQty >= 20
+            }
+            if (highEnvases.isNotEmpty()) {
+                alerts += ErpAlertItem(
+                    id = "alert_returnables_high",
+                    severity = ErpAlertSeverity.INFO,
+                    category = ErpAlertCategory.OPERACIONES_STOCK,
+                    title = "${highEnvases.size} cliente(s) con >=20 envases retornables en calle",
+                    detail = "Programa recolección de vacíos o cobro de depósito en garantía.",
+                    companyName = companyName,
+                    targetDestination = ErpDestination.RETURNABLES_ASSETS,
+                    actionLabel = "Ver Envases"
+                )
+            }
+            val monthPrefix = todayIso.take(7)
+            val underTargetComodatos = comodatoAssets.count { asset ->
+                (activeCompanyId.isBlank() || asset.companyId == activeCompanyId) &&
+                    asset.statusEnum() == ComodatoStatus.INSTALADO &&
+                    asset.minMonthlyPurchaseUsd > 0.0 &&
+                    maxOf(
+                        salesOrders.filter {
+                            it.clientId == asset.clientId && it.deliveryDate.startsWith(monthPrefix) &&
+                                it.statusEnum() != SalesOrderStatus.CANCELADO
+                        }.sumOf { it.totalUsd },
+                        snapshot.clientInvoices.filter {
+                            it.clientName.equals(asset.clientName, ignoreCase = true) &&
+                                it.issueDate.startsWith(monthPrefix) &&
+                                it.statusEnum() != com.kalpe.app.data.model.ClientInvoiceStatus.ANULADA
+                        }.sumOf { it.totalUsd }
+                    ) < asset.minMonthlyPurchaseUsd
+            }
+            if (underTargetComodatos > 0) {
+                alerts += ErpAlertItem(
+                    id = "alert_comodato_goal",
+                    severity = ErpAlertSeverity.INFO,
+                    category = ErpAlertCategory.OPERACIONES_STOCK,
+                    title = "$underTargetComodatos equipo(s) en comodato bajo meta mensual",
+                    detail = "Revisa el cumplimiento de compra mínima mensual por cliente.",
+                    companyName = companyName,
+                    targetDestination = ErpDestination.RETURNABLES_ASSETS,
+                    actionLabel = "Auditar Comodatos"
                 )
             }
         }

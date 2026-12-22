@@ -22,6 +22,7 @@ import com.kalpe.app.data.market.MarketRepository
 import com.kalpe.app.data.market.MarketRfq
 import com.kalpe.app.data.market.MarketRfqItem
 import com.kalpe.app.data.market.MarketSearchTokens
+import com.kalpe.app.data.market.MarketTierPrice
 import com.kalpe.app.data.market.MarketTradeRepository
 import com.kalpe.app.data.market.MarketVendor
 import com.kalpe.app.data.market.MarketVendorType
@@ -366,6 +367,10 @@ class MarketViewModel(
         coverageZones: List<String>,
         priceValidUntil: String,
         active: Boolean,
+        salesUom: String = existing?.salesUom.orEmpty(),
+        tierPricing: List<MarketTierPrice> = existing?.tierPricing.orEmpty(),
+        requiresReturnableContainer: Boolean = existing?.requiresReturnableContainer ?: false,
+        returnableContainerSku: String = existing?.returnableContainerSku.orEmpty(),
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -386,7 +391,11 @@ class MarketViewModel(
                 availability = availability,
                 coverageZones = coverageZones,
                 priceValidUntil = priceValidUntil,
-                active = active
+                active = active,
+                salesUom = salesUom,
+                tierPricing = tierPricing,
+                requiresReturnableContainer = requiresReturnableContainer,
+                returnableContainerSku = returnableContainerSku
             )
             _isBusy.value = false
             res.onSuccess {
@@ -927,6 +936,34 @@ class MarketViewModel(
                 onSuccess()
             }.onFailure { err ->
                 _snackbarMessage.value = err.message ?: "No se pudo actualizar el pedido."
+            }
+        }
+    }
+
+    fun convertOrderToDsd(
+        order: MarketOrder,
+        workspaceId: String,
+        onComplete: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val actor = Firebase.auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: Firebase.auth.currentUser?.email
+                ?: "Portal Proveedor"
+            val res = repository.convertMarketOrderToDsdSalesOrder(
+                order = order,
+                workspaceId = workspaceId,
+                actorName = actor
+            )
+            _isBusy.value = false
+            res.onSuccess { orderCode ->
+                val msg = "Pedido B2B convertido en Preventa DSD $orderCode en tu ERP."
+                _snackbarMessage.value = msg
+                onComplete(msg)
+            }.onFailure { err ->
+                val msg = err.message ?: "No se pudo convertir el pedido a Preventa DSD."
+                _snackbarMessage.value = msg
+                onComplete(msg)
             }
         }
     }

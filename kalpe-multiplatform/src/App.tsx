@@ -105,6 +105,26 @@ import { SalesModule } from './components/modules/SalesModule';
 import { GroupLoansModule } from './components/modules/GroupLoansModule';
 import { NoteTemplateStudioModule } from './components/modules/NoteTemplateStudioModule';
 import { TeamAuditModule } from './components/modules/TeamAuditModule';
+import { WarehousesBatchesModule } from './components/modules/WarehousesBatchesModule';
+import { ManufacturingModule } from './components/modules/ManufacturingModule';
+import { DistributionDsdModule } from './components/modules/DistributionDsdModule';
+import { ReturnablesAssetsModule } from './components/modules/ReturnablesAssetsModule';
+import type {
+  BomFormula,
+  InventoryBatch,
+  ProductionOrder,
+  QaInspection,
+  Warehouse,
+  WarehouseTransfer,
+} from './types/industrial';
+import type {
+  ComodatoAsset,
+  ContainerMovement,
+  DispatchLoad,
+  PriceList,
+  ReturnableContainerAccount,
+  SalesOrder,
+} from './types/distribution';
 
 const EMPTY_SNAPSHOT: ErpSnapshot = {
   workspace: null,
@@ -155,6 +175,18 @@ const EMPTY_SNAPSHOT: ErpSnapshot = {
   marketListings: [],
   marketRfqs: [],
   marketOrders: [],
+  warehouses: [],
+  warehouseTransfers: [],
+  inventoryBatches: [],
+  bomFormulas: [],
+  productionOrders: [],
+  qaInspections: [],
+  priceLists: [],
+  salesOrders: [],
+  dispatchLoads: [],
+  returnableContainers: [],
+  containerMovements: [],
+  comodatoAssets: [],
 };
 
 export function App() {
@@ -502,6 +534,18 @@ export function App() {
       setSnapshot((prev) => ({ ...prev, memberCredentials: [] }));
     }
     bindCol<AuditLogEntry>('audit_logs', 'auditLogs', true);
+    bindCol<Warehouse>('warehouses', 'warehouses', true);
+    bindCol<WarehouseTransfer>('warehouse_transfers', 'warehouseTransfers', true);
+    bindCol<InventoryBatch>('inventory_batches', 'inventoryBatches', true);
+    bindCol<BomFormula>('bom_formulas', 'bomFormulas', true);
+    bindCol<ProductionOrder>('production_orders', 'productionOrders', true);
+    bindCol<QaInspection>('qa_inspections', 'qaInspections', true);
+    bindCol<PriceList>('price_lists', 'priceLists', true);
+    bindCol<SalesOrder>('sales_orders', 'salesOrders', true);
+    bindCol<DispatchLoad>('dispatch_loads', 'dispatchLoads', true);
+    bindCol<ReturnableContainerAccount>('returnable_containers', 'returnableContainers', true);
+    bindCol<ContainerMovement>('container_movements', 'containerMovements', true);
+    bindCol<ComodatoAsset>('comodato_assets', 'comodatoAssets', true);
 
     if (roleCaps.isOwner || roleCaps.isGerencia) {
       unsubs.push(
@@ -980,6 +1024,10 @@ export function App() {
         {activeModule === 'group_loans' && <GroupLoansModule {...commonProps} />}
         {activeModule === 'mrp' && <MrpModule {...commonProps} onOpenImport={openImport} />}
         {activeModule === 'kardex' && <KardexModule {...commonProps} />}
+        {activeModule === 'warehouses_batches' && <WarehousesBatchesModule {...commonProps} />}
+        {activeModule === 'manufacturing' && <ManufacturingModule {...commonProps} />}
+        {activeModule === 'distribution_dsd' && <DistributionDsdModule {...commonProps} />}
+        {activeModule === 'returnables_assets' && <ReturnablesAssetsModule {...commonProps} />}
         {activeModule === 'purchases' && <PurchasesModule {...commonProps} />}
         {activeModule === 'market' && (
           <MarketModule {...commonProps} onOpenVendorPortal={() => setVendorPortalOpen(true)} />

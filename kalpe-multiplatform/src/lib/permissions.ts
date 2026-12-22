@@ -195,6 +195,11 @@ export interface RoleCapabilities {
   canManageMarketRfqs: boolean;
   canCreateMarketOrders: boolean;
   canUpdateMarketOrdersAsBuyer: boolean;
+  // Industrial & DSD
+  canManageWarehouses: boolean;
+  canManageManufacturing: boolean;
+  canApproveQa: boolean;
+  canOverrideCredit: boolean;
 }
 
 export function getRoleCapabilities(
@@ -289,6 +294,10 @@ export function getRoleCapabilities(
     canManageMarketRfqs: hasRole(['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'VENTAS']),
     canCreateMarketOrders: hasRole(['GERENCIA', 'COMPRAS']),
     canUpdateMarketOrdersAsBuyer: hasRole(['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'ALMACEN']),
+    canManageWarehouses: hasModule(['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'PRODUCCION', 'CALIDAD'], 'WAREHOUSES_BATCHES'),
+    canManageManufacturing: hasModule(['GERENCIA', 'ADMINISTRACION', 'PRODUCCION', 'CALIDAD'], 'MANUFACTURING'),
+    canApproveQa: hasModule(['GERENCIA', 'ADMINISTRACION', 'CALIDAD'], 'MANUFACTURING'),
+    canOverrideCredit: hasRole(['GERENCIA', 'ADMINISTRACION']),
   };
 }
 

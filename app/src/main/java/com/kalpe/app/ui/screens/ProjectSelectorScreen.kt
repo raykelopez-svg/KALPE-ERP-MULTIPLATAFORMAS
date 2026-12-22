@@ -140,7 +140,9 @@ fun ProjectSelectorScreen(
         projectName: String,
         firstCompanyName: String?,
         firstCompanyShortName: String?,
-        firstCompanyRif: String?
+        firstCompanyRif: String?,
+        industryProfile: String?,
+        enabledModules: List<String>?
     ) -> Unit,
     onCreateDemoProject: () -> Unit,
     onSetProjectPin: (workspace: SharedWorkspace, newPin: String, onResult: ((Boolean, String?) -> Unit)?) -> Unit,
@@ -1047,9 +1049,9 @@ fun ProjectSelectorScreen(
     if (showCreateBlankDialog) {
         CreateBlankProjectDialog(
             onDismiss = { showCreateBlankDialog = false },
-            onConfirm = { projName, compName, compShort, compRif ->
+            onConfirm = { projName, compName, compShort, compRif, profile, modules ->
                 showCreateBlankDialog = false
-                onCreateBlankProject(projName, compName, compShort, compRif)
+                onCreateBlankProject(projName, compName, compShort, compRif, profile, modules)
             }
         )
     }
@@ -1560,6 +1562,7 @@ private fun ProjectPinAdminDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateBlankProjectDialog(
     onDismiss: () -> Unit,
@@ -1567,7 +1570,9 @@ private fun CreateBlankProjectDialog(
         projectName: String,
         firstCompanyName: String?,
         firstCompanyShortName: String?,
-        firstCompanyRif: String?
+        firstCompanyRif: String?,
+        industryProfile: String,
+        enabledModules: List<String>
     ) -> Unit
 ) {
     var projectName by remember { mutableStateOf("") }
@@ -1575,6 +1580,11 @@ private fun CreateBlankProjectDialog(
     var companyShort by remember { mutableStateOf("") }
     var companyRif by remember { mutableStateOf("") }
     var showCreationTips by remember { mutableStateOf(false) }
+    var selectedProfile by remember { mutableStateOf(com.kalpe.app.data.industrial.IndustryProfile.SERVICIOS_MANTENIMIENTO) }
+    var selectedModules by remember(selectedProfile) {
+        mutableStateOf(selectedProfile.defaultModules.toSet())
+    }
+    var showCustomModules by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1722,6 +1732,57 @@ private fun CreateBlankProjectDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                HorizontalDivider()
+                Text(
+                    text = "Perfil de Industria (Módulos Activos)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.kalpe.app.data.industrial.IndustryProfile.entries.forEach { prof ->
+                        androidx.compose.material3.FilterChip(
+                            selected = selectedProfile == prof,
+                            onClick = { selectedProfile = prof },
+                            label = { Text(prof.label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("project_profile_${prof.code.lowercase()}")
+                        )
+                    }
+                }
+                Text(
+                    text = selectedProfile.summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    onClick = { showCustomModules = !showCustomModules },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(if (showCustomModules) "Ocultar módulos avanzados" else "Personalizar módulos (${selectedModules.size})")
+                }
+                if (showCustomModules) {
+                    com.kalpe.app.data.industrial.KalpeSystemModule.entries.forEach { mod ->
+                        val checked = mod.code in selectedModules
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            androidx.compose.material3.Checkbox(
+                                checked = checked,
+                                onCheckedChange = { isChecked ->
+                                    selectedModules = if (isChecked) selectedModules + mod.code else selectedModules - mod.code
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(mod.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                Text(mod.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1731,7 +1792,9 @@ private fun CreateBlankProjectDialog(
                         projectName.trim(),
                         companyName.trim().ifBlank { null },
                         companyShort.trim().ifBlank { null },
-                        companyRif.trim().ifBlank { null }
+                        companyRif.trim().ifBlank { null },
+                        selectedProfile.code,
+                        selectedModules.toList()
                     )
                 },
                 enabled = projectName.trim().length >= 2,

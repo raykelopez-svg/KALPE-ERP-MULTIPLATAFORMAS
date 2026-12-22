@@ -37,8 +37,16 @@ import {
   LayoutGrid,
   ShieldAlert,
   Sparkles,
+  Boxes,
+  Factory,
+  Route,
+  PackageCheck,
 } from 'lucide-react';
 import type { Company, ErpModuleId, ErpRole, ErpSnapshot } from '../lib/types';
+import {
+  isModuleEnabledByIndustryProfile,
+  resolveEnabledModules,
+} from '../types/industrial';
 import {
   getAllowedModuleCodesForRole,
   isModuleIdAllowed,
@@ -61,6 +69,8 @@ export interface ErpNavItem {
 export const APK_DEPARTMENT_ORDER: string[] = [
   'Principal',
   'Almacén, Inventario y Logística',
+  'Planta y Calidad',
+  'Comercial y Flota DSD',
   'Compras, Administración y Contabilidad',
   'Operaciones y Flota',
   'Talento Humano, Nómina y Comercial',
@@ -124,6 +134,38 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     icon: History,
     group: 'Almacén, Inventario y Logística',
     description: 'Trazabilidad de entradas, salidas y ajustes',
+  },
+  {
+    id: 'warehouses_batches',
+    label: 'Multialmacén y Lotes FEFO',
+    shortLabel: 'Almacenes',
+    icon: Boxes,
+    group: 'Almacén, Inventario y Logística',
+    description: 'Almacenes múltiples, conversión UOM, traslados y lotes FEFO',
+  },
+  {
+    id: 'manufacturing',
+    label: 'Manufactura BOM y Calidad QA',
+    shortLabel: 'Manufactura',
+    icon: Factory,
+    group: 'Planta y Calidad',
+    description: 'Fórmulas BOM, órdenes de producción, costeo real, QA y Recall',
+  },
+  {
+    id: 'distribution_dsd',
+    label: 'Distribución y Preventa DSD',
+    shortLabel: 'Rutas DSD',
+    icon: Route,
+    group: 'Comercial y Flota DSD',
+    description: 'Listas de precios, preventa en ruta, cargas de camión y liquidación',
+  },
+  {
+    id: 'returnables_assets',
+    label: 'Envases y Comodatos',
+    shortLabel: 'Envases',
+    icon: PackageCheck,
+    group: 'Comercial y Flota DSD',
+    description: 'Kardex de envases retornables por cliente y activos en comodato',
   },
   // Departamento 2: Compras, Administración y Contabilidad (3 módulos)
   {
@@ -221,7 +263,12 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
 
 export function getAllowedNavItems(snapshot: ErpSnapshot, userRole: ErpRole): ErpNavItem[] {
   const allowedCodes = getAllowedModuleCodesForRole(snapshot.workspace, userRole);
-  return ERP_NAV_ITEMS.filter((item) => isModuleIdAllowed(item.id, allowedCodes));
+  const enabledModules = resolveEnabledModules(snapshot.activeCompany, snapshot.workspace);
+  return ERP_NAV_ITEMS.filter(
+    (item) =>
+      isModuleIdAllowed(item.id, allowedCodes) &&
+      isModuleEnabledByIndustryProfile(item.id, enabledModules)
+  );
 }
 
 interface AppShellProps {

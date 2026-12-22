@@ -608,6 +608,90 @@ object ModuleTourCatalog {
                 actionLabel = "Abrir Auditoría",
                 targetKey = "team_tabs_bar"
             )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.WAREHOUSES_BATCHES,
+            moduleTitle = "Almacenes, UOM y Lotes FEFO",
+            purposeSummary = "Control multialmacén con compatibilidad química, conversión de unidades y rotación FEFO.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Pestañas • Almacenes y Lotes",
+                    title = "Gestiona ubicaciones, lotes y traslados",
+                    whatItIsFor = "Crea plantas, CEDIs o camiones móviles, consulta semáforos de vencimiento FEFO y realiza traslados atómicos.",
+                    targetKey = "wh_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Solo lotes aprobados por QA pueden despacharse."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Configura tu primer almacén",
+                goal = "Registra un almacén principal o consulta el conversor UOM para validar presentaciones.",
+                actionLabel = "Ir a Almacenes",
+                targetKey = "wh_tabs_bar"
+            )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.MANUFACTURING,
+            moduleTitle = "Manufactura BOM y Calidad QA",
+            purposeSummary = "Fórmulas BOM, órdenes de producción con costeo real, dictámenes QA y Recall 360°.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Pestañas • BOM, OP, QA y Recall",
+                    title = "Controla el ciclo completo de planta",
+                    whatItIsFor = "Define fórmulas con alerta de incompatibilidad química, ejecuta OPs vía FEFO y libera lotes con certificado COA.",
+                    targetKey = "mfg_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Usa Recall 360° para rastrear cualquier lote de inicio a fin."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Crea o revisa una fórmula BOM",
+                goal = "Abre Fórmulas BOM para calcular el costo teórico y validar seguridad química.",
+                actionLabel = "Ver Fórmulas BOM",
+                targetKey = "mfg_tabs_bar"
+            )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.DISTRIBUTION_DSD,
+            moduleTitle = "Distribución y Preventa DSD",
+            purposeSummary = "Listas de precios por canal, pedidos con control de crédito, cargas FEFO y liquidación inmutable.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Pestañas • Listas, Preventa, Cargas y Liquidación",
+                    title = "Orquesta rutas comerciales y cuadre de caja",
+                    whatItIsFor = "Gestiona escalas 12+1, consolida camiones verificando peso en kg y cierra cada ruta con liquidación bloqueada.",
+                    targetKey = "dsd_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Las cargas en estado LIQUIDADA no pueden alterarse."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Consolida una carga DSD",
+                goal = "Revisa las preventas confirmadas y arma una carga respetando capacidad en kg.",
+                actionLabel = "Abrir Cargas",
+                targetKey = "dsd_new_load_btn"
+            )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.RETURNABLES_ASSETS,
+            moduleTitle = "Envases Retornables y Comodatos",
+            purposeSummary = "Saldos enteros de botellones/gaveras/tambores y activos en comodato con meta mensual.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Pestañas • Envases y Comodatos",
+                    title = "Controla garantías y cumplimiento en clientes",
+                    whatItIsFor = "Registra entregas/retornos inmutables en Kardex de envases y audita equipos instalados con meta de compra.",
+                    targetKey = "ret_tabs_bar",
+                    placementHint = TourPlacementHint.TABS,
+                    actionHint = "Los movimientos de envases no permiten edición ni borrado."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Revisa saldos de envases",
+                goal = "Registra un movimiento entero de entrega o retorno y genera el estado de cuenta PDF.",
+                actionLabel = "Registrar Movimiento",
+                targetKey = "ret_new_movement_btn"
+            )
         )
     )
 
@@ -652,6 +736,14 @@ object ModuleTourCatalog {
             ErpUserRole.TRANSPORTE -> listOf(
                 ErpDestination.DASHBOARD, ErpDestination.TRANSPORT, ErpDestination.RECEPTION,
                 ErpDestination.DELIVERIES, ErpDestination.GROUP_LOANS
+            )
+            ErpUserRole.PRODUCCION -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.WAREHOUSES_BATCHES, ErpDestination.MANUFACTURING,
+                ErpDestination.CATALOGS, ErpDestination.KARDEX
+            )
+            ErpUserRole.CALIDAD -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.MANUFACTURING, ErpDestination.WAREHOUSES_BATCHES,
+                ErpDestination.CATALOGS, ErpDestination.KARDEX
             )
         }
         val coreOrdered = coreDestinations.mapNotNull { dest -> allAllowed.firstOrNull { it.destination == dest } }

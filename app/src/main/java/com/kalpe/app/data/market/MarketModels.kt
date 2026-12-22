@@ -250,6 +250,25 @@ data class MarketVendor(
 
 @Keep
 @IgnoreExtraProperties
+data class MarketTierPrice(
+    val minQty: Double = 1.0,
+    val unitPriceUsd: Double = 0.0
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "minQty" to minQty.coerceAtLeast(1.0),
+        "unitPriceUsd" to unitPriceUsd.coerceAtLeast(0.0)
+    )
+
+    companion object {
+        fun fromMap(raw: Map<*, *>): MarketTierPrice = MarketTierPrice(
+            minQty = (raw["minQty"] as? Number)?.toDouble()?.coerceAtLeast(1.0) ?: 1.0,
+            unitPriceUsd = (raw["unitPriceUsd"] as? Number)?.toDouble()?.coerceAtLeast(0.0) ?: 0.0
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class MarketListing(
     val id: String = "",
     val vendorId: String = "",
@@ -272,6 +291,10 @@ data class MarketListing(
     val coverageZones: List<String> = emptyList(),
     val searchTokens: List<String> = emptyList(),
     val priceValidUntil: String = "",
+    val salesUom: String = "",
+    val tierPricing: List<MarketTierPrice> = emptyList(),
+    val requiresReturnableContainer: Boolean = false,
+    val returnableContainerSku: String = "",
     val active: Boolean = true,
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
@@ -300,6 +323,10 @@ data class MarketListing(
     companion object {
         fun fromDoc(doc: DocumentSnapshot): MarketListing {
             val d = doc.data.orEmpty()
+            val parsedTiers = (d["tierPricing"] as? List<*>)
+                ?.mapNotNull { it as? Map<*, *> }
+                ?.map { MarketTierPrice.fromMap(it) }
+                .orEmpty()
             return MarketListing(
                 id = doc.id,
                 vendorId = d["vendorId"] as? String ?: "",
@@ -322,6 +349,10 @@ data class MarketListing(
                 coverageZones = (d["coverageZones"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
                 searchTokens = (d["searchTokens"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
                 priceValidUntil = d["priceValidUntil"] as? String ?: "",
+                salesUom = d["salesUom"] as? String ?: "",
+                tierPricing = parsedTiers,
+                requiresReturnableContainer = d["requiresReturnableContainer"] as? Boolean ?: false,
+                returnableContainerSku = d["returnableContainerSku"] as? String ?: "",
                 active = d["active"] as? Boolean ?: true,
                 createdAtMillis = (d["createdAt"] as? Timestamp)?.toDate()?.time ?: 0L,
                 updatedAtMillis = (d["updatedAt"] as? Timestamp)?.toDate()?.time ?: 0L

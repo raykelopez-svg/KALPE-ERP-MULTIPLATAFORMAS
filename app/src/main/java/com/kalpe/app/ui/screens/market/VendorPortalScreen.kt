@@ -79,6 +79,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kalpe.app.data.industrial.IndustryProfileResolver
+import com.kalpe.app.data.industrial.KalpeSystemModule
 import com.kalpe.app.data.market.DEFAULT_MARKET_CATEGORIES
 import com.kalpe.app.data.market.MarketAvailability
 import com.kalpe.app.data.market.MarketConnection
@@ -90,6 +92,7 @@ import com.kalpe.app.data.market.MarketOrder
 import com.kalpe.app.data.market.MarketOrderStatus
 import com.kalpe.app.data.market.MarketPriceMode
 import com.kalpe.app.data.market.MarketRfq
+import com.kalpe.app.data.market.MarketTierPrice
 import com.kalpe.app.data.market.MarketVendor
 import com.kalpe.app.data.market.MarketVendorType
 import com.kalpe.app.data.market.MarketVerifiedStatus
@@ -144,6 +147,15 @@ fun VendorPortalScreen(
 
     val activeVendor = remember(myVendors, activeVendorId) {
         myVendors.firstOrNull { it.id == activeVendorId } ?: myVendors.firstOrNull()
+    }
+    val linkedDsdWorkspace = remember(activeVendor, availableWorkspaces) {
+        val linkedId = activeVendor?.linkedWorkspaceId?.trim().orEmpty()
+        val ws = availableWorkspaces.firstOrNull { it.id == linkedId }
+        if (ws != null && KalpeSystemModule.DISTRIBUCION_DSD.code in IndustryProfileResolver.resolveEnabledModules(null, ws)) {
+            ws
+        } else {
+            null
+        }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -404,6 +416,12 @@ fun VendorPortalScreen(
                             vendorOrdersTabContent(
                                 orders = activeVendorOrders,
                                 isBusy = isBusy,
+                                canConvertToDsd = linkedDsdWorkspace != null,
+                                onConvertToDsd = { order ->
+                                    linkedDsdWorkspace?.let { ws ->
+                                        marketViewModel.convertOrderToDsd(order, ws.id)
+                                    }
+                                },
                                 onAcceptOrder = { order ->
                                     marketViewModel.vendorTransitionOrderStatus(order.id, MarketOrderStatus.ACEPTADA_PROVEEDOR)
                                 },
@@ -475,7 +493,7 @@ fun VendorPortalScreen(
             existing = editingListing,
             isBusy = isBusy,
             onDismiss = { showListingDialog = false },
-            onConfirm = { itemType, sku, title, desc, cat, uom, mode, price, incIva, minQty, avail, validUntil, active ->
+            onConfirm = { itemType, sku, title, desc, cat, uom, mode, price, incIva, minQty, avail, validUntil, active, salesUom, tiers, reqRet, retSku ->
                 marketViewModel.saveListing(
                     vendor = activeVendor,
                     existing = editingListing,
@@ -493,6 +511,10 @@ fun VendorPortalScreen(
                     coverageZones = activeVendor.coverageZones,
                     priceValidUntil = validUntil,
                     active = active,
+                    salesUom = salesUom,
+                    tierPricing = tiers,
+                    requiresReturnableContainer = reqRet,
+                    returnableContainerSku = retSku,
                     onSuccess = { showListingDialog = false }
                 )
             }
@@ -795,6 +817,19 @@ private fun VendorListingCard(
                 }
                 if (listing.sourceProductId.isNotBlank()) {
                     StatusPill("Vinculado ERP", EmeraldContainer, EmeraldSuccess)
+                }
+                if (listing.salesUom.isNotBlank()) {
+                    StatusPill("Venta ${listing.salesUom}", CyanContainer, CyanSecondary)
+                }
+                if (listing.tierPricing.isNotEmpty()) {
+                    StatusPill("${listing.tierPricing.size} escala(s) mayor", NavyContainer, NavyPrimary)
+                }
+                if (listing.requiresReturnableContainer) {
+                    StatusPill(
+                        label = "Envase ${listing.returnableContainerSku.ifBlank { "Retornable" }}",
+                        containerColor = AmberContainer,
+                        contentColor = AmberTertiary
+                    )
                 }
             }
         }
@@ -1182,7 +1217,11 @@ private fun MarketListingEditorDialog(
         minQty: Double,
         availability: MarketAvailability,
         priceValidUntil: String,
-        active: Boolean
+        active: Boolean,
+        salesUom: String,
+        tierPricing: List<MarketTierPrice>,
+        requiresReturnableContainer: Boolean,
+        returnableContainerSku: String
     ) -> Unit
 ) {
     var itemType by remember(existing?.id) { mutableStateOf(existing?.itemTypeEnum() ?: MarketItemType.PRODUCTO) }
@@ -1200,6 +1239,16 @@ private fun MarketListingEditorDialog(
     var availability by remember(existing?.id) { mutableStateOf(existing?.availabilityEnum() ?: MarketAvailability.EN_STOCK) }
     var priceValidUntil by remember(existing?.id) { mutableStateOf(existing?.priceValidUntil.orEmpty()) }
     var active by remember(existing?.id) { mutableStateOf(existing?.active ?: true) }
+    var salesUom by remember(existing?.id) { mutableStateOf(existing?.salesUom.orEmpty()) }
+    var tiersText by remember(existing?.id) {
+        mutableStateOf(
+            existing?.tierPricing?.joinToString(", ") {
+                "${formatQty(it.minQty)}:${String.format(java.util.Locale.US, "%.2f", it.unitPriceUsd)}"
+            }.orEmpty()
+        )
+    }
+    var requiresReturnableContainer by remember(existing?.id) { mutableStateOf(existing?.requiresReturnableContainer ?: false) }
+    var returnableContainerSku by remember(existing?.id) { mutableStateOf(existing?.returnableContainerSku.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1304,6 +1353,44 @@ private fun MarketListingEditorDialog(
                     )
                 }
 
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = salesUom,
+                        onValueChange = { salesUom = it.uppercase() },
+                        label = { Text("UOM Venta B2B (opc.)") },
+                        placeholder = { Text("CAJA / BULTO / TAMBOR") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = tiersText,
+                        onValueChange = { tiersText = it },
+                        label = { Text("Escalas (min:precio)") },
+                        placeholder = { Text("10:42, 50:38") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.2f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Requiere envase retornable", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = requiresReturnableContainer, onCheckedChange = { requiresReturnableContainer = it })
+                }
+                if (requiresReturnableContainer) {
+                    OutlinedTextField(
+                        value = returnableContainerSku,
+                        onValueChange = { returnableContainerSku = it.uppercase() },
+                        label = { Text("SKU del Envase Retornable") },
+                        placeholder = { Text("ENV-BOT-19L / CESTA-24") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 Text("Disponibilidad", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MarketAvailability.entries.forEach { av ->
@@ -1323,6 +1410,13 @@ private fun MarketListingEditorDialog(
         },
         confirmButton = {
             val parsedPrice = priceText.replace(",", ".").toDoubleOrNull() ?: 0.0
+            val parsedTiers = tiersText.split(",", ";").mapNotNull { chunk ->
+                val parts = chunk.split(":")
+                if (parts.size != 2) return@mapNotNull null
+                val mq = parts[0].trim().replace(",", ".").toDoubleOrNull() ?: return@mapNotNull null
+                val up = parts[1].trim().replace(",", ".").toDoubleOrNull() ?: return@mapNotNull null
+                if (mq >= 1.0 && up > 0.0) MarketTierPrice(minQty = mq, unitPriceUsd = up) else null
+            }
             val valid = sku.trim().isNotBlank() && title.trim().length >= 2 &&
                 (priceMode == MarketPriceMode.SOLO_COTIZAR || parsedPrice > 0.0)
             Button(
@@ -1340,7 +1434,11 @@ private fun MarketListingEditorDialog(
                         minQtyText.replace(",", ".").toDoubleOrNull()?.coerceAtLeast(0.01) ?: 1.0,
                         availability,
                         priceValidUntil,
-                        active
+                        active,
+                        salesUom,
+                        parsedTiers,
+                        requiresReturnableContainer,
+                        returnableContainerSku
                     )
                 },
                 enabled = !isBusy && valid,

@@ -122,7 +122,16 @@ data class ClientStructureInput(
     val corporateEmails: List<String> = emptyList(),
     val contacts: List<DirectoryContact> = emptyList(),
     val paymentTerms: String = "",
-    val commercialNotes: String = ""
+    val commercialNotes: String = "",
+    val salesChannel: String = "",
+    val priceListId: String = "",
+    val routeZone: String = "",
+    val visitDays: List<String> = emptyList(),
+    val assignedSellerName: String = "",
+    val creditLimitUsd: Double = 0.0,
+    val creditDays: Int = 0,
+    val currentBalanceUsd: Double = 0.0,
+    val creditBlocked: Boolean = false
 )
 
 data class SupplierDirectoryInput(
@@ -164,9 +173,12 @@ internal fun ProductEditorDialog(
     existing: Product?,
     existingProducts: List<Product> = emptyList(),
     customCategories: List<String> = emptyList(),
+    onUploadMsdsPdf: (suspend (Uri) -> Result<String>)? = null,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, Int, Double, Double, Double, String) -> Unit
+    onSave: (String, String, String, String, Int, Double, Double, Double, String, com.kalpe.app.data.industrial.ProductIndustrialExtra?) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val allCategoryDefs = remember(customCategories) {
         com.kalpe.app.data.util.InventoryCorrelativeHelper.allStockCategories(customCategories)
     }
@@ -186,6 +198,47 @@ internal fun ProductEditorDialog(
     var initStock by remember { mutableStateOf(existing?.currentStock?.toString() ?: "0") }
     var specs by remember { mutableStateOf(existing?.specs ?: "") }
     var sizeHint by remember { mutableStateOf("") }
+
+    var showIndustrialSection by remember {
+        mutableStateOf(
+            existing != null && (
+                existing.itemClass.isNotBlank() ||
+                    existing.purchaseUom.isNotBlank() ||
+                    existing.salesUom.isNotBlank() ||
+                    existing.requiresBatchControl ||
+                    existing.requiresColdChain ||
+                    existing.msdsUrl.isNotBlank() ||
+                    existing.hazardClass.isNotBlank()
+                )
+        )
+    }
+    var itemClass by remember { mutableStateOf(existing?.itemClass ?: "") }
+    var baseUom by remember { mutableStateOf(existing?.baseUom ?: "") }
+    var purchaseUom by remember { mutableStateOf(existing?.purchaseUom ?: "") }
+    var purchaseFactor by remember { mutableStateOf((existing?.purchaseToBaseFactor ?: 1.0).toString()) }
+    var salesUom by remember { mutableStateOf(existing?.salesUom ?: "") }
+    var salesFactor by remember { mutableStateOf((existing?.salesToBaseFactor ?: 1.0).toString()) }
+    var unitWeightKg by remember { mutableStateOf((existing?.unitWeightKg ?: 0.0).toString()) }
+    var requiresBatch by remember { mutableStateOf(existing?.requiresBatchControl ?: false) }
+    var requiresColdChain by remember { mutableStateOf(existing?.requiresColdChain ?: false) }
+    var hazardClass by remember { mutableStateOf(existing?.hazardClass ?: "") }
+    var sanitaryRegNo by remember { mutableStateOf(existing?.sanitaryRegNo ?: "") }
+    var msdsUrl by remember { mutableStateOf(existing?.msdsUrl ?: "") }
+    var isUploadingMsds by remember { mutableStateOf(false) }
+
+    val msdsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && onUploadMsdsPdf != null) {
+            scope.launch {
+                isUploadingMsds = true
+                onUploadMsdsPdf(uri).onSuccess { url ->
+                    msdsUrl = url
+                }
+                isUploadingMsds = false
+            }
+        }
+    }
 
     val isUniformCat = category.contains("uniforme", ignoreCase = true) ||
         category.contains("UNIFN", ignoreCase = true) ||
@@ -283,6 +336,63 @@ internal fun ProductEditorDialog(
                     Checkbox(checked = iva16, onCheckedChange = { iva16 = it })
                     Text("Aplica IVA 16%")
                 }
+
+                OutlinedButton(
+                    onClick = { showIndustrialSection = !showIndustrialSection },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text("Control Industrial, UOM y Seguridad", modifier = Modifier.weight(1f))
+                    Icon(if (showIndustrialSection) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null)
+                }
+                if (showIndustrialSection) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("INSUMO", "MATERIA_PRIMA", "SEMI_ELABORADO", "PRODUCTO_TERMINADO", "ENVASE_RETORNABLE").forEach { cls ->
+                            FilterChip(selected = itemClass == cls, onClick = { itemClass = if (itemClass == cls) "" else cls }, label = { Text(cls, style = MaterialTheme.typography.labelSmall) })
+                        }
+                    }
+                    OutlinedTextField(baseUom, { baseUom = it.uppercase(Locale.ROOT) }, label = { Text("UOM Base (ej. KG, L, ML)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(purchaseUom, { purchaseUom = it.uppercase(Locale.ROOT) }, label = { Text("UOM Compra") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(purchaseFactor, { purchaseFactor = it }, label = { Text("Factor Base") }, singleLine = true, modifier = Modifier.weight(0.8f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(salesUom, { salesUom = it.uppercase(Locale.ROOT) }, label = { Text("UOM Venta") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(salesFactor, { salesFactor = it }, label = { Text("Factor Base") }, singleLine = true, modifier = Modifier.weight(0.8f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(unitWeightKg, { unitWeightKg = it }, label = { Text("Peso kg/UOM Base") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(sanitaryRegNo, { sanitaryRegNo = it }, label = { Text("Reg. Sanitario") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("GENERAL", "ACIDOS", "ALCALINOS_CLORADOS", "INFLAMABLES", "OXIDANTES", "ALIMENTOS").forEach { haz ->
+                            FilterChip(selected = hazardClass == haz, onClick = { hazardClass = if (hazardClass == haz) "" else haz }, label = { Text("Riesgo: $haz", style = MaterialTheme.typography.labelSmall) })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = requiresBatch, onCheckedChange = { requiresBatch = it })
+                        Text("Control obligatorio por Lote / FEFO")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = requiresColdChain, onCheckedChange = { requiresColdChain = it })
+                        Text("Requiere Cadena de Frío")
+                    }
+                    if (onUploadMsdsPdf != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { msdsLauncher.launch(arrayOf("application/pdf")) },
+                                enabled = !isUploadingMsds,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            ) {
+                                Text(if (isUploadingMsds) "Subiendo MSDS..." else if (msdsUrl.isNotBlank()) "Cambiar Hoja MSDS PDF" else "Subir Hoja MSDS (PDF)")
+                            }
+                            if (msdsUrl.isNotBlank()) {
+                                TextButton(onClick = {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(msdsUrl))) }
+                                }) { Text("Ver") }
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -298,16 +408,33 @@ internal fun ProductEditorDialog(
                         if (sizeHint.isNotBlank() && !specs.contains(sizeHint.trim(), ignoreCase = true)) add(sizeHint.trim())
                         if (specs.isNotBlank()) add(specs.trim())
                     }.joinToString(" | ").take(200)
+                    val extra = if (showIndustrialSection || existing?.requiresBatchControl == true || existing?.msdsUrl?.isNotBlank() == true) {
+                        com.kalpe.app.data.industrial.ProductIndustrialExtra(
+                            itemClass = itemClass,
+                            baseUom = baseUom,
+                            purchaseUom = purchaseUom,
+                            purchaseToBaseFactor = purchaseFactor.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0001) ?: 1.0,
+                            salesUom = salesUom,
+                            salesToBaseFactor = salesFactor.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0001) ?: 1.0,
+                            unitWeightKg = unitWeightKg.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+                            requiresBatchControl = requiresBatch,
+                            requiresColdChain = requiresColdChain,
+                            msdsUrl = msdsUrl,
+                            hazardClass = hazardClass,
+                            sanitaryRegNo = sanitaryRegNo
+                        )
+                    } else null
                     onSave(
                         sku, category.trim().take(60).ifBlank { "Productos y Materiales" }, desc, uom,
                         if (iva16) 16 else 0,
                         cost.replace(',', '.').toDoubleOrNull() ?: 0.0,
                         minStock.replace(',', '.').toDoubleOrNull() ?: 0.0,
                         initStock.replace(',', '.').toDoubleOrNull() ?: 0.0,
-                        mergedSpecs
+                        mergedSpecs,
+                        extra
                     )
                 },
-                enabled = sku.isNotBlank() && desc.trim().length >= 2
+                enabled = sku.isNotBlank() && desc.trim().length >= 2 && !isUploadingMsds
             ) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
@@ -670,6 +797,20 @@ internal fun ClientEditorDialog(
     var fiscalAddress by remember { mutableStateOf(existing?.fiscalAddress ?: "") }
     var paymentTerms by remember { mutableStateOf(existing?.paymentTerms ?: "") }
     var commercialNotes by remember { mutableStateOf(existing?.commercialNotes ?: "") }
+    var showDsdCredit by remember {
+        mutableStateOf(
+            !existing?.salesChannel.isNullOrBlank() ||
+                !existing?.routeZone.isNullOrBlank() ||
+                (existing?.creditLimitUsd ?: 0.0) > 0.0
+        )
+    }
+    var salesChannel by remember { mutableStateOf(existing?.salesChannel ?: "") }
+    var routeZone by remember { mutableStateOf(existing?.routeZone ?: "") }
+    var visitDaysCsv by remember { mutableStateOf(existing?.visitDays?.joinToString(", ") ?: "") }
+    var assignedSellerName by remember { mutableStateOf(existing?.assignedSellerName ?: "") }
+    var creditLimitText by remember { mutableStateOf((existing?.creditLimitUsd ?: 0.0).takeIf { it > 0 }?.toString() ?: "") }
+    var creditDaysText by remember { mutableStateOf((existing?.creditDays ?: 0).takeIf { it > 0 }?.toString() ?: "") }
+    var creditBlocked by remember { mutableStateOf(existing?.creditBlocked ?: false) }
     var corporateEmails by remember(existing?.id) {
         mutableStateOf(existing?.allCorporateEmails() ?: emptyList())
     }
@@ -856,6 +997,34 @@ internal fun ClientEditorDialog(
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth().testTag("client_commercial_notes_input")
                 )
+                OutlinedButton(
+                    onClick = { showDsdCredit = !showDsdCredit },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = if (showDsdCredit) "Ocultar Ruta DSD y Crédito" else "Distribución DSD y Crédito (Opcional)",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(if (showDsdCredit) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null)
+                }
+                if (showDsdCredit) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(salesChannel, { salesChannel = it }, label = { Text("Canal (DETAL/MAYORISTA/HORECA)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(routeZone, { routeZone = it }, label = { Text("Zona / Ruta") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(assignedSellerName, { assignedSellerName = it }, label = { Text("Vendedor asignado") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(visitDaysCsv, { visitDaysCsv = it }, label = { Text("Días visita (LUN,MIE)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(creditLimitText, { creditLimitText = it }, label = { Text("Límite Crédito USD") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(creditDaysText, { creditDaysText = it }, label = { Text("Días Crédito") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Crédito bloqueado manualmente", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = creditBlocked, onCheckedChange = { creditBlocked = it })
+                    }
+                }
 
                 HorizontalDivider()
                 Text("Personal y Líder de Proyecto Asignado", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -1281,7 +1450,16 @@ internal fun ClientEditorDialog(
                             corporateEmails = finalEmails,
                             contacts = directoryContacts,
                             paymentTerms = paymentTerms.trim(),
-                            commercialNotes = commercialNotes.trim()
+                            commercialNotes = commercialNotes.trim(),
+                            salesChannel = salesChannel.trim(),
+                            priceListId = existing?.priceListId.orEmpty(),
+                            routeZone = routeZone.trim(),
+                            visitDays = visitDaysCsv.split(',', ';').map { it.trim().uppercase(Locale.ROOT) }.filter { it.isNotEmpty() },
+                            assignedSellerName = assignedSellerName.trim(),
+                            creditLimitUsd = creditLimitText.replace(',', '.').toDoubleOrNull() ?: 0.0,
+                            creditDays = creditDaysText.toIntOrNull() ?: 0,
+                            currentBalanceUsd = existing?.currentBalanceUsd ?: 0.0,
+                            creditBlocked = creditBlocked
                         )
                     )
                 },
@@ -1292,6 +1470,7 @@ internal fun ClientEditorDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CompanyCreateDialog(
     existing: Company? = null,
@@ -1311,7 +1490,9 @@ fun CompanyCreateDialog(
         pdfHeaderNote: String,
         pdfFooterNote: String,
         pdfDeliveryIntro: String,
-        pdfMachineryIntro: String
+        pdfMachineryIntro: String,
+        industryProfile: String?,
+        enabledModules: List<String>?
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -1341,6 +1522,18 @@ fun CompanyCreateDialog(
     var pdfDeliveryIntro by remember(existing?.id) { mutableStateOf(existing?.pdfDeliveryIntro ?: "") }
     var pdfMachineryIntro by remember(existing?.id) { mutableStateOf(existing?.pdfMachineryIntro ?: "") }
     var pdfFooterNote by remember(existing?.id) { mutableStateOf(existing?.pdfFooterNote ?: "") }
+    var showIndustryConfig by remember { mutableStateOf(false) }
+    var industryProfile by remember(existing?.id) {
+        mutableStateOf(
+            com.kalpe.app.data.industrial.IndustryProfile.fromCode(existing?.industryProfile)
+        )
+    }
+    var enabledModules by remember(existing?.id) {
+        mutableStateOf(
+            existing?.enabledModules?.takeIf { it.isNotEmpty() }?.toSet()
+                ?: industryProfile.defaultModules.toSet()
+        )
+    }
 
     // Google Play compliant zero-permission Photo Picker!
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -1561,15 +1754,50 @@ fun CompanyCreateDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+                OutlinedButton(
+                    onClick = { showIndustryConfig = !showIndustryConfig },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text("Perfil de Industria (${industryProfile.label})", modifier = Modifier.weight(1f))
+                    Icon(if (showIndustryConfig) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null)
+                }
+                if (showIndustryConfig) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        com.kalpe.app.data.industrial.IndustryProfile.entries.forEach { prof ->
+                            FilterChip(
+                                selected = industryProfile == prof,
+                                onClick = {
+                                    industryProfile = prof
+                                    enabledModules = prof.defaultModules.toSet()
+                                },
+                                label = { Text(prof.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    com.kalpe.app.data.industrial.KalpeSystemModule.entries.forEach { mod ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Checkbox(
+                                checked = mod.code in enabledModules,
+                                onCheckedChange = { c ->
+                                    enabledModules = if (c) enabledModules + mod.code else enabledModules - mod.code
+                                }
+                            )
+                            Text(mod.label, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
                     val effectivePct = if (!agent) 0 else if (pct100) 100 else 75
+                    val profileToSave = if (showIndustryConfig || existing?.industryProfile?.isNotBlank() == true) industryProfile.code else null
+                    val modulesToSave = if (showIndustryConfig || existing?.enabledModules?.isNotEmpty() == true) enabledModules.toList() else null
                     onCreate(
                         name, shortName, rif, address, mapsUrl, agent, effectivePct, warehouse, prefixOc, prefixNe,
-                        customLogoBase64, pdfHeaderNote, pdfFooterNote, pdfDeliveryIntro, pdfMachineryIntro
+                        customLogoBase64, pdfHeaderNote, pdfFooterNote, pdfDeliveryIntro, pdfMachineryIntro,
+                        profileToSave, modulesToSave
                     )
                 },
                 enabled = name.trim().length >= 2 && shortName.trim().length >= 2 && rif.trim().length >= 4 && !isEncodingLogo,

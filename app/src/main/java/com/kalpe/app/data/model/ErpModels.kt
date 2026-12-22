@@ -48,6 +48,8 @@ data class Company(
     val pdfFooterNote: String = "",
     val pdfDeliveryIntro: String = "",
     val pdfMachineryIntro: String = "",
+    val industryProfile: String = "",
+    val enabledModules: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -67,11 +69,24 @@ data class Product(
     val minStock: Double = 5.0,
     val currentStock: Double = 0.0,
     val specs: String = "",
+    val itemClass: String = "",
+    val baseUom: String = "",
+    val purchaseUom: String = "",
+    val purchaseToBaseFactor: Double = 1.0,
+    val salesUom: String = "",
+    val salesToBaseFactor: Double = 1.0,
+    val unitWeightKg: Double = 0.0,
+    val requiresBatchControl: Boolean = false,
+    val requiresColdChain: Boolean = false,
+    val msdsUrl: String = "",
+    val hazardClass: String = "",
+    val sanitaryRegNo: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun belowMinimum(): Boolean = currentStock <= minStock
     fun totalValueUsd(): Double = currentStock * averageCostUsd
+    fun effectiveBaseUom(): String = baseUom.ifBlank { uom }.ifBlank { "UND" }
 }
 
 enum class LogisticsMode(val code: String, val label: String) {
@@ -195,6 +210,15 @@ data class ClientSite(
     val contacts: List<Map<String, Any>> = emptyList(),
     val paymentTerms: String = "",
     val commercialNotes: String = "",
+    val salesChannel: String = "",
+    val priceListId: String = "",
+    val routeZone: String = "",
+    val visitDays: List<String> = emptyList(),
+    val assignedSellerName: String = "",
+    val creditLimitUsd: Double = 0.0,
+    val creditDays: Int = 0,
+    val currentBalanceUsd: Double = 0.0,
+    val creditBlocked: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -220,7 +244,14 @@ enum class MovementType(val code: String, val label: String, val inbound: Boolea
     AJUSTE_POSITIVO("AJUSTE_POSITIVO", "Ajuste Positivo", true),
     AJUSTE_NEGATIVO("AJUSTE_NEGATIVO", "Ajuste Negativo", false),
     RETORNO("RETORNO", "Retorno Almacén", true),
-    REVERSO_ANULACION("REVERSO_ANULACION", "Reverso Anulación", true);
+    REVERSO_ANULACION("REVERSO_ANULACION", "Reverso Anulación", true),
+    SALIDA_PRODUCCION("SALIDA_PRODUCCION", "Salida a Producción", false),
+    ENTRADA_PRODUCCION("ENTRADA_PRODUCCION", "Entrada de Producción", true),
+    TRASLADO_SALIDA("TRASLADO_SALIDA", "Salida por Traslado", false),
+    TRASLADO_ENTRADA("TRASLADO_ENTRADA", "Entrada por Traslado", true),
+    DESPACHO_RUTA("DESPACHO_RUTA", "Despacho Ruta DSD", false),
+    RETORNO_RUTA("RETORNO_RUTA", "Retorno Ruta DSD", true),
+    MERMA_CUARENTENA("MERMA_CUARENTENA", "Merma / Cuarentena", false);
 
     companion object {
         fun fromCode(raw: String): MovementType =
@@ -242,6 +273,8 @@ data class KardexMovement(
     val quantity: Double = 0.0,
     val unitCostUsd: Double = 0.0,
     val resultingStock: Double = 0.0,
+    val warehouseId: String = "",
+    val batchCode: String = "",
     val notes: String = "",
     val actorName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -1438,6 +1471,28 @@ enum class ErpUserRole(
         canVoidNotes = false,
         canManageCatalogs = false,
         canManageMaintenance = false
+    ),
+    PRODUCCION(
+        code = "PRODUCCION",
+        label = "Jefe y Operador de Planta",
+        shortLabel = "Producción",
+        description = "Fórmulas BOM, Órdenes de Producción, consumo FEFO y control de mermas.",
+        canApprovePurchases = false,
+        canPayInvoices = false,
+        canVoidNotes = false,
+        canManageCatalogs = true,
+        canManageMaintenance = false
+    ),
+    CALIDAD(
+        code = "CALIDAD",
+        label = "Inspector de Calidad QA",
+        shortLabel = "Calidad QA",
+        description = "Inspecciones de lotes, liberación o cuarentena QA, COA y trazabilidad Recall.",
+        canApprovePurchases = false,
+        canPayInvoices = false,
+        canVoidNotes = false,
+        canManageCatalogs = false,
+        canManageMaintenance = false
     );
 
     fun hasAction(action: ErpActionPermission): Boolean = when (action) {
@@ -1456,33 +1511,49 @@ enum class ErpUserRole(
         ADMINISTRACION -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.PURCHASES, ErpModuleKey.FINANCE,
             ErpModuleKey.CATALOGS, ErpModuleKey.NOTES, ErpModuleKey.NOTE_EDITOR,
-            ErpModuleKey.HR_PAYROLL, ErpModuleKey.RECEPTION, ErpModuleKey.SALES, ErpModuleKey.GROUP_LOANS, ErpModuleKey.TEAM_AUDIT
+            ErpModuleKey.HR_PAYROLL, ErpModuleKey.RECEPTION, ErpModuleKey.SALES,
+            ErpModuleKey.GROUP_LOANS, ErpModuleKey.TEAM_AUDIT,
+            ErpModuleKey.DISTRIBUTION_DSD, ErpModuleKey.RETURNABLES_ASSETS
         ).map { it.code }
         COMPRAS -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.PURCHASES, ErpModuleKey.CATALOGS,
-            ErpModuleKey.INVENTORY, ErpModuleKey.NOTE_EDITOR, ErpModuleKey.TRANSPORT
+            ErpModuleKey.INVENTORY, ErpModuleKey.NOTE_EDITOR, ErpModuleKey.TRANSPORT,
+            ErpModuleKey.WAREHOUSES_BATCHES
         ).map { it.code }
         ALMACEN -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.INVENTORY, ErpModuleKey.NOTES,
             ErpModuleKey.NOTE_EDITOR, ErpModuleKey.EPP, ErpModuleKey.CATALOGS,
-            ErpModuleKey.GROUP_LOANS, ErpModuleKey.TRANSPORT, ErpModuleKey.RECEPTION
+            ErpModuleKey.GROUP_LOANS, ErpModuleKey.TRANSPORT, ErpModuleKey.RECEPTION,
+            ErpModuleKey.WAREHOUSES_BATCHES, ErpModuleKey.DISTRIBUTION_DSD, ErpModuleKey.RETURNABLES_ASSETS
         ).map { it.code }
         MANTENIMIENTO -> listOf(
-            ErpModuleKey.DASHBOARD, ErpModuleKey.MACHINERY, ErpModuleKey.OPERATIONS, ErpModuleKey.NOTE_EDITOR
+            ErpModuleKey.DASHBOARD, ErpModuleKey.MACHINERY, ErpModuleKey.OPERATIONS,
+            ErpModuleKey.NOTE_EDITOR, ErpModuleKey.RETURNABLES_ASSETS
         ).map { it.code }
         OPERACIONES -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.OPERATIONS, ErpModuleKey.NOTES,
             ErpModuleKey.EPP, ErpModuleKey.MACHINERY, ErpModuleKey.GROUP_LOANS, ErpModuleKey.TRANSPORT, ErpModuleKey.RECEPTION
         ).map { it.code }
         VENTAS -> listOf(
-            ErpModuleKey.DASHBOARD, ErpModuleKey.SALES, ErpModuleKey.CATALOGS, ErpModuleKey.NOTE_EDITOR
+            ErpModuleKey.DASHBOARD, ErpModuleKey.SALES, ErpModuleKey.CATALOGS,
+            ErpModuleKey.NOTE_EDITOR, ErpModuleKey.DISTRIBUTION_DSD, ErpModuleKey.RETURNABLES_ASSETS
         ).map { it.code }
         RRHH -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.HR_PAYROLL, ErpModuleKey.RECEPTION, ErpModuleKey.EPP,
             ErpModuleKey.OPERATIONS, ErpModuleKey.GROUP_LOANS
         ).map { it.code }
         TRANSPORTE -> listOf(
-            ErpModuleKey.DASHBOARD, ErpModuleKey.TRANSPORT, ErpModuleKey.RECEPTION, ErpModuleKey.NOTES, ErpModuleKey.GROUP_LOANS
+            ErpModuleKey.DASHBOARD, ErpModuleKey.TRANSPORT, ErpModuleKey.RECEPTION,
+            ErpModuleKey.NOTES, ErpModuleKey.GROUP_LOANS,
+            ErpModuleKey.DISTRIBUTION_DSD, ErpModuleKey.RETURNABLES_ASSETS
+        ).map { it.code }
+        PRODUCCION -> listOf(
+            ErpModuleKey.DASHBOARD, ErpModuleKey.INVENTORY, ErpModuleKey.CATALOGS,
+            ErpModuleKey.WAREHOUSES_BATCHES, ErpModuleKey.MANUFACTURING, ErpModuleKey.MACHINERY
+        ).map { it.code }
+        CALIDAD -> listOf(
+            ErpModuleKey.DASHBOARD, ErpModuleKey.INVENTORY, ErpModuleKey.CATALOGS,
+            ErpModuleKey.WAREHOUSES_BATCHES, ErpModuleKey.MANUFACTURING
         ).map { it.code }
     }
 
@@ -1541,6 +1612,8 @@ data class SharedWorkspace(
     val hasSecurityPin: Boolean = false,
     val lastJoinCode: String = "",
     val active: Boolean = true,
+    val industryProfile: String = "",
+    val enabledModules: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

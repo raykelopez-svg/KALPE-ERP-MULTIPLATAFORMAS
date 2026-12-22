@@ -41,6 +41,11 @@ import {
   verifyWorkspaceAdminPin,
 } from '../lib/erpService';
 import { isCurrentUserSuperAdmin } from '../lib/firebase';
+import {
+  INDUSTRY_PROFILES,
+  SYSTEM_MODULE_CATALOG,
+  type IndustryProfileCode,
+} from '../types/industrial';
 import { SpotlightTourOverlay } from './tools/SpotlightTourOverlay';
 import { LegalPrivacyModal } from './tools/LegalPrivacyModal';
 import { SuperAdminModal } from './tools/SuperAdminModal';
@@ -94,6 +99,10 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
   const [companyShort, setCompanyShort] = useState('');
   const [rif, setRif] = useState('');
   const [bcvRate, setBcvRate] = useState('45.00');
+  const [wsProfile, setWsProfile] = useState<IndustryProfileCode>('SERVICIOS_MANTENIMIENTO');
+  const [wsModules, setWsModules] = useState<string[]>(
+    INDUSTRY_PROFILES[0].defaultModules
+  );
 
   // Join / QR form
   const [joinCode, setJoinCode] = useState('');
@@ -324,6 +333,8 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
         companyShortName: finalShort,
         rif: finalRif,
         bcvRate: parseFloat(bcvRate) || 45,
+        industryProfile: wsProfile,
+        enabledModules: wsModules,
       });
       setShowCreate(false);
       onNotify('Proyecto creado y sincronizado con Firebase.');
@@ -832,6 +843,61 @@ export const ProjectHubScreen: React.FC<ProjectHubScreenProps> = ({
                   placeholder="Opcional"
                   className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2 text-sm outline-none focus:border-kalpe-primary"
                 />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-kalpe-inkMuted">
+                  Perfil de Industria / Giro Operativo
+                </label>
+                <select
+                  value={wsProfile}
+                  onChange={(e) => {
+                    const code = e.target.value as IndustryProfileCode;
+                    setWsProfile(code);
+                    const found = INDUSTRY_PROFILES.find((p) => p.code === code);
+                    if (found) setWsModules([...found.defaultModules]);
+                  }}
+                  className="w-full rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-2 text-xs outline-none focus:border-kalpe-primary"
+                >
+                  {INDUSTRY_PROFILES.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-kalpe-inkMuted">
+                  {INDUSTRY_PROFILES.find((p) => p.code === wsProfile)?.summary}
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <div className="mb-1 text-xs font-semibold text-kalpe-inkMuted">
+                  Módulos Habilitados (opcional)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {SYSTEM_MODULE_CATALOG.map((mod) => {
+                    const active = wsModules.includes(mod.code);
+                    return (
+                      <button
+                        key={mod.code}
+                        type="button"
+                        onClick={() => {
+                          if (mod.code === 'CORE_ERP') return;
+                          setWsModules((prev) =>
+                            prev.includes(mod.code)
+                              ? prev.filter((x) => x !== mod.code)
+                              : [...prev, mod.code]
+                          );
+                        }}
+                        className={`rounded-full px-2.5 py-1 text-[10px] font-bold border transition ${
+                          active
+                            ? 'border-kalpe-primary bg-kalpe-primary-soft text-kalpe-primary'
+                            : 'border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted'
+                        }`}
+                      >
+                        {mod.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">

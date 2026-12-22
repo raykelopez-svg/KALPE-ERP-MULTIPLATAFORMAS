@@ -1,5 +1,6 @@
 import type { ErpModuleId, ErpSnapshot } from './types';
 import { belongsToCompanyAccessRequest, todayIso } from './formatters';
+import { evaluateBatchSemaphore, resolveEnabledModules } from '../types/industrial';
 
 export type AlertSeverity = 'CRITICA' | 'MEDIA' | 'INFO';
 
@@ -190,6 +191,105 @@ export function buildOperationalAlerts(snapshot: ErpSnapshot): ErpOperationalAle
       count: activeServices.length,
       moduleId: 'deliveries',
     });
+  }
+
+  // 12. Alertas Industriales FEFO & Calidad QA (gated por Perfil de Industria)
+  const enabledMods = resolveEnabledModules(company, snapshot.workspace);
+  const compBatches = (snapshot.inventoryBatches || []).filter((b) => b.companyId === cid);
+  if (enabledMods.has('MULTIALMACEN_FEFO') && compBatches.length > 0) {
+    const activeBatches = compBatches.filter((b) => Number(b.availableQty || 0) > 0);
+    const expiredCount = activeBatches.filter((b) => evaluateBatchSemaphore(b.expirationDate, today) === 'VENCIDO').length;
+    const crit30Count = activeBatches.filter((b) => evaluateBatchSemaphore(b.expirationDate, today) === 'CRITICO_30D').length;
+    if (expiredCount > 0 || crit30Count > 0) {
+      alerts.push({
+        id: 'fefo_batches_expiry',
+        severity: expiredCount > 0 ? 'CRITICA' : 'MEDIA',
+        title: expiredCount > 0 ? 'Lotes vencidos / por vencer FEFO' : 'Lotes por vencer <= 30 días',
+        detail: `${expiredCount} vencido(s) · ${crit30Count} críticos en almacenes`,
+        count: expiredCount + crit30Count,
+        moduleId: 'warehouses_batches',
+      });
+    }
+  }
+  if (enabledMods.has('MANUFACTURA_QA')) {
+    const qaQuarantine = compBatches.filter((b) => b.qaStatus === 'CUARENTENA' && Number(b.availableQty || 0) > 0);
+    if (qaQuarantine.length > 0) {
+      alerts.push({
+        id: 'qa_quarantine',
+        severity: 'MEDIA',
+        title: 'Lotes en Cuarentena QA',
+        detail: `${qaQuarantine.length} lote(s) esperando dictamen y certificado COA`,
+        count: qaQuarantine.length,
+        moduleId: 'manufacturing',
+      });
+    }
+  }
+
+  // 13. Alertas Distribución DSD y Envases/Comodatos (gated por Perfil de Industria)
+  if (enabledMods.has('DISTRIBUCION_DSD')) {
+    const openLoads = (snapshot.dispatchLoads || []).filter(
+      (l) => l.companyId === cid && l.status !== 'LIQUIDADA' && l.status !== 'CANCELADA'
+    );
+    if (openLoads.length > 0) {
+      alerts.push({
+        id: 'dsd_open_loads',
+        severity: 'MEDIA',
+        title: 'Rutas DSD por liquidar',
+        detail: `${openLoads.length} carga(s) de camión activas o pendientes de cierre`,
+        count: openLoads.length,
+        moduleId: 'distribution_dsd',
+      });
+    }
+    const creditBlocked = snapshot.clients.filter(
+      (c) =>
+        c.companyId === cid &&
+        (c.creditBlocked || (Number(c.creditLimitUsd || 0) > 0 && Number(c.currentBalanceUsd || 0) > Number(c.creditLimitUsd || 0)))
+    );
+    if (creditBlocked.length > 0) {
+      alerts.push({
+        id: 'dsd_credit_blocked',
+        severity: 'CRITICA',
+        title: 'Clientes bloqueados / límite crédito DSD',
+        detail: `${creditBlocked.length} cliente(s) superaron su límite o tienen bloqueo de crédito`,
+        count: creditBlocked.length,
+        moduleId: 'distribution_dsd',
+      });
+    }
+  }
+  if (enabledMods.has('ENVASES_COMODATO')) {
+    const highDebtContainers = (snapshot.returnableContainers || []).filter(
+      (a) => a.companyId === cid && Number(a.balanceQty || 0) >= 20
+    );
+    if (highDebtContainers.length > 0) {
+      alerts.push({
+        id: 'high_returnables_debt',
+        severity: 'MEDIA',
+        title: 'Clientes con deuda alta de envases (>=20)',
+        detail: `${highDebtContainers.length} cuenta(s) con 20 o más envases retornables en calle`,
+        count: highDebtContainers.length,
+        moduleId: 'returnables_assets',
+      });
+    }
+    const currentMonth = today.slice(0, 7);
+    const activeComodatos = (snapshot.comodatoAssets || []).filter(
+      (a) => a.companyId === cid && a.status === 'INSTALADO' && Number(a.minMonthlyPurchaseUsd || 0) > 0
+    );
+    const underTargetComodatos = activeComodatos.filter((asset) => {
+      const sales = snapshot.clientInvoices
+        .filter((inv) => inv.companyId === cid && inv.status !== 'ANULADA' && (inv.issueDate || '').startsWith(currentMonth) && inv.clientName.trim().toLowerCase() === asset.clientName.trim().toLowerCase())
+        .reduce((acc, i) => acc + Number(i.totalUsd || 0), 0);
+      return sales < Number(asset.minMonthlyPurchaseUsd || 0);
+    });
+    if (underTargetComodatos.length > 0) {
+      alerts.push({
+        id: 'comodatos_under_target',
+        severity: 'INFO',
+        title: 'Comodatos bajo meta mensual de compra',
+        detail: `${underTargetComodatos.length} equipo(s) comodato no alcanzan aún la cuota mensual`,
+        count: underTargetComodatos.length,
+        moduleId: 'returnables_assets',
+      });
+    }
   }
 
   const order: Record<AlertSeverity, number> = { CRITICA: 0, MEDIA: 1, INFO: 2 };

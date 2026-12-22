@@ -188,7 +188,11 @@ enum class ErpDestination(val label: String, val moduleKey: ErpModuleKey) {
     TRANSPORT("Transporte", ErpModuleKey.TRANSPORT),
     GROUP_LOANS("Préstamos Grupo", ErpModuleKey.GROUP_LOANS),
     NOTE_EDITOR("Centro de Edición de Notas", ErpModuleKey.NOTE_EDITOR),
-    TEAM_AUDIT("Equipo y Auditoría", ErpModuleKey.TEAM_AUDIT)
+    TEAM_AUDIT("Equipo y Auditoría", ErpModuleKey.TEAM_AUDIT),
+    WAREHOUSES_BATCHES("Almacenes y Lotes FEFO", ErpModuleKey.WAREHOUSES_BATCHES),
+    MANUFACTURING("Manufactura y Calidad QA", ErpModuleKey.MANUFACTURING),
+    DISTRIBUTION_DSD("Distribución y Preventa DSD", ErpModuleKey.DISTRIBUTION_DSD),
+    RETURNABLES_ASSETS("Envases y Comodatos", ErpModuleKey.RETURNABLES_ASSETS)
 }
 
 sealed interface DataLoadState<out T> {
@@ -718,8 +722,14 @@ class ErpViewModel(
 
     val allowedDestinations: StateFlow<Set<ErpDestination>> = combine(
         activeSharedWorkspace,
-        activeRoleCode
-    ) { ws, roleCode ->
+        activeRoleCode,
+        companiesFlow,
+        settingsFlow
+    ) { ws, roleCode, companies, settings ->
+        val activeCompany = companies.firstOrNull { it.id == settings?.activeCompanyId }
+            ?: companies.firstOrNull()
+        val enabledModules = com.kalpe.app.data.industrial.IndustryProfileResolver
+            .resolveEnabledModules(activeCompany, ws)
         val codes = if (ws != null) {
             if (ws.isOwner(currentUserId) && roleCode == ErpUserRole.GERENCIA.code) {
                 ErpDestination.entries.map { it.moduleKey.code }.toSet()
@@ -731,12 +741,20 @@ class ErpViewModel(
             ErpUserRole.fromCode(roleCode).defaultModuleCodes().toSet()
         }
         ErpDestination.entries.filter { dest ->
-            dest == ErpDestination.DASHBOARD || dest.moduleKey.code in codes
+            val roleAllowed = dest == ErpDestination.DASHBOARD || dest.moduleKey.code in codes
+            val moduleAllowed = com.kalpe.app.data.industrial.IndustryProfileResolver
+                .isDestinationAllowedByIndustryProfile(dest.moduleKey.code, enabledModules)
+            roleAllowed && moduleAllowed
         }.toSet()
     }.stateIn(
         scope = bgScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = ErpDestination.entries.toSet()
+        initialValue = ErpDestination.entries.filter {
+            com.kalpe.app.data.industrial.IndustryProfileResolver.isDestinationAllowedByIndustryProfile(
+                it.moduleKey.code,
+                com.kalpe.app.data.industrial.KalpeSystemModule.LEGACY_DEFAULT_MODULES
+            )
+        }.toSet()
     )
 
     private val coreBundle = combine(
@@ -1379,7 +1397,9 @@ class ErpViewModel(
         pdfHeaderNote: String = "",
         pdfFooterNote: String = "",
         pdfDeliveryIntro: String = "",
-        pdfMachineryIntro: String = ""
+        pdfMachineryIntro: String = "",
+        industryProfile: String? = null,
+        enabledModules: List<String>? = null
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -1398,7 +1418,9 @@ class ErpViewModel(
                 pdfHeaderNote = pdfHeaderNote,
                 pdfFooterNote = pdfFooterNote,
                 pdfDeliveryIntro = pdfDeliveryIntro,
-                pdfMachineryIntro = pdfMachineryIntro
+                pdfMachineryIntro = pdfMachineryIntro,
+                industryProfile = industryProfile,
+                enabledModules = enabledModules
             )
             result.onSuccess { newId ->
                 erpRepository.setActiveCompany(newId)
@@ -1426,7 +1448,9 @@ class ErpViewModel(
         pdfHeaderNote: String? = null,
         pdfFooterNote: String? = null,
         pdfDeliveryIntro: String? = null,
-        pdfMachineryIntro: String? = null
+        pdfMachineryIntro: String? = null,
+        industryProfile: String? = null,
+        enabledModules: List<String>? = null
     ) = runAction(
         if (withholdingAgent) "Empresa $shortName actualizada (Agente de Retención IVA $withholdingPercent%)"
         else "Empresa $shortName actualizada (NO Agente de Retención IVA)"
@@ -1447,7 +1471,9 @@ class ErpViewModel(
             pdfHeaderNote = pdfHeaderNote,
             pdfFooterNote = pdfFooterNote,
             pdfDeliveryIntro = pdfDeliveryIntro,
-            pdfMachineryIntro = pdfMachineryIntro
+            pdfMachineryIntro = pdfMachineryIntro,
+            industryProfile = industryProfile,
+            enabledModules = enabledModules
         )
     }
 
@@ -1462,11 +1488,22 @@ class ErpViewModel(
         averageCostUsd: Double,
         minStock: Double,
         initialStock: Double,
-        specs: String
+        specs: String,
+        industrialExtra: com.kalpe.app.data.industrial.ProductIndustrialExtra? = null
     ) = runAction(if (existingId == null) "Producto agregado al catálogo" else "Producto actualizado") {
         erpRepository.saveProduct(
-            existingId, companyId, sku, category, description,
-            uom, ivaPercent, averageCostUsd, minStock, initialStock, specs
+            existingId = existingId,
+            companyId = companyId,
+            sku = sku,
+            category = category,
+            description = description,
+            uom = uom,
+            ivaPercent = ivaPercent,
+            averageCostUsd = averageCostUsd,
+            minStock = minStock,
+            initialStock = initialStock,
+            specs = specs,
+            industrialExtra = industrialExtra
         )
     }
 
@@ -1564,7 +1601,16 @@ class ErpViewModel(
         corporateEmails: List<String> = emptyList(),
         contacts: List<DirectoryContact> = emptyList(),
         paymentTerms: String = "",
-        commercialNotes: String = ""
+        commercialNotes: String = "",
+        salesChannel: String = "",
+        priceListId: String = "",
+        routeZone: String = "",
+        visitDays: List<String> = emptyList(),
+        assignedSellerName: String = "",
+        creditLimitUsd: Double = 0.0,
+        creditDays: Int = 0,
+        currentBalanceUsd: Double = 0.0,
+        creditBlocked: Boolean = false
     ) = runAction(if (existingId == null) "Estructura de cliente registrada" else "Estructura actualizada") {
         erpRepository.saveClientSite(
             existingId = existingId,
@@ -1598,7 +1644,16 @@ class ErpViewModel(
             corporateEmails = corporateEmails,
             contacts = contacts,
             paymentTerms = paymentTerms,
-            commercialNotes = commercialNotes
+            commercialNotes = commercialNotes,
+            salesChannel = salesChannel,
+            priceListId = priceListId,
+            routeZone = routeZone,
+            visitDays = visitDays,
+            assignedSellerName = assignedSellerName,
+            creditLimitUsd = creditLimitUsd,
+            creditDays = creditDays,
+            currentBalanceUsd = currentBalanceUsd,
+            creditBlocked = creditBlocked
         )
     }
 
@@ -4192,13 +4247,20 @@ class ErpViewModel(
         projectName: String,
         firstCompanyName: String?,
         firstCompanyShortName: String?,
-        firstCompanyRif: String?
+        firstCompanyRif: String?,
+        industryProfile: String? = null,
+        enabledModules: List<String>? = null
     ) {
         viewModelScope.launch {
             _isBusy.value = true
             val cleanProjectName = projectName.trim()
             _projectSyncStatus.value = "Guardando espacio '$cleanProjectName' en la nube..."
-            teamWorkspaceRepository.createSharedWorkspace(cleanProjectName, copyPersonalData = false)
+            teamWorkspaceRepository.createSharedWorkspace(
+                name = cleanProjectName,
+                copyPersonalData = false,
+                industryProfile = industryProfile,
+                enabledModules = enabledModules
+            )
                 .onSuccess { wsId ->
                     _projectSyncStatus.value = "Configurando empresa inicial y parámetros del espacio..."
                     erpRepository.initializeBlankProjectWorkspace(
@@ -4206,7 +4268,9 @@ class ErpViewModel(
                         projectName = cleanProjectName,
                         firstCompanyName = firstCompanyName,
                         firstCompanyShortName = firstCompanyShortName,
-                        firstCompanyRif = firstCompanyRif
+                        firstCompanyRif = firstCompanyRif,
+                        industryProfile = industryProfile,
+                        enabledModules = enabledModules
                     ).onSuccess {
                         _streamError.value = null
                         _executiveAiState.value = AiPanelState.Idle

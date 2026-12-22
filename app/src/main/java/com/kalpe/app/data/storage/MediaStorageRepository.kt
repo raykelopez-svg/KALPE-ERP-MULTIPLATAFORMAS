@@ -145,6 +145,48 @@ class MediaStorageRepository(
     }
 
     /**
+     * Uploads a technical/compliance PDF document (MSDS safety sheet or COA lab certificate)
+     * up to 5 MB inside the workspace Storage bucket.
+     */
+    suspend fun uploadPdfDocument(
+        workspaceId: String?,
+        moduleFolder: String,
+        recordId: String,
+        pdfUri: Uri
+    ): Result<UploadedMedia> = withContext(Dispatchers.IO) {
+        val uid = runCatching { requireSignedInUid() }.getOrElse { return@withContext Result.failure(it) }
+        runCatching {
+            val bytes = context.contentResolver.openInputStream(pdfUri)?.use { it.readBytes() }
+                ?: throw IllegalArgumentException("No se pudo leer el archivo PDF seleccionado.")
+            require(bytes.isNotEmpty()) { "El archivo PDF está vacío." }
+            require(bytes.size <= MAX_WORKSPACE_BYTES) { "El PDF supera el límite de 5 MB permitido." }
+            val safeModule = sanitizeSegment(moduleFolder)
+            val safeRecord = sanitizeSegment(recordId)
+            val basePrefix = if (!workspaceId.isNullOrBlank()) {
+                "workspaces/${sanitizeSegment(workspaceId)}"
+            } else {
+                "users/${sanitizeSegment(uid)}"
+            }
+            val storagePath = "$basePrefix/docs/$safeModule/${safeRecord}_${System.currentTimeMillis()}.pdf"
+            val ref = storage.reference.child(storagePath)
+            val metadata = StorageMetadata.Builder()
+                .setContentType("application/pdf")
+                .setCacheControl("public, max-age=604800")
+                .build()
+            ref.putBytes(bytes, metadata).await()
+            val url = ref.downloadUrl.await().toString()
+            UploadedMedia(
+                downloadUrl = url,
+                storagePath = storagePath,
+                contentType = "application/pdf",
+                sizeBytes = bytes.size
+            )
+        }.onFailure { err ->
+            Log.e(TAG, "PDF upload failed: ${err.message}", err)
+        }
+    }
+
+    /**
      * Deletes a previously uploaded media object given its Firebase Storage download URL.
      */
     suspend fun deleteByDownloadUrl(downloadUrl: String): Result<Unit> = withContext(Dispatchers.IO) {

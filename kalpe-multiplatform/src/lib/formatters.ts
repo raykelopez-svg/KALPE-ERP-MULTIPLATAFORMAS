@@ -29,6 +29,15 @@ import type {
 } from './types';
 import { MODULE_CODE_MAP, NOTE_TEMPLATE_TYPES } from './types';
 
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function formatUsd(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   return new Intl.NumberFormat('es-VE', {
@@ -302,20 +311,24 @@ export function resolveRoleLabel(ws: SharedWorkspace | null | undefined, roleCod
     TRANSPORTE: 'Transporte y Flota',
     RRHH: 'RRHH, Nómina y Selección',
     VENTAS: 'Ventas y Licitaciones',
+    PRODUCCION: 'Producción y Planta',
+    CALIDAD: 'Control de Calidad QA',
   };
   return map[clean] || roleCode || 'Almacén';
 }
 
 export const BUILTIN_ROLE_DEFAULT_MODULE_CODES: Record<string, string[]> = {
   GERENCIA: Object.values(MODULE_CODE_MAP),
-  ADMINISTRACION: ['DASHBOARD', 'FINANCE', 'PURCHASES', 'NOTES', 'CATALOGS', 'HR_PAYROLL', 'SALES', 'NOTE_EDITOR', 'TEAM_AUDIT'],
-  COMPRAS: ['DASHBOARD', 'PURCHASES', 'CATALOGS', 'INVENTORY', 'FINANCE'],
-  ALMACEN: ['DASHBOARD', 'CATALOGS', 'NOTES', 'TRANSPORT', 'GROUP_LOANS', 'INVENTORY', 'PURCHASES'],
-  OPERACIONES: ['DASHBOARD', 'OPERATIONS', 'EPP', 'MACHINERY', 'NOTES', 'TRANSPORT', 'RECEPTION'],
-  MANTENIMIENTO: ['DASHBOARD', 'MACHINERY', 'OPERATIONS', 'EPP', 'INVENTORY'],
-  TRANSPORTE: ['DASHBOARD', 'TRANSPORT', 'NOTES', 'MACHINERY'],
+  ADMINISTRACION: ['DASHBOARD', 'FINANCE', 'PURCHASES', 'NOTES', 'CATALOGS', 'HR_PAYROLL', 'SALES', 'NOTE_EDITOR', 'TEAM_AUDIT', 'DISTRIBUTION_DSD', 'RETURNABLES_ASSETS'],
+  COMPRAS: ['DASHBOARD', 'PURCHASES', 'CATALOGS', 'INVENTORY', 'FINANCE', 'WAREHOUSES_BATCHES'],
+  ALMACEN: ['DASHBOARD', 'CATALOGS', 'NOTES', 'TRANSPORT', 'GROUP_LOANS', 'INVENTORY', 'PURCHASES', 'WAREHOUSES_BATCHES', 'RETURNABLES_ASSETS'],
+  OPERACIONES: ['DASHBOARD', 'OPERATIONS', 'EPP', 'MACHINERY', 'NOTES', 'TRANSPORT', 'RECEPTION', 'DISTRIBUTION_DSD'],
+  MANTENIMIENTO: ['DASHBOARD', 'MACHINERY', 'OPERATIONS', 'EPP', 'INVENTORY', 'RETURNABLES_ASSETS'],
+  TRANSPORTE: ['DASHBOARD', 'TRANSPORT', 'NOTES', 'MACHINERY', 'DISTRIBUTION_DSD', 'RETURNABLES_ASSETS'],
   RRHH: ['DASHBOARD', 'HR_PAYROLL', 'EPP', 'GROUP_LOANS', 'RECEPTION'],
-  VENTAS: ['DASHBOARD', 'SALES', 'NOTES', 'CATALOGS', 'PURCHASES', 'NOTE_EDITOR'],
+  VENTAS: ['DASHBOARD', 'SALES', 'NOTES', 'CATALOGS', 'PURCHASES', 'NOTE_EDITOR', 'DISTRIBUTION_DSD', 'RETURNABLES_ASSETS'],
+  PRODUCCION: ['DASHBOARD', 'CATALOGS', 'INVENTORY', 'WAREHOUSES_BATCHES', 'MANUFACTURING', 'MACHINERY', 'PURCHASES'],
+  CALIDAD: ['DASHBOARD', 'CATALOGS', 'INVENTORY', 'WAREHOUSES_BATCHES', 'MANUFACTURING', 'OPERATIONS'],
 };
 
 export function getAllowedModuleCodesForRole(

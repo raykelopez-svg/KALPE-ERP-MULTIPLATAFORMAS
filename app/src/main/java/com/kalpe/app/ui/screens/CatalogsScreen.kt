@@ -133,14 +133,15 @@ fun CatalogsScreen(
     snapshot: ErpWorkspaceSnapshot,
     initialTab: CatalogSubTab? = null,
     onConsumeInitialTab: () -> Unit = {},
-    onSaveProduct: (String?, String, String, String, String, String, Int, Double, Double, Double, String) -> Unit,
+    onSaveProduct: (String?, String, String, String, String, String, Int, Double, Double, Double, String, com.kalpe.app.data.industrial.ProductIndustrialExtra?) -> Unit,
     onSaveSupplier: (String?, SupplierDirectoryInput) -> Unit,
     onSaveClient: (String?, String, ClientStructureInput) -> Unit,
     onSaveSupplierPrice: (String?, String, String, Supplier, Double, Boolean, String, String) -> Unit,
     onDeleteSupplierPrice: (String) -> Unit,
-    onCreateCompany: (String, String, String, String, String, Boolean, Int, String, String, String, String, String, String, String, String) -> Unit,
-    onUpdateCompany: (String, String, String, String, String, String, Boolean, Int, String, String, String, String?, String?, String?, String?, String?) -> Unit =
-        { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onCreateCompany: (String, String, String, String, String, Boolean, Int, String, String, String, String, String, String, String, String, String?, List<String>?) -> Unit,
+    onUpdateCompany: (String, String, String, String, String, String, Boolean, Int, String, String, String, String?, String?, String?, String?, String?, String?, List<String>?) -> Unit =
+        { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onUploadProductMsdsPdf: (suspend (android.net.Uri) -> Result<String>)? = null,
     onSelectCompany: (String) -> Unit,
     activeCompanyInviteCode: String? = null,
     onOpenCompanyAccessCodes: () -> Unit = {},
@@ -935,12 +936,13 @@ fun CatalogsScreen(
             existing = editingProduct,
             existingProducts = snapshot.products,
             customCategories = snapshot.settings.customStockCategories,
+            onUploadMsdsPdf = onUploadProductMsdsPdf,
             onDismiss = {
                 showProductDialog = false
                 openReturnableAfterProductSave = false
             },
-            onSave = { sku, cat, desc, uom, iva, cost, minStk, initStk, specs ->
-                onSaveProduct(editingProduct?.id, companyId, sku, cat, desc, uom, iva, cost, minStk, initStk, specs)
+            onSave = { sku, cat, desc, uom, iva, cost, minStk, initStk, specs, indExtra ->
+                onSaveProduct(editingProduct?.id, companyId, sku, cat, desc, uom, iva, cost, minStk, initStk, specs, indExtra)
                 showProductDialog = false
                 if (openReturnableAfterProductSave) {
                     openReturnableAfterProductSave = false
@@ -1034,12 +1036,12 @@ fun CatalogsScreen(
                 showCompanyDialog = false
                 editingCompany = null
             },
-            onCreate = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro ->
+            onCreate = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods ->
                 val target = editingCompany
                 if (target == null) {
-                    onCreateCompany(name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro)
+                    onCreateCompany(name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods)
                 } else {
-                    onUpdateCompany(target.id, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro)
+                    onUpdateCompany(target.id, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods)
                 }
                 showCompanyDialog = false
                 editingCompany = null
@@ -1228,6 +1230,15 @@ private fun ProductCard(
                         StatusPill(product.category.ifBlank { stockCat.storedCategory }, catColors.first, catColors.second)
                         if (product.ivaPercent == 0) {
                             StatusPill("Exento", CyanContainer, CyanSecondary)
+                        }
+                        if (product.requiresBatchControl) {
+                            StatusPill("Lote FEFO", kalpeColors.navyContainer, kalpeColors.navy)
+                        }
+                        if (product.requiresColdChain) {
+                            StatusPill("Frío", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
+                        if (product.msdsUrl.isNotBlank()) {
+                            StatusPill("MSDS PDF", kalpeColors.successContainer, kalpeColors.success)
                         }
                     }
                 }

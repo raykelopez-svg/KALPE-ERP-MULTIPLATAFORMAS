@@ -58,6 +58,8 @@ import com.kalpe.app.data.repository.V3OperationsRepository
 import com.kalpe.app.data.repository.WorkspaceSession
 import com.kalpe.app.ui.ErpAppShell
 import com.kalpe.app.ui.screens.AuthScreen
+import com.kalpe.app.viewmodel.DistributionViewModel
+import com.kalpe.app.viewmodel.IndustrialViewModel
 import com.kalpe.app.ui.theme.CyanSecondary
 import com.kalpe.app.ui.theme.NavyPrimaryDark
 import com.kalpe.app.ui.theme.KalpeTheme
@@ -304,20 +306,42 @@ private fun KalpeRoot(
             }
 
             key(vmKey) {
+                val sharedWorkspaceSession = remember(vmKey) { WorkspaceSession(appContext, uid) }
                 val viewModel: ErpViewModel = viewModel(
                     key = vmKey,
                     factory = viewModelFactory {
                         initializer {
-                            val workspaceSession = WorkspaceSession(appContext, uid)
                             ErpViewModel(
                                 appContext = appContext,
-                                workspaceSession = workspaceSession,
+                                workspaceSession = sharedWorkspaceSession,
                                 teamWorkspaceRepository = TeamWorkspaceRepository(appContext),
-                                erpRepository = ErpRepository(appContext, workspaceSession),
-                                eppMachineryRepository = EppMachineryRepository(appContext, workspaceSession),
-                                financeAuditRepository = FinanceAuditRepository(appContext, workspaceSession),
-                                departmentRepository = DepartmentRepository(appContext, workspaceSession),
-                                v3OperationsRepository = V3OperationsRepository(appContext, workspaceSession)
+                                erpRepository = ErpRepository(appContext, sharedWorkspaceSession),
+                                eppMachineryRepository = EppMachineryRepository(appContext, sharedWorkspaceSession),
+                                financeAuditRepository = FinanceAuditRepository(appContext, sharedWorkspaceSession),
+                                departmentRepository = DepartmentRepository(appContext, sharedWorkspaceSession),
+                                v3OperationsRepository = V3OperationsRepository(appContext, sharedWorkspaceSession)
+                            )
+                        }
+                    }
+                )
+                val industrialViewModel: IndustrialViewModel = viewModel(
+                    key = "industrial_$vmKey",
+                    factory = viewModelFactory {
+                        initializer {
+                            IndustrialViewModel(
+                                appContext = appContext,
+                                workspaceSession = sharedWorkspaceSession
+                            )
+                        }
+                    }
+                )
+                val distributionViewModel: DistributionViewModel = viewModel(
+                    key = "distribution_$vmKey",
+                    factory = viewModelFactory {
+                        initializer {
+                            DistributionViewModel(
+                                appContext = appContext,
+                                workspaceSession = sharedWorkspaceSession
                             )
                         }
                     }
@@ -333,6 +357,8 @@ private fun KalpeRoot(
                 ErpAppShell(
                     viewModel = viewModel,
                     marketViewModel = marketViewModel,
+                    industrialViewModel = industrialViewModel,
+                    distributionViewModel = distributionViewModel,
                     onRequestSignOut = {
                         // 1. Unmount authenticated UI and cancel all Firestore listeners BEFORE revoking token.
                         authState = RootAuthState.SigningOut
@@ -340,6 +366,8 @@ private fun KalpeRoot(
                             withContext(Dispatchers.IO) {
                                 FcmTokenManager.deactivateCurrentDeviceToken(appContext)
                             }
+                            distributionViewModel.prepareForSignOut()
+                            industrialViewModel.prepareForSignOut()
                             marketViewModel.prepareForSignOut()
                             viewModel.prepareForSignOut()
                             delay(80L)

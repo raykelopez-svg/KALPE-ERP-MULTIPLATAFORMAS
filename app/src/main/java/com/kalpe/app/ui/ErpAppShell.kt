@@ -158,9 +158,15 @@ import com.kalpe.app.ui.screens.market.MarketRfqDraftRequest
 import com.kalpe.app.ui.screens.market.VendorPortalScreen
 import com.kalpe.app.ui.theme.CyanSecondary
 import com.kalpe.app.ui.theme.NavyPrimary
+import com.kalpe.app.ui.screens.industrial.ManufacturingScreen
+import com.kalpe.app.ui.screens.industrial.WarehousesBatchesScreen
+import com.kalpe.app.ui.screens.distribution.DistributionDsdScreen
+import com.kalpe.app.ui.screens.distribution.ReturnablesAssetsScreen
 import com.kalpe.app.viewmodel.DataLoadState
+import com.kalpe.app.viewmodel.DistributionViewModel
 import com.kalpe.app.viewmodel.ErpDestination
 import com.kalpe.app.viewmodel.ErpViewModel
+import com.kalpe.app.viewmodel.IndustrialViewModel
 import com.kalpe.app.viewmodel.MarketViewModel
 import com.kalpe.app.viewmodel.ProjectsLoadState
 import java.util.Locale
@@ -184,6 +190,10 @@ private fun ErpDestination.icon(): ImageVector = when (this) {
     ErpDestination.GROUP_LOANS -> Icons.Rounded.SwapHoriz
     ErpDestination.NOTE_EDITOR -> Icons.Rounded.EditNote
     ErpDestination.TEAM_AUDIT -> Icons.Rounded.AdminPanelSettings
+    ErpDestination.WAREHOUSES_BATCHES -> Icons.Rounded.Inventory2
+    ErpDestination.MANUFACTURING -> Icons.Rounded.PrecisionManufacturing
+    ErpDestination.DISTRIBUTION_DSD -> Icons.Rounded.LocalShipping
+    ErpDestination.RETURNABLES_ASSETS -> Icons.Rounded.SwapHoriz
 }
 
 private val PRIMARY_BOTTOM_DESTINATIONS = listOf(
@@ -203,11 +213,20 @@ private val DEPARTMENT_GROUPS = listOf(
         title = "Almacén, Inventario y Logística",
         items = listOf(
             Triple(ErpDestination.CATALOGS, "Catálogos y Estructuras", "Productos, proveedores, estructuras de clientes y logos"),
+            Triple(ErpDestination.WAREHOUSES_BATCHES, "Almacenes, UOM y Lotes FEFO", "Multialmacén, traslados atómicos, caducidad FEFO y Picking PDF"),
             Triple(ErpDestination.DELIVERIES, "Notas de Entrega / Retorno", "Despachos, retornos, servicios especiales y maquinarias"),
             Triple(ErpDestination.TRANSPORT, "Transporte y Google Maps", "Choferes, vehículos, rutas en mapa y navegación GPS"),
             Triple(ErpDestination.GROUP_LOANS, "Préstamos e Inter-Empresas", "Préstamo de personal entre empresas y traslado de insumos"),
             Triple(ErpDestination.MRP, "Proyección MRP", "Demanda mensual por dotación de clientes"),
             Triple(ErpDestination.KARDEX, "Kardex Almacén", "Trazabilidad de entradas, salidas y ajustes")
+        )
+    ),
+    DepartmentGroup(
+        title = "Manufactura, Calidad QA y Distribución DSD",
+        items = listOf(
+            Triple(ErpDestination.MANUFACTURING, "Manufactura BOM y Calidad QA", "Fórmulas, Órdenes de Producción, costeo real, COA y Recall"),
+            Triple(ErpDestination.DISTRIBUTION_DSD, "Distribución y Preventa DSD", "Listas de precios por canal, rutas, carga en camión y liquidación"),
+            Triple(ErpDestination.RETURNABLES_ASSETS, "Envases Retornables y Comodatos", "Kardex de envases por cliente, depósitos y equipos en comodato")
         )
     ),
     DepartmentGroup(
@@ -248,6 +267,8 @@ private val DEPARTMENT_GROUPS = listOf(
 fun ErpAppShell(
     viewModel: ErpViewModel,
     marketViewModel: MarketViewModel,
+    industrialViewModel: IndustrialViewModel,
+    distributionViewModel: DistributionViewModel,
     onRequestSignOut: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -257,6 +278,8 @@ fun ErpAppShell(
         if (onRequestSignOut != null) {
             onRequestSignOut()
         } else {
+            distributionViewModel.prepareForSignOut()
+            industrialViewModel.prepareForSignOut()
             marketViewModel.prepareForSignOut()
             viewModel.prepareForSignOut()
             signOut(credentialManagerProvider.value, scope)
@@ -431,6 +454,23 @@ fun ErpAppShell(
     val eppCatalogs by viewModel.eppCatalogs.collectAsStateWithLifecycle()
     val machineryCatalog by viewModel.machineryCatalog.collectAsStateWithLifecycle()
     val quoteAiState by viewModel.quoteAiState.collectAsStateWithLifecycle()
+    val industrialWarehouses by industrialViewModel.warehouses.collectAsStateWithLifecycle()
+    val industrialBatches by industrialViewModel.batches.collectAsStateWithLifecycle()
+    val industrialTransfers by industrialViewModel.transfers.collectAsStateWithLifecycle()
+    val industrialBoms by industrialViewModel.bomFormulas.collectAsStateWithLifecycle()
+    val industrialOrders by industrialViewModel.productionOrders.collectAsStateWithLifecycle()
+    val industrialQa by industrialViewModel.qaInspections.collectAsStateWithLifecycle()
+    val industrialRecall by industrialViewModel.recallReport.collectAsStateWithLifecycle()
+    val industrialBusy by industrialViewModel.isBusy.collectAsStateWithLifecycle()
+    val industrialSnackbar by industrialViewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val dsdPriceLists by distributionViewModel.priceLists.collectAsStateWithLifecycle()
+    val dsdSalesOrders by distributionViewModel.salesOrders.collectAsStateWithLifecycle()
+    val dsdDispatchLoads by distributionViewModel.dispatchLoads.collectAsStateWithLifecycle()
+    val returnableAccounts by distributionViewModel.returnableAccounts.collectAsStateWithLifecycle()
+    val containerMovements by distributionViewModel.containerMovements.collectAsStateWithLifecycle()
+    val comodatoAssets by distributionViewModel.comodatoAssets.collectAsStateWithLifecycle()
+    val distributionBusy by distributionViewModel.isBusy.collectAsStateWithLifecycle()
+    val distributionSnackbar by distributionViewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var companyMenuExpanded by remember { mutableStateOf(false) }
@@ -463,6 +503,22 @@ fun ErpAppShell(
         if (msg != null) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearSnackbar()
+        }
+    }
+
+    LaunchedEffect(industrialSnackbar) {
+        val msg = industrialSnackbar
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            industrialViewModel.clearSnackbar()
+        }
+    }
+
+    LaunchedEffect(distributionSnackbar) {
+        val msg = distributionSnackbar
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            distributionViewModel.clearSnackbar()
         }
     }
 
@@ -503,14 +559,33 @@ fun ErpAppShell(
             emptyList()
         }
     }
-    val dailyAlerts = remember(snapshot, allowedDestinations, activeRole, pendingRequestsForActiveWs, canApprovePurchases, canPayInvoices) {
+    val dailyAlerts = remember(
+        snapshot,
+        allowedDestinations,
+        activeRole,
+        pendingRequestsForActiveWs,
+        canApprovePurchases,
+        canPayInvoices,
+        industrialBatches,
+        industrialOrders,
+        dsdSalesOrders,
+        dsdDispatchLoads,
+        returnableAccounts,
+        comodatoAssets
+    ) {
         ErpAlertsEngine.compute(
             snapshot = snapshot,
             allowedDestinations = allowedDestinations,
             activeRole = activeRole,
             pendingAccessRequests = pendingRequestsForActiveWs,
             canApprovePurchases = canApprovePurchases,
-            canPayInvoices = canPayInvoices
+            canPayInvoices = canPayInvoices,
+            batches = industrialBatches,
+            productionOrders = industrialOrders,
+            salesOrders = dsdSalesOrders,
+            dispatchLoads = dsdDispatchLoads,
+            returnableAccounts = returnableAccounts,
+            comodatoAssets = comodatoAssets
         )
     }
 
@@ -1096,14 +1171,35 @@ fun ErpAppShell(
                                                 corporateEmails = input.corporateEmails,
                                                 contacts = input.contacts,
                                                 paymentTerms = input.paymentTerms,
-                                                commercialNotes = input.commercialNotes
+                                                commercialNotes = input.commercialNotes,
+                                                salesChannel = input.salesChannel,
+                                                priceListId = input.priceListId,
+                                                routeZone = input.routeZone,
+                                                visitDays = input.visitDays,
+                                                assignedSellerName = input.assignedSellerName,
+                                                creditLimitUsd = input.creditLimitUsd,
+                                                creditDays = input.creditDays,
+                                                currentBalanceUsd = input.currentBalanceUsd,
+                                                creditBlocked = input.creditBlocked
                                             )
                                         },
                                         workspaceMembers = workspaceMembers,
                                         onSaveSupplierPrice = viewModel::saveSupplierPrice,
                                         onDeleteSupplierPrice = viewModel::deleteSupplierPrice,
-                                        onCreateCompany = viewModel::createCompany,
-                                        onUpdateCompany = viewModel::updateCompany,
+                                        onCreateCompany = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods ->
+                                            viewModel.createCompany(name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods)
+                                        },
+                                        onUpdateCompany = { cid, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods ->
+                                            viewModel.updateCompany(cid, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods)
+                                        },
+                                        onUploadProductMsdsPdf = { uri ->
+                                            com.kalpe.app.data.storage.MediaStorageRepository(context).uploadPdfDocument(
+                                                workspaceId = activeWorkspaceId,
+                                                moduleFolder = "msds",
+                                                recordId = data.activeCompany?.id?.ifBlank { "prod" } ?: "prod",
+                                                pdfUri = uri
+                                            ).map { it.downloadUrl }
+                                        },
                                         onSelectCompany = requestCompanySwitch,
                                         activeCompanyInviteCode = activeCompanyPrimaryInviteCode,
                                         onOpenCompanyAccessCodes = {
@@ -1801,6 +1897,285 @@ fun ErpAppShell(
                                         onRestoreAuditSnapshot = viewModel::restoreAuditSnapshot,
                                         onNotify = viewModel::notifyMessage
                                     )
+
+                                    ErpDestination.WAREHOUSES_BATCHES -> WarehousesBatchesScreen(
+                                        company = data.activeCompany,
+                                        products = data.products,
+                                        warehouses = industrialWarehouses.filter { it.companyId == activeCompanyId },
+                                        batches = industrialBatches.filter { it.companyId == activeCompanyId },
+                                        transfers = industrialTransfers.filter { it.companyId == activeCompanyId },
+                                        actorName = viewModel.currentUserName,
+                                        isBusy = industrialBusy,
+                                        isSharedWorkspaceActive = activeWorkspaceId != null,
+                                        onSaveWarehouse = { exId, code, name, type, compat, tempCtrl, minT, maxT, addr ->
+                                            industrialViewModel.saveWarehouse(
+                                                existingId = exId,
+                                                companyId = activeCompanyId,
+                                                code = code,
+                                                name = name,
+                                                type = type,
+                                                compatibility = compat,
+                                                temperatureControl = tempCtrl,
+                                                minTempC = minT,
+                                                maxTempC = maxT,
+                                                address = addr
+                                            )
+                                        },
+                                        onRegisterBatch = { wh, prod, bCode, srcType, srcRef, mfg, exp, qty, uom, uCost, qa, tempC, notes ->
+                                            industrialViewModel.registerBatch(
+                                                companyId = activeCompanyId,
+                                                warehouse = wh,
+                                                product = prod,
+                                                batchCode = bCode,
+                                                sourceType = srcType,
+                                                sourceDocRef = srcRef,
+                                                manufactureDate = mfg,
+                                                expirationDate = exp,
+                                                quantityInInputUom = qty,
+                                                inputUom = uom,
+                                                unitCostPerInputUomUsd = uCost,
+                                                qaStatus = qa,
+                                                storageTempC = tempC,
+                                                notes = notes
+                                            )
+                                        },
+                                        onCreateTransfer = { fromW, toW, items, notes ->
+                                            industrialViewModel.createTransfer(
+                                                companyId = activeCompanyId,
+                                                fromWarehouse = fromW,
+                                                toWarehouse = toW,
+                                                items = items,
+                                                notes = notes,
+                                                actorName = viewModel.currentUserName
+                                            )
+                                        },
+                                        onCompleteTransfer = { trf ->
+                                            industrialViewModel.completeTransfer(trf, viewModel.currentUserName)
+                                        },
+                                        onCancelTransfer = { trf ->
+                                            industrialViewModel.cancelTransfer(trf, viewModel.currentUserName)
+                                        },
+                                        onNotifyMessage = viewModel::notifyMessage
+                                    )
+
+                                    ErpDestination.MANUFACTURING -> ManufacturingScreen(
+                                        company = data.activeCompany,
+                                        products = data.products,
+                                        warehouses = industrialWarehouses.filter { it.companyId == activeCompanyId },
+                                        batches = industrialBatches.filter { it.companyId == activeCompanyId },
+                                        kardex = data.kardex,
+                                        bomFormulas = industrialBoms.filter { it.companyId == activeCompanyId },
+                                        productionOrders = industrialOrders.filter { it.companyId == activeCompanyId },
+                                        qaInspections = industrialQa.filter { it.companyId == activeCompanyId },
+                                        recallReport = industrialRecall,
+                                        actorName = viewModel.currentUserName,
+                                        isBusy = industrialBusy,
+                                        isSharedWorkspaceActive = activeWorkspaceId != null,
+                                        onSaveBom = { exId, bCode, ver, outP, qty, uom, yld, lab, ovh, ings, steps, ppe ->
+                                            industrialViewModel.saveBom(
+                                                existingId = exId,
+                                                companyId = activeCompanyId,
+                                                bomCode = bCode,
+                                                version = ver,
+                                                outputProduct = outP,
+                                                outputQty = qty,
+                                                outputUom = uom,
+                                                expectedYieldPercent = yld,
+                                                estimatedLaborCostUsd = lab,
+                                                estimatedOverheadCostUsd = ovh,
+                                                ingredients = ings,
+                                                processSteps = steps,
+                                                safetyPpeNotes = ppe
+                                            )
+                                        },
+                                        onCreateOrder = { bom, srcId, tgtId, qty, lot, exp, opName, notes ->
+                                            industrialViewModel.createProductionOrder(
+                                                companyId = activeCompanyId,
+                                                bom = bom,
+                                                sourceWarehouseId = srcId,
+                                                targetWarehouseId = tgtId,
+                                                plannedQty = qty,
+                                                batchCode = lot,
+                                                expirationDate = exp,
+                                                assignedOperatorName = opName,
+                                                notes = notes,
+                                                productsById = data.products.associateBy { it.id }
+                                            )
+                                        },
+                                        onGenerateShortagePr = { order, shortages ->
+                                            industrialViewModel.generateShortagePurchaseRequest(
+                                                companyId = activeCompanyId,
+                                                order = order,
+                                                shortages = shortages,
+                                                productsById = data.products.associateBy { it.id }
+                                            )
+                                        },
+                                        onStartOrder = { order, bom ->
+                                            industrialViewModel.startProductionOrder(
+                                                order = order,
+                                                bom = bom,
+                                                productsById = data.products.associateBy { it.id }
+                                            )
+                                        },
+                                        onCompleteOrder = { order, bom, actual, scrap, lab, ovh, reason, toQa, tName, exp ->
+                                            industrialViewModel.completeProductionOrder(
+                                                order = order,
+                                                bom = bom,
+                                                actualProducedQty = actual,
+                                                scrapQty = scrap,
+                                                laborCostUsd = lab,
+                                                overheadCostUsd = ovh,
+                                                deviationReason = reason,
+                                                sendToQuarantineQa = toQa,
+                                                targetWarehouseName = tName,
+                                                expirationDate = exp
+                                            )
+                                        },
+                                        onRecordQaInspection = { batch, code, params, dec, coaUri, notes, linkedOp ->
+                                            industrialViewModel.recordQaInspection(
+                                                batch = batch,
+                                                inspectionCode = code,
+                                                parameters = params,
+                                                decision = dec,
+                                                coaUri = coaUri,
+                                                notes = notes,
+                                                linkedOrder = linkedOp
+                                            )
+                                        },
+                                        onRunRecallQuery = { query ->
+                                            industrialViewModel.runBatchRecallQuery(
+                                                companyId = activeCompanyId,
+                                                batchCodeQuery = query,
+                                                kardex = data.kardex
+                                            )
+                                        },
+                                        onNotifyMessage = viewModel::notifyMessage
+                                    )
+
+                                    ErpDestination.DISTRIBUTION_DSD -> DistributionDsdScreen(
+                                        company = data.activeCompany,
+                                        clients = data.clients,
+                                        products = data.products,
+                                        warehouses = industrialWarehouses,
+                                        vehicles = data.companyFixedAssets,
+                                        clientInvoices = data.clientInvoices,
+                                        priceLists = dsdPriceLists,
+                                        salesOrders = dsdSalesOrders,
+                                        dispatchLoads = dsdDispatchLoads,
+                                        activeRoleCode = activeRoleCode,
+                                        isBusy = distributionBusy,
+                                        isSharedWorkspaceActive = activeWorkspaceId != null,
+                                        onSavePriceList = { exId, name, channel, currency, items, active ->
+                                            distributionViewModel.savePriceList(exId, activeCompanyId, name, channel, currency, items, active)
+                                        },
+                                        onCreateSalesOrder = { client, plId, mode, items, payType, date, notes, override ->
+                                            distributionViewModel.createSalesOrder(
+                                                companyId = activeCompanyId,
+                                                client = client,
+                                                clientInvoices = data.clientInvoices,
+                                                priceListId = plId,
+                                                orderMode = mode,
+                                                items = items,
+                                                paymentType = payType,
+                                                deliveryDate = date,
+                                                notes = notes,
+                                                activeRoleCode = activeRoleCode,
+                                                creditOverrideApproved = override
+                                            )
+                                        },
+                                        onUpdateOrderStatus = distributionViewModel::updateSalesOrderStatus,
+                                        onCreateDispatchLoad = { wh, loadType, drv, sel, plate, vehName, maxKg, ords, lines, notes ->
+                                            distributionViewModel.createDispatchLoad(
+                                                companyId = activeCompanyId,
+                                                sourceWarehouseId = wh.id,
+                                                sourceWarehouseName = wh.name,
+                                                loadType = loadType,
+                                                driverName = drv,
+                                                sellerName = sel,
+                                                vehiclePlate = plate,
+                                                vehicleName = vehName,
+                                                maxCapacityKg = maxKg,
+                                                selectedOrders = ords,
+                                                requestedLines = lines,
+                                                productsById = data.products.associateBy { it.id },
+                                                availableBatches = industrialBatches,
+                                                notes = notes
+                                            )
+                                        },
+                                        onMarkLoadPendingSettlement = distributionViewModel::markLoadPendingSettlement,
+                                        onSettleDispatchLoad = { load, items, linked, cash, transf, pos, cred, rCli, rSku, rName, rDel, rCol, rDep, notes ->
+                                            distributionViewModel.settleDispatchLoad(
+                                                load = load,
+                                                settledItems = items,
+                                                linkedOrders = linked,
+                                                clientsById = data.clients.associateBy { it.id },
+                                                productsById = data.products.associateBy { it.id },
+                                                bcvRate = data.settings.bcvRate,
+                                                cashCollectedUsd = cash,
+                                                transferCollectedUsd = transf,
+                                                posCollectedUsd = pos,
+                                                creditAssignedUsd = cred,
+                                                returnableClient = rCli,
+                                                returnableSku = rSku,
+                                                returnableName = rName,
+                                                returnableDeliveredQty = rDel,
+                                                returnableCollectedQty = rCol,
+                                                returnableDepositUsd = rDep,
+                                                existingInvoicesCount = data.clientInvoices.size,
+                                                notes = notes
+                                            )
+                                        },
+                                        onNotifyMessage = viewModel::notifyMessage
+                                    )
+
+                                    ErpDestination.RETURNABLES_ASSETS -> ReturnablesAssetsScreen(
+                                        company = data.activeCompany,
+                                        clients = data.clients,
+                                        salesOrders = dsdSalesOrders,
+                                        clientInvoices = data.clientInvoices,
+                                        returnableAccounts = returnableAccounts,
+                                        containerMovements = containerMovements,
+                                        comodatoAssets = comodatoAssets,
+                                        isBusy = distributionBusy,
+                                        isSharedWorkspaceActive = activeWorkspaceId != null,
+                                        onRecordContainerMovement = { cli, sku, name, type, qty, dep, ref, notes ->
+                                            distributionViewModel.recordContainerMovement(
+                                                companyId = activeCompanyId,
+                                                client = cli,
+                                                containerSku = sku,
+                                                containerName = name,
+                                                movementType = type,
+                                                quantity = qty,
+                                                unitDepositUsd = dep,
+                                                documentRef = ref,
+                                                notes = notes,
+                                                bcvRate = data.settings.bcvRate
+                                            )
+                                        },
+                                        onSaveComodato = { exId, code, name, serial, cli, instDate, minUsd, st, auditDate, photoUrl, notes ->
+                                            distributionViewModel.saveComodatoAsset(
+                                                existingId = exId,
+                                                companyId = activeCompanyId,
+                                                assetCode = code,
+                                                assetName = name,
+                                                serialNumber = serial,
+                                                client = cli,
+                                                installedDate = instDate,
+                                                minMonthlyPurchaseUsd = minUsd,
+                                                status = st,
+                                                lastAuditDate = auditDate,
+                                                photoAuditUrl = photoUrl,
+                                                notes = notes
+                                            )
+                                        },
+                                        onUploadAuditPhoto = { code, uri ->
+                                            distributionViewModel.uploadComodatoAuditPhoto(activeCompanyId, code, uri)
+                                        },
+                                        onScheduleMaintenance = { asset, tech, date, notes ->
+                                            distributionViewModel.scheduleComodatoMaintenance(asset, tech, date, notes)
+                                        },
+                                        onNotifyMessage = viewModel::notifyMessage
+                                    )
                                 }
                                     }
                                 }
@@ -2034,7 +2409,7 @@ fun ErpAppShell(
     if (showNewCompanyDialog) {
         CompanyCreateDialog(
             onDismiss = { showNewCompanyDialog = false },
-            onCreate = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, headerNote, footerNote, deliveryIntro, machineryIntro ->
+            onCreate = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, headerNote, footerNote, deliveryIntro, machineryIntro, prof, mods ->
                 viewModel.createCompany(
                     name = name,
                     shortName = short,
@@ -2050,7 +2425,9 @@ fun ErpAppShell(
                     pdfHeaderNote = headerNote,
                     pdfFooterNote = footerNote,
                     pdfDeliveryIntro = deliveryIntro,
-                    pdfMachineryIntro = machineryIntro
+                    pdfMachineryIntro = machineryIntro,
+                    industryProfile = prof,
+                    enabledModules = mods
                 )
                 showNewCompanyDialog = false
             }

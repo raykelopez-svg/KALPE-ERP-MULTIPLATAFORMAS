@@ -189,7 +189,9 @@ class TeamWorkspaceRepository private constructor(
      */
     suspend fun createSharedWorkspace(
         name: String,
-        copyPersonalData: Boolean
+        copyPersonalData: Boolean,
+        industryProfile: String? = null,
+        enabledModules: List<String>? = null
     ): Result<String> {
         val uid = requireUserId()
         ensureAuthTokenReady(forceRefresh = false)
@@ -207,28 +209,33 @@ class TeamWorkspaceRepository private constructor(
         val wsId = wsRef.id
         return try {
             val now = FieldValue.serverTimestamp()
-            wsRef.set(
-                mapOf(
-                    "ownerUid" to uid,
-                    "name" to cleanName,
-                    "description" to "",
-                    "ownerName" to ownerName,
-                    "hasSecurityPin" to false,
-                    "memberUids" to listOf(uid),
-                    "memberRoles" to mapOf(uid to ErpUserRole.GERENCIA.code),
-                    "memberNames" to mapOf(uid to ownerName),
-                    "memberEmails" to mapOf(uid to ownerEmail),
-                    "memberCompanyIds" to emptyMap<String, String>(),
-                    "blockedUids" to emptyList<String>(),
-                    "blockedEmails" to emptyList<String>(),
-                    "rolePermissions" to emptyMap<String, List<String>>(),
-                    "customRoles" to emptyMap<String, Any>(),
-                    "lastJoinCode" to "",
-                    "active" to true,
-                    "createdAt" to now,
-                    "updatedAt" to now
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "ownerUid" to uid,
+                "name" to cleanName,
+                "description" to "",
+                "ownerName" to ownerName,
+                "hasSecurityPin" to false,
+                "memberUids" to listOf(uid),
+                "memberRoles" to mapOf(uid to ErpUserRole.GERENCIA.code),
+                "memberNames" to mapOf(uid to ownerName),
+                "memberEmails" to mapOf(uid to ownerEmail),
+                "memberCompanyIds" to emptyMap<String, String>(),
+                "blockedUids" to emptyList<String>(),
+                "blockedEmails" to emptyList<String>(),
+                "rolePermissions" to emptyMap<String, List<String>>(),
+                "customRoles" to emptyMap<String, Any>(),
+                "lastJoinCode" to "",
+                "active" to true,
+                "createdAt" to now,
+                "updatedAt" to now
+            )
+            val cleanProfile = industryProfile?.trim()?.takeIf {
+                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "MULTIGIRO")
+            }
+            if (cleanProfile != null) payload["industryProfile"] = cleanProfile
+            val cleanMods = enabledModules?.map { it.trim() }?.filter { it.isNotBlank() }?.take(20)
+            if (!cleanMods.isNullOrEmpty()) payload["enabledModules"] = cleanMods
+            wsRef.set(payload).await()
 
             if (copyPersonalData) {
                 copyPersonalCollectionsToWorkspace(uid, wsId)

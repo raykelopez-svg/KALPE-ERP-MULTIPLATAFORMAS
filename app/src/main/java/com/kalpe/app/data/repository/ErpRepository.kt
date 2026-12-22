@@ -255,7 +255,9 @@ class ErpRepository private constructor(
         projectName: String = "Mi Empresa",
         firstCompanyName: String? = null,
         firstCompanyShortName: String? = null,
-        firstCompanyRif: String? = null
+        firstCompanyRif: String? = null,
+        industryProfile: String? = null,
+        enabledModules: List<String>? = null
     ): Result<Unit> {
         val path = "workspaces/$workspaceId/settings/global"
         return try {
@@ -268,7 +270,9 @@ class ErpRepository private constructor(
                 projectName = projectName,
                 firstCompanyName = firstCompanyName,
                 firstCompanyShortName = firstCompanyShortName,
-                firstCompanyRif = firstCompanyRif
+                firstCompanyRif = firstCompanyRif,
+                industryProfile = industryProfile,
+                enabledModules = enabledModules
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -400,7 +404,9 @@ class ErpRepository private constructor(
         pdfHeaderNote: String = "",
         pdfFooterNote: String = "",
         pdfDeliveryIntro: String = "",
-        pdfMachineryIntro: String = ""
+        pdfMachineryIntro: String = "",
+        industryProfile: String? = null,
+        enabledModules: List<String>? = null
     ): Result<String> {
         var path = "users/unknown/companies"
         return try {
@@ -421,7 +427,7 @@ class ErpRepository private constructor(
             val ref = userRoot(uid).collection("companies").document()
             path = ref.path
             val ts = FieldValue.serverTimestamp()
-            ref.set(mapOf(
+            val compPayload = mutableMapOf<String, Any>(
                 "userId" to uid,
                 "name" to cleanName,
                 "shortName" to cleanShort,
@@ -444,7 +450,14 @@ class ErpRepository private constructor(
                 "pdfMachineryIntro" to pdfMachineryIntro.trim().take(600),
                 "createdAt" to ts,
                 "updatedAt" to ts
-            )).await()
+            )
+            val cleanProfile = industryProfile?.trim()?.takeIf {
+                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "MULTIGIRO")
+            }
+            if (cleanProfile != null) compPayload["industryProfile"] = cleanProfile
+            val cleanMods = enabledModules?.map { it.trim() }?.filter { it.isNotBlank() }?.take(20)
+            if (!cleanMods.isNullOrEmpty()) compPayload["enabledModules"] = cleanMods
+            ref.set(compPayload).await()
 
             // Auto-activate this company if settings/global is missing or has no activeCompanyId yet.
             runCatching {
@@ -497,7 +510,9 @@ class ErpRepository private constructor(
         pdfHeaderNote: String? = null,
         pdfFooterNote: String? = null,
         pdfDeliveryIntro: String? = null,
-        pdfMachineryIntro: String? = null
+        pdfMachineryIntro: String? = null,
+        industryProfile: String? = null,
+        enabledModules: List<String>? = null
     ): Result<Unit> {
         var path = "users/unknown/companies/$companyId"
         return try {
@@ -538,6 +553,14 @@ class ErpRepository private constructor(
             if (pdfFooterNote != null) payload["pdfFooterNote"] = pdfFooterNote.trim().take(300)
             if (pdfDeliveryIntro != null) payload["pdfDeliveryIntro"] = pdfDeliveryIntro.trim().take(600)
             if (pdfMachineryIntro != null) payload["pdfMachineryIntro"] = pdfMachineryIntro.trim().take(600)
+            val cleanProfile = industryProfile?.trim()?.takeIf {
+                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "MULTIGIRO")
+            }
+            if (cleanProfile != null) payload["industryProfile"] = cleanProfile
+            if (enabledModules != null) {
+                val cleanMods = enabledModules.map { it.trim() }.filter { it.isNotBlank() }.take(20)
+                if (cleanMods.isNotEmpty()) payload["enabledModules"] = cleanMods
+            }
             ref.update(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -559,7 +582,8 @@ class ErpRepository private constructor(
         averageCostUsd: Double,
         minStock: Double,
         initialStock: Double,
-        specs: String
+        specs: String,
+        industrialExtra: com.kalpe.app.data.industrial.ProductIndustrialExtra? = null
     ): Result<Unit> {
         var path = "users/unknown/products"
         return try {
@@ -576,10 +600,26 @@ class ErpRepository private constructor(
 
             val col = userRoot(uid).collection("products")
             val ts = FieldValue.serverTimestamp()
+            val extraFields = buildMap<String, Any> {
+                if (industrialExtra != null) {
+                    if (industrialExtra.itemClass.isNotBlank()) put("itemClass", industrialExtra.itemClass.trim().take(32))
+                    if (industrialExtra.baseUom.isNotBlank()) put("baseUom", industrialExtra.baseUom.trim().uppercase(Locale.ROOT).take(16))
+                    if (industrialExtra.purchaseUom.isNotBlank()) put("purchaseUom", industrialExtra.purchaseUom.trim().uppercase(Locale.ROOT).take(16))
+                    if (industrialExtra.purchaseToBaseFactor > 0.0) put("purchaseToBaseFactor", industrialExtra.purchaseToBaseFactor.coerceIn(0.0001, 1_000_000.0))
+                    if (industrialExtra.salesUom.isNotBlank()) put("salesUom", industrialExtra.salesUom.trim().uppercase(Locale.ROOT).take(16))
+                    if (industrialExtra.salesToBaseFactor > 0.0) put("salesToBaseFactor", industrialExtra.salesToBaseFactor.coerceIn(0.0001, 1_000_000.0))
+                    if (industrialExtra.unitWeightKg >= 0.0) put("unitWeightKg", industrialExtra.unitWeightKg.coerceIn(0.0, 100_000.0))
+                    put("requiresBatchControl", industrialExtra.requiresBatchControl)
+                    put("requiresColdChain", industrialExtra.requiresColdChain)
+                    if (industrialExtra.msdsUrl.isNotBlank()) put("msdsUrl", industrialExtra.msdsUrl.trim().take(600))
+                    if (industrialExtra.hazardClass.isNotBlank()) put("hazardClass", industrialExtra.hazardClass.trim().take(40))
+                    if (industrialExtra.sanitaryRegNo.isNotBlank()) put("sanitaryRegNo", industrialExtra.sanitaryRegNo.trim().take(80))
+                }
+            }
             if (existingId.isNullOrBlank()) {
                 val ref = col.document()
                 path = ref.path
-                ref.set(mapOf(
+                val map = mutableMapOf<String, Any>(
                     "userId" to uid,
                     "companyId" to companyId,
                     "sku" to cleanSku,
@@ -593,11 +633,13 @@ class ErpRepository private constructor(
                     "specs" to specs.trim().take(200),
                     "createdAt" to ts,
                     "updatedAt" to ts
-                )).await()
+                )
+                map.putAll(extraFields)
+                ref.set(map).await()
             } else {
                 val ref = col.document(existingId)
                 path = ref.path
-                ref.update(mapOf(
+                val map = mutableMapOf<String, Any>(
                     "sku" to cleanSku,
                     "category" to cleanCat,
                     "description" to cleanDesc,
@@ -607,7 +649,9 @@ class ErpRepository private constructor(
                     "minStock" to minStock,
                     "specs" to specs.trim().take(200),
                     "updatedAt" to ts
-                )).await()
+                )
+                map.putAll(extraFields)
+                ref.update(map).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -810,7 +854,16 @@ class ErpRepository private constructor(
         corporateEmails: List<String> = emptyList(),
         contacts: List<DirectoryContact> = emptyList(),
         paymentTerms: String = "",
-        commercialNotes: String = ""
+        commercialNotes: String = "",
+        salesChannel: String = "",
+        priceListId: String = "",
+        routeZone: String = "",
+        visitDays: List<String> = emptyList(),
+        assignedSellerName: String = "",
+        creditLimitUsd: Double = 0.0,
+        creditDays: Int = 0,
+        currentBalanceUsd: Double = 0.0,
+        creditBlocked: Boolean = false
     ): Result<Unit> {
         var path = "users/unknown/clients"
         return try {
@@ -873,6 +926,15 @@ class ErpRepository private constructor(
                 "contacts" to cleanContacts.map { it.toMap() },
                 "paymentTerms" to paymentTerms.trim().take(80),
                 "commercialNotes" to commercialNotes.trim().take(500),
+                "salesChannel" to salesChannel.trim().uppercase(Locale.ROOT).take(40),
+                "priceListId" to priceListId.trim().take(128),
+                "routeZone" to routeZone.trim().take(80),
+                "visitDays" to visitDays.map { it.trim() }.filter { it.isNotEmpty() }.take(7),
+                "assignedSellerName" to assignedSellerName.trim().take(100),
+                "creditLimitUsd" to creditLimitUsd.coerceAtLeast(0.0),
+                "creditDays" to creditDays.coerceIn(0, 365),
+                "currentBalanceUsd" to currentBalanceUsd.coerceAtLeast(0.0),
+                "creditBlocked" to creditBlocked,
                 "updatedAt" to ts
             )
             if (existingId.isNullOrBlank()) {

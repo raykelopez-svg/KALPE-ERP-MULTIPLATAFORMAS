@@ -139,7 +139,9 @@ object DemoSampleDataLoader {
         firstCompanyName: String? = null,
         firstCompanyShortName: String? = null,
         firstCompanyRif: String? = null,
-        bcvRate: Double = DEFAULT_BCV_RATE
+        bcvRate: Double = DEFAULT_BCV_RATE,
+        industryProfile: String? = null,
+        enabledModules: List<String>? = null
     ) {
         val ts = FieldValue.serverTimestamp()
         val batch = db.batch()
@@ -175,25 +177,29 @@ object DemoSampleDataLoader {
 
             val compRef = root.collection("companies").document()
             activeCompId = compRef.id
-            batch.set(
-                compRef,
-                mapOf(
-                    "userId" to uid,
-                    "name" to cleanCompName,
-                    "shortName" to cleanCompShort,
-                    "rif" to cleanCompRif,
-                    "fiscalAddress" to "",
-                    "withholdingAgent" to false,
-                    "withholdingPercent" to 0,
-                    "warehouseName" to "Almacén Principal $cleanCompShort".take(80),
-                    "prefixOc" to "OC",
-                    "prefixNe" to "NE",
-                    "nextNeNumber" to 1,
-                    "nextOcNumber" to 1,
-                    "createdAt" to ts,
-                    "updatedAt" to ts
-                )
+            val compMap = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "name" to cleanCompName,
+                "shortName" to cleanCompShort,
+                "rif" to cleanCompRif,
+                "fiscalAddress" to "",
+                "withholdingAgent" to false,
+                "withholdingPercent" to 0,
+                "warehouseName" to "Almacén Principal $cleanCompShort".take(80),
+                "prefixOc" to "OC",
+                "prefixNe" to "NE",
+                "nextNeNumber" to 1,
+                "nextOcNumber" to 1,
+                "createdAt" to ts,
+                "updatedAt" to ts
             )
+            val cleanProfile = industryProfile?.trim()?.takeIf {
+                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "MULTIGIRO")
+            }
+            if (cleanProfile != null) compMap["industryProfile"] = cleanProfile
+            val cleanMods = enabledModules?.map { it.trim() }?.filter { it.isNotBlank() }?.take(20)
+            if (!cleanMods.isNullOrEmpty()) compMap["enabledModules"] = cleanMods
+            batch.set(compRef, compMap)
         }
 
         val settingsRef = root.collection("settings").document("global")

@@ -8,6 +8,8 @@ export type ErpRole =
   | 'VENTAS'
   | 'RRHH'
   | 'TRANSPORTE'
+  | 'PRODUCCION'
+  | 'CALIDAD'
   | string;
 
 export type ErpModuleId =
@@ -18,6 +20,10 @@ export type ErpModuleId =
   | 'group_loans'
   | 'mrp'
   | 'kardex'
+  | 'warehouses_batches'
+  | 'manufacturing'
+  | 'distribution_dsd'
+  | 'returnables_assets'
   | 'purchases'
   | 'market'
   | 'finance'
@@ -38,6 +44,10 @@ export const MODULE_CODE_MAP: Record<ErpModuleId, string> = {
   group_loans: 'GROUP_LOANS',
   mrp: 'INVENTORY',
   kardex: 'INVENTORY',
+  warehouses_batches: 'WAREHOUSES_BATCHES',
+  manufacturing: 'MANUFACTURING',
+  distribution_dsd: 'DISTRIBUTION_DSD',
+  returnables_assets: 'RETURNABLES_ASSETS',
   purchases: 'PURCHASES',
   market: 'PURCHASES',
   finance: 'FINANCE',
@@ -61,6 +71,8 @@ export const BUILTIN_ROLES: Array<{ code: ErpRole; label: string }> = [
   { code: 'TRANSPORTE', label: 'Transporte y Flota' },
   { code: 'RRHH', label: 'RRHH, Nómina y Selección' },
   { code: 'VENTAS', label: 'Ventas y Licitaciones' },
+  { code: 'PRODUCCION', label: 'Producción y Planta' },
+  { code: 'CALIDAD', label: 'Control de Calidad QA' },
 ];
 
 export interface CustomRoleDefinition {
@@ -124,6 +136,8 @@ export interface SharedWorkspace {
   securityPinHash?: string;
   lastJoinCode: string;
   active: boolean;
+  industryProfile?: string;
+  enabledModules?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -164,6 +178,8 @@ export interface Company {
   pdfFooterNote?: string;
   pdfDeliveryIntro?: string;
   pdfMachineryIntro?: string;
+  industryProfile?: string;
+  enabledModules?: string[];
 }
 
 export interface Product {
@@ -179,6 +195,18 @@ export interface Product {
   minStock: number;
   currentStock: number;
   specs: string;
+  itemClass?: string;
+  baseUom?: string;
+  purchaseUom?: string;
+  purchaseToBaseFactor?: number;
+  salesUom?: string;
+  salesToBaseFactor?: number;
+  unitWeightKg?: number;
+  requiresBatchControl?: boolean;
+  requiresColdChain?: boolean;
+  msdsUrl?: string;
+  hazardClass?: string;
+  sanitaryRegNo?: string;
   updatedAt?: unknown;
 }
 
@@ -243,6 +271,15 @@ export interface ClientSite {
   contacts?: DirectoryContact[];
   paymentTerms?: string;
   commercialNotes?: string;
+  salesChannel?: string;
+  priceListId?: string;
+  routeZone?: string;
+  visitDays?: string[];
+  assignedSellerName?: string;
+  creditLimitUsd?: number;
+  creditDays?: number;
+  currentBalanceUsd?: number;
+  creditBlocked?: boolean;
 }
 
 export interface KardexMovement {
@@ -259,6 +296,13 @@ export interface KardexMovement {
     | 'AJUSTE_NEGATIVO'
     | 'RETORNO'
     | 'REVERSO_ANULACION'
+    | 'SALIDA_PRODUCCION'
+    | 'ENTRADA_PRODUCCION'
+    | 'TRASLADO_SALIDA'
+    | 'TRASLADO_ENTRADA'
+    | 'DESPACHO_RUTA'
+    | 'RETORNO_RUTA'
+    | 'MERMA_CUARENTENA'
     | string;
   documentRef: string;
   quantity: number;
@@ -266,6 +310,8 @@ export interface KardexMovement {
   resultingStock: number;
   notes: string;
   actorName: string;
+  warehouseId?: string;
+  batchCode?: string;
   createdAt?: unknown;
 }
 
@@ -1328,6 +1374,10 @@ export interface MarketListing {
   priceValidUntil?: string;
   linkedProductId?: string;
   imageUrl?: string;
+  salesUom?: string;
+  tierPricing?: Array<{ minQty: number; unitPriceUsd: number }>;
+  requiresReturnableContainer?: boolean;
+  returnableContainerSku?: string;
   active?: boolean;
   updatedAt?: unknown;
 }
@@ -1474,4 +1524,16 @@ export interface ErpSnapshot {
   marketListings: MarketListing[];
   marketRfqs: MarketRfq[];
   marketOrders: MarketOrder[];
+  warehouses: import('../types/industrial').Warehouse[];
+  warehouseTransfers: import('../types/industrial').WarehouseTransfer[];
+  inventoryBatches: import('../types/industrial').InventoryBatch[];
+  bomFormulas: import('../types/industrial').BomFormula[];
+  productionOrders: import('../types/industrial').ProductionOrder[];
+  qaInspections: import('../types/industrial').QaInspection[];
+  priceLists?: import('../types/distribution').PriceList[];
+  salesOrders?: import('../types/distribution').SalesOrder[];
+  dispatchLoads?: import('../types/distribution').DispatchLoad[];
+  returnableContainers?: import('../types/distribution').ReturnableContainerAccount[];
+  containerMovements?: import('../types/distribution').ContainerMovement[];
+  comodatoAssets?: import('../types/distribution').ComodatoAsset[];
 }

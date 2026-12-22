@@ -52,6 +52,8 @@ import {
   updateMarketOrderStatus,
   updateMarketVendorProfile,
 } from '../lib/erpService';
+import { convertMarketOrderToDsdOrder } from '../services/distributionService';
+import { resolveEnabledModules } from '../types/industrial';
 import { formatUsd, getCurrentBrowserPosition, normalizeSearch, todayIso } from '../lib/formatters';
 import { formatFirestoreError } from '../lib/permissions';
 import { EmptyState, Field, ModalDialog, StatusBadge, inputCls } from './UiPrimitives';
@@ -109,6 +111,10 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
   const [lMinQty, setLMinQty] = useState('1');
   const [lAvail, setLAvail] = useState<MarketListing['availability']>('EN_STOCK');
   const [lValidUntil, setLValidUntil] = useState('');
+  const [lSalesUom, setLSalesUom] = useState('');
+  const [lTiersText, setLTiersText] = useState('');
+  const [lReqReturnable, setLReqReturnable] = useState(false);
+  const [lReturnableSku, setLReturnableSku] = useState('');
   const [lActive, setLActive] = useState(true);
   const [confirmDeleteListing, setConfirmDeleteListing] = useState<MarketListing | null>(null);
   const [helpTipsOpen, setHelpTipsOpen] = useState(false);
@@ -139,6 +145,14 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
     () => myVendors.find((v) => v.id === activeVendorId) || myVendors[0] || null,
     [myVendors, activeVendorId]
   );
+
+  const linkedDsdWorkspace = useMemo(() => {
+    const linkedId = (activeVendor?.linkedWorkspaceId || '').trim();
+    if (!linkedId) return null;
+    const ws = availableWorkspaces.find((w) => w.id === linkedId) || null;
+    if (!ws) return null;
+    return resolveEnabledModules(null, ws).has('DISTRIBUCION_DSD') ? ws : null;
+  }, [activeVendor, availableWorkspaces]);
 
   // Live Firestore subscriptions scoped to ownerUid (Open + Direct Invited + Awarded RFQs)
   useEffect(() => {
@@ -244,6 +258,14 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
     setLMinQty(String(item?.minQty ?? 1));
     setLAvail(item?.availability || 'EN_STOCK');
     setLValidUntil(item?.priceValidUntil || '');
+    setLSalesUom(item?.salesUom || '');
+    setLTiersText(
+      Array.isArray(item?.tierPricing)
+        ? item!.tierPricing!.map((t) => `${t.minQty}:${t.unitPriceUsd}`).join(', ')
+        : ''
+    );
+    setLReqReturnable(Boolean(item?.requiresReturnableContainer));
+    setLReturnableSku(item?.returnableContainerSku || '');
     setLActive(item?.active ?? true);
     setListingModal(true);
   };
@@ -253,6 +275,14 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
     if (!activeVendor) return;
     setBusy(true);
     try {
+      const parsedTiers = lTiersText
+        .split(/[,;]/)
+        .map((chunk) => {
+          const [mq, up] = chunk.split(':').map((s) => Number(s.trim()));
+          return mq >= 1 && up > 0 ? { minQty: mq, unitPriceUsd: up } : null;
+        })
+        .filter((x): x is { minQty: number; unitPriceUsd: number } => Boolean(x));
+
       const payload = {
         itemType: lType,
         sku: lSku,
@@ -266,6 +296,10 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
         minQty: parseFloat(lMinQty) || 1,
         availability: lAvail,
         priceValidUntil: lValidUntil,
+        salesUom: lSalesUom,
+        tierPricing: parsedTiers,
+        requiresReturnableContainer: lReqReturnable,
+        returnableContainerSku: lReturnableSku,
         active: lActive,
       };
       if (editingListing) {
@@ -648,6 +682,17 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
                               {l.category} · {l.itemType}
                             </div>
                             {l.description && <p className="mt-1.5 text-[11px] text-kalpe-inkMuted">{l.description}</p>}
+                            {(l.salesUom || (l.tierPricing && l.tierPricing.length > 0) || l.requiresReturnableContainer) && (
+                              <div className="mt-2 flex flex-wrap gap-1">
+                                {l.salesUom && <StatusBadge label={`Venta ${l.salesUom}`} tone="primary" />}
+                                {l.tierPricing && l.tierPricing.length > 0 && (
+                                  <StatusBadge label={`${l.tierPricing.length} escala(s)`} tone="emerald" />
+                                )}
+                                {l.requiresReturnableContainer && (
+                                  <StatusBadge label={`Envase ${l.returnableContainerSku || 'Retornable'}`} tone="amber" />
+                                )}
+                              </div>
+                            )}
                             {isStale15d && (
                               <div className="mt-2 inline-flex items-center gap-1 rounded-lg bg-kalpe-amber-soft px-2 py-1 text-[10px] font-bold text-kalpe-amber">
                                 <AlertTriangle className="h-3 w-3" /> Precio &gt; 15 días — Actualizar
@@ -753,6 +798,22 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
                               >
                                 <MapPin className="h-3.5 w-3.5 text-kalpe-primary" /> Mapa <ExternalLink className="h-3 w-3" />
                               </a>
+                            )}
+                            {linkedDsdWorkspace && (o.status === 'ENVIADA' || o.status === 'ACEPTADA_PROVEEDOR') && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setBusy(true);
+                                  void convertMarketOrderToDsdOrder(db, user, linkedDsdWorkspace, o)
+                                    .then((code) => onNotify(`Pedido B2B convertido a Preventa DSD ${code}.`))
+                                    .catch((err) => onNotify(formatFirestoreError(err), 'error'))
+                                    .finally(() => setBusy(false));
+                                }}
+                                className="flex items-center gap-1 rounded-lg border border-kalpe-primary bg-kalpe-primary-soft px-3 py-1.5 font-bold text-kalpe-primary disabled:opacity-50"
+                              >
+                                <Truck className="h-3.5 w-3.5" /> Convertir a Pedido DSD
+                              </button>
                             )}
                             {o.status === 'ENVIADA' && (
                               <>
@@ -958,6 +1019,25 @@ export const VendorPortalScreen: React.FC<VendorPortalScreenProps> = ({
             <Field label="Vigencia del precio (opcional)">
               <input type="date" value={lValidUntil} onChange={(e) => setLValidUntil(e.target.value)} className={inputCls} />
             </Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="UOM de Venta Mayorista (opcional)">
+              <input value={lSalesUom} onChange={(e) => setLSalesUom(e.target.value.toUpperCase())} placeholder="CAJA / BULTO / TAMBOR" className={inputCls} />
+            </Field>
+            <Field label="Escalas por Volumen (min:precioUSD)">
+              <input value={lTiersText} onChange={(e) => setLTiersText(e.target.value)} placeholder="10:42.5, 50:39" className={inputCls} />
+            </Field>
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={lReqReturnable} onChange={(e) => setLReqReturnable(e.target.checked)} /> Requiere envase retornable</label>
+            {lReqReturnable && (
+              <input
+                value={lReturnableSku}
+                onChange={(e) => setLReturnableSku(e.target.value.toUpperCase())}
+                placeholder="SKU Envase (ej. ENV-19L)"
+                className={`${inputCls} max-w-[200px]`}
+              />
+            )}
           </div>
           <div className="flex flex-wrap gap-4">
             <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={lIva} onChange={(e) => setLIva(e.target.checked)} /> Precio incluye IVA (16%)</label>

@@ -153,45 +153,61 @@ export async function createBlankWorkspace(
     companyShortName: string;
     rif: string;
     bcvRate: number;
+    industryProfile?: string;
+    enabledModules?: string[];
   }
 ): Promise<string> {
   const workspaceId = makeSafeId('ws');
   const companyId = makeSafeId('cmp');
   const displayName = (user.displayName || user.email || 'Gerencia').slice(0, 100);
   const batch = writeBatch(db);
+  const cleanProfile = (input.industryProfile || 'SERVICIOS_MANTENIMIENTO').trim().toUpperCase().slice(0, 40);
+  const cleanModules = Array.isArray(input.enabledModules) && input.enabledModules.length > 0
+    ? input.enabledModules.map((m) => m.trim()).filter(Boolean).slice(0, 20)
+    : undefined;
 
-  batch.set(doc(db, 'workspaces', workspaceId), {
-    ownerUid: user.uid,
-    name: input.workspaceName.trim().slice(0, 100),
-    ownerName: displayName,
-    description: input.description.trim().slice(0, 240),
-    memberUids: [user.uid],
-    memberRoles: { [user.uid]: 'GERENCIA' },
-    memberNames: { [user.uid]: displayName },
-    memberEmails: { [user.uid]: user.email || '' },
-    memberCompanyIds: { [user.uid]: companyId },
-    lastJoinCode: '',
-    active: true,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  batch.set(
+    doc(db, 'workspaces', workspaceId),
+    stripUndefinedDeep({
+      ownerUid: user.uid,
+      name: input.workspaceName.trim().slice(0, 100),
+      ownerName: displayName,
+      description: input.description.trim().slice(0, 240),
+      memberUids: [user.uid],
+      memberRoles: { [user.uid]: 'GERENCIA' },
+      memberNames: { [user.uid]: displayName },
+      memberEmails: { [user.uid]: user.email || '' },
+      memberCompanyIds: { [user.uid]: companyId },
+      lastJoinCode: '',
+      active: true,
+      ...(input.industryProfile ? { industryProfile: cleanProfile } : {}),
+      ...(cleanModules ? { enabledModules: cleanModules } : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
 
-  batch.set(wsDoc(db, workspaceId, 'companies', companyId), {
-    userId: user.uid,
-    name: input.companyName.trim().slice(0, 120),
-    shortName: input.companyShortName.trim().toUpperCase().slice(0, 30),
-    rif: input.rif.trim().toUpperCase().slice(0, 30),
-    fiscalAddress: 'Sede Principal',
-    withholdingAgent: true,
-    withholdingPercent: 75,
-    warehouseName: 'Almacén Principal',
-    prefixOc: 'OC',
-    prefixNe: 'NE',
-    nextNeNumber: 1,
-    nextOcNumber: 1,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  batch.set(
+    wsDoc(db, workspaceId, 'companies', companyId),
+    stripUndefinedDeep({
+      userId: user.uid,
+      name: input.companyName.trim().slice(0, 120),
+      shortName: input.companyShortName.trim().toUpperCase().slice(0, 30),
+      rif: input.rif.trim().toUpperCase().slice(0, 30),
+      fiscalAddress: 'Sede Principal',
+      withholdingAgent: true,
+      withholdingPercent: 75,
+      warehouseName: 'Almacén Principal',
+      prefixOc: 'OC',
+      prefixNe: 'NE',
+      nextNeNumber: 1,
+      nextOcNumber: 1,
+      ...(input.industryProfile ? { industryProfile: cleanProfile } : {}),
+      ...(cleanModules ? { enabledModules: cleanModules } : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
 
   batch.set(wsDoc(db, workspaceId, 'settings', 'global'), {
     userId: user.uid,
@@ -626,33 +642,42 @@ export async function createCompany(
     pdfFooterNote?: string;
     pdfDeliveryIntro?: string;
     pdfMachineryIntro?: string;
+    industryProfile?: string;
+    enabledModules?: string[];
   }
 ): Promise<string> {
   const id = makeSafeId('cmp');
-  await setDoc(wsDoc(db, workspaceId, 'companies', id), {
-    userId: user.uid,
-    name: input.name.trim(),
-    shortName: input.shortName.trim().toUpperCase(),
-    rif: input.rif.trim().toUpperCase(),
-    fiscalAddress: input.fiscalAddress.trim(),
-    ...(input.mapsUrl ? { mapsUrl: input.mapsUrl.trim() } : {}),
-    ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
-    ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
-    withholdingAgent: input.withholdingPercent > 0,
-    withholdingPercent: input.withholdingPercent,
-    warehouseName: input.warehouseName.trim() || 'Almacén Principal',
-    prefixOc: (input.prefixOc || 'OC').trim().toUpperCase(),
-    prefixNe: (input.prefixNe || 'NE').trim().toUpperCase(),
-    nextNeNumber: 1,
-    nextOcNumber: 1,
-    customLogoBase64: stripBase64Prefix(input.customLogoBase64),
-    pdfHeaderNote: (input.pdfHeaderNote || '').trim(),
-    pdfFooterNote: (input.pdfFooterNote || '').trim(),
-    pdfDeliveryIntro: (input.pdfDeliveryIntro || '').trim(),
-    pdfMachineryIntro: (input.pdfMachineryIntro || '').trim(),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  await setDoc(
+    wsDoc(db, workspaceId, 'companies', id),
+    stripUndefinedDeep({
+      userId: user.uid,
+      name: input.name.trim(),
+      shortName: input.shortName.trim().toUpperCase(),
+      rif: input.rif.trim().toUpperCase(),
+      fiscalAddress: input.fiscalAddress.trim(),
+      ...(input.mapsUrl ? { mapsUrl: input.mapsUrl.trim() } : {}),
+      ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
+      ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
+      withholdingAgent: input.withholdingPercent > 0,
+      withholdingPercent: input.withholdingPercent,
+      warehouseName: input.warehouseName.trim() || 'Almacén Principal',
+      prefixOc: (input.prefixOc || 'OC').trim().toUpperCase(),
+      prefixNe: (input.prefixNe || 'NE').trim().toUpperCase(),
+      nextNeNumber: 1,
+      nextOcNumber: 1,
+      customLogoBase64: stripBase64Prefix(input.customLogoBase64),
+      pdfHeaderNote: (input.pdfHeaderNote || '').trim(),
+      pdfFooterNote: (input.pdfFooterNote || '').trim(),
+      pdfDeliveryIntro: (input.pdfDeliveryIntro || '').trim(),
+      pdfMachineryIntro: (input.pdfMachineryIntro || '').trim(),
+      ...(input.industryProfile ? { industryProfile: input.industryProfile.trim().toUpperCase().slice(0, 40) } : {}),
+      ...(Array.isArray(input.enabledModules) && input.enabledModules.length > 0
+        ? { enabledModules: input.enabledModules.map((m) => m.trim()).filter(Boolean).slice(0, 20) }
+        : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
   await logAudit(db, workspaceId, user, id, role, 'CATALOGS', 'CREAR_EMPRESA', input.rif, `Empresa creada: ${input.name}`);
   return id;
 }
@@ -684,6 +709,12 @@ export async function updateCompany(
   if (typeof clean.pdfFooterNote === 'string') clean.pdfFooterNote = clean.pdfFooterNote.trim().slice(0, 300);
   if (typeof clean.pdfDeliveryIntro === 'string') clean.pdfDeliveryIntro = clean.pdfDeliveryIntro.trim().slice(0, 600);
   if (typeof clean.pdfMachineryIntro === 'string') clean.pdfMachineryIntro = clean.pdfMachineryIntro.trim().slice(0, 600);
+  if (typeof clean.industryProfile === 'string') {
+    clean.industryProfile = clean.industryProfile.trim().toUpperCase().slice(0, 40);
+  }
+  if (Array.isArray(clean.enabledModules)) {
+    clean.enabledModules = clean.enabledModules.map((m) => String(m).trim()).filter(Boolean).slice(0, 20);
+  }
   if (typeof patch.withholdingPercent === 'number') {
     clean.withholdingAgent = patch.withholdingPercent > 0;
   }
@@ -708,24 +739,58 @@ export async function createProduct(
     minStock: number;
     currentStock: number;
     specs: string;
+    itemClass?: string;
+    baseUom?: string;
+    purchaseUom?: string;
+    purchaseToBaseFactor?: number;
+    salesUom?: string;
+    salesToBaseFactor?: number;
+    unitWeightKg?: number;
+    requiresBatchControl?: boolean;
+    requiresColdChain?: boolean;
+    msdsUrl?: string;
+    hazardClass?: string;
+    sanitaryRegNo?: string;
   }
 ): Promise<void> {
   const id = makeSafeId('prd');
-  await setDoc(wsDoc(db, workspaceId, 'products', id), {
-    userId: user.uid,
-    companyId,
-    sku: input.sku.trim().toUpperCase(),
-    category: input.category.trim() || 'GENERAL',
-    description: input.description.trim(),
-    uom: input.uom.trim().toUpperCase() || 'UND',
-    ivaPercent: input.ivaPercent,
-    averageCostUsd: Math.max(0, input.averageCostUsd),
-    minStock: Math.max(0, input.minStock),
-    currentStock: Math.max(0, input.currentStock),
-    specs: input.specs.trim(),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  const baseUom = (input.baseUom || input.uom).trim().toUpperCase() || 'UND';
+  await setDoc(
+    wsDoc(db, workspaceId, 'products', id),
+    stripUndefinedDeep({
+      userId: user.uid,
+      companyId,
+      sku: input.sku.trim().toUpperCase(),
+      category: input.category.trim() || 'GENERAL',
+      description: input.description.trim(),
+      uom: input.uom.trim().toUpperCase() || 'UND',
+      ivaPercent: input.ivaPercent,
+      averageCostUsd: Math.max(0, input.averageCostUsd),
+      minStock: Math.max(0, input.minStock),
+      currentStock: Math.max(0, input.currentStock),
+      specs: input.specs.trim(),
+      ...(input.itemClass ? { itemClass: input.itemClass.trim().slice(0, 32) } : {}),
+      ...(input.baseUom ? { baseUom: baseUom.slice(0, 16) } : {}),
+      ...(input.purchaseUom ? { purchaseUom: input.purchaseUom.trim().toUpperCase().slice(0, 16) } : {}),
+      ...(typeof input.purchaseToBaseFactor === 'number' && input.purchaseToBaseFactor > 0
+        ? { purchaseToBaseFactor: input.purchaseToBaseFactor }
+        : {}),
+      ...(input.salesUom ? { salesUom: input.salesUom.trim().toUpperCase().slice(0, 16) } : {}),
+      ...(typeof input.salesToBaseFactor === 'number' && input.salesToBaseFactor > 0
+        ? { salesToBaseFactor: input.salesToBaseFactor }
+        : {}),
+      ...(typeof input.unitWeightKg === 'number' && input.unitWeightKg >= 0
+        ? { unitWeightKg: input.unitWeightKg }
+        : {}),
+      ...(typeof input.requiresBatchControl === 'boolean' ? { requiresBatchControl: input.requiresBatchControl } : {}),
+      ...(typeof input.requiresColdChain === 'boolean' ? { requiresColdChain: input.requiresColdChain } : {}),
+      ...(input.msdsUrl ? { msdsUrl: input.msdsUrl.trim().slice(0, 600) } : {}),
+      ...(input.hazardClass ? { hazardClass: input.hazardClass.trim().toUpperCase().slice(0, 40) } : {}),
+      ...(input.sanitaryRegNo ? { sanitaryRegNo: input.sanitaryRegNo.trim().slice(0, 80) } : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
   await logAudit(db, workspaceId, user, companyId, role, 'CATALOGS', 'CREAR_PRODUCTO', input.sku, `Producto agregado: ${input.description}`);
 }
 
@@ -737,7 +802,7 @@ export async function updateProduct(
   product: Product,
   patch: Partial<Product>
 ): Promise<void> {
-  await updateDoc(wsDoc(db, workspaceId, 'products', product.id), {
+  const payload = stripUndefinedDeep({
     sku: (patch.sku ?? product.sku).trim().toUpperCase(),
     category: (patch.category ?? product.category).trim() || 'GENERAL',
     description: (patch.description ?? product.description).trim(),
@@ -746,8 +811,25 @@ export async function updateProduct(
     averageCostUsd: Math.max(0, Number(patch.averageCostUsd ?? product.averageCostUsd)),
     minStock: Math.max(0, Number(patch.minStock ?? product.minStock)),
     specs: (patch.specs ?? product.specs).trim(),
+    ...(patch.itemClass !== undefined ? { itemClass: patch.itemClass.trim().slice(0, 32) } : {}),
+    ...(patch.baseUom !== undefined ? { baseUom: patch.baseUom.trim().toUpperCase().slice(0, 16) } : {}),
+    ...(patch.purchaseUom !== undefined ? { purchaseUom: patch.purchaseUom.trim().toUpperCase().slice(0, 16) } : {}),
+    ...(patch.purchaseToBaseFactor !== undefined
+      ? { purchaseToBaseFactor: Math.max(0, Number(patch.purchaseToBaseFactor || 0)) }
+      : {}),
+    ...(patch.salesUom !== undefined ? { salesUom: patch.salesUom.trim().toUpperCase().slice(0, 16) } : {}),
+    ...(patch.salesToBaseFactor !== undefined
+      ? { salesToBaseFactor: Math.max(0, Number(patch.salesToBaseFactor || 0)) }
+      : {}),
+    ...(patch.unitWeightKg !== undefined ? { unitWeightKg: Math.max(0, Number(patch.unitWeightKg || 0)) } : {}),
+    ...(patch.requiresBatchControl !== undefined ? { requiresBatchControl: Boolean(patch.requiresBatchControl) } : {}),
+    ...(patch.requiresColdChain !== undefined ? { requiresColdChain: Boolean(patch.requiresColdChain) } : {}),
+    ...(patch.msdsUrl !== undefined ? { msdsUrl: patch.msdsUrl.trim().slice(0, 600) } : {}),
+    ...(patch.hazardClass !== undefined ? { hazardClass: patch.hazardClass.trim().toUpperCase().slice(0, 40) } : {}),
+    ...(patch.sanitaryRegNo !== undefined ? { sanitaryRegNo: patch.sanitaryRegNo.trim().slice(0, 80) } : {}),
     updatedAt: serverTimestamp(),
   });
+  await updateDoc(wsDoc(db, workspaceId, 'products', product.id), payload);
   await logAudit(db, workspaceId, user, product.companyId, role, 'CATALOGS', 'EDITAR_PRODUCTO', product.sku, `Editado producto: ${patch.description ?? product.description}`);
 }
 
@@ -842,6 +924,15 @@ export async function createClientSite(
       contacts: Array.isArray(input.contacts) ? input.contacts.slice(0, 30) : [],
       paymentTerms: (input.paymentTerms || '').trim().slice(0, 60),
       commercialNotes: (input.commercialNotes || '').trim().slice(0, 500),
+      ...(input.salesChannel ? { salesChannel: input.salesChannel.trim().toUpperCase().slice(0, 40) } : {}),
+      ...(input.priceListId ? { priceListId: input.priceListId.trim().slice(0, 128) } : {}),
+      ...(input.routeZone ? { routeZone: input.routeZone.trim().slice(0, 80) } : {}),
+      ...(Array.isArray(input.visitDays) && input.visitDays.length > 0 ? { visitDays: input.visitDays.slice(0, 7) } : {}),
+      ...(input.assignedSellerName ? { assignedSellerName: input.assignedSellerName.trim().slice(0, 100) } : {}),
+      ...(typeof input.creditLimitUsd === 'number' && input.creditLimitUsd >= 0 ? { creditLimitUsd: input.creditLimitUsd } : {}),
+      ...(typeof input.creditDays === 'number' && input.creditDays >= 0 ? { creditDays: Math.round(input.creditDays) } : {}),
+      ...(typeof input.currentBalanceUsd === 'number' && input.currentBalanceUsd >= 0 ? { currentBalanceUsd: input.currentBalanceUsd } : {}),
+      ...(typeof input.creditBlocked === 'boolean' ? { creditBlocked: input.creditBlocked } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     })
@@ -2639,6 +2730,10 @@ export async function publishMarketListing(
     availability: MarketListing['availability'];
     priceValidUntil?: string;
     linkedProductId?: string;
+    salesUom?: string;
+    tierPricing?: Array<{ minQty: number; unitPriceUsd: number }>;
+    requiresReturnableContainer?: boolean;
+    returnableContainerSku?: string;
   }
 ): Promise<void> {
   const tokens = `${input.title} ${input.sku} ${input.category} ${vendor.companyName}`
@@ -2646,6 +2741,11 @@ export async function publishMarketListing(
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 30);
+  const cleanTiers = (input.tierPricing || [])
+    .filter((t) => Number(t.minQty) >= 1 && Number(t.unitPriceUsd) > 0)
+    .slice(0, 20)
+    .map((t) => ({ minQty: Number(t.minQty), unitPriceUsd: Number(t.unitPriceUsd) }));
+  const reqContainer = Boolean(input.requiresReturnableContainer);
   await setDoc(doc(db, 'market_listings', makeSafeId('mlst')), {
     vendorId: vendor.id,
     ownerUid: user.uid,
@@ -2665,6 +2765,10 @@ export async function publishMarketListing(
     coverageZones: vendor.coverageZones || [],
     searchTokens: tokens,
     priceValidUntil: (input.priceValidUntil || '').trim().slice(0, 30),
+    salesUom: (input.salesUom || '').trim().toUpperCase().slice(0, 20),
+    tierPricing: cleanTiers,
+    requiresReturnableContainer: reqContainer,
+    returnableContainerSku: reqContainer ? (input.returnableContainerSku || '').trim().toUpperCase().slice(0, 40) : '',
     ...(input.linkedProductId ? { sourceProductId: input.linkedProductId.trim().slice(0, 128) } : {}),
     active: true,
     createdAt: serverTimestamp(),
@@ -2852,6 +2956,10 @@ export async function updateMarketListing(
     minQty: number;
     availability: MarketListing['availability'];
     priceValidUntil?: string;
+    salesUom?: string;
+    tierPricing?: Array<{ minQty: number; unitPriceUsd: number }>;
+    requiresReturnableContainer?: boolean;
+    returnableContainerSku?: string;
     active?: boolean;
   }
 ): Promise<void> {
@@ -2860,6 +2968,11 @@ export async function updateMarketListing(
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 30);
+  const cleanTiers = (input.tierPricing || [])
+    .filter((t) => Number(t.minQty) >= 1 && Number(t.unitPriceUsd) > 0)
+    .slice(0, 20)
+    .map((t) => ({ minQty: Number(t.minQty), unitPriceUsd: Number(t.unitPriceUsd) }));
+  const reqContainer = Boolean(input.requiresReturnableContainer);
   await updateDoc(doc(db, 'market_listings', listingId), {
     vendorName: vendor.companyName,
     vendorVerified: vendor.verifiedStatus === 'VERIFICADO',
@@ -2875,6 +2988,10 @@ export async function updateMarketListing(
     minQty: Math.max(1, Number(input.minQty) || 1),
     availability: input.availability,
     priceValidUntil: input.priceValidUntil || '',
+    salesUom: (input.salesUom || '').trim().toUpperCase().slice(0, 20),
+    tierPricing: cleanTiers,
+    requiresReturnableContainer: reqContainer,
+    returnableContainerSku: reqContainer ? (input.returnableContainerSku || '').trim().toUpperCase().slice(0, 40) : '',
     coverageZones: vendor.coverageZones || [],
     searchTokens: tokens,
     active: input.active ?? true,

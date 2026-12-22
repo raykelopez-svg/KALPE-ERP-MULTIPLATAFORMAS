@@ -97,6 +97,15 @@ import {
 import { LocationPinPickerModal } from '../tools/InteractiveMapComponents';
 import { QrLabelModal } from '../tools/QrScannerModal';
 import { UniversalExportModal } from '../tools/UniversalExportModal';
+import {
+  HAZARD_COMPATIBILITY_LABELS,
+  INDUSTRY_PROFILES,
+  SYSTEM_MODULE_CATALOG,
+  resolveEffectiveProfileCode,
+  resolveEnabledModules,
+  type IndustryProfileCode,
+} from '../../types/industrial';
+import { uploadIndustrialPdf } from '../../services/industrialService';
 
 interface Props {
   db: Firestore;
@@ -302,6 +311,20 @@ export const CatalogsModule: React.FC<Props> = ({
   const [pMin, setPMin] = useState('0');
   const [pStock, setPStock] = useState('0');
   const [pSpecs, setPSpecs] = useState('');
+  const [pIndExpanded, setPIndExpanded] = useState(false);
+  const [pItemClass, setPItemClass] = useState('');
+  const [pBaseUom, setPBaseUom] = useState('');
+  const [pPurchaseUom, setPPurchaseUom] = useState('');
+  const [pPurchaseFactor, setPPurchaseFactor] = useState('1');
+  const [pSalesUom, setPSalesUom] = useState('');
+  const [pSalesFactor, setPSalesFactor] = useState('1');
+  const [pWeightKg, setPWeightKg] = useState('0');
+  const [pBatchCtrl, setPBatchCtrl] = useState(false);
+  const [pColdChain, setPColdChain] = useState(false);
+  const [pHazard, setPHazard] = useState('');
+  const [pSanitaryReg, setPSanitaryReg] = useState('');
+  const [pMsdsUrl, setPMsdsUrl] = useState('');
+  const [pMsdsUploading, setPMsdsUploading] = useState(false);
   const [adjDelta, setAdjDelta] = useState('0');
   const [adjReason, setAdjReason] = useState('');
 
@@ -324,6 +347,10 @@ export const CatalogsModule: React.FC<Props> = ({
   const [cDeliveryIntro, setCDeliveryIntro] = useState('');
   const [cMachineryIntro, setCMachineryIntro] = useState('');
   const [cFooter, setCFooter] = useState('');
+  const [cIndustryProfile, setCIndustryProfile] = useState<IndustryProfileCode>('SERVICIOS_MANTENIMIENTO');
+  const [cEnabledModules, setCEnabledModules] = useState<string[]>(
+    INDUSTRY_PROFILES[0].defaultModules
+  );
 
   // Client form (full APK fields)
   const [clName, setClName] = useState('');
@@ -369,6 +396,14 @@ export const CatalogsModule: React.FC<Props> = ({
   const [clTerms, setClTerms] = useState('CONTADO');
   const [clNotes, setClNotes] = useState('');
   const [clActive, setClActive] = useState(true);
+  const [clDsdOpen, setClDsdOpen] = useState(false);
+  const [clSalesChannel, setClSalesChannel] = useState('');
+  const [clRouteZone, setClRouteZone] = useState('');
+  const [clVisitDays, setClVisitDays] = useState('');
+  const [clSellerName, setClSellerName] = useState('');
+  const [clCreditLimit, setClCreditLimit] = useState('');
+  const [clCreditDays, setClCreditDays] = useState('');
+  const [clCreditBlocked, setClCreditBlocked] = useState(false);
 
   // Supplier form
   const [sName, setSName] = useState('');
@@ -705,7 +740,46 @@ export const CatalogsModule: React.FC<Props> = ({
     setPMin(String(p?.minStock ?? 0));
     setPStock(String(p?.currentStock ?? 0));
     setPSpecs(p?.specs || '');
+    setPItemClass(p?.itemClass || '');
+    setPBaseUom(p?.baseUom || p?.uom || '');
+    setPPurchaseUom(p?.purchaseUom || '');
+    setPPurchaseFactor(String(p?.purchaseToBaseFactor ?? 1));
+    setPSalesUom(p?.salesUom || '');
+    setPSalesFactor(String(p?.salesToBaseFactor ?? 1));
+    setPWeightKg(String(p?.unitWeightKg ?? 0));
+    setPBatchCtrl(Boolean(p?.requiresBatchControl));
+    setPColdChain(Boolean(p?.requiresColdChain));
+    setPHazard(p?.hazardClass || '');
+    setPSanitaryReg(p?.sanitaryRegNo || '');
+    setPMsdsUrl(p?.msdsUrl || '');
+    setPIndExpanded(
+      Boolean(
+        p?.requiresBatchControl ||
+          p?.requiresColdChain ||
+          p?.hazardClass ||
+          p?.purchaseUom ||
+          p?.salesUom ||
+          p?.msdsUrl ||
+          p?.sanitaryRegNo
+      )
+    );
     setProdModal(true);
+  };
+
+  const handleMsdsUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !wsId || !cid) return;
+    setPMsdsUploading(true);
+    try {
+      const url = await uploadIndustrialPdf(wsId, cid, 'msds', pSku || 'sku', file);
+      setPMsdsUrl(url);
+      onNotify('Hoja MSDS PDF subida a Firebase Storage.');
+    } catch (err) {
+      onNotify(formatFirestoreError(err, 'Error subiendo MSDS'), 'error');
+    } finally {
+      setPMsdsUploading(false);
+    }
   };
 
   const saveProduct = async (e: React.FormEvent) => {
@@ -713,6 +787,20 @@ export const CatalogsModule: React.FC<Props> = ({
     if (!wsId || !cid) return;
     setBusy(true);
     try {
+      const industrialPatch = {
+        itemClass: pItemClass,
+        baseUom: pBaseUom || pUom,
+        purchaseUom: pPurchaseUom,
+        purchaseToBaseFactor: Math.max(0.0001, parseFloat(pPurchaseFactor) || 1),
+        salesUom: pSalesUom,
+        salesToBaseFactor: Math.max(0.0001, parseFloat(pSalesFactor) || 1),
+        unitWeightKg: Math.max(0, parseFloat(pWeightKg) || 0),
+        requiresBatchControl: pBatchCtrl,
+        requiresColdChain: pColdChain,
+        hazardClass: pHazard,
+        sanitaryRegNo: pSanitaryReg,
+        msdsUrl: pMsdsUrl,
+      };
       if (editProd) {
         await updateProduct(db, wsId, user, role, editProd, {
           sku: pSku,
@@ -723,6 +811,7 @@ export const CatalogsModule: React.FC<Props> = ({
           averageCostUsd: parseFloat(pCost) || 0,
           minStock: parseFloat(pMin) || 0,
           specs: pSpecs,
+          ...industrialPatch,
         });
         onNotify('Producto actualizado.');
       } else {
@@ -736,6 +825,7 @@ export const CatalogsModule: React.FC<Props> = ({
           minStock: parseFloat(pMin) || 0,
           currentStock: parseFloat(pStock) || 0,
           specs: pSpecs,
+          ...industrialPatch,
         });
         onNotify('Producto agregado al catálogo.');
       }
@@ -876,6 +966,9 @@ export const CatalogsModule: React.FC<Props> = ({
     setCDeliveryIntro(c?.pdfDeliveryIntro || '');
     setCMachineryIntro(c?.pdfMachineryIntro || '');
     setCFooter(c?.pdfFooterNote || '');
+    const prof = resolveEffectiveProfileCode(c, snapshot.workspace);
+    setCIndustryProfile(prof);
+    setCEnabledModules(Array.from(resolveEnabledModules(c, snapshot.workspace)));
     setCmpModal(true);
   };
 
@@ -946,6 +1039,8 @@ export const CatalogsModule: React.FC<Props> = ({
         pdfDeliveryIntro: cDeliveryIntro,
         pdfMachineryIntro: cMachineryIntro,
         pdfFooterNote: cFooter,
+        industryProfile: cIndustryProfile,
+        enabledModules: cEnabledModules,
       };
       if (editCmp) {
         await updateCompany(db, wsId, user, role, editCmp.id, payload);
@@ -1018,6 +1113,14 @@ export const CatalogsModule: React.FC<Props> = ({
     setClTerms(cl?.paymentTerms || 'CONTADO');
     setClNotes(cl?.commercialNotes || '');
     setClActive(cl?.active !== false);
+    setClSalesChannel(cl?.salesChannel || '');
+    setClRouteZone(cl?.routeZone || '');
+    setClVisitDays((cl?.visitDays || []).join(', '));
+    setClSellerName(cl?.assignedSellerName || '');
+    setClCreditLimit(cl?.creditLimitUsd ? String(cl.creditLimitUsd) : '');
+    setClCreditDays(cl?.creditDays ? String(cl.creditDays) : '');
+    setClCreditBlocked(Boolean(cl?.creditBlocked));
+    setClDsdOpen(Boolean(cl?.salesChannel || cl?.routeZone || cl?.creditLimitUsd));
     setCliModal(true);
   };
 
@@ -1096,6 +1199,15 @@ export const CatalogsModule: React.FC<Props> = ({
         paymentTerms: clTerms,
         commercialNotes: clNotes,
         active: clActive,
+        ...(clDsdOpen || clSalesChannel || clRouteZone || clCreditLimit ? {
+          salesChannel: clSalesChannel.trim().toUpperCase(),
+          routeZone: clRouteZone.trim(),
+          visitDays: clVisitDays.split(/[,;]+/).map((s) => s.trim().toUpperCase()).filter(Boolean),
+          assignedSellerName: clSellerName.trim(),
+          creditLimitUsd: Math.max(0, parseFloat(clCreditLimit) || 0),
+          creditDays: Math.max(0, parseInt(clCreditDays, 10) || 0),
+          creditBlocked: clCreditBlocked,
+        } : {}),
       };
       let targetClientId = editCli?.id || '';
       if (editCli) {
@@ -1609,6 +1721,14 @@ export const CatalogsModule: React.FC<Props> = ({
                         <div className="font-mono font-bold text-kalpe-primary">{p.sku}</div>
                         <div className="font-semibold">{p.description}</div>
                         <div className="text-[10px] text-kalpe-inkMuted">{p.category} · {p.uom} · IVA {p.ivaPercent}%</div>
+                        {(p.requiresBatchControl || p.requiresColdChain || p.hazardClass || p.msdsUrl) && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {p.requiresBatchControl && <span className="rounded bg-kalpe-primary/15 px-1.5 py-0.5 text-[9px] font-bold text-kalpe-primary">LOTE FEFO</span>}
+                            {p.requiresColdChain && <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-bold text-sky-500">FRÍO</span>}
+                            {p.hazardClass && <span className="rounded bg-kalpe-amber/15 px-1.5 py-0.5 text-[9px] font-bold text-kalpe-amber">{p.hazardClass}</span>}
+                            {p.msdsUrl && <a href={p.msdsUrl} target="_blank" rel="noreferrer" className="rounded bg-kalpe-emerald/15 px-1.5 py-0.5 text-[9px] font-bold text-kalpe-emerald">MSDS</a>}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3"><StatusBadge label={rubro.label} tone="neutral" /></td>
                       <td className={`px-4 py-3 text-right font-mono font-bold ${low ? 'text-kalpe-crimson' : 'text-kalpe-emerald'}`}>{formatQty(p.currentStock)}</td>
@@ -1973,9 +2093,58 @@ export const CatalogsModule: React.FC<Props> = ({
             {!editProd && <Field label="Stock inicial"><input type="number" step="0.01" value={pStock} onChange={(e) => setPStock(e.target.value)} className={inputCls} /></Field>}
           </div>
           <Field label="Especificaciones"><input value={pSpecs} onChange={(e) => setPSpecs(e.target.value)} className={inputCls} /></Field>
+          <div className="rounded-xl border border-kalpe-border p-3">
+            <button
+              type="button"
+              onClick={() => setPIndExpanded((v) => !v)}
+              className="flex w-full items-center justify-between text-xs font-bold"
+            >
+              <span>Propiedades Industriales, UOMs y Seguridad (FEFO / MSDS)</span>
+              {pIndExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+            {pIndExpanded && (
+              <div className="mt-3 space-y-3">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Field label="Clase">
+                    <select value={pItemClass} onChange={(e) => setPItemClass(e.target.value)} className={inputCls}>
+                      <option value="">Estándar</option>
+                      <option value="MATERIA_PRIMA">Materia Prima</option>
+                      <option value="PRODUCTO_TERMINADO">Producto Terminado</option>
+                      <option value="ENVASE">Envase / Empaque</option>
+                      <option value="REPUESTO">Repuesto</option>
+                    </select>
+                  </Field>
+                  <Field label="UOM Base"><input value={pBaseUom} onChange={(e) => setPBaseUom(e.target.value)} placeholder={pUom} className={inputCls} /></Field>
+                  <Field label="Peso Unit. (kg)"><input type="number" step="0.001" value={pWeightKg} onChange={(e) => setPWeightKg(e.target.value)} className={inputCls} /></Field>
+                  <Field label="UOM Compra"><input value={pPurchaseUom} onChange={(e) => setPPurchaseUom(e.target.value)} placeholder="Ej: TAMBOR" className={inputCls} /></Field>
+                  <Field label="Factor Compra → Base"><input type="number" step="0.01" value={pPurchaseFactor} onChange={(e) => setPPurchaseFactor(e.target.value)} className={inputCls} /></Field>
+                  <Field label="UOM Venta"><input value={pSalesUom} onChange={(e) => setPSalesUom(e.target.value)} placeholder="Ej: CAJA" className={inputCls} /></Field>
+                  <Field label="Factor Venta → Base"><input type="number" step="0.01" value={pSalesFactor} onChange={(e) => setPSalesFactor(e.target.value)} className={inputCls} /></Field>
+                  <Field label="Compatibilidad Química">
+                    <select value={pHazard} onChange={(e) => setPHazard(e.target.value)} className={inputCls}>
+                      <option value="">Sin clasificación</option>
+                      {Object.entries(HAZARD_COMPATIBILITY_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Registro Sanitario / SENCAMER"><input value={pSanitaryReg} onChange={(e) => setPSanitaryReg(e.target.value)} className={inputCls} /></Field>
+                </div>
+                <div className="flex flex-wrap gap-4 text-xs">
+                  <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={pBatchCtrl} onChange={(e) => setPBatchCtrl(e.target.checked)} /> Control por Lote y FEFO</label>
+                  <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={pColdChain} onChange={(e) => setPColdChain(e.target.checked)} /> Requiere Cadena de Frío</label>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-2.5 text-xs">
+                  <span>{pMsdsUrl ? 'Hoja MSDS PDF vinculada.' : 'Subir Hoja de Seguridad MSDS (PDF)'}</span>
+                  <label className="cursor-pointer rounded-xl border border-kalpe-primary px-3 py-1 font-bold text-kalpe-primary">
+                    {pMsdsUploading ? 'Subiendo...' : 'Subir MSDS PDF'}
+                    <input type="file" accept="application/pdf" className="hidden" onChange={handleMsdsUpload} disabled={pMsdsUploading} />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setProdModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
+            <button type="submit" disabled={busy || pMsdsUploading} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar</button>
           </div>
         </form>
       </ModalDialog>
@@ -2123,6 +2292,47 @@ export const CatalogsModule: React.FC<Props> = ({
           <div className="flex gap-2">
             <div className="flex-1"><Field label="Dirección Fiscal / Base de Salida"><input value={cAddr} onChange={(e) => setCAddr(e.target.value)} className={inputCls} /></Field></div>
             <button type="button" onClick={() => setPinTarget('COMPANY')} className="mt-5 flex items-center gap-1 rounded-xl border border-kalpe-primary px-3 py-2 text-xs font-bold text-kalpe-primary"><MapPin className="h-3.5 w-3.5" /> Mapa</button>
+          </div>
+
+          <div className="rounded-xl border border-kalpe-border p-3 space-y-2">
+            <Field label="Perfil de Industria / Giro Operativo">
+              <select
+                value={cIndustryProfile}
+                onChange={(e) => {
+                  const code = e.target.value as IndustryProfileCode;
+                  setCIndustryProfile(code);
+                  const found = INDUSTRY_PROFILES.find((p) => p.code === code);
+                  if (found) setCEnabledModules([...found.defaultModules]);
+                }}
+                className={inputCls}
+              >
+                {INDUSTRY_PROFILES.map((p) => <option key={p.code} value={p.code}>{p.label}</option>)}
+              </select>
+            </Field>
+            <div className="flex flex-wrap gap-1.5">
+              {SYSTEM_MODULE_CATALOG.map((mod) => {
+                const active = cEnabledModules.includes(mod.code);
+                return (
+                  <button
+                    key={mod.code}
+                    type="button"
+                    onClick={() => {
+                      if (mod.code === 'CORE_ERP') return;
+                      setCEnabledModules((prev) =>
+                        prev.includes(mod.code) ? prev.filter((x) => x !== mod.code) : [...prev, mod.code]
+                      );
+                    }}
+                    className={`rounded-full border px-2.5 py-1 text-[10px] font-bold transition ${
+                      active
+                        ? 'border-kalpe-primary bg-kalpe-primary-soft text-kalpe-primary'
+                        : 'border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted'
+                    }`}
+                  >
+                    {mod.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="rounded-xl border border-kalpe-border p-3">
@@ -2415,6 +2625,23 @@ export const CatalogsModule: React.FC<Props> = ({
           </div>
 
           <Field label="Notas comerciales / fiscales"><input value={clNotes} onChange={(e) => setClNotes(e.target.value)} className={inputCls} /></Field>
+          <div className="rounded-xl border border-kalpe-border p-3 space-y-2">
+            <button type="button" onClick={() => setClDsdOpen((v) => !v)} className="flex w-full items-center justify-between text-xs font-bold text-kalpe-navy">
+              <span>Distribución DSD y Crédito (Opcional)</span>
+              <span>{clDsdOpen ? '▲' : '▼'}</span>
+            </button>
+            {clDsdOpen && (
+              <div className="grid gap-2 sm:grid-cols-3 pt-1">
+                <Field label="Canal Ventas"><input placeholder="DETAL / MAYORISTA / HORECA" value={clSalesChannel} onChange={(e) => setClSalesChannel(e.target.value)} className={inputCls} /></Field>
+                <Field label="Zona / Ruta"><input value={clRouteZone} onChange={(e) => setClRouteZone(e.target.value)} className={inputCls} /></Field>
+                <Field label="Vendedor Asignado"><input value={clSellerName} onChange={(e) => setClSellerName(e.target.value)} className={inputCls} /></Field>
+                <Field label="Días Visita"><input placeholder="LUN, MIE, VIE" value={clVisitDays} onChange={(e) => setClVisitDays(e.target.value)} className={inputCls} /></Field>
+                <Field label="Límite Crédito USD"><input type="number" step="0.01" value={clCreditLimit} onChange={(e) => setClCreditLimit(e.target.value)} className={inputCls} /></Field>
+                <Field label="Días Crédito"><input type="number" value={clCreditDays} onChange={(e) => setClCreditDays(e.target.value)} className={inputCls} /></Field>
+                <label className="flex items-center gap-2 text-xs sm:col-span-3"><input type="checkbox" checked={clCreditBlocked} onChange={(e) => setClCreditBlocked(e.target.checked)} /> Crédito bloqueado manualmente</label>
+              </div>
+            )}
+          </div>
           <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold">Contactos de la Sede ({clContacts.length})</span>

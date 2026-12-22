@@ -22,7 +22,11 @@ enum class ErpModuleKey(val code: String, val label: String, val departmentGroup
     RECEPTION("RECEPTION", "Recepción y Vigilancia", "Seguridad y Control"),
     OPERATIONS("OPERATIONS", "Operaciones y Líderes", "Operaciones y Flota"),
     SALES("SALES", "Ventas y Licitaciones", "Comercial"),
-    TEAM_AUDIT("TEAM_AUDIT", "Equipo, Roles y Auditoría", "Seguridad")
+    TEAM_AUDIT("TEAM_AUDIT", "Equipo, Roles y Auditoría", "Seguridad"),
+    WAREHOUSES_BATCHES("WAREHOUSES_BATCHES", "Almacenes, UOM y Lotes FEFO", "Almacén y Logística"),
+    MANUFACTURING("MANUFACTURING", "Manufactura BOM y Calidad QA", "Planta y Calidad"),
+    DISTRIBUTION_DSD("DISTRIBUTION_DSD", "Distribución, Preventa y Rutas DSD", "Comercial y Flota"),
+    RETURNABLES_ASSETS("RETURNABLES_ASSETS", "Envases Retornables y Comodatos", "Comercial y Flota")
 }
 
 enum class ProductRubro(

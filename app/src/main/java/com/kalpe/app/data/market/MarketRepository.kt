@@ -224,7 +224,11 @@ class MarketRepository(context: Context) {
         priceValidUntil: String,
         active: Boolean,
         sourceWorkspaceId: String = existing?.sourceWorkspaceId.orEmpty(),
-        sourceProductId: String = existing?.sourceProductId.orEmpty()
+        sourceProductId: String = existing?.sourceProductId.orEmpty(),
+        salesUom: String = existing?.salesUom.orEmpty(),
+        tierPricing: List<MarketTierPrice> = existing?.tierPricing.orEmpty(),
+        requiresReturnableContainer: Boolean = existing?.requiresReturnableContainer ?: false,
+        returnableContainerSku: String = existing?.returnableContainerSku.orEmpty()
     ): Result<String> = runCatchingSafe {
         val uid = requireUid()
         val cleanSku = sku.trim().uppercase(Locale.ROOT).take(40)
@@ -250,6 +254,18 @@ class MarketRepository(context: Context) {
         val ts = FieldValue.serverTimestamp()
         val effectivePrice = if (priceMode == MarketPriceMode.SOLO_COTIZAR) 0.0 else publicPriceUsd.coerceIn(0.0, 100000000.0)
 
+        val cleanSalesUom = salesUom.trim().uppercase(Locale.ROOT).take(20)
+        val cleanReturnSku = if (requiresReturnableContainer) {
+            returnableContainerSku.trim().uppercase(Locale.ROOT).take(40)
+        } else {
+            ""
+        }
+        val cleanTiers = tierPricing
+            .filter { it.minQty >= 1.0 && it.unitPriceUsd > 0.0 }
+            .sortedBy { it.minQty }
+            .take(20)
+            .map { it.toMap() }
+
         if (existing == null) {
             val ref = db.collection("market_listings").document()
             val payload = hashMapOf<String, Any>(
@@ -273,6 +289,10 @@ class MarketRepository(context: Context) {
                 "coverageZones" to effectiveZones,
                 "searchTokens" to tokens,
                 "priceValidUntil" to priceValidUntil.trim().take(30),
+                "salesUom" to cleanSalesUom,
+                "tierPricing" to cleanTiers,
+                "requiresReturnableContainer" to requiresReturnableContainer,
+                "returnableContainerSku" to cleanReturnSku,
                 "active" to active,
                 "createdAt" to ts,
                 "updatedAt" to ts
@@ -299,6 +319,10 @@ class MarketRepository(context: Context) {
                 "coverageZones" to effectiveZones,
                 "searchTokens" to tokens,
                 "priceValidUntil" to priceValidUntil.trim().take(30),
+                "salesUom" to cleanSalesUom,
+                "tierPricing" to cleanTiers,
+                "requiresReturnableContainer" to requiresReturnableContainer,
+                "returnableContainerSku" to cleanReturnSku,
                 "active" to active,
                 "updatedAt" to ts
             )
@@ -779,6 +803,104 @@ class MarketRepository(context: Context) {
         )
         batch.commit().await()
         syncedCount
+    }
+
+    suspend fun convertMarketOrderToDsdSalesOrder(
+        order: MarketOrder,
+        workspaceId: String,
+        actorName: String
+    ): Result<String> = runCatchingSafe {
+        val uid = requireUid()
+        val cleanWs = workspaceId.trim()
+        require(cleanWs.isNotBlank()) { "Vincula un Espacio Corporativo con Distribución DSD para convertir el pedido." }
+        require(order.items.isNotEmpty()) { "El pedido B2B no contiene ítems." }
+
+        val wsRoot = db.collection("workspaces").document(cleanWs)
+        val settingsSnap = wsRoot.collection("settings").document("global").get().await()
+        val configuredCompanyId = settingsSnap.getString("activeCompanyId")?.trim().orEmpty()
+        val companyId = if (configuredCompanyId.isNotBlank()) {
+            configuredCompanyId
+        } else {
+            wsRoot.collection("companies").limit(1).get().await().documents.firstOrNull()?.id.orEmpty()
+        }
+        require(companyId.isNotBlank()) { "No se encontró una empresa activa en el espacio vinculado." }
+
+        val clientsSnap = wsRoot.collection("clients").get().await()
+        val matchedClientDoc = clientsSnap.documents.firstOrNull { doc ->
+            val rif = doc.getString("rif")?.trim().orEmpty()
+            val name = doc.getString("name")?.trim().orEmpty()
+            (order.buyerRif.isNotBlank() && rif.equals(order.buyerRif.trim(), ignoreCase = true)) ||
+                name.equals(order.buyerName.trim(), ignoreCase = true)
+        }
+        val clientId = matchedClientDoc?.id
+            ?: "mkt_${order.buyerWorkspaceId.ifBlank { order.id }.replace(Regex("[^A-Za-z0-9_-]"), "_").take(50)}"
+        val clientName = (matchedClientDoc?.getString("name")?.takeIf { it.isNotBlank() }
+            ?: order.buyerName.trim().ifBlank { "Cliente Market B2B" }).take(120)
+
+        val productsSnap = wsRoot.collection("products").get().await()
+        val productIdBySku = productsSnap.documents.associate { doc ->
+            (doc.getString("sku") ?: "").trim().uppercase(Locale.ROOT) to doc.id
+        }
+
+        val existingOrdersCount = wsRoot.collection("sales_orders").get().await().size()
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
+        val orderCode = "PED-${today.take(4)}-${(existingOrdersCount + 1).toString().padStart(4, '0')}"
+
+        val mappedItems = order.items.take(200).map { line ->
+            val cleanSku = line.sku.trim().uppercase(Locale.ROOT).take(40)
+            val qty = line.qty.coerceAtLeast(0.01)
+            val lineTotal = if (line.subtotalUsd > 0.0) line.subtotalUsd else qty * line.unitPriceUsd
+            mapOf(
+                "productId" to (productIdBySku[cleanSku] ?: ""),
+                "productSku" to cleanSku,
+                "productName" to line.description.trim().ifBlank { cleanSku }.take(140),
+                "uom" to line.uom.trim().uppercase(Locale.ROOT).ifBlank { "UND" }.take(20),
+                "quantity" to qty,
+                "bonusQty" to 0.0,
+                "unitPriceUsd" to line.unitPriceUsd.coerceAtLeast(0.0),
+                "ivaPercent" to 16,
+                "lineTotalUsd" to lineTotal.coerceAtLeast(0.0)
+            )
+        }
+
+        val ts = FieldValue.serverTimestamp()
+        val salesOrderRef = wsRoot.collection("sales_orders").document()
+        val payload = hashMapOf<String, Any>(
+            "userId" to uid,
+            "companyId" to companyId,
+            "orderCode" to orderCode,
+            "clientId" to clientId,
+            "clientName" to clientName,
+            "sellerName" to actorName.trim().ifBlank { "Portal Proveedor" }.take(100),
+            "routeZone" to "Kálpe Market B2B",
+            "priceListId" to "",
+            "orderMode" to "MARKET_B2B",
+            "items" to mappedItems,
+            "subtotalUsd" to order.subtotalUsd.coerceAtLeast(0.0),
+            "ivaUsd" to order.ivaUsd.coerceAtLeast(0.0),
+            "totalUsd" to order.totalUsd.coerceAtLeast(0.0),
+            "paymentType" to if (order.paymentTerms.contains("CONTAD", ignoreCase = true)) "CONTADO" else "CREDITO",
+            "creditOverrideApproved" to false,
+            "creditOverrideBy" to "",
+            "dispatchLoadId" to "",
+            "deliveryDate" to today,
+            "status" to "CONFIRMADO",
+            "sourceMarketOrderId" to order.id,
+            "notes" to "Importado desde Kálpe Market (${order.orderCode})".take(400),
+            "createdAt" to ts,
+            "updatedAt" to ts
+        )
+        salesOrderRef.set(payload).await()
+
+        if (order.statusEnum() == MarketOrderStatus.ENVIADA) {
+            db.collection("market_orders").document(order.id).update(
+                mapOf(
+                    "status" to MarketOrderStatus.ACEPTADA_PROVEEDOR.code,
+                    "updatedAt" to ts
+                )
+            ).await()
+        }
+        orderCode
     }
 
     private suspend inline fun <T> runCatchingSafe(block: () -> T): Result<T> = try {

@@ -3825,6 +3825,348 @@ test("workspace transport VIAJE-003 repairs legacy null createdAt/empty userId a
   );
 });
 
+test("Industrial Wave A & Distribution Wave B rules enforce roles, immutability, LIQUIDADA lock, and B2B market fields", async () => {
+  const wsId = "ws_industrial_full";
+  const PROD_UID = "prod_user_001";
+  const QA_UID = "qa_user_001";
+  const SALES_UID = "sales_user_001";
+  const created = pastDate(5000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.collection("workspaces").doc(wsId).set({
+      ownerUid: ALICE_UID,
+      name: "Industrias Kálpe",
+      ownerName: "Alice",
+      memberUids: [ALICE_UID, PROD_UID, QA_UID, SALES_UID],
+      memberRoles: {
+        [ALICE_UID]: "GERENCIA",
+        [PROD_UID]: "PRODUCCION",
+        [QA_UID]: "CALIDAD",
+        [SALES_UID]: "VENTAS",
+      },
+      memberNames: {
+        [ALICE_UID]: "Alice",
+        [PROD_UID]: "Pedro",
+        [QA_UID]: "Quique",
+        [SALES_UID]: "Sara",
+      },
+      memberEmails: {
+        [ALICE_UID]: "alice@test.com",
+        [PROD_UID]: "prod@test.com",
+        [QA_UID]: "qa@test.com",
+        [SALES_UID]: "sales@test.com",
+      },
+      industryProfile: "MULTIGIRO",
+      enabledModules: [
+        "CORE_ERP",
+        "MULTIALMACEN_FEFO",
+        "MANUFACTURA_QA",
+        "DISTRIBUCION_DSD",
+        "ENVASES_COMODATO",
+        "KALPE_MARKET",
+      ],
+      lastJoinCode: "IND2026X",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("market_vendors").doc("vnd_01").set({
+      ownerUid: ALICE_UID,
+      companyName: "Industrias Kálpe",
+      rif: "J-50123456-7",
+      vendorType: "PRODUCTOS",
+      categories: ["Alimentos y Bebidas"],
+      description: "Planta distribuidora",
+      phone: "+584141234567",
+      emails: ["alice@test.com"],
+      address: "Caracas",
+      mapsUrl: "",
+      latitude: 10.48,
+      longitude: -66.9,
+      coverageZones: ["Caracas"],
+      logisticsMode: "DELIVERY_GRATIS",
+      minOrderUsd: 50,
+      fixedFreightUsd: 0,
+      paymentTerms: "CONTADO",
+      verifiedStatus: "PENDIENTE",
+      trustScore: 500,
+      completedOrdersCount: 0,
+      onTimeRatePercent: 100,
+      planTier: "FREE",
+      acceptedTermsAt: created,
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const prodDb = testEnv.authenticatedContext(PROD_UID).firestore();
+  const qaDb = testEnv.authenticatedContext(QA_UID).firestore();
+  const salesDb = testEnv.authenticatedContext(SALES_UID).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const wsProd = prodDb.collection("workspaces").doc(wsId);
+  const wsQa = qaDb.collection("workspaces").doc(wsId);
+  const wsSales = salesDb.collection("workspaces").doc(wsId);
+  const wsAlice = aliceDb.collection("workspaces").doc(wsId);
+
+  // Wave A: Warehouse & Batch & BOM & OP & QA
+  await assertSucceeds(
+    wsProd.collection("warehouses").doc("wh_planta").set({
+      userId: PROD_UID,
+      companyId: "comp_ind",
+      code: "ALM-PLANTA",
+      name: "Planta Principal",
+      warehouseType: "PLANTA",
+      hazardCompatibility: "ALIMENTOS",
+      temperatureControl: false,
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  // VENTAS cannot create BOM formulas
+  await assertFails(
+    wsSales.collection("bom_formulas").doc("bom_fail").set({
+      userId: SALES_UID,
+      companyId: "comp_ind",
+      bomCode: "FORM-NO",
+      version: 1,
+      outputProductId: "p_out",
+      outputSku: "OUT-1",
+      outputName: "Producto Final",
+      outputQty: 100,
+      outputUom: "L",
+      expectedYieldPercent: 98,
+      ingredients: [{ productId: "m1", quantity: 100, uom: "L" }],
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    wsProd.collection("bom_formulas").doc("bom_01").set({
+      userId: PROD_UID,
+      companyId: "comp_ind",
+      bomCode: "FORM-01",
+      version: 1,
+      outputProductId: "p_out",
+      outputSku: "OUT-1",
+      outputName: "Desinfectante Pino",
+      outputQty: 100,
+      outputUom: "L",
+      expectedYieldPercent: 98,
+      ingredients: [{ productId: "m1", quantity: 100, uom: "L" }],
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    wsProd.collection("inventory_batches").doc("batch_01").set({
+      userId: PROD_UID,
+      companyId: "comp_ind",
+      productId: "p_out",
+      productSku: "OUT-1",
+      productName: "Desinfectante Pino",
+      warehouseId: "wh_planta",
+      batchCode: "L-2026-001",
+      sourceType: "PRODUCCION",
+      initialQty: 100,
+      availableQty: 100,
+      unitCostUsd: 2.5,
+      qaStatus: "CUARENTENA",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    wsProd.collection("production_orders").doc("op_01").set({
+      userId: PROD_UID,
+      companyId: "comp_ind",
+      orderCode: "OP-2026-0001",
+      bomId: "bom_01",
+      outputProductId: "p_out",
+      outputSku: "OUT-1",
+      outputName: "Desinfectante Pino",
+      sourceWarehouseId: "wh_planta",
+      targetWarehouseId: "wh_planta",
+      plannedQty: 100,
+      actualProducedQty: 98,
+      scrapQty: 2,
+      status: "EN_CUARENTENA_QA",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    wsQa.collection("qa_inspections").doc("qa_01").set({
+      userId: QA_UID,
+      companyId: "comp_ind",
+      batchId: "batch_01",
+      batchCode: "L-2026-001",
+      productId: "p_out",
+      productName: "Desinfectante Pino",
+      inspectorName: "Quique QA",
+      parameters: [{ parameterName: "pH", expectedSpec: "6.5-7.5", measuredValue: "7.0", passed: true }],
+      decision: "APROBADO",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Wave B: Price lists, sales orders, dispatch loads (lock after LIQUIDADA)
+  await assertSucceeds(
+    wsSales.collection("price_lists").doc("pl_01").set({
+      userId: SALES_UID,
+      companyId: "comp_ind",
+      name: "Mayorista Caracas",
+      channel: "MAYORISTA",
+      items: [],
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    wsSales.collection("sales_orders").doc("ped_01").set({
+      userId: SALES_UID,
+      companyId: "comp_ind",
+      orderCode: "PED-2026-0001",
+      clientId: "cli_1",
+      clientName: "Automercado Sol",
+      orderMode: "MARKET_B2B",
+      items: [{ productId: "p_out", quantity: 12, unitPriceUsd: 10 }],
+      subtotalUsd: 120,
+      ivaUsd: 19.2,
+      totalUsd: 139.2,
+      status: "CONFIRMADO",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    wsSales.collection("dispatch_loads").doc("load_01").set({
+      userId: SALES_UID,
+      companyId: "comp_ind",
+      loadCode: "CARGA-2026-0001",
+      sourceWarehouseId: "wh_planta",
+      loadType: "DESPACHO_PREVENTA",
+      driverName: "Luis",
+      vehiclePlate: "AB123CD",
+      maxCapacityKg: 3500,
+      totalLoadedKg: 120,
+      items: [{ productId: "p_out", loadedQty: 12 }],
+      status: "EN_RUTA",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  // Transition to LIQUIDADA succeeds, subsequent update MUST fail (immutable)
+  await assertSucceeds(
+    wsAlice.collection("dispatch_loads").doc("load_01").update({
+      status: "LIQUIDADA",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    wsAlice.collection("dispatch_loads").doc("load_01").update({
+      driverName: "Alterado",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Returnable containers & immutable container_movements
+  await assertSucceeds(
+    wsSales.collection("returnable_containers").doc("rc_01").set({
+      userId: SALES_UID,
+      companyId: "comp_ind",
+      clientId: "cli_1",
+      clientName: "Automercado Sol",
+      containerSku: "ENV-BOT-19L",
+      containerName: "Botellón 19L",
+      balanceQty: 10,
+      unitDepositUsd: 8,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  // Non-integer or zero movement quantity rejected
+  await assertFails(
+    wsSales.collection("container_movements").doc("cm_bad").set({
+      userId: SALES_UID,
+      companyId: "comp_ind",
+      clientId: "cli_1",
+      containerSku: "ENV-BOT-19L",
+      movementType: "ENTREGA_LLENO",
+      quantity: 0,
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    wsSales.collection("container_movements").doc("cm_01").set({
+      userId: SALES_UID,
+      companyId: "comp_ind",
+      clientId: "cli_1",
+      containerSku: "ENV-BOT-19L",
+      movementType: "ENTREGA_LLENO",
+      quantity: 10,
+      createdAt: created,
+    })
+  );
+  await assertFails(
+    wsAlice.collection("container_movements").doc("cm_01").update({ quantity: 5 })
+  );
+  await assertFails(wsAlice.collection("container_movements").doc("cm_01").delete());
+
+  // Comodato assets
+  await assertSucceeds(
+    wsSales.collection("comodato_assets").doc("com_01").set({
+      userId: SALES_UID,
+      companyId: "comp_ind",
+      assetCode: "DISP-001",
+      assetName: "Dispensador Industrial",
+      clientId: "cli_1",
+      clientName: "Automercado Sol",
+      minMonthlyPurchaseUsd: 250,
+      status: "INSTALADO",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Market listings accept optional B2B DSD / returnable fields
+  await assertSucceeds(
+    aliceDb.collection("market_listings").doc("mlst_b2b_01").set({
+      vendorId: "vnd_01",
+      ownerUid: ALICE_UID,
+      vendorName: "Industrias Kálpe",
+      vendorVerified: false,
+      itemType: "PRODUCTO",
+      sku: "AGU-19L",
+      title: "Botellón Agua 19L",
+      description: "Agua purificada retornable",
+      category: "Alimentos y Bebidas",
+      uom: "UND",
+      priceMode: "PRECIO_FIJO",
+      publicPriceUsd: 3.5,
+      includesIva: true,
+      minQty: 10,
+      availability: "EN_STOCK",
+      coverageZones: ["Caracas"],
+      searchTokens: ["agua", "botellon"],
+      priceValidUntil: "2027-01-31",
+      salesUom: "PALETA",
+      tierPricing: [{ minQty: 50, unitPriceUsd: 3.0 }],
+      requiresReturnableContainer: true,
+      returnableContainerSku: "ENV-BOT-19L",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+});
+
 
 
 

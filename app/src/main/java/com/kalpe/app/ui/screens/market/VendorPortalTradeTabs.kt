@@ -462,6 +462,8 @@ fun VendorBlindQuoteDialog(
 fun LazyListScope.vendorOrdersTabContent(
     orders: List<MarketOrder>,
     isBusy: Boolean,
+    canConvertToDsd: Boolean = false,
+    onConvertToDsd: (MarketOrder) -> Unit = {},
     onAcceptOrder: (MarketOrder) -> Unit,
     onRejectOrder: (MarketOrder) -> Unit,
     onDispatchOrder: (MarketOrder) -> Unit,
@@ -492,6 +494,8 @@ fun LazyListScope.vendorOrdersTabContent(
             VendorOrderCard(
                 order = order,
                 isBusy = isBusy,
+                canConvertToDsd = canConvertToDsd,
+                onConvertToDsd = { onConvertToDsd(order) },
                 onAcceptOrder = { onAcceptOrder(order) },
                 onRejectOrder = { onRejectOrder(order) },
                 onDispatchOrder = { onDispatchOrder(order) },
@@ -507,6 +511,8 @@ fun LazyListScope.vendorOrdersTabContent(
 private fun VendorOrderCard(
     order: MarketOrder,
     isBusy: Boolean,
+    canConvertToDsd: Boolean,
+    onConvertToDsd: () -> Unit,
     onAcceptOrder: () -> Unit,
     onRejectOrder: () -> Unit,
     onDispatchOrder: () -> Unit,
@@ -648,6 +654,18 @@ private fun VendorOrderCard(
                         }
                     }
                     else -> Unit
+                }
+
+                if (canConvertToDsd && (st == MarketOrderStatus.ENVIADA || st == MarketOrderStatus.ACEPTADA_PROVEEDOR)) {
+                    FilledTonalButton(
+                        onClick = onConvertToDsd,
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("vendor_convert_dsd_${order.id}")
+                    ) {
+                        Icon(Icons.Rounded.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Convertir a Pedido DSD")
+                    }
                 }
 
                 if ((st == MarketOrderStatus.ENTREGADA || st == MarketOrderStatus.FACTURADA) && order.vendorRatingPaidOnTime == null) {
