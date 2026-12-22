@@ -83,6 +83,7 @@ import com.kalpe.app.data.pdf.ErpPdfGenerator
 import com.kalpe.app.ui.components.CompanyLogoBadge
 import com.kalpe.app.ui.components.DashboardChartsSection
 import com.kalpe.app.ui.components.DashboardDailyAlertsBanner
+import com.kalpe.app.ui.components.ExecutiveDepartmentKpiBoard
 import com.kalpe.app.ui.components.InventoryExportDialog
 import com.kalpe.app.ui.components.KpiCard
 import com.kalpe.app.ui.components.PdfPreviewDialog
@@ -427,6 +428,15 @@ fun DashboardScreen(
         // Phase 6: Interactive Executive BI Charts
         item {
             DashboardChartsSection(snapshot = snapshot)
+        }
+
+        // Indicadores de Gestión y Eficiencia por Departamento (1:1 Multiplataforma)
+        item {
+            ExecutiveDepartmentKpiBoard(
+                snapshot = snapshot,
+                onNavigate = onNavigate,
+                onNotify = onNotify
+            )
         }
 
         // Unified 3-in-1 Gemini AI Executive Decision Advisor Card

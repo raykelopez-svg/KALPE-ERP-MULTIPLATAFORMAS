@@ -352,8 +352,19 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     if (!editNote || !wsId) return;
     setBusy(true);
     try {
-      await updateDeliveryNoteDispatch(db, wsId, user, role, editNote, { dispatchStatus: editDispatch });
-      onNotify(`Estado de despacho de ${editNote.controlNumber} actualizado.`);
+      const clearTrip = editDispatch === 'SIN_DESPACHO' && !editNote.transportTripId;
+      await updateDeliveryNoteDispatch(db, wsId, user, role, editNote, {
+        dispatchStatus: editDispatch,
+        ...(clearTrip ? { transportTripId: '', transportTripCode: '' } : {}),
+      });
+      const queued =
+        !editNote.transportTripId &&
+        (editDispatch === 'PROGRAMADA' || editDispatch === 'EN_RUTA' || editDispatch === 'REPROGRAMAR');
+      onNotify(
+        queued
+          ? `Solicitud de ruta enviada a Transporte para ${editNote.controlNumber}. Asígnala en el módulo Transporte.`
+          : `Estado de despacho de ${editNote.controlNumber} actualizado.`
+      );
       setEditNote(null);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Error actualizando despacho', 'error');
@@ -672,9 +683,20 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                     <td className="px-4 py-3 text-kalpe-inkMuted">{n.receiverName || '—'}</td>
                     <td className="px-4 py-3">
                       <div className="text-[11px]">{n.noteScope || 'MATERIALES'}</div>
-                      <div className="font-mono text-[10px] text-kalpe-inkMuted">
-                        {n.dispatchStatus || 'SIN_DESPACHO'} {n.transportTripCode ? `(${n.transportTripCode})` : ''}
-                      </div>
+                      {n.status === 'EMITIDA' &&
+                      (n.noteType || 'ENTREGA') !== 'RETORNO' &&
+                      !n.transportTripId &&
+                      (n.dispatchStatus === 'PROGRAMADA' ||
+                        n.dispatchStatus === 'EN_RUTA' ||
+                        n.dispatchStatus === 'REPROGRAMAR') ? (
+                        <div className="mt-0.5">
+                          <StatusBadge label="En cola de Transporte" tone="amber" />
+                        </div>
+                      ) : (
+                        <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                          {n.dispatchStatus || 'SIN_DESPACHO'} {n.transportTripCode ? `(${n.transportTripCode})` : ''}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="font-mono font-bold">{formatUsd(n.totalUsd)}</div>
@@ -865,17 +887,22 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
       </ModalDialog>
 
       {/* Edit Dispatch Status Modal */}
-      <ModalDialog open={Boolean(editNote)} title={`Despacho — ${editNote?.controlNumber || ''}`} size="sm" onClose={() => setEditNote(null)}>
+      <ModalDialog open={Boolean(editNote)} title={`Despacho y Transporte — ${editNote?.controlNumber || ''}`} size="sm" onClose={() => setEditNote(null)}>
         <form onSubmit={saveEditDispatch} className="space-y-3">
           <Field label="Estado de despacho">
             <select value={editDispatch || 'SIN_DESPACHO'} onChange={(e) => setEditDispatch(e.target.value as DeliveryNote['dispatchStatus'])} className={inputCls}>
               <option value="SIN_DESPACHO">Sin despacho</option>
-              <option value="PROGRAMADA">Programada</option>
-              <option value="EN_RUTA">En ruta</option>
-              <option value="ENTREGADA">Entregada</option>
-              <option value="REPROGRAMAR">Reprogramar</option>
+              <option value="PROGRAMADA">Solicitar Ruta a Transporte (Programada)</option>
+              <option value="EN_RUTA">Solicitar Despacho Inmediato (En Ruta)</option>
+              <option value="REPROGRAMAR">Reprogramar (Enviar a cola Transporte)</option>
+              <option value="ENTREGADA">Entregada (Directo sin flota)</option>
             </select>
           </Field>
+          {(editDispatch === 'PROGRAMADA' || editDispatch === 'EN_RUTA' || editDispatch === 'REPROGRAMAR') && !editNote?.transportTripId && (
+            <div className="rounded-xl border border-kalpe-amber/40 bg-kalpe-amber/10 p-2.5 text-[11px] text-kalpe-ink">
+              Esta nota aparecerá automáticamente en <strong>Transporte → Solicitudes de Despacho Pendientes</strong> para asignarle chofer, vehículo y ruta.
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setEditNote(null)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
             <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">{busy ? 'Guardando...' : 'Actualizar despacho'}</button>

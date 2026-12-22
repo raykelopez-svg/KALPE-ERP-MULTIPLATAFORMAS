@@ -169,6 +169,7 @@ fun DeliveryNotesScreen(
         returnDestinations: Map<String, Pair<String, String>>
     ) -> Unit,
     onVoidDeliveryNote: (DeliveryNote, String, Map<String, Product>, Map<String, SpecialServiceInventoryItem>) -> Unit,
+    onUpdateDeliveryNoteDispatch: (DeliveryNote, String) -> Unit = { _, _ -> },
     canDeleteDeliveryNotes: Boolean = false,
     onDeleteDeliveryNoteGerencia: (DeliveryNote, String, Map<String, Product>, Map<String, SpecialServiceInventoryItem>) -> Unit = { _, _, _, _ -> },
     onSaveSpecialService: (
@@ -233,6 +234,7 @@ fun DeliveryNotesScreen(
     var previewNote by remember { mutableStateOf<DeliveryNote?>(null) }
     var voidTarget by remember { mutableStateOf<DeliveryNote?>(null) }
     var deleteTarget by remember { mutableStateOf<DeliveryNote?>(null) }
+    var dispatchTarget by remember { mutableStateOf<DeliveryNote?>(null) }
 
     var showSpecialServiceDialog by remember { mutableStateOf(false) }
     var editingSpecialService by remember { mutableStateOf<SpecialService?>(null) }
@@ -503,6 +505,7 @@ fun DeliveryNotesScreen(
                                         voidTarget = note
                                     }
                                 },
+                                onManageDispatch = { dispatchTarget = note },
                                 canDeleteGerencia = canDeleteDeliveryNotes,
                                 onDeleteGerencia = { deleteTarget = note }
                             )
@@ -595,6 +598,80 @@ fun DeliveryNotesScreen(
         )
     }
 
+    dispatchTarget?.let { target ->
+        var selectedDispatch by remember(target.id) {
+            mutableStateOf(target.dispatchStatus.ifBlank { "SIN_DESPACHO" }.uppercase(Locale.ROOT))
+        }
+        val dispatchOptions = listOf(
+            "SIN_DESPACHO" to "Sin despacho",
+            "PROGRAMADA" to "Solicitar Ruta a Transporte (Programada)",
+            "EN_RUTA" to "Solicitar Despacho Inmediato (En Ruta)",
+            "REPROGRAMAR" to "Reprogramar (Enviar a cola Transporte)",
+            "ENTREGADA" to "Entregada (Directo sin flota)"
+        )
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { dispatchTarget = null },
+            title = { Text("Despacho y Transporte — ${target.controlNumber}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Cliente: ${target.clientName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    dispatchOptions.forEach { (code, label) ->
+                        val active = selectedDispatch == code
+                        Surface(
+                            onClick = { selectedDispatch = code },
+                            shape = MaterialTheme.shapes.small,
+                            color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.fillMaxWidth().testTag("dispatch_opt_${code.lowercase(Locale.ROOT)}")
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                            )
+                        }
+                    }
+                    if (selectedDispatch in setOf("PROGRAMADA", "EN_RUTA", "REPROGRAMAR") && target.transportTripId.isBlank()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = AmberContainer.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Esta nota aparecerá automáticamente en Transporte → Solicitudes de Despacho Pendientes para asignarle chofer y ruta.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberTertiary,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateDeliveryNoteDispatch(target, selectedDispatch)
+                        dispatchTarget = null
+                    },
+                    modifier = Modifier.testTag("confirm_delivery_dispatch_btn")
+                ) {
+                    Text("Guardar Despacho")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { dispatchTarget = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
     if (deleteTarget != null) {
         val target = deleteTarget!!
         var deleteReason by remember(target.id) { mutableStateOf("") }
@@ -674,6 +751,7 @@ private fun DeliveryNoteCard(
     onPreview: () -> Unit,
     onCreateReturnFromNote: () -> Unit,
     onVoid: () -> Unit,
+    onManageDispatch: () -> Unit = {},
     canDeleteGerencia: Boolean = false,
     onDeleteGerencia: () -> Unit = {}
 ) {
@@ -741,6 +819,7 @@ private fun DeliveryNoteCard(
                     val dispatchUpper = note.dispatchStatus.uppercase(Locale.ROOT)
                     when {
                         dispatchUpper == "ENTREGADA" -> StatusPill(note.effectiveDispatchLabel(), EmeraldContainer, EmeraldSuccess)
+                        note.isQueuedForTransport() -> StatusPill(note.effectiveDispatchLabel(), AmberContainer, AmberTertiary)
                         note.hasActiveDispatch() -> StatusPill(note.effectiveDispatchLabel(), CyanContainer, CyanSecondary)
                         dispatchUpper == "REPROGRAMAR" -> StatusPill(note.effectiveDispatchLabel(), AmberContainer, AmberTertiary)
                     }
@@ -816,6 +895,15 @@ private fun DeliveryNoteCard(
                         Text("PDF")
                     }
                     if (!note.voided() && !isReturn) {
+                        OutlinedButton(
+                            onClick = onManageDispatch,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("dispatch_delivery_note_${note.id}")
+                        ) {
+                            Icon(Icons.Rounded.LocalShipping, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Ruta")
+                        }
                         FilledTonalButton(
                             onClick = onCreateReturnFromNote,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),

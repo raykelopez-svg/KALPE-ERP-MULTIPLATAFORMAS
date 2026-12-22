@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -156,6 +157,7 @@ fun CatalogsScreen(
     onPublishProductToMarket: (Product, Double, Boolean, MarketPriceMode, MarketAvailability, String) -> Unit = { _, _, _, _, _, _ -> },
     onSyncMarketConnection: (MarketConnection, Supplier) -> Unit = { _, _ -> },
     workspaceMembers: List<com.kalpe.app.data.model.WorkspaceMember> = emptyList(),
+    onOpenMachinery: () -> Unit = {},
     onNotifyMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -389,6 +391,23 @@ fun CatalogsScreen(
                         val filtered = filteredByCat.filter {
                             SearchUtils.matchesNormalized(searchQuery, it.description, it.sku, it.category, it.specs)
                         }
+                        val filteredMachinery = if (stockCategoryFilter == StockUnifiedCategory.MAQUINARIA) {
+                            snapshot.machineryAssets.filter { m ->
+                                SearchUtils.matchesNormalized(
+                                    searchQuery,
+                                    m.code,
+                                    m.previousCode,
+                                    m.category,
+                                    m.description,
+                                    m.model,
+                                    m.currentLocation,
+                                    m.status,
+                                    m.observations
+                                )
+                            }
+                        } else {
+                            emptyList()
+                        }
                         val lowStockCount = filteredByCat.count { it.belowMinimum() }
                         val totalValUsd = filteredByCat.sumOf { it.currentStock * it.averageCostUsd }
 
@@ -399,8 +418,8 @@ fun CatalogsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     KpiCard(
-                                        title = "Artículos",
-                                        value = "${filteredByCat.size}",
+                                        title = if (stockCategoryFilter == StockUnifiedCategory.MAQUINARIA) "Flota + Stock" else "Artículos",
+                                        value = "${filteredByCat.size + filteredMachinery.size}",
                                         subtitle = "Filtrados",
                                         icon = Icons.Rounded.Inventory2,
                                         accentColor = kalpeColors.navy,
@@ -428,10 +447,11 @@ fun CatalogsScreen(
                                     contentPadding = PaddingValues(vertical = 2.dp)
                                 ) {
                                     items(StockUnifiedCategory.entries) { cat ->
-                                        val count = if (cat == StockUnifiedCategory.ALL) {
-                                            classifiedProducts.size
-                                        } else {
-                                            classifiedProducts.count { it.second == cat }
+                                        val count = when (cat) {
+                                            StockUnifiedCategory.ALL -> classifiedProducts.size
+                                            StockUnifiedCategory.MAQUINARIA ->
+                                                classifiedProducts.count { it.second == cat } + snapshot.machineryAssets.size
+                                            else -> classifiedProducts.count { it.second == cat }
                                         }
                                         FilterChip(
                                             selected = stockCategoryFilter == cat,
@@ -444,7 +464,100 @@ fun CatalogsScreen(
                             }
                         }
 
-                        if (filtered.isEmpty()) {
+                        if (stockCategoryFilter == StockUnifiedCategory.MAQUINARIA) {
+                            item(key = "connected_machinery_fleet_banner") {
+                                val opCount = snapshot.machineryAssets.count { it.statusEnum() == com.kalpe.app.data.model.MachineryStatus.OPERATIVA }
+                                val repCount = snapshot.machineryAssets.count { it.statusEnum() == com.kalpe.app.data.model.MachineryStatus.POR_REPARAR }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = kalpeColors.navyContainer.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, kalpeColors.navy.copy(alpha = 0.25f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Flota de Maquinarias Conectada (${filteredMachinery.size})",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "$opCount operativas · $repCount por reparar · Sincronizada con Maquinarias",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        FilledTonalButton(
+                                            onClick = onOpenMachinery,
+                                            modifier = Modifier.testTag("catalog_open_machinery_button")
+                                        ) {
+                                            Text("Abrir Flota")
+                                        }
+                                    }
+                                }
+                            }
+
+                            items(filteredMachinery, key = { "mach_${it.id}" }) { asset ->
+                                val st = asset.statusEnum()
+                                val stColors = when (st) {
+                                    com.kalpe.app.data.model.MachineryStatus.OPERATIVA -> kalpeColors.successContainer to kalpeColors.success
+                                    com.kalpe.app.data.model.MachineryStatus.POR_REPARAR -> kalpeColors.warningContainer to kalpeColors.warning
+                                    com.kalpe.app.data.model.MachineryStatus.SIN_REPARACION -> kalpeColors.dangerContainer to kalpeColors.danger
+                                }
+                                ErpElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = buildString {
+                                                        append(asset.code)
+                                                        if (asset.previousCode.isNotBlank()) append(" · Ant: ${asset.previousCode}")
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = asset.description.ifBlank { asset.category },
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            StatusPill(
+                                                label = st.label,
+                                                containerColor = stColors.first,
+                                                contentColor = stColors.second
+                                            )
+                                        }
+                                        Text(
+                                            text = "${asset.category}${if (asset.model.isNotBlank()) " · ${asset.model}" else ""} · Cant: ${formatQty(asset.quantity)} · Ubicación: ${asset.currentLocation.ifBlank { "ALMACÉN PRINCIPAL" }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (asset.observations.isNotBlank()) {
+                                            Text(
+                                                text = asset.observations,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (filtered.isEmpty() && filteredMachinery.isEmpty()) {
                             item {
                                 ErpEmptyState(
                                     icon = Icons.Rounded.Inventory2,

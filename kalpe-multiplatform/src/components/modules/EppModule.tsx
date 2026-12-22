@@ -80,6 +80,8 @@ interface WorkerHeldEppItem {
   returned: number;
   heldQty: number;
   lastDate: string;
+  controlNumber: string;
+  daysElapsed: number;
 }
 
 export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, onOpenImport, embedded = false }) => {
@@ -120,6 +122,8 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
   const [eppModal, setEppModal] = useState(false);
   const [epType, setEpType] = useState<'ENTREGA' | 'RETORNO'>('ENTREGA');
   const [epWorkerId, setEpWorkerId] = useState('');
+  const [epWorkerQuery, setEpWorkerQuery] = useState('');
+  const [epControlNumber, setEpControlNumber] = useState('');
   const [epCondition, setEpCondition] = useState<'NUEVO' | 'USADO'>('NUEVO');
   const [epProductId, setEpProductId] = useState('');
   const [epCode, setEpCode] = useState('EPP');
@@ -241,11 +245,25 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
           returned: 0,
           heldQty: 0,
           lastDate: r.recordDate || '',
+          controlNumber: r.controlNumber || '',
+          daysElapsed: 0,
         };
-        if (r.recordType === 'ENTREGA') prev.delivered += r.quantity;
-        else prev.returned += r.quantity;
+        if (r.recordType === 'ENTREGA') {
+          prev.delivered += r.quantity;
+          if ((r.recordDate || '') >= prev.lastDate) {
+            prev.lastDate = r.recordDate || prev.lastDate;
+            if (r.controlNumber) prev.controlNumber = r.controlNumber;
+          }
+        } else {
+          prev.returned += r.quantity;
+        }
         prev.heldQty = Math.max(0, prev.delivered - prev.returned);
-        if ((r.recordDate || '') > prev.lastDate) prev.lastDate = r.recordDate || '';
+        if (prev.lastDate) {
+          const parsedMs = new Date(prev.lastDate).getTime();
+          prev.daysElapsed = Number.isFinite(parsedMs)
+            ? Math.max(0, Math.floor((Date.now() - parsedMs) / 86400000))
+            : 0;
+        }
         itemMap.set(itemKey, prev);
       }
     }
@@ -255,7 +273,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
         wk,
         Array.from(itemMap.values())
           .filter((x) => x.heldQty > 0)
-          .sort((a, b) => b.heldQty - a.heldQty)
+          .sort((a, b) => (b.lastDate || '').localeCompare(a.lastDate || '') || b.heldQty - a.heldQty)
       );
     }
     return result;
@@ -264,6 +282,28 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
   const getHeldItemsForWorker = (w: Worker): WorkerHeldEppItem[] => {
     return workerHeldItemsMap.get(w.id) || workerHeldItemsMap.get(w.cedula.toUpperCase()) || [];
   };
+
+  const selectedModalWorker = useMemo(
+    () => scopedWorkers.find((w) => w.id === epWorkerId) || null,
+    [scopedWorkers, epWorkerId]
+  );
+
+  const selectedWorkerHeldItems = useMemo(
+    () => (selectedModalWorker ? getHeldItemsForWorker(selectedModalWorker) : []),
+    [selectedModalWorker, workerHeldItemsMap]
+  );
+
+  const filteredModalWorkers = useMemo(() => {
+    const q = normalizeSearch(epWorkerQuery);
+    const base = scopedWorkers.filter((w) => {
+      if (!q) return true;
+      return normalizeSearch(`${w.fullName} ${w.cedula} ${w.workCenter} ${w.role}`).includes(q);
+    });
+    if (epType === 'RETORNO') {
+      return [...base].sort((a, b) => getHeldItemsForWorker(b).length - getHeldItemsForWorker(a).length);
+    }
+    return base;
+  }, [scopedWorkers, epWorkerQuery, epType, workerHeldItemsMap]);
 
   const years = useMemo(
     () => Array.from(new Set(companyEpp.map((e) => (e.recordDate || '').slice(0, 4)).filter((y) => y.length === 4))).sort().reverse(),
@@ -330,32 +370,115 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
     onNotify(`${w.fullName} marcado como ${next}.`);
   };
 
+  const findMatchingProductId = (itemCode: string, itemDescription: string): string => {
+    const prod = allCompanyProducts.find(
+      (p) =>
+        (itemCode && p.sku.toUpperCase() === itemCode.toUpperCase()) ||
+        p.description.toUpperCase() === itemDescription.toUpperCase()
+    );
+    return prod?.id || '';
+  };
+
   const openEppForm = (
     type: 'ENTREGA' | 'RETORNO',
     prefillWorker?: Worker,
-    prefillHeldItem?: WorkerHeldEppItem
+    prefillHeldItem?: WorkerHeldEppItem,
+    prefillAllHeld?: boolean
   ) => {
     const activeList = scopedWorkers.filter((w) => w.status === 'ACTIVO');
-    const chosen = prefillWorker || activeList[0];
+    const workersWithHeld = scopedWorkers.filter((w) => getHeldItemsForWorker(w).length > 0);
+    const chosen =
+      prefillWorker ||
+      (type === 'RETORNO' && workersWithHeld.length > 0 ? workersWithHeld[0] : activeList[0] || scopedWorkers[0]);
+    const nextSeq = String(companyEpp.length + 1).padStart(4, '0');
     setEpType(type);
     setEpWorkerId(chosen?.id || '');
+    setEpWorkerQuery('');
+    setEpControlNumber(`EPP-${company?.shortName || 'KP'}-${nextSeq}`);
     setEpCondition(type === 'RETORNO' ? 'USADO' : 'NUEVO');
-    const matchedProd = prefillHeldItem
-      ? allCompanyProducts.find(
-          (p) =>
-            p.sku.toUpperCase() === prefillHeldItem.itemCode.toUpperCase() ||
-            p.description.toUpperCase() === prefillHeldItem.itemDescription.toUpperCase()
-        )
-      : null;
-    setEpProductId(matchedProd?.id || '');
-    setEpCode(prefillHeldItem?.itemCode || 'EPP');
-    setEpDesc(prefillHeldItem?.itemDescription || '');
-    setEpSize(prefillHeldItem?.size || chosen?.bootSize || chosen?.shirtSize || 'UNICA');
-    setEpQty(String(prefillHeldItem ? prefillHeldItem.heldQty : 1));
-    setEpReason(type === 'ENTREGA' ? 'DOTACIÓN REGLAMENTARIA LOPCYMAT' : 'RETORNO POR RECAMBIO / EGRESO');
+    setEpProductId('');
+    setEpCode('EPP');
+    setEpDesc('');
+    setEpSize(chosen?.bootSize || chosen?.shirtSize || 'UNICA');
+    setEpQty('1');
+    setEpReason(
+      type === 'ENTREGA'
+        ? 'Dotación Semestral LOPCYMAT'
+        : 'Sustitución por Desgaste / Deterioro'
+    );
     setEpNotes('');
-    setEpCart([]);
+    if (prefillAllHeld && chosen) {
+      const held = getHeldItemsForWorker(chosen);
+      setEpCart(
+        held.map((h) => ({
+          productId: findMatchingProductId(h.itemCode, h.itemDescription),
+          itemCode: h.itemCode,
+          itemDescription: h.itemDescription,
+          size: h.size || 'UNICA',
+          quantity: Math.max(1, h.heldQty),
+        }))
+      );
+    } else if (prefillHeldItem) {
+      setEpCart([
+        {
+          productId: findMatchingProductId(prefillHeldItem.itemCode, prefillHeldItem.itemDescription),
+          itemCode: prefillHeldItem.itemCode,
+          itemDescription: prefillHeldItem.itemDescription,
+          size: prefillHeldItem.size || 'UNICA',
+          quantity: Math.max(1, prefillHeldItem.heldQty),
+        },
+      ]);
+    } else {
+      setEpCart([]);
+    }
     setEppModal(true);
+  };
+
+  const isHeldItemInCart = (held: WorkerHeldEppItem): boolean =>
+    epCart.some(
+      (c) =>
+        c.itemCode.toUpperCase() === held.itemCode.toUpperCase() &&
+        c.itemDescription.toUpperCase() === held.itemDescription.toUpperCase() &&
+        (c.size || 'UNICA').toUpperCase() === (held.size || 'UNICA').toUpperCase()
+    );
+
+  const toggleHeldItemInCart = (held: WorkerHeldEppItem) => {
+    if (isHeldItemInCart(held)) {
+      setEpCart((prev) =>
+        prev.filter(
+          (c) =>
+            !(
+              c.itemCode.toUpperCase() === held.itemCode.toUpperCase() &&
+              c.itemDescription.toUpperCase() === held.itemDescription.toUpperCase() &&
+              (c.size || 'UNICA').toUpperCase() === (held.size || 'UNICA').toUpperCase()
+            )
+        )
+      );
+      return;
+    }
+    setEpCart((prev) => [
+      ...prev,
+      {
+        productId: findMatchingProductId(held.itemCode, held.itemDescription),
+        itemCode: held.itemCode,
+        itemDescription: held.itemDescription,
+        size: held.size || 'UNICA',
+        quantity: Math.max(1, held.heldQty),
+      },
+    ]);
+  };
+
+  const addAllHeldItemsToCart = () => {
+    if (selectedWorkerHeldItems.length === 0) return;
+    setEpCart(
+      selectedWorkerHeldItems.map((h) => ({
+        productId: findMatchingProductId(h.itemCode, h.itemDescription),
+        itemCode: h.itemCode,
+        itemDescription: h.itemDescription,
+        size: h.size || 'UNICA',
+        quantity: Math.max(1, h.heldQty),
+      }))
+    );
   };
 
   const handleSelectProduct = (prodId: string) => {
@@ -420,7 +543,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
 
     setBusy(true);
     try {
-      const sharedControl = `EPP-${company.shortName || 'KP'}-${String(Date.now()).slice(-5)}`;
+      const sharedControl = epControlNumber.trim() || `EPP-${company.shortName || 'KP'}-${String(Date.now()).slice(-5)}`;
       const taggedNotes = `[${epCondition}] ${epNotes.trim()}`.trim();
       for (const line of itemsToRecord) {
         const product: Product | null = allCompanyProducts.find((p) => p.id === line.productId) || null;
@@ -935,33 +1058,202 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
         </form>
       </ModalDialog>
 
-      {/* Multi-item Batch Modal Entrega/Retorno */}
-      <ModalDialog open={eppModal} title={epType === 'ENTREGA' ? 'Nueva Acta de Entrega EPP (Multi-Ítem)' : 'Registrar Retorno EPP'} size="lg" onClose={() => setEppModal(false)}>
+      {/* Multi-item Batch Modal Entrega/Retorno (1:1 Mirror with Android APK EppDialogs.kt) */}
+      <ModalDialog
+        open={eppModal}
+        title={epType === 'ENTREGA' ? 'Nueva Acta de Entrega EPP (Multi-Ítem)' : 'Registrar Retorno de EPP / Uniformes'}
+        subtitle={
+          selectedModalWorker
+            ? `${selectedModalWorker.fullName} (${selectedModalWorker.cedula}) · ${selectedModalWorker.workCenter || 'Sin sede'} · Tallas: C:${selectedModalWorker.shirtSize || '-'} P:${selectedModalWorker.pantsSize || '-'} B:${selectedModalWorker.bootSize || '-'}`
+            : 'Selecciona el trabajador para gestionar su dotación LOPCYMAT'
+        }
+        size="lg"
+        onClose={() => setEppModal(false)}
+      >
         <form onSubmit={saveEpp} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Tipo de Acta">
-              <select value={epType} onChange={(e) => setEpType(e.target.value as 'ENTREGA' | 'RETORNO')} className={inputCls}>
+              <select
+                value={epType}
+                onChange={(e) => {
+                  const next = e.target.value as 'ENTREGA' | 'RETORNO';
+                  setEpType(next);
+                  setEpCondition(next === 'RETORNO' ? 'USADO' : 'NUEVO');
+                  setEpReason(
+                    next === 'ENTREGA'
+                      ? 'Dotación Semestral LOPCYMAT'
+                      : 'Sustitución por Desgaste / Deterioro'
+                  );
+                  setEpCart([]);
+                }}
+                className={inputCls}
+              >
                 <option value="ENTREGA">Entrega de EPP / Uniforme</option>
                 <option value="RETORNO">Retorno a Almacén</option>
               </select>
             </Field>
-            <Field label="Trabajador *">
-              <select required value={epWorkerId} onChange={(e) => setEpWorkerId(e.target.value)} className={inputCls}>
-                {scopedWorkers.map((w) => (
-                  <option key={w.id} value={w.id}>{w.fullName} ({w.cedula})</option>
-                ))}
-              </select>
+            <Field label="N° Control Acta">
+              <input value={epControlNumber} onChange={(e) => setEpControlNumber(e.target.value)} className={`${inputCls} font-mono`} />
             </Field>
             <Field label="Condición">
               <select value={epCondition} onChange={(e) => setEpCondition(e.target.value as 'NUEVO' | 'USADO')} className={inputCls}>
-                <option value="NUEVO">Nuevo</option>
-                <option value="USADO">Usado / Reasignado</option>
+                <option value="NUEVO">Nuevo (UN24)</option>
+                <option value="USADO">Usado / Reasignado (UM24)</option>
               </select>
             </Field>
           </div>
 
+          {/* Searchable Worker Selector (1:1 APK) */}
           <div className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
-            <div className="text-[11px] font-bold">Agregar Artículos al Lote del Acta</div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Field label="Buscar trabajador (nombre, cédula o sede)">
+                <input
+                  value={epWorkerQuery}
+                  onChange={(e) => setEpWorkerQuery(e.target.value)}
+                  placeholder="Filtrar trabajador..."
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Trabajador seleccionado *">
+                <select
+                  required
+                  value={epWorkerId}
+                  onChange={(e) => {
+                    setEpWorkerId(e.target.value);
+                    if (epType === 'RETORNO') setEpCart([]);
+                  }}
+                  className={inputCls}
+                >
+                  {filteredModalWorkers.map((w) => {
+                    const heldCount = getHeldItemsForWorker(w).length;
+                    return (
+                      <option key={w.id} value={w.id}>
+                        {w.fullName} ({w.cedula}){heldCount > 0 ? ` — ${heldCount} en poder` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </Field>
+            </div>
+          </div>
+
+          {/* 1:1 APK HELD ITEMS PANEL FOR RETURNS */}
+          {epType === 'RETORNO' && (
+            <div className="space-y-2 rounded-xl border border-kalpe-amber/40 bg-kalpe-amber/5 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold text-kalpe-ink">
+                    Equipos actuales del trabajador (toca para agregar al retorno)
+                  </div>
+                  <div className="text-[11px] text-kalpe-inkMuted">
+                    Saldo real calculado desde las actas de entrega previas de {selectedModalWorker?.fullName || 'este trabajador'}.
+                  </div>
+                </div>
+                {selectedWorkerHeldItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={addAllHeldItemsToCart}
+                    className="rounded-xl bg-kalpe-amber px-3 py-1.5 text-[11px] font-bold text-white shadow-sm hover:opacity-95"
+                  >
+                    Devolver todo lo pendiente ({selectedWorkerHeldItems.length})
+                  </button>
+                )}
+              </div>
+
+              {selectedWorkerHeldItems.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-kalpe-border bg-kalpe-surface px-3 py-2.5 text-xs text-kalpe-inkMuted">
+                  Este trabajador no tiene artículos EPP pendientes de entrega previa registrados. Si necesitas registrar una devolución extraordinaria, agrégala manualmente abajo.
+                </div>
+              ) : (
+                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  {selectedWorkerHeldItems.map((held) => {
+                    const inCart = isHeldItemInCart(held);
+                    return (
+                      <div
+                        key={`${held.itemCode}_${held.itemDescription}_${held.size}`}
+                        onClick={() => toggleHeldItemInCart(held)}
+                        className={`flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
+                          inCart
+                            ? 'border-kalpe-emerald bg-kalpe-emerald/10'
+                            : 'border-kalpe-border bg-kalpe-surface hover:border-kalpe-primary'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-bold text-kalpe-primary">{held.itemCode}</span>
+                            <span className="font-bold text-kalpe-ink">{held.itemDescription}</span>
+                            <StatusBadge label={`Talla ${held.size}`} tone="neutral" />
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-kalpe-inkMuted">
+                            {held.controlNumber ? `Control ${held.controlNumber} · ` : ''}
+                            Entregado: {held.lastDate || '—'} ({held.daysElapsed} días) · Pendiente: <strong>{formatQty(held.heldQty)}</strong>
+                          </div>
+                        </div>
+                        <span
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                            inCart
+                              ? 'bg-kalpe-emerald text-white'
+                              : 'border border-kalpe-primary text-kalpe-primary'
+                          }`}
+                        >
+                          {inCart ? '✓ En lote' : `+ Devolver (${formatQty(held.heldQty)})`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Selected Cart Summary (editable quantities) */}
+          {epCart.length > 0 && (
+            <div className="space-y-1.5 rounded-xl border border-kalpe-primary/30 bg-kalpe-primary/5 p-3">
+              <div className="flex items-center justify-between">
+                <div className="text-[11px] font-extrabold uppercase text-kalpe-primary">
+                  Artículos listos en esta acta ({epCart.length})
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEpCart([])}
+                  className="text-[10px] font-bold text-kalpe-crimson hover:underline"
+                >
+                  Vaciar lote
+                </button>
+              </div>
+              {epCart.map((line, idx) => (
+                <div key={`${line.itemCode}_${line.size}_${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1.5 text-xs">
+                  <span className="min-w-0 flex-1">
+                    <strong className="font-mono text-kalpe-primary">{line.itemCode}</strong> · {line.itemDescription} · Talla <strong>{line.size}</strong>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={line.quantity}
+                      onChange={(e) => {
+                        const nextQty = Math.max(1, parseFloat(e.target.value) || 1);
+                        setEpCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: nextQty } : it)));
+                      }}
+                      className="w-16 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs"
+                    />
+                    <button type="button" onClick={() => setEpCart((prev) => prev.filter((_, i) => i !== idx))} className="text-kalpe-crimson">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Manual / Warehouse Catalog Entry */}
+          <div className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
+            <div className="text-[11px] font-bold">
+              {epType === 'RETORNO'
+                ? 'Agregar artículo adicional o vincular con Inventario (opcional)'
+                : 'Agregar Artículos al Lote del Acta'}
+            </div>
             <Field label="Vincular producto de Inventario (opcional)">
               <select value={epProductId} onChange={(e) => handleSelectProduct(e.target.value)} className={inputCls}>
                 <option value="">-- Solo acta administrativa (sin mover Kardex) --</option>
@@ -980,31 +1272,65 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                 </button>
               </div>
             </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[10px] font-bold text-kalpe-inkMuted">Tallas rápidas:</span>
+              {['S', 'M', 'L', 'XL', 'XXL', '32', '34', '36', '38', '40', '42', 'UNICA'].map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => setEpSize(sz)}
+                  className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-bold ${
+                    epSize.toUpperCase() === sz
+                      ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk'
+                      : 'border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:border-kalpe-primary'
+                  }`}
+                >
+                  {sz}
+                </button>
+              ))}
+            </div>
             <Field label="Descripción Artículo EPP / Uniforme"><input value={epDesc} onChange={(e) => setEpDesc(e.target.value)} placeholder="Ej: Botas de seguridad puntera de acero" className={inputCls} /></Field>
-
-            {epCart.length > 0 && (
-              <div className="mt-2 space-y-1">
-                <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Artículos en este lote ({epCart.length})</div>
-                {epCart.map((line, idx) => (
-                  <div key={`${line.itemCode}_${idx}`} className="flex items-center justify-between rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1.5 text-xs">
-                    <span>
-                      <strong className="font-mono text-kalpe-primary">{line.itemCode}</strong> · {line.itemDescription} · Talla {line.size} · Cant. {line.quantity}
-                    </span>
-                    <button type="button" onClick={() => setEpCart((prev) => prev.filter((_, i) => i !== idx))} className="text-kalpe-crimson">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
-          <Field label="Motivo (LOPCYMAT) *"><input required minLength={2} value={epReason} onChange={(e) => setEpReason(e.target.value)} className={inputCls} /></Field>
+          <div className="space-y-1.5">
+            <Field label="Motivo (LOPCYMAT) *"><input required minLength={2} value={epReason} onChange={(e) => setEpReason(e.target.value)} className={inputCls} /></Field>
+            <div className="flex flex-wrap gap-1">
+              {(epType === 'RETORNO'
+                ? [
+                    'Sustitución por Desgaste / Deterioro',
+                    'Retiro / Egreso del Trabajador',
+                    'Cambio de Talla',
+                    'Daño en Servicio',
+                    'Traslado de Sede',
+                  ]
+                : [
+                    'Dotación Semestral LOPCYMAT',
+                    'Ingreso de Personal',
+                    'Reposición por Desgaste',
+                    'Dotación Especial de Servicio',
+                  ]
+              ).map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => setEpReason(chip)}
+                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                    epReason === chip
+                      ? 'border-kalpe-primary bg-kalpe-primary/10 text-kalpe-primary'
+                      : 'border-kalpe-border text-kalpe-inkMuted hover:border-kalpe-primary'
+                  }`}
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <Field label="Observaciones"><input value={epNotes} onChange={(e) => setEpNotes(e.target.value)} className={inputCls} /></Field>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setEppModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button>
             <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">
-              {busy ? 'Registrando...' : 'Registrar y Emitir Acta'}
+              {busy ? 'Registrando...' : `Registrar ${epType === 'RETORNO' ? 'Retorno' : 'Entrega'} y Emitir Acta`}
             </button>
           </div>
         </form>
@@ -1022,6 +1348,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
           const workerRecords = companyEpp
             .filter((r) => r.workerId === dossierWorker.id || r.workerCedula.toUpperCase() === dossierWorker.cedula.toUpperCase())
             .sort((a, b) => (b.recordDate || '').localeCompare(a.recordDate || ''));
+          const dossierHeld = getHeldItemsForWorker(dossierWorker);
           return (
             <div className="space-y-3 text-xs">
               <div className="grid gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3 sm:grid-cols-4">
@@ -1042,6 +1369,19 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                 >
                   + Entregar Nuevo EPP
                 </button>
+                {dossierHeld.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = dossierWorker;
+                      setDossierWorker(null);
+                      openEppForm('RETORNO', target, undefined, true);
+                    }}
+                    className="rounded-xl bg-kalpe-amber px-3 py-1.5 font-bold text-white"
+                  >
+                    Retornar Todo ({dossierHeld.length})
+                  </button>
+                )}
                 {workerRecords.length > 0 && (
                   <button
                     type="button"
@@ -1052,6 +1392,38 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                   </button>
                 )}
               </div>
+
+              {dossierHeld.length > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-kalpe-amber/30 bg-kalpe-amber/5 p-3">
+                  <div className="text-[11px] font-extrabold text-kalpe-ink">
+                    Equipos actualmente en poder del trabajador ({dossierHeld.length})
+                  </div>
+                  {dossierHeld.map((h) => (
+                    <div
+                      key={`${h.itemCode}_${h.itemDescription}_${h.size}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1.5"
+                    >
+                      <div>
+                        <span className="font-mono text-[10px] font-bold text-kalpe-primary">{h.itemCode}</span>{' '}
+                        <strong>{h.itemDescription}</strong> · Talla {h.size} · Cant. <strong>{formatQty(h.heldQty)}</strong>
+                        <span className="ml-2 text-[10px] text-kalpe-inkMuted">({h.daysElapsed}d)</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = dossierWorker;
+                          setDossierWorker(null);
+                          openEppForm('RETORNO', target, h);
+                        }}
+                        className="rounded-lg border border-kalpe-amber px-2.5 py-1 text-[10px] font-bold text-kalpe-amber hover:bg-kalpe-amber hover:text-white"
+                      >
+                        Retornar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {workerRecords.length === 0 ? (
                 <EmptyState title="Sin dotaciones registradas" subtitle="Este trabajador aún no tiene entregas ni retornos EPP registrados." />
               ) : (

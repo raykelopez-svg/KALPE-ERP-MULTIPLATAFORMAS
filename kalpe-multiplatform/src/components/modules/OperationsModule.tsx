@@ -63,6 +63,7 @@ import {
   inputCls,
 } from '../UiPrimitives';
 import { InteractiveRouteWebMap, type MapMarkerPoint } from '../tools/InteractiveMapComponents';
+import { ServiceCleaningCalendar } from '../tools/ServiceCleaningCalendar';
 import { UniversalExportModal } from '../tools/UniversalExportModal';
 
 interface Props {
@@ -1174,67 +1175,31 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
         </div>
       )}
 
-      {/* 4. CRONOGRAMA DE LIMPIEZA Y MANTENIMIENTO POR SERVICIO */}
+      {/* 4. CRONOGRAMA DE LIMPIEZA Y MANTENIMIENTO POR SERVICIO (CALENDARIO MENSUAL/SEMANAL + LISTA + PDF) */}
       {tab === 'service_plan' && (
-        filteredServicePlans.length === 0 ? (
-          <EmptyState
-            title="Sin cronograma de limpieza por servicio"
-            subtitle="Define las rutinas diarias, semanales y profundas que deben cumplir los trabajadores de limpieza y mantenimiento en cada sede."
-          />
-        ) : (
-          <div className="space-y-2.5">
-            {filteredServicePlans.map((p) => (
-              <div key={p.id} className="flex flex-col justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs sm:flex-row sm:items-center">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge label={p.frequency} tone="primary" />
-                    <StatusBadge label={p.status} tone={p.status === 'CUMPLIDO' ? 'emerald' : p.status === 'OBSERVACION' ? 'crimson' : 'amber'} />
-                    <span className="rounded bg-kalpe-surfaceAlt px-2 py-0.5 text-[10px] font-semibold">{p.daysOfWeek} · Turno {p.shift}</span>
-                    {p.lastVerifiedDate && <span className="font-mono text-[10px] text-kalpe-emerald">Verificado: {p.lastVerifiedDate}</span>}
-                  </div>
-                  <div className="text-sm font-bold">{p.clientName} — {p.areaName}</div>
-                  <div className="font-semibold text-kalpe-ink">{p.taskTitle}</div>
-                  {p.checklistItems && <div className="text-[11px] text-kalpe-inkMuted">Checklist: {p.checklistItems}</div>}
-                  <div className="text-[11px] text-kalpe-inkMuted">
-                    Operarios: <strong className="text-kalpe-ink">{p.assignedWorkerNames || 'Por asignar'}</strong>
-                    {p.requiredSupplies ? ` · Insumos: ${p.requiredSupplies}` : ''}
-                    {p.assignedLeaderName ? ` · Líder: ${p.assignedLeaderName}` : ''}
-                  </div>
-                  {p.notes && <div className="text-[11px] text-kalpe-amber">Obs: {p.notes}</div>}
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  {p.status !== 'CUMPLIDO' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void saveServiceCleaningPlan(db, wsId, user, {
-                          ...p,
-                          status: 'CUMPLIDO',
-                          lastVerifiedDate: todayIso(),
-                        })
-                          .then(() => onNotify(`Tarea "${p.taskTitle}" marcada como CUMPLIDA.`))
-                          .catch((err) => onNotify(formatFirestoreError(err), 'error'))
-                      }
-                      className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
-                    >
-                      Cumplido
-                    </button>
-                  )}
-                  <button type="button" onClick={() => openServicePlanForm(p)} className="rounded-lg border border-kalpe-border p-2"><Edit3 className="h-3.5 w-3.5" /></button>
-                  {roleCaps.canDeleteOperations && (
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget({ col: 'service_cleaning_plans', id: p.id, label: `${p.clientName} — ${p.taskTitle}` })}
-                      className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )
+        <ServiceCleaningCalendar
+          plans={filteredServicePlans}
+          company={company}
+          canDelete={roleCaps.canDeleteOperations}
+          onMarkCompleted={(p, verifiedDate) => {
+            void saveServiceCleaningPlan(db, wsId, user, {
+              ...p,
+              status: 'CUMPLIDO',
+              lastVerifiedDate: verifiedDate,
+            })
+              .then(() => onNotify(`Tarea "${p.taskTitle}" marcada como CUMPLIDA (${verifiedDate}).`))
+              .catch((err) => onNotify(formatFirestoreError(err), 'error'));
+          }}
+          onEditPlan={(p) => openServicePlanForm(p)}
+          onDeletePlan={(p) =>
+            setDeleteTarget({
+              col: 'service_cleaning_plans',
+              id: p.id,
+              label: `${p.clientName} — ${p.taskTitle}`,
+            })
+          }
+          onCreatePlan={() => openServicePlanForm()}
+        />
       )}
 
       {/* Batch Monthly Cleaning Generator Modal */}

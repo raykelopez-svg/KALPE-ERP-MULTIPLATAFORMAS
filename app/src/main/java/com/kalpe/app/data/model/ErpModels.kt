@@ -466,15 +466,23 @@ data class DeliveryNote(
     fun isEppScope(): Boolean = scopeEnum() == DeliveryNoteScope.EPP_UNIFORMES
     fun isMixedScope(): Boolean = scopeEnum() == DeliveryNoteScope.MIXTO
     fun hasActiveDispatch(): Boolean =
-        dispatchStatus.equals("PROGRAMADA", ignoreCase = true) ||
-            dispatchStatus.equals("EN_RUTA", ignoreCase = true)
+        transportTripId.isNotBlank() && (
+            dispatchStatus.equals("PROGRAMADA", ignoreCase = true) ||
+                dispatchStatus.equals("EN_RUTA", ignoreCase = true)
+            )
+    fun isQueuedForTransport(): Boolean =
+        !voided() && !isReturnNote() && transportTripId.isBlank() && (
+            dispatchStatus.equals("PROGRAMADA", ignoreCase = true) ||
+                dispatchStatus.equals("EN_RUTA", ignoreCase = true) ||
+                dispatchStatus.equals("REPROGRAMAR", ignoreCase = true)
+            )
     fun isDispatchLocked(): Boolean =
         hasActiveDispatch() || dispatchStatus.equals("ENTREGADA", ignoreCase = true)
     fun effectiveDispatchLabel(): String = when (dispatchStatus.uppercase(java.util.Locale.ROOT)) {
-        "PROGRAMADA" -> "Programada (${transportTripCode.ifBlank { "Viaje" }})"
-        "EN_RUTA" -> "En Ruta (${transportTripCode.ifBlank { "Viaje" }})"
-        "ENTREGADA" -> "Entregada (${transportTripCode.ifBlank { "Viaje" }})"
-        "REPROGRAMAR" -> "Reprogramar"
+        "PROGRAMADA" -> if (transportTripId.isBlank()) "En cola de Transporte" else "Programada (${transportTripCode.ifBlank { "Viaje" }})"
+        "EN_RUTA" -> if (transportTripId.isBlank()) "En cola de Transporte (Urgente)" else "En Ruta (${transportTripCode.ifBlank { "Viaje" }})"
+        "ENTREGADA" -> if (transportTripCode.isNotBlank()) "Entregada ($transportTripCode)" else "Entregada"
+        "REPROGRAMAR" -> "Reprogramar (En cola)"
         else -> "Sin despachar"
     }
 }

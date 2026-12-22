@@ -93,6 +93,8 @@ import com.kalpe.app.data.util.GeoDistanceHelper
 import com.kalpe.app.data.util.SearchUtils
 import com.kalpe.app.ui.components.ErpEmptyState
 import com.kalpe.app.ui.components.KpiCard
+import com.kalpe.app.ui.components.ServiceCalendarMode
+import com.kalpe.app.ui.components.ServiceCleaningCalendarPanel
 import com.kalpe.app.ui.components.StatusPill
 import com.kalpe.app.ui.theme.AmberContainer
 import com.kalpe.app.ui.theme.AmberTertiary
@@ -802,6 +804,7 @@ fun OperationsScreen(
                         }
                     }
                     val donePlans = scopedServicePlans.count { it.status.equals("CUMPLIDO", ignoreCase = true) }
+                    var serviceCalMode by remember { mutableStateOf(ServiceCalendarMode.MONTH) }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().testTag("ops_service_cleaning_list"),
                         contentPadding = PaddingValues(16.dp),
@@ -841,6 +844,31 @@ fun OperationsScreen(
                                 }
                             }
                         }
+                        item(key = "service_cleaning_calendar_panel") {
+                            ServiceCleaningCalendarPanel(
+                                plans = filteredPlans,
+                                company = company,
+                                mode = serviceCalMode,
+                                onSelectMode = { serviceCalMode = it },
+                                onMarkCompleted = { plan, verifiedDate ->
+                                    if (company != null) {
+                                        onSaveServiceCleaningPlan(
+                                            plan.id, company.id, plan.clientId, plan.clientName,
+                                            plan.assignedLeaderUid, plan.leaderName, plan.effectiveArea(),
+                                            plan.taskTitle, plan.effectiveChecklist(), plan.frequency,
+                                            plan.daysOfWeek, plan.shift, plan.effectiveOperators(),
+                                            plan.requiredSupplies, "CUMPLIDO", verifiedDate, plan.notes
+                                        )
+                                    }
+                                },
+                                onEditPlan = { plan ->
+                                    editingServicePlan = plan
+                                    showServicePlanDialog = true
+                                },
+                                onDeletePlan = onDeleteServiceCleaningPlan
+                            )
+                        }
+                        if (serviceCalMode == ServiceCalendarMode.LIST) {
                         if (filteredPlans.isEmpty()) {
                             item {
                                 ErpEmptyState(
@@ -907,6 +935,7 @@ fun OperationsScreen(
                                     }
                                 }
                             }
+                        }
                         }
                         item { Spacer(Modifier.height(72.dp)) }
                     }

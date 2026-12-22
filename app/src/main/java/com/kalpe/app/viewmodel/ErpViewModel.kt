@@ -2727,6 +2727,36 @@ class ErpViewModel(
         }
     }
 
+    fun updateDeliveryNoteDispatchStatus(note: DeliveryNote, newStatus: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            erpRepository.updateDeliveryNoteDispatchStatus(note, newStatus)
+                .onSuccess {
+                    val normalized = newStatus.uppercase(Locale.ROOT)
+                    val queued = note.transportTripId.isBlank() &&
+                        normalized in setOf("PROGRAMADA", "EN_RUTA", "REPROGRAMAR")
+                    financeAuditRepository.recordAuditEvent(
+                        companyId = note.companyId,
+                        module = "ALMACEN",
+                        action = "ESTADO_DESPACHO",
+                        documentRef = note.controlNumber,
+                        summary = "Despacho de ${note.controlNumber} actualizado a $normalized",
+                        actorName = currentUserName,
+                        actorRole = activeRoleLabel.value
+                    )
+                    _snackbarMessage.value = if (queued) {
+                        "Solicitud de ruta enviada a Transporte para ${note.controlNumber}. Asígnala en Transporte."
+                    } else {
+                        "Estado de despacho de ${note.controlNumber} actualizado."
+                    }
+                }
+                .onFailure {
+                    _snackbarMessage.value = it.message ?: "Error actualizando estado de despacho"
+                }
+            _isBusy.value = false
+        }
+    }
+
     fun voidDeliveryNote(
         note: DeliveryNote,
         reason: String,

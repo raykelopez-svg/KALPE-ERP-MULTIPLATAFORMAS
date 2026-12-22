@@ -90,7 +90,8 @@ enum class StockUnifiedCategory(val label: String, val storedCategory: String) {
     UNIFORMES_UN24("Uniformes Nuevos", "Uniformes Nuevos"),
     UNIFORMES_UM24("Uniformes Usados", "Uniformes Usados"),
     EPP("EPP", "EPP"),
-    OFICINA("Oficina", "Oficina")
+    OFICINA("Oficina", "Oficina"),
+    MAQUINARIA("Maquinaria", "Maquinaria")
 }
 
 object InventoryExcelExporter {
@@ -140,6 +141,9 @@ object InventoryExcelExporter {
         }
         if (cat.contains("oficina") || cat.contains("papeler") || sku.startsWith("ofi-")) {
             return StockUnifiedCategory.OFICINA
+        }
+        if (cat.contains("maquinaria") || sku.startsWith("maq-")) {
+            return StockUnifiedCategory.MAQUINARIA
         }
 
         // 2. Cleaning / chemical / janitorial materials guard: NEVER classify into Uniformes or Oficina

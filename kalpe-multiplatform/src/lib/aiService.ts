@@ -71,7 +71,33 @@ export interface AiExtractedImportResult {
   rows: AiExtractedImportRow[];
 }
 
-const AI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
+interface AiModelSpec {
+  readonly model: string;
+  readonly thinkingLevel: 'LOW' | 'MINIMAL';
+  readonly timeoutMs: number;
+}
+
+// 1:1 mirror of Android AiAdvisorRepository.kt (never use deprecated gemini-2.5-* models)
+const AI_MODELS: readonly AiModelSpec[] = [
+  { model: 'gemini-4-hydrogen', thinkingLevel: 'LOW', timeoutMs: 28_000 },
+  { model: 'gemini-3.5-flash-lite', thinkingLevel: 'MINIMAL', timeoutMs: 35_000 },
+];
+
+type ExtendedGenerationConfig = {
+  maxOutputTokens?: number;
+  responseMimeType?: string;
+  thinkingConfig?: { thinkingLevel: 'LOW' | 'MINIMAL' };
+};
+
+function buildGenerationConfig(
+  spec: AiModelSpec,
+  base: { maxOutputTokens: number; responseMimeType?: string }
+): ExtendedGenerationConfig {
+  return {
+    ...base,
+    thinkingConfig: { thinkingLevel: spec.thinkingLevel },
+  };
+}
 
 const PROCUREMENT_SYSTEM_PROMPT =
   'Eres el Director de Compras, Logística e Inventario IA de Kalpe en Venezuela. ' +
@@ -118,26 +144,48 @@ Combina de forma ultra-ejecutiva y ordenada:
 - [3 IDEAS FRESCAS DE ALTO IMPACTO] Postura contraria + Playbook práctico + Lo que nadie ve.
 Evita tablas Markdown complejas; usa encabezados cortos y viñetas limpias.`;
 
+function isTransientAiFailure(err: unknown): boolean {
+  const raw = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  if (raw.includes('app-check') || raw.includes('appcheck') || /\b(400|401|403)\b/.test(raw)) {
+    return false;
+  }
+  return (
+    /\b(429|503|504)\b/.test(raw) ||
+    raw.includes('timeout') ||
+    raw.includes('overloaded') ||
+    raw.includes('unavailable') ||
+    raw.includes('quota') ||
+    raw.includes('resource_exhausted') ||
+    raw.includes('high demand') ||
+    raw.includes('not found') ||
+    raw.includes('404')
+  );
+}
+
 function formatAiError(err: unknown): Error {
   const raw = err instanceof Error ? err.message : String(err || '');
   const lower = raw.toLowerCase();
+  const shortDetail = raw.length > 180 ? `${raw.slice(0, 180)}…` : raw;
   if (lower.includes('appid') || lower.includes('app-id') || lower.includes('no-app-id')) {
     return new Error(
-      'Falta configurar el Web App ID de Firebase (VITE_FIREBASE_APP_ID) para activar el Asesor IA en Windows. Agrégalo en GitHub Secrets o en la configuración de conexión.'
+      'Falta configurar el Web App ID de Firebase (VITE_FIREBASE_APP_ID) para activar el Asesor IA en Windows.'
     );
   }
   if (lower.includes('api_key') || lower.includes('api key') || lower.includes('referer') || lower.includes('blocked')) {
     return new Error(
-      'La clave Web de Firebase tiene restricciones que bloquean Gemini en escritorio. Verifica que VITE_FIREBASE_API_KEY permita la API Firebase AI Logic sin restricción exclusiva de Android.'
+      `La clave Web de Firebase bloqueó la llamada desde escritorio. Verifica que VITE_FIREBASE_API_KEY permita la API Firebase AI Logic. (${shortDetail})`
     );
   }
   if (lower.includes('app-check') || lower.includes('appcheck') || lower.includes('401') || lower.includes('403')) {
     return new Error(
-      'Firebase AI Logic rechazó la solicitud en Windows por App Check o permisos de clave. Verifica que App Check para Firebase AI Logic no esté forzado sin token de escritorio.'
+      `Firebase AI Logic rechazó la verificación en este equipo (${shortDetail}). Si estás en Windows local y persiste, abre la versión Web segura (gen-lang-client-0897966859.web.app) o verifica que localhost esté habilitado en reCAPTCHA Enterprise.`
     );
   }
   if (lower.includes('quota') || lower.includes('429') || lower.includes('resource_exhausted')) {
     return new Error('El Asesor IA alcanzó temporalmente el límite de consultas. Espera unos segundos e intenta de nuevo.');
+  }
+  if (lower.includes('timeout')) {
+    return new Error('El Asesor IA tardó demasiado en responder. Intenta de nuevo o reduce el tamaño del archivo adjunto.');
   }
   if (lower.includes('network') || lower.includes('failed to fetch') || lower.includes('offline')) {
     return new Error('Sin conexión a internet para consultar al Asesor IA. Verifica tu red e intenta nuevamente.');
@@ -152,7 +200,7 @@ function requireAi() {
   }
   if (!fb.app.options.appId) {
     throw new Error(
-      'Falta el Web App ID de Firebase (VITE_FIREBASE_APP_ID) en este ejecutable de Windows para conectar con Gemini IA. Configúralo en GitHub Secrets.'
+      'Falta el Web App ID de Firebase (VITE_FIREBASE_APP_ID) en este ejecutable de Windows para conectar con Gemini IA.'
     );
   }
   try {
@@ -170,15 +218,37 @@ function cleanJsonBlock(raw: string): string {
   return trimmed;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(`AI request timeout after ${ms}ms`)), ms);
+    promise.then(
+      (v) => {
+        window.clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(timer);
+        reject(e);
+      }
+    );
+  });
+}
+
 async function runWithFallback<T>(
-  runner: (modelName: string) => Promise<T>
+  runner: (spec: AiModelSpec) => Promise<T>
 ): Promise<T> {
   let lastError: unknown;
-  for (const modelName of AI_MODELS) {
+  for (let idx = 0; idx < AI_MODELS.length; idx++) {
+    const spec = AI_MODELS[idx];
     try {
-      return await runner(modelName);
+      return await withTimeout(runner(spec), spec.timeoutMs);
     } catch (err) {
       lastError = err;
+      // Only fail over on transient availability / timeout / 404 errors; surface auth/AppCheck/400 immediately
+      if (idx < AI_MODELS.length - 1 && isTransientAiFailure(err)) {
+        continue;
+      }
+      break;
     }
   }
   throw formatAiError(lastError);
@@ -413,11 +483,11 @@ ${pendingList}${textDocSection}`;
   }
   parts.push(fullPromptText);
 
-  return runWithFallback(async (modelName) => {
+  return runWithFallback(async (spec) => {
     const model = getGenerativeModel(ai, {
-      model: modelName,
+      model: spec.model,
       systemInstruction: EXECUTIVE_SYSTEM_PROMPT,
-      generationConfig: { maxOutputTokens: 6144 },
+      generationConfig: buildGenerationConfig(spec, { maxOutputTokens: 6144 }),
     });
     const streamRes = await model.generateContentStream(parts);
     let accumulated = '';
@@ -490,14 +560,14 @@ Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
   "riskAlerts": ["string"]
 }`;
 
-  const rawJson = await runWithFallback(async (modelName) => {
+  const rawJson = await runWithFallback(async (spec) => {
     const model = getGenerativeModel(ai, {
-      model: modelName,
+      model: spec.model,
       systemInstruction: PROCUREMENT_SYSTEM_PROMPT,
-      generationConfig: {
+      generationConfig: buildGenerationConfig(spec, {
         responseMimeType: 'application/json',
-        maxOutputTokens: 2048,
-      },
+        maxOutputTokens: 4096,
+      }),
     });
     const res = await model.generateContent(prompt);
     return res.response.text();
@@ -574,14 +644,14 @@ Responde ÚNICAMENTE en JSON válido:
   "logisticsWarnings": ["string"]
 }`;
 
-  const rawJson = await runWithFallback(async (modelName) => {
+  const rawJson = await runWithFallback(async (spec) => {
     const model = getGenerativeModel(ai, {
-      model: modelName,
+      model: spec.model,
       systemInstruction: PROCUREMENT_SYSTEM_PROMPT,
-      generationConfig: {
+      generationConfig: buildGenerationConfig(spec, {
         responseMimeType: 'application/json',
-        maxOutputTokens: 2048,
-      },
+        maxOutputTokens: 4096,
+      }),
     });
     const res = await model.generateContent(prompt);
     return res.response.text();
@@ -658,15 +728,15 @@ Responde ÚNICAMENTE con JSON válido:
   }
   parts.push(prompt);
 
-  const rawJson = await runWithFallback(async (modelName) => {
+  const rawJson = await runWithFallback(async (spec) => {
     const model = getGenerativeModel(ai, {
-      model: modelName,
+      model: spec.model,
       systemInstruction:
         'Eres el Extractor Inteligente de Datos ERP de Kalpe. Conviertes documentos PDF, imágenes, listas de precios o hojas Excel en filas JSON limpias sin inventar información.',
-      generationConfig: {
+      generationConfig: buildGenerationConfig(spec, {
         responseMimeType: 'application/json',
         maxOutputTokens: 8192,
-      },
+      }),
     });
     const res = await model.generateContent(parts);
     return res.response.text();

@@ -1193,8 +1193,8 @@ export async function voidDeliveryNote(
   products: Product[],
   reason: string
 ): Promise<void> {
-  if (note.dispatchStatus === 'PROGRAMADA' || note.dispatchStatus === 'EN_RUTA') {
-    throw new Error('No se puede anular una nota que está PROGRAMADA o EN RUTA en Transporte.');
+  if (note.transportTripId && (note.dispatchStatus === 'PROGRAMADA' || note.dispatchStatus === 'EN_RUTA')) {
+    throw new Error(`No se puede anular una nota asignada al viaje ${note.transportTripCode || note.transportTripId}. Cancela el viaje o libera la parada primero.`);
   }
   const actor = (user.displayName || user.email || 'Gerencia').slice(0, 100);
   const batch = writeBatch(db);
@@ -1244,8 +1244,8 @@ export async function deleteDeliveryNoteGerencia(
   products: Product[],
   reason = ''
 ): Promise<void> {
-  if (note.status === 'EMITIDA' && (note.dispatchStatus === 'PROGRAMADA' || note.dispatchStatus === 'EN_RUTA')) {
-    throw new Error('No se puede eliminar una nota que está PROGRAMADA o EN RUTA en Transporte. Cancela o completa el despacho primero.');
+  if (note.status === 'EMITIDA' && note.transportTripId && (note.dispatchStatus === 'PROGRAMADA' || note.dispatchStatus === 'EN_RUTA')) {
+    throw new Error(`No se puede eliminar una nota asignada al viaje ${note.transportTripCode || note.transportTripId}. Cancela o completa el despacho primero.`);
   }
   const actor = (user.displayName || user.email || 'Gerencia').slice(0, 100);
   const batch = writeBatch(db);

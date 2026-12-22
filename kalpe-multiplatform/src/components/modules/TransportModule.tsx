@@ -334,11 +334,28 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const availableNotesCount = useMemo(
     () =>
       outboundNotes.filter(
-        ({ note, lockedByCode }) =>
-          !lockedByCode && (!note.dispatchStatus || note.dispatchStatus === 'SIN_DESPACHO' || note.dispatchStatus === 'REPROGRAMAR')
+        ({ note, lockedByCode }) => !lockedByCode && note.dispatchStatus !== 'ENTREGADA'
       ).length,
     [outboundNotes]
   );
+
+  // Delivery Notes queued for Transport assignment (marked PROGRAMADA / EN_RUTA / REPROGRAMAR without a trip yet)
+  const pendingDispatchQueue = useMemo(
+    () =>
+      outboundNotes
+        .filter(
+          ({ note, lockedByCode }) =>
+            !lockedByCode &&
+            !note.transportTripId &&
+            (note.dispatchStatus === 'PROGRAMADA' ||
+              note.dispatchStatus === 'EN_RUTA' ||
+              note.dispatchStatus === 'REPROGRAMAR')
+        )
+        .map(({ note }) => note),
+    [outboundNotes]
+  );
+
+  const [selectedQueueIds, setSelectedQueueIds] = useState<string[]>([]);
 
   // Filtered destination lists for Stop Composer (1:1 APK)
   const filteredClientsForStop = useMemo(() => {
@@ -492,6 +509,86 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     setCustomLng(0);
     setCreateOpen(true);
     void snapOriginToCurrentGps(true);
+  };
+
+  const openCreateFromQueuedNotes = (notesList: DeliveryNote[]) => {
+    if (notesList.length === 0) return;
+    setEditTrip(null);
+    setTripCodeDraft(`VIAJE-${String(companyTrips.length + 1).padStart(3, '0')}`);
+    applyCompanyOrigin();
+    setDriverName('');
+    setDriverUserId('');
+    setDriverWorkerId('');
+    setShowDriverPicker(false);
+    setDriverSearch('');
+    setVehicleMode(companyVehicles.length > 0 ? 'FLEET' : 'MANUAL');
+    setSelectedVehicleAssetId('');
+    setVehicleName('');
+    setVehiclePlate('');
+    setTripDate(todayIso());
+    setDepTime(nowTimeHm());
+    setOdoStart('');
+    setOdoEnd('');
+    setFuelUsd('0');
+    setTollUsd('0');
+    setPurpose(
+      notesList.length === 1
+        ? `Despacho Nota ${notesList[0].controlNumber} — ${notesList[0].clientName}`
+        : `Despacho consolidado (${notesList.map((n) => n.controlNumber).join(', ')})`
+    );
+    setNotes(
+      notesList
+        .map((n) => `${n.controlNumber}: ${n.clientName} (${n.items.length} ítems)`)
+        .join(' | ')
+        .slice(0, 280)
+    );
+
+    const generatedStops: TransportRouteStop[] = notesList.map((n, idx) => {
+      const matchedClient = companyClients.find(
+        (c) =>
+          (n.clientId && c.id === n.clientId) ||
+          normalizeSearch(c.name) === normalizeSearch(n.clientName)
+      );
+      const parsedCoords = matchedClient?.mapsUrl
+        ? resolveGoogleMapsCoordsFromText(matchedClient.mapsUrl)
+        : null;
+      const lat = hasRealCoords(matchedClient?.latitude, matchedClient?.longitude)
+        ? matchedClient!.latitude!
+        : parsedCoords?.lat || 0;
+      const lng = hasRealCoords(matchedClient?.latitude, matchedClient?.longitude)
+        ? matchedClient!.longitude!
+        : parsedCoords?.lng || 0;
+      return {
+        stopId: makeSafeId('stp'),
+        order: idx + 1,
+        destinationType: n.specialServiceId ? 'SERVICIO_ESPECIAL' : 'CLIENTE',
+        destinationName: matchedClient?.name || n.clientName,
+        address: matchedClient?.address || '',
+        mapsUrl: matchedClient?.mapsUrl || '',
+        latitude: lat,
+        longitude: lng,
+        linkedDeliveryNoteId: n.id,
+        linkedDeliveryNoteCode: n.controlNumber,
+        status: 'PENDIENTE',
+        arrivalTime: '',
+        skipReason: '',
+        notes: n.receiverName ? `Recibe: ${n.receiverName}` : '',
+      };
+    });
+
+    setStopsDraft(generatedStops);
+    setRouteDistanceKm(0);
+    setRouteMinutes(0);
+    setDestMode('CLIENTE');
+    setStopSearch('');
+    setSelectedNoteIdForStop('');
+    setCustomName('');
+    setCustomAddr('');
+    setCustomMapsUrl('');
+    setCustomLat(0);
+    setCustomLng(0);
+    setSelectedQueueIds([]);
+    setCreateOpen(true);
   };
 
   const openEditTripModal = (t: TransportTrip) => {
@@ -1192,6 +1289,96 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
           >
             Detener GPS en Vivo
           </button>
+        </div>
+      )}
+
+      {/* Pending Dispatch Requests Queue from Delivery Notes (1:1 Mirror with Android APK) */}
+      {pendingDispatchQueue.length > 0 && (
+        <div className="rounded-2xl border border-kalpe-amber/50 bg-kalpe-amber/10 p-4 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-extrabold text-kalpe-ink">
+                  Solicitudes de Despacho Pendientes ({pendingDispatchQueue.length})
+                </h3>
+                <StatusBadge label="Notas de Entrega en Cola" tone="amber" />
+              </div>
+              <p className="text-[11px] text-kalpe-inkMuted">
+                Notas marcadas para despacho o ruta desde Almacén. Asígnales un viaje individual o agrupa varias en una sola ruta multi-parada.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedQueueIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const batch = pendingDispatchQueue.filter((n) => selectedQueueIds.includes(n.id));
+                    openCreateFromQueuedNotes(batch);
+                  }}
+                  className="rounded-xl bg-kalpe-primary px-3 py-1.5 text-xs font-bold text-kalpe-primaryInk shadow-sm"
+                >
+                  Crear Ruta con Seleccionadas ({selectedQueueIds.length})
+                </button>
+              )}
+              {pendingDispatchQueue.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => openCreateFromQueuedNotes(pendingDispatchQueue)}
+                  className="rounded-xl border border-kalpe-primary bg-kalpe-surface px-3 py-1.5 text-xs font-bold text-kalpe-primary"
+                >
+                  Agrupar Todas ({pendingDispatchQueue.length})
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
+            {pendingDispatchQueue.map((note) => {
+              const checked = selectedQueueIds.includes(note.id);
+              return (
+                <div
+                  key={note.id}
+                  className={`flex flex-col justify-between gap-2 rounded-xl border bg-kalpe-surface p-3 text-xs transition ${
+                    checked ? 'border-kalpe-primary ring-1 ring-kalpe-primary/30' : 'border-kalpe-border'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedQueueIds((prev) =>
+                          prev.includes(note.id) ? prev.filter((id) => id !== note.id) : [...prev, note.id]
+                        )
+                      }
+                      className="mt-1 h-4 w-4 accent-kalpe-primary"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="font-mono font-extrabold text-kalpe-primary">{note.controlNumber}</span>
+                        <StatusBadge
+                          label={note.dispatchStatus === 'EN_RUTA' ? 'Urgente / En Ruta' : note.dispatchStatus || 'PROGRAMADA'}
+                          tone={note.dispatchStatus === 'EN_RUTA' ? 'crimson' : 'amber'}
+                        />
+                      </div>
+                      <div className="mt-0.5 truncate font-bold text-kalpe-ink">{note.clientName}</div>
+                      <div className="text-[10px] text-kalpe-inkMuted">
+                        {note.items.length} ítem(s) · {formatUsd(note.totalUsd)}
+                        {note.receiverName ? ` · Recibe: ${note.receiverName}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openCreateFromQueuedNotes([note])}
+                    className="w-full rounded-lg bg-kalpe-primary px-3 py-1.5 text-[11px] font-bold text-kalpe-primaryInk hover:opacity-95"
+                  >
+                    Asignar Ruta
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

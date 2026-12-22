@@ -42,6 +42,7 @@ import { CompanyLogoBadge, InlineBarChart, ModalDialog, StatTile, StatusBadge } 
 import { buildOperationalAlerts } from '../../lib/alertsEngine';
 import { UniversalExportModal, type UniversalExportDataset } from '../tools/UniversalExportModal';
 import { ExecutiveAiPanel } from '../tools/ExecutiveAiPanel';
+import { ExecutiveDepartmentKpiBoard } from '../tools/DepartmentKpiComponents';
 
 interface Props {
   db: Firestore;
@@ -595,6 +596,9 @@ export const DashboardModule: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {/* Indicadores de Gestión y Eficiencia por Departamento (1:1 APK) */}
+      <ExecutiveDepartmentKpiBoard snapshot={snapshot} onNavigate={onNavigate} />
 
       {/* 8 Clickable Executive KPI Cards */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

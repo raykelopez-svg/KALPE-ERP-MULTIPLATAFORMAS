@@ -33,6 +33,7 @@ export interface KalpeFirebaseConfig {
   appId: string;
   databaseId: string;
   recaptchaSiteKey?: string;
+  appCheckDebugToken?: string;
 }
 
 const RUNTIME_CONFIG_KEY = 'kalpe_firebase_web_config_v1';
@@ -130,6 +131,7 @@ export function loadFirebaseConfig(): KalpeFirebaseConfig {
     recaptchaSiteKey: sanitizePlainValue(
       saved.recaptchaSiteKey || DEFAULT_PROJECT_METADATA.recaptchaSiteKey
     ),
+    appCheckDebugToken: sanitizePlainValue(saved.appCheckDebugToken || ''),
   };
 }
 
@@ -202,29 +204,26 @@ export function getKalpeFirebase(): {
       cachedApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseOptions);
     }
 
-    // Initialize Firebase App Check (reCAPTCHA Enterprise) aligned with Android APK
+    // Initialize Firebase App Check (reCAPTCHA Enterprise) aligned with Android APK on ALL platforms (Web, PWA & Windows Desktop)
     if (!appCheckAttempted && typeof window !== 'undefined') {
       appCheckAttempted = true;
       try {
-        const debugToken = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN;
-        const isLocalDesktop =
-          window.location.hostname === 'localhost' ||
-          window.location.hostname === '127.0.0.1' ||
-          Boolean(window.kalpeDesktop);
+        const runtimeDebugToken = (config.appCheckDebugToken || '').trim();
+        const envDebugToken = String(import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN || '').trim();
+        const debugToken = runtimeDebugToken || envDebugToken;
         if (debugToken) {
           (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
             debugToken === 'true' ? true : debugToken;
         }
-        // Only activate reCAPTCHA Enterprise on web/HTTPS hosts or when debug token is explicit
         const siteKey = config.recaptchaSiteKey?.trim();
-        if (siteKey && (!isLocalDesktop || Boolean(debugToken))) {
+        if (siteKey) {
           cachedAppCheck = initializeAppCheck(cachedApp, {
             provider: new ReCaptchaEnterpriseProvider(siteKey),
             isTokenAutoRefreshEnabled: true,
           });
         }
-      } catch {
-        // Non-fatal: allow fallback when offline or in restricted desktop WebView
+      } catch (acErr) {
+        console.warn('[Kalpe App Check] Non-fatal init warning:', acErr);
         cachedAppCheck = null;
       }
     }

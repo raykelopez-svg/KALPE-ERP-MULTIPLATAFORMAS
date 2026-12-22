@@ -1355,6 +1355,38 @@ class ErpRepository private constructor(
         }
     }
 
+    suspend fun updateDeliveryNoteDispatchStatus(
+        note: DeliveryNote,
+        newDispatchStatus: String
+    ): Result<Unit> {
+        var path = "users/unknown/delivery_notes/${note.id}"
+        return try {
+            val uid = requireUserId()
+            require(!note.voided()) { "No se puede modificar el despacho de una nota anulada." }
+            val allowed = setOf("SIN_DESPACHO", "PROGRAMADA", "EN_RUTA", "ENTREGADA", "REPROGRAMAR")
+            val normalized = newDispatchStatus.uppercase(java.util.Locale.ROOT).trim()
+            require(normalized in allowed) { "Estado de despacho inválido." }
+            val root = userRoot(uid)
+            val noteRef = root.collection("delivery_notes").document(note.id)
+            path = noteRef.path
+            val clearTrip = normalized == "SIN_DESPACHO" || normalized == "REPROGRAMAR"
+            noteRef.update(
+                mapOf(
+                    "dispatchStatus" to normalized,
+                    "transportTripId" to if (clearTrip) "" else note.transportTripId,
+                    "transportTripCode" to if (clearTrip) "" else note.transportTripCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun voidDeliveryNote(
         note: DeliveryNote,
         reason: String,

@@ -118,6 +118,8 @@ import com.kalpe.app.ui.components.ErpStatusPill
 import com.kalpe.app.ui.components.InteractiveRouteWebMap
 import com.kalpe.app.ui.components.KpiCard
 import com.kalpe.app.ui.components.MapRoutePin
+import com.kalpe.app.ui.components.StatusPill
+import com.kalpe.app.ui.components.formatUsd
 import com.kalpe.app.ui.theme.AmberContainer
 import com.kalpe.app.ui.theme.AmberTertiary
 import com.kalpe.app.ui.theme.CrimsonContainer
@@ -261,6 +263,9 @@ fun TransportMapsScreen(
     var selectedTripIdForMap by remember { mutableStateOf<String?>(null) }
     var showTripDialog by remember { mutableStateOf(false) }
     var editingTrip by remember { mutableStateOf<TransportTrip?>(null) }
+    var queuedInitialStops by remember { mutableStateOf<List<TransportRouteStop>>(emptyList()) }
+    var queuedInitialPurpose by remember { mutableStateOf("") }
+    val selectedQueuedNoteIds = remember { mutableStateListOf<String>() }
     var isFetchingGps by remember { mutableStateOf(false) }
     var isGeocodingStops by remember { mutableStateOf(false) }
     var hasLocationPermission by remember {
@@ -621,6 +626,9 @@ fun TransportMapsScreen(
     val activeCount = trips.count { it.statusEnum().occupiesResources() }
     val pendingDispatchCount = trips.count { it.statusEnum() == TransportTripStatus.PROGRAMADO }
     val totalKm = trips.sumOf { it.distanceKm }
+    val pendingDispatchQueue = remember(snapshot.deliveryNotes) {
+        snapshot.deliveryNotes.filter { it.isQueuedForTransport() }
+    }
 
     Scaffold(
         floatingActionButton = {
@@ -766,6 +774,177 @@ fun TransportMapsScreen(
                                         .testTag("transport_stop_live_gps_button")
                                 ) {
                                     Text("Detener")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (pendingDispatchQueue.isNotEmpty()) {
+                item(key = "transport_pending_dispatch_queue") {
+                    fun openQueueNotesInDialog(notesToAssign: List<DeliveryNote>) {
+                        if (notesToAssign.isEmpty()) return
+                        val builtStops = notesToAssign.mapIndexed { idx, note ->
+                            val matchedClient = snapshot.clients.firstOrNull { c ->
+                                (note.clientId.isNotBlank() && c.id == note.clientId) ||
+                                    c.name.equals(note.clientName, ignoreCase = true)
+                            }
+                            val pt = GeoDistanceHelper.resolveCoordinates(
+                                matchedClient?.latitude ?: 0.0,
+                                matchedClient?.longitude ?: 0.0,
+                                matchedClient?.mapsUrl.orEmpty(),
+                                matchedClient?.address.orEmpty(),
+                                matchedClient?.name ?: note.clientName
+                            )
+                            TransportRouteStop(
+                                stopId = "stop_${System.currentTimeMillis()}_${idx + 1}",
+                                order = idx + 1,
+                                destinationType = if (note.specialServiceId.isNotBlank()) "SERVICIO_ESPECIAL" else "CLIENTE",
+                                destinationName = matchedClient?.name ?: note.clientName,
+                                address = matchedClient?.address.orEmpty(),
+                                mapsUrl = matchedClient?.mapsUrl.orEmpty(),
+                                latitude = pt.latitude,
+                                longitude = pt.longitude,
+                                linkedDeliveryNoteId = note.id,
+                                linkedDeliveryNoteCode = note.controlNumber,
+                                status = TransportStopStatus.PENDIENTE.code,
+                                notes = if (note.receiverName.isNotBlank()) "Recibe: ${note.receiverName}" else ""
+                            )
+                        }
+                        editingTrip = null
+                        queuedInitialStops = builtStops
+                        queuedInitialPurpose = if (notesToAssign.size == 1) {
+                            "Despacho Nota ${notesToAssign.first().controlNumber} — ${notesToAssign.first().clientName}"
+                        } else {
+                            "Despacho consolidado (${notesToAssign.joinToString(", ") { it.controlNumber }})"
+                        }
+                        selectedQueuedNoteIds.clear()
+                        showTripDialog = true
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = AmberContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("transport_dispatch_queue_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Solicitudes de Despacho Pendientes (${pendingDispatchQueue.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "Notas de Entrega marcadas para ruta desde Almacén. Asigna individualmente o agrupa en 1 viaje.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (selectedQueuedNoteIds.isNotEmpty() || pendingDispatchQueue.size > 1) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (selectedQueuedNoteIds.isNotEmpty()) {
+                                        Button(
+                                            onClick = {
+                                                val chosen = pendingDispatchQueue.filter { it.id in selectedQueuedNoteIds }
+                                                openQueueNotesInDialog(chosen)
+                                            },
+                                            modifier = Modifier.testTag("transport_queue_assign_selected_btn")
+                                        ) {
+                                            Text("Agrupar Seleccionadas (${selectedQueuedNoteIds.size})")
+                                        }
+                                    }
+                                    if (pendingDispatchQueue.size > 1) {
+                                        OutlinedButton(
+                                            onClick = { openQueueNotesInDialog(pendingDispatchQueue) },
+                                            modifier = Modifier.testTag("transport_queue_assign_all_btn")
+                                        ) {
+                                            Text("Agrupar Todas (${pendingDispatchQueue.size})")
+                                        }
+                                    }
+                                }
+                            }
+
+                            pendingDispatchQueue.forEach { note ->
+                                val isChecked = note.id in selectedQueuedNoteIds
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isChecked) NavyPrimary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        androidx.compose.material3.Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                if (checked) {
+                                                    if (note.id !in selectedQueuedNoteIds) selectedQueuedNoteIds.add(note.id)
+                                                } else {
+                                                    selectedQueuedNoteIds.remove(note.id)
+                                                }
+                                            }
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = note.controlNumber,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                StatusPill(
+                                                    label = if (note.dispatchStatus.equals("EN_RUTA", true)) "Urgente" else note.dispatchStatus,
+                                                    containerColor = if (note.dispatchStatus.equals("EN_RUTA", true)) CrimsonContainer else AmberContainer,
+                                                    contentColor = if (note.dispatchStatus.equals("EN_RUTA", true)) CrimsonDanger else AmberTertiary
+                                                )
+                                            }
+                                            Text(
+                                                text = note.clientName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${note.parsedItems().size} ítem(s) • ${formatUsd(note.totalUsd)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { openQueueNotesInDialog(listOf(note)) },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier.testTag("assign_queue_note_${note.id}")
+                                        ) {
+                                            Text("Asignar Ruta")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1215,6 +1394,8 @@ fun TransportMapsScreen(
             currentUserId = currentUserId,
             currentUserName = currentUserName,
             existing = editingTrip,
+            initialStops = if (editingTrip == null) queuedInitialStops else emptyList(),
+            initialPurpose = if (editingTrip == null) queuedInitialPurpose else "",
             existingCount = trips.size,
             workers = snapshot.workers,
             allWorkers = snapshot.allWorkers,
@@ -1228,7 +1409,11 @@ fun TransportMapsScreen(
             isFetchingGps = isFetchingGps,
             onRequestCurrentGps = ::requestCurrentGps,
             onNotify = onNotify,
-            onDismiss = { showTripDialog = false },
+            onDismiss = {
+                showTripDialog = false
+                queuedInitialStops = emptyList()
+                queuedInitialPurpose = ""
+            },
             onSave = { sub ->
                 onSaveTrip(
                     sub.existingId, company.id, sub.tripCode, sub.driverName, sub.vehicleName, sub.vehiclePlate,
@@ -1244,6 +1429,8 @@ fun TransportMapsScreen(
                     sub.driverLocationAddress, sub.driverLocationUpdatedAt
                 )
                 showTripDialog = false
+                queuedInitialStops = emptyList()
+                queuedInitialPurpose = ""
             }
         )
     }
@@ -1921,6 +2108,8 @@ private fun TransportTripDialog(
     currentUserId: String,
     currentUserName: String,
     existing: TransportTrip?,
+    initialStops: List<TransportRouteStop> = emptyList(),
+    initialPurpose: String = "",
     existingCount: Int,
     workers: List<Worker>,
     allWorkers: List<Worker>,
@@ -2023,9 +2212,10 @@ private fun TransportTripDialog(
     var originLat by remember { mutableStateOf(existing?.originLat ?: company.latitude) }
     var originLng by remember { mutableStateOf(existing?.originLng ?: company.longitude) }
 
-    val stopsList = remember {
+    val stopsList = remember(existing?.id, initialStops) {
         mutableStateListOf<TransportRouteStop>().apply {
-            addAll(existing?.parsedStops().orEmpty())
+            if (existing != null) addAll(existing.parsedStops())
+            else addAll(initialStops)
         }
     }
 
@@ -2039,7 +2229,9 @@ private fun TransportTripDialog(
     var customLng by remember { mutableStateOf(0.0) }
     var selectedNoteIdForStop by remember { mutableStateOf("") }
 
-    var purpose by remember { mutableStateOf(existing?.purpose ?: "Entrega de materiales") }
+    var purpose by remember(existing?.id, initialPurpose) {
+        mutableStateOf(existing?.purpose ?: initialPurpose.ifBlank { "Entrega de materiales" })
+    }
     var departureTime by remember { mutableStateOf(existing?.departureTime ?: "") }
     var odoStart by remember { mutableStateOf(if ((existing?.odometerStartKm ?: 0.0) > 0) existing!!.odometerStartKm.toString() else "") }
     var odoEnd by remember { mutableStateOf(if ((existing?.odometerEndKm ?: 0.0) > 0) existing!!.odometerEndKm.toString() else "") }

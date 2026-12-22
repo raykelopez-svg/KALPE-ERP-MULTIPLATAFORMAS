@@ -106,6 +106,7 @@ interface Props {
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
   onRequestSwitchCompany?: (company: Company) => Promise<void>;
   onOpenImport?: (entity: ImportEntityType) => void;
+  onNavigate?: (mod: import('../../lib/types').ErpModuleId) => void;
 }
 
 const DEFAULT_STOCK_CATEGORIES = [
@@ -206,6 +207,7 @@ export const CatalogsModule: React.FC<Props> = ({
   onNotify,
   onRequestSwitchCompany,
   onOpenImport,
+  onNavigate,
 }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
@@ -440,6 +442,16 @@ export const CatalogsModule: React.FC<Props> = ({
       return normalizeSearch(`${p.sku} ${p.description} ${p.category} ${p.specs}`).includes(q);
     });
   }, [companyProducts, search, rubroFilter, lowOnly]);
+
+  const filteredMachinery = useMemo(() => {
+    const q = normalizeSearch(search);
+    return companyMachinery.filter((m) => {
+      if (!q) return true;
+      return normalizeSearch(
+        `${m.code} ${m.previousCode || ''} ${m.category} ${m.description} ${m.model} ${m.currentLocation} ${m.status} ${m.observations}`
+      ).includes(q);
+    });
+  }, [companyMachinery, search]);
 
   const inventoryStats = useMemo(() => {
     const counts: Record<StockUnifiedBucket, number> = {
@@ -1424,7 +1436,12 @@ export const CatalogsModule: React.FC<Props> = ({
               { id: 'UNIFORMES_UM24', label: 'Uniformes Usados', count: inventoryStats.counts.UNIFORMES_UM24, low: false },
               { id: 'EPP', label: 'EPP', count: inventoryStats.counts.EPP, low: false },
               { id: 'OFICINA', label: 'Oficina', count: inventoryStats.counts.OFICINA, low: false },
-              { id: 'MAQUINARIA', label: 'Maquinaria', count: inventoryStats.counts.MAQUINARIA, low: false },
+              {
+                id: 'MAQUINARIA',
+                label: 'Maquinaria',
+                count: inventoryStats.counts.MAQUINARIA + companyMachinery.length,
+                low: false,
+              },
               ...(snapshot.settings?.customStockCategories || []).map((c) => ({
                 id: `CAT:${c}`,
                 label: c,
@@ -1465,10 +1482,111 @@ export const CatalogsModule: React.FC<Props> = ({
 
       {/* 1. INVENTORY */}
       {tab === 'inventory' && (
-        filteredProducts.length === 0 ? (
-          <EmptyState title="Sin productos" subtitle="Agrega productos manualmente o usa Importar Excel/CSV." />
-        ) : (
-          <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
+        <div className="space-y-4">
+          {/* Connected Machinery Fleet Panel when Maquinaria chip is active */}
+          {!lowOnly && rubroFilter === 'MAQUINARIA' && (
+            <div className="rounded-2xl border border-kalpe-primary/30 bg-kalpe-surface p-4 shadow-sm">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-extrabold text-kalpe-ink">
+                      Flota de Maquinarias Conectada ({filteredMachinery.length})
+                    </h3>
+                    <StatusBadge
+                      label={`${companyMachinery.filter((m) => m.status === 'OPERATIVA').length} Operativas`}
+                      tone="emerald"
+                    />
+                    {companyMachinery.some((m) => m.status === 'POR_REPARAR') && (
+                      <StatusBadge
+                        label={`${companyMachinery.filter((m) => m.status === 'POR_REPARAR').length} Por Reparar`}
+                        tone="amber"
+                      />
+                    )}
+                    {companyMachinery.some((m) => m.status === 'SIN_REPARACION') && (
+                      <StatusBadge
+                        label={`${companyMachinery.filter((m) => m.status === 'SIN_REPARACION').length} Sin Reparación`}
+                        tone="crimson"
+                      />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-kalpe-inkMuted">
+                    Sincronizada en tiempo real con el módulo de Maquinarias y Mantenimiento.
+                  </p>
+                </div>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('machinery')}
+                    className="rounded-xl bg-kalpe-primary px-3 py-1.5 text-xs font-bold text-kalpe-primaryInk hover:opacity-95"
+                  >
+                    Abrir Maquinarias y Cronograma
+                  </button>
+                )}
+              </div>
+
+              {filteredMachinery.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-kalpe-border p-4 text-center text-xs text-kalpe-inkMuted">
+                  No hay equipos en flota que coincidan con la búsqueda actual.
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-kalpe-border">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
+                      <tr>
+                        <th className="px-3 py-2.5">Código / Equipo</th>
+                        <th className="px-3 py-2.5">Categoría / Modelo</th>
+                        <th className="px-3 py-2.5">Ubicación Actual</th>
+                        <th className="px-3 py-2.5 text-right">Cant.</th>
+                        <th className="px-3 py-2.5">Estado</th>
+                        <th className="px-3 py-2.5">Observaciones</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-kalpe-border">
+                      {filteredMachinery.map((m) => (
+                        <tr key={m.id} className="hover:bg-kalpe-surfaceAlt/40">
+                          <td className="px-3 py-2.5">
+                            <div className="font-mono font-bold text-kalpe-primary">{m.code}</div>
+                            {m.previousCode && (
+                              <div className="font-mono text-[10px] text-kalpe-inkMuted">Ant: {m.previousCode}</div>
+                            )}
+                            <div className="font-semibold text-kalpe-ink">{m.description}</div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <StatusBadge label={m.category || 'EQUIPO'} tone="neutral" />
+                            {m.model && <div className="mt-0.5 text-[11px] text-kalpe-inkMuted">{m.model}</div>}
+                          </td>
+                          <td className="px-3 py-2.5 font-semibold">{m.currentLocation || 'ALMACÉN PRINCIPAL'}</td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold">{formatQty(m.quantity || 1)}</td>
+                          <td className="px-3 py-2.5">
+                            <StatusBadge
+                              label={
+                                m.status === 'OPERATIVA'
+                                  ? 'Operativa'
+                                  : m.status === 'POR_REPARAR'
+                                    ? 'Por Reparar'
+                                    : 'Sin Reparación'
+                              }
+                              tone={m.status === 'OPERATIVA' ? 'emerald' : m.status === 'POR_REPARAR' ? 'amber' : 'crimson'}
+                            />
+                          </td>
+                          <td className="max-w-[220px] truncate px-3 py-2.5 text-kalpe-inkMuted" title={m.observations}>
+                            {m.observations || '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {filteredProducts.length === 0 ? (
+            !lowOnly && rubroFilter === 'MAQUINARIA' && filteredMachinery.length > 0 ? null : (
+              <EmptyState title="Sin productos" subtitle="Agrega productos manualmente o usa Importar Excel/CSV." />
+            )
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-kalpe-border bg-kalpe-surface">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-kalpe-border bg-kalpe-surfaceAlt text-[10px] uppercase text-kalpe-inkMuted">
                 <tr>
@@ -1513,7 +1631,8 @@ export const CatalogsModule: React.FC<Props> = ({
               </tbody>
             </table>
           </div>
-        )
+          )}
+        </div>
       )}
 
       {/* 2. RETURNABLE INVENTORY */}

@@ -109,8 +109,10 @@ import com.kalpe.app.data.firebase.signOut
 import com.kalpe.app.data.importer.ImportEntityType
 import com.kalpe.app.data.model.MachineryAsset
 import com.kalpe.app.data.model.Product
+import com.kalpe.app.data.util.DepartmentKpiId
 import com.kalpe.app.ui.components.CompanyLogoBadge
 import com.kalpe.app.ui.components.DailyAlertsCenterSheet
+import com.kalpe.app.ui.components.DepartmentEfficiencyBanner
 import com.kalpe.app.ui.components.InteractiveTutorialOverlay
 import com.kalpe.app.ui.components.KalpeDevicePreferences
 import com.kalpe.app.ui.components.QrLabelDialog
@@ -980,6 +982,32 @@ fun ErpAppShell(
                                     viewModel.computeCorridorPlans(data.activeCompany, quoteDraftLines, data.suppliers)
                                 }
 
+                                val activeDeptKpiId = when (destination) {
+                                    ErpDestination.PURCHASES, ErpDestination.MARKET -> DepartmentKpiId.PURCHASES
+                                    ErpDestination.OPERATIONS -> DepartmentKpiId.OPERATIONS
+                                    ErpDestination.CATALOGS,
+                                    ErpDestination.DELIVERIES,
+                                    ErpDestination.KARDEX,
+                                    ErpDestination.MRP,
+                                    ErpDestination.GROUP_LOANS -> DepartmentKpiId.CATALOGS
+                                    ErpDestination.TRANSPORT -> DepartmentKpiId.TRANSPORT
+                                    ErpDestination.MACHINERY -> DepartmentKpiId.MACHINERY
+                                    ErpDestination.FINANCE -> DepartmentKpiId.FINANCE
+                                    ErpDestination.HR_PAYROLL, ErpDestination.EPP -> DepartmentKpiId.HR
+                                    ErpDestination.SALES -> DepartmentKpiId.SALES
+                                    ErpDestination.RECEPTION -> DepartmentKpiId.RECEPTION
+                                    else -> null
+                                }
+
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    if (activeDeptKpiId != null) {
+                                        DepartmentEfficiencyBanner(
+                                            snapshot = data,
+                                            departmentId = activeDeptKpiId,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                 when (destination) {
                                     ErpDestination.DASHBOARD -> DashboardScreen(
                                         snapshot = data,
@@ -1120,6 +1148,7 @@ fun ErpAppShell(
                                                 localSupplier = sup
                                             )
                                         },
+                                        onOpenMachinery = { viewModel.selectDestination(ErpDestination.MACHINERY) },
                                         onNotifyMessage = viewModel::notifyMessage
                                     )
 
@@ -1144,6 +1173,7 @@ fun ErpAppShell(
                                         snapshot = data,
                                         onEmitDeliveryNote = viewModel::emitDeliveryNote,
                                         onVoidDeliveryNote = viewModel::voidDeliveryNote,
+                                        onUpdateDeliveryNoteDispatch = viewModel::updateDeliveryNoteDispatchStatus,
                                         canDeleteDeliveryNotes = canDeleteDeliveryNotes,
                                         onDeleteDeliveryNoteGerencia = viewModel::deleteDeliveryNoteGerencia,
                                         onSaveSpecialService = viewModel::saveSpecialService,
@@ -1771,6 +1801,8 @@ fun ErpAppShell(
                                         onRestoreAuditSnapshot = viewModel::restoreAuditSnapshot,
                                         onNotify = viewModel::notifyMessage
                                     )
+                                }
+                                    }
                                 }
                             }
                         }

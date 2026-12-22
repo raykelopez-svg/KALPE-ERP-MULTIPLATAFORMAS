@@ -80,6 +80,8 @@ import {
   PermissionsSignalModal,
   STARTUP_PERMS_STORAGE_KEY,
 } from './components/tools/PermissionsSignalModal';
+import { DepartmentEfficiencyBanner } from './components/tools/DepartmentKpiComponents';
+import type { DepartmentKpiItem } from './lib/departmentKpis';
 import { DashboardModule } from './components/modules/DashboardModule';
 import { DeliveryNotesModule } from './components/modules/DeliveryNotesModule';
 import { PurchasesModule } from './components/modules/PurchasesModule';
@@ -906,6 +908,31 @@ export function App() {
         onSignOut={() => void handleSignOut()}
       >
         <ModuleErrorBoundary key={activeModule} moduleName={activeModule}>
+        {(() => {
+          const deptMap: Partial<Record<ErpModuleId, DepartmentKpiItem['id']>> = {
+            purchases: 'purchases',
+            market: 'purchases',
+            operations: 'operations',
+            catalogs: 'catalogs',
+            deliveries: 'catalogs',
+            kardex: 'catalogs',
+            mrp: 'catalogs',
+            group_loans: 'catalogs',
+            transport: 'transport',
+            machinery: 'machinery',
+            finance: 'finance',
+            hr: 'hr',
+            epp: 'hr',
+            sales: 'sales',
+            reception: 'reception',
+          };
+          const deptId = deptMap[activeModule];
+          return deptId ? (
+            <div className="mb-4">
+              <DepartmentEfficiencyBanner snapshot={resolvedSnapshot} departmentId={deptId} />
+            </div>
+          ) : null;
+        })()}
         {activeModule === 'dashboard' && (
           <DashboardModule
             {...commonProps}
@@ -920,6 +947,7 @@ export function App() {
             {...commonProps}
             onRequestSwitchCompany={handleSwitchCompany}
             onOpenImport={openImport}
+            onNavigate={setActiveModule}
           />
         )}
         {activeModule === 'deliveries' && <DeliveryNotesModule {...commonProps} />}
