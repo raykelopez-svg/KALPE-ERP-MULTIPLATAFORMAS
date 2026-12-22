@@ -30,6 +30,7 @@ import com.kalpe.app.data.model.QuoteBatchMode
 import com.kalpe.app.data.model.QuoteDraftDocument
 import com.kalpe.app.data.model.QuoteDraftItemPayload
 import com.kalpe.app.data.model.QuoteDraftStatus
+import com.kalpe.app.data.model.ReturnLineClosure
 import com.kalpe.app.data.model.ServiceModality
 import com.kalpe.app.data.model.SpecialInventoryStatus
 import com.kalpe.app.data.model.SpecialService
@@ -974,7 +975,8 @@ class ErpRepository private constructor(
         specialPoolItems: List<Pair<SpecialServiceInventoryItem, Double>> = emptyList(),
         returnDestinations: Map<String, Pair<String, String>> = emptyMap(),
         allProductsById: Map<String, Product> = emptyMap(),
-        allSpecialInventoryById: Map<String, SpecialServiceInventoryItem> = emptyMap()
+        allSpecialInventoryById: Map<String, SpecialServiceInventoryItem> = emptyMap(),
+        returnClosures: Map<String, ReturnLineClosure> = emptyMap()
     ): Result<String> {
         var path = "users/unknown/delivery_notes"
         return try {
@@ -998,7 +1000,20 @@ class ErpRepository private constructor(
             require(resolvedClientName.length >= 2) { "Selecciona un cliente o indica el cliente/servicio especial." }
 
             items.forEach { (prod, qty) ->
-                require(qty > 0.0) { "Cantidad inválida para ${prod.description}." }
+                val closure = returnClosures[prod.id] ?: returnClosures[prod.sku]
+                val closedQty = if (isReturn && closure?.closedWithoutReturn == true) closure.nonReturnedQty else 0.0
+                if (isReturn && qty <= 0.0) {
+                    require(closure?.closedWithoutReturn == true && closedQty > 0.0 && closure.nonReturnReason.trim().length >= 3) {
+                        "Indica el motivo de no retorno para cerrar ${prod.description}."
+                    }
+                } else {
+                    require(qty > 0.0) { "Cantidad inválida para ${prod.description}." }
+                }
+                if (isReturn && closure?.closedWithoutReturn == true) {
+                    require(closure.nonReturnReason.trim().length >= 3) {
+                        "Indica el motivo de no retorno para ${prod.description}."
+                    }
+                }
                 if (!isReturn) {
                     require(prod.currentStock >= qty) {
                         "Stock insuficiente para ${prod.description}: disponible ${prod.currentStock} vs requerido $qty ${prod.uom}."
@@ -1006,7 +1021,20 @@ class ErpRepository private constructor(
                 }
             }
             specialPoolItems.forEach { (sItem, qty) ->
-                require(qty > 0.0) { "Cantidad inválida para ${sItem.name}." }
+                val closure = returnClosures[sItem.id] ?: returnClosures[sItem.code]
+                val closedQty = if (isReturn && closure?.closedWithoutReturn == true) closure.nonReturnedQty else 0.0
+                if (isReturn && qty <= 0.0) {
+                    require(closure?.closedWithoutReturn == true && closedQty > 0.0 && closure.nonReturnReason.trim().length >= 3) {
+                        "Indica el motivo de no retorno para cerrar ${sItem.name}."
+                    }
+                } else {
+                    require(qty > 0.0) { "Cantidad inválida para ${sItem.name}." }
+                }
+                if (isReturn && closure?.closedWithoutReturn == true) {
+                    require(closure.nonReturnReason.trim().length >= 3) {
+                        "Indica el motivo de no retorno para ${sItem.name}."
+                    }
+                }
                 if (!isReturn) {
                     require(sItem.availableQuantity >= qty) {
                         "Stock insuficiente para ${sItem.name}: disponible ${sItem.availableQuantity} vs requerido $qty ${sItem.uom}."
@@ -1038,6 +1066,8 @@ class ErpRepository private constructor(
                             }
                         }
                         items.forEach { (prod, qty) ->
+                            val closure = returnClosures[prod.id] ?: returnClosures[prod.sku]
+                            val closedQty = if (closure?.closedWithoutReturn == true) closure.nonReturnedQty else 0.0
                             val maxDelivered = maxOf(
                                 deliveredByKey["MN|${prod.id}"] ?: 0.0,
                                 deliveredByKey["MN|${prod.sku.trim().uppercase(Locale.ROOT)}"] ?: 0.0
@@ -1045,11 +1075,13 @@ class ErpRepository private constructor(
                             require(maxDelivered > 0.0) {
                                 "${prod.description} no pertenece a la Nota de Entrega ${srcNote.controlNumber}."
                             }
-                            require(qty <= maxDelivered + 0.0001) {
-                                "La cantidad retornada de ${prod.description} ($qty) supera la entregada ($maxDelivered)."
+                            require(qty + closedQty <= maxDelivered + 0.0001) {
+                                "La suma retornada/cerrada de ${prod.description} supera la entregada ($maxDelivered)."
                             }
                         }
                         specialPoolItems.forEach { (sItem, qty) ->
+                            val closure = returnClosures[sItem.id] ?: returnClosures[sItem.code]
+                            val closedQty = if (closure?.closedWithoutReturn == true) closure.nonReturnedQty else 0.0
                             val maxDelivered = maxOf(
                                 deliveredByKey["SP|${sItem.id}"] ?: 0.0,
                                 deliveredByKey["SP|${sItem.code.trim().uppercase(Locale.ROOT)}"] ?: 0.0
@@ -1057,8 +1089,8 @@ class ErpRepository private constructor(
                             require(maxDelivered > 0.0) {
                                 "${sItem.name} no pertenece a la Nota de Entrega ${srcNote.controlNumber}."
                             }
-                            require(qty <= maxDelivered + 0.0001) {
-                                "La cantidad retornada de ${sItem.name} ($qty) supera la entregada ($maxDelivered)."
+                            require(qty + closedQty <= maxDelivered + 0.0001) {
+                                "La suma retornada/cerrada de ${sItem.name} supera la entregada ($maxDelivered)."
                             }
                         }
                     }
@@ -1097,6 +1129,7 @@ class ErpRepository private constructor(
 
             val lineItems = items.map { (prod, qty) ->
                 val destInfo = returnDestinations[prod.id] ?: returnDestinations[prod.sku]
+                val closure = if (isReturn) (returnClosures[prod.id] ?: returnClosures[prod.sku]) else null
                 ErpLineItem(
                     productId = prod.id,
                     sku = prod.sku,
@@ -1106,10 +1139,14 @@ class ErpRepository private constructor(
                     unitCostUsd = prod.averageCostUsd,
                     inventorySource = "MAIN",
                     returnTargetInventory = if (isReturn) (destInfo?.first ?: "MAIN") else "",
-                    itemObservation = if (isReturn) (destInfo?.second.orEmpty().trim().take(240)) else ""
+                    itemObservation = if (isReturn) (destInfo?.second.orEmpty().trim().take(240)) else "",
+                    nonReturnedQty = if (closure?.closedWithoutReturn == true) closure.nonReturnedQty else 0.0,
+                    closedWithoutReturn = closure?.closedWithoutReturn == true,
+                    nonReturnReason = if (closure?.closedWithoutReturn == true) closure.nonReturnReason.trim().take(240) else ""
                 )
             } + specialPoolItems.map { (sItem, qty) ->
                 val destInfo = returnDestinations[sItem.id] ?: returnDestinations[sItem.code]
+                val closure = if (isReturn) (returnClosures[sItem.id] ?: returnClosures[sItem.code]) else null
                 ErpLineItem(
                     productId = sItem.id,
                     sku = sItem.code,
@@ -1119,7 +1156,10 @@ class ErpRepository private constructor(
                     unitCostUsd = sItem.unitValueUsd,
                     inventorySource = "SPECIAL_POOL",
                     returnTargetInventory = if (isReturn) (destInfo?.first ?: "SPECIAL_POOL") else "",
-                    itemObservation = if (isReturn) (destInfo?.second.orEmpty().trim().take(240)) else ""
+                    itemObservation = if (isReturn) (destInfo?.second.orEmpty().trim().take(240)) else "",
+                    nonReturnedQty = if (closure?.closedWithoutReturn == true) closure.nonReturnedQty else 0.0,
+                    closedWithoutReturn = closure?.closedWithoutReturn == true,
+                    nonReturnReason = if (closure?.closedWithoutReturn == true) closure.nonReturnReason.trim().take(240) else ""
                 )
             }
             val totalUsd = lineItems.sumOf { it.lineTotalUsd() }
@@ -1162,6 +1202,7 @@ class ErpRepository private constructor(
             )
 
             items.forEach { (prod, qty) ->
+                if (qty <= 0.0001) return@forEach
                 val destInfo = returnDestinations[prod.id] ?: returnDestinations[prod.sku]
                 val targetPool = if (isReturn) (destInfo?.first ?: "MAIN") else "MAIN"
                 val itemObs = if (isReturn) destInfo?.second.orEmpty().trim().take(120) else ""
@@ -1248,6 +1289,7 @@ class ErpRepository private constructor(
             }
 
             specialPoolItems.forEach { (sItem, qty) ->
+                if (qty <= 0.0001) return@forEach
                 val destInfo = returnDestinations[sItem.id] ?: returnDestinations[sItem.code]
                 val targetPool = if (isReturn) (destInfo?.first ?: "SPECIAL_POOL") else "SPECIAL_POOL"
                 val itemObs = if (isReturn) destInfo?.second.orEmpty().trim().take(120) else ""
@@ -1418,6 +1460,7 @@ class ErpRepository private constructor(
             ))
 
             note.parsedItems().forEach { item ->
+                if (item.quantity <= 0.0001) return@forEach
                 if (item.isFromSpecialPool()) {
                     val sItem = specialInventoryById[item.productId]
                     if (sItem != null) {
@@ -1532,6 +1575,7 @@ class ErpRepository private constructor(
             // Reverse inventory only if note was still EMITIDA (not already ANULADA)
             if (!note.voided()) {
                 note.parsedItems().forEach { item ->
+                    if (item.quantity <= 0.0001) return@forEach
                     if (item.isFromSpecialPool()) {
                         val sItem = specialInventoryById[item.productId]
                         if (sItem != null) {

@@ -62,6 +62,14 @@ import {
 import { LocationPinPickerModal } from '../tools/InteractiveMapComponents';
 import { QrLabelModal } from '../tools/QrScannerModal';
 
+const NON_RETURN_PRESETS = [
+  'Consumido en servicio',
+  'Dañado / Deteriorado',
+  'Extraviado / Pérdida',
+  'Permanece en sede',
+  'Facturado al cliente',
+] as const;
+
 interface Props {
   db: Firestore;
   user: User;
@@ -112,6 +120,9 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const [pickerSource, setPickerSource] = useState<'PRINCIPAL' | 'RETORNABLE'>('PRINCIPAL');
   const [cart, setCart] = useState<Array<{ product: Product; quantity: number }>>([]);
   const [retCart, setRetCart] = useState<Array<{ item: SpecialServiceInventoryItem; quantity: number }>>([]);
+  const [closedNoReturnByKey, setClosedNoReturnByKey] = useState<Record<string, boolean>>({});
+  const [closeRemainderByKey, setCloseRemainderByKey] = useState<Record<string, boolean>>({});
+  const [nonReturnReasonsByKey, setNonReturnReasonsByKey] = useState<Record<string, string>>({});
   const [selectedWorkers, setSelectedWorkers] = useState<AssignedWorkerRef[]>([]);
   const [workerSearch, setWorkerSearch] = useState('');
 
@@ -259,10 +270,21 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     [outboundNotes, sourceNoteId]
   );
 
-  const getRemainingForSourceLine = (
+  const resetReturnClosureStates = () => {
+    setClosedNoReturnByKey({});
+    setCloseRemainderByKey({});
+    setNonReturnReasonsByKey({});
+  };
+
+  const getReturnLineKey = (
+    dItem: Pick<DeliveryNote['items'][number], 'inventorySource' | 'productId' | 'sku'>
+  ): string =>
+    `${dItem.inventorySource === 'RETORNABLE' ? 'RET' : 'PRI'}_${dItem.productId || dItem.sku.trim().toUpperCase()}`;
+
+  const getSourceLineBalance = (
     src: DeliveryNote,
     dItem: DeliveryNote['items'][number]
-  ): { alreadyReturned: number; remaining: number } => {
+  ): { alreadyReturned: number; alreadyClosed: number; remaining: number; priorReasons: string[] } => {
     const priorReturns = companyNotes.filter(
       (n) =>
         n.status === 'EMITIDA' &&
@@ -271,6 +293,8 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
           (n.referenceNoteCode && n.referenceNoteCode.trim().toUpperCase() === src.controlNumber.trim().toUpperCase()))
     );
     let alreadyReturned = 0;
+    let alreadyClosed = 0;
+    const reasonsSet = new Set<string>();
     for (const rn of priorReturns) {
       for (const rItem of rn.items || []) {
         const sameProd =
@@ -278,11 +302,48 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
           (dItem.sku && rItem.sku.trim().toUpperCase() === dItem.sku.trim().toUpperCase());
         if (sameProd) {
           alreadyReturned += rItem.quantity;
+          if (rItem.closedWithoutReturn) {
+            const closedPart =
+              typeof rItem.nonReturnedQty === 'number' && rItem.nonReturnedQty > 0
+                ? rItem.nonReturnedQty
+                : Math.max(0, dItem.quantity - rItem.quantity);
+            alreadyClosed += closedPart;
+            if (rItem.nonReturnReason?.trim()) {
+              reasonsSet.add(rItem.nonReturnReason.trim());
+            }
+          }
         }
       }
     }
-    const remaining = Math.max(0, Number((dItem.quantity - alreadyReturned).toFixed(2)));
-    return { alreadyReturned: Number(alreadyReturned.toFixed(2)), remaining };
+    const remaining = Math.max(0, Number((dItem.quantity - alreadyReturned - alreadyClosed).toFixed(2)));
+    return {
+      alreadyReturned: Number(alreadyReturned.toFixed(2)),
+      alreadyClosed: Number(alreadyClosed.toFixed(2)),
+      remaining,
+      priorReasons: Array.from(reasonsSet),
+    };
+  };
+
+  const getSourceNoteLifecycle = (src: DeliveryNote) => {
+    let totalReturned = 0;
+    let totalClosed = 0;
+    let totalPending = 0;
+    let pendingLines = 0;
+    for (const dItem of src.items || []) {
+      const bal = getSourceLineBalance(src, dItem);
+      totalReturned += bal.alreadyReturned;
+      totalClosed += bal.alreadyClosed;
+      totalPending += bal.remaining;
+      if (bal.remaining > 0.0001) pendingLines += 1;
+    }
+    return {
+      totalReturned: Number(totalReturned.toFixed(2)),
+      totalClosed: Number(totalClosed.toFixed(2)),
+      totalPending: Number(totalPending.toFixed(2)),
+      pendingLines,
+      hasClosures: totalClosed > 0.0001,
+      hasReturns: totalReturned > 0.0001,
+    };
   };
 
   const resolveProductForNoteItem = (item: DeliveryNote['items'][number]): Product =>
@@ -303,6 +364,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     } as Product);
 
   const selectSourceNoteForReturn = (src: DeliveryNote | null) => {
+    resetReturnClosureStates();
     if (!src) {
       setSourceNoteId('');
       setReferenceNoteCode('');
@@ -325,7 +387,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
     const matchedCart: Array<{ product: Product; quantity: number }> = [];
     const matchedRet: Array<{ item: SpecialServiceInventoryItem; quantity: number }> = [];
     for (const item of src.items || []) {
-      const { remaining } = getRemainingForSourceLine(src, item);
+      const { remaining } = getSourceLineBalance(src, item);
       if (remaining <= 0.0001) continue;
       if (item.inventorySource === 'RETORNABLE') {
         const ret = companyReturnables.find((r) => r.id === item.productId || r.code === item.sku);
@@ -351,15 +413,33 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const handleIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!company || !wsId) return;
+
+    let finalItems: Array<{
+      product: Product;
+      quantity: number;
+      nonReturnedQty?: number;
+      closedWithoutReturn?: boolean;
+      nonReturnReason?: string;
+    }> = cart.map((c) => ({ product: c.product, quantity: c.quantity }));
+    let finalReturnables: Array<{
+      item: SpecialServiceInventoryItem;
+      quantity: number;
+      nonReturnedQty?: number;
+      closedWithoutReturn?: boolean;
+      nonReturnReason?: string;
+    }> = retCart.map((r) => ({ item: r.item, quantity: r.quantity }));
+
     if (noteType === 'RETORNO') {
       if (!selectedSourceNote) {
         onNotify('Debes seleccionar una Nota de Entrega de origen para registrar un retorno.', 'error');
         return;
       }
       if (returnReason.trim().length < 2) {
-        onNotify('Indica el motivo del retorno.', 'error');
+        onNotify('Indica el motivo general del retorno o cierre.', 'error');
         return;
       }
+
+      const builtCart: typeof finalItems = [];
       for (const c of cart) {
         const srcLine = (selectedSourceNote.items || []).find(
           (d) =>
@@ -370,12 +450,32 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
           onNotify(`"${c.product.description}" no pertenece a la nota origen ${selectedSourceNote.controlNumber}.`, 'error');
           return;
         }
-        const { remaining } = getRemainingForSourceLine(selectedSourceNote, srcLine);
+        const { remaining } = getSourceLineBalance(selectedSourceNote, srcLine);
         if (c.quantity <= 0 || c.quantity > remaining + 0.0001) {
           onNotify(`La cantidad a retornar de "${c.product.description}" no puede exceder el pendiente (${formatQty(remaining)}).`, 'error');
           return;
         }
+        const key = getReturnLineKey(srcLine);
+        const diff = Number((remaining - c.quantity).toFixed(2));
+        if (diff > 0.0001 && closeRemainderByKey[key]) {
+          const reason = (nonReturnReasonsByKey[key] || '').trim();
+          if (reason.length < 3) {
+            onNotify(`Indica el motivo de no retorno para el faltante de "${c.product.description}" (mín. 3 letras).`, 'error');
+            return;
+          }
+          builtCart.push({
+            product: c.product,
+            quantity: c.quantity,
+            nonReturnedQty: diff,
+            closedWithoutReturn: true,
+            nonReturnReason: reason,
+          });
+        } else {
+          builtCart.push({ product: c.product, quantity: c.quantity });
+        }
       }
+
+      const builtRet: typeof finalReturnables = [];
       for (const r of retCart) {
         const srcLine = (selectedSourceNote.items || []).find(
           (d) =>
@@ -386,17 +486,86 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
           onNotify(`"${r.item.name}" no pertenece a la nota origen ${selectedSourceNote.controlNumber}.`, 'error');
           return;
         }
-        const { remaining } = getRemainingForSourceLine(selectedSourceNote, srcLine);
+        const { remaining } = getSourceLineBalance(selectedSourceNote, srcLine);
         if (r.quantity <= 0 || r.quantity > remaining + 0.0001) {
           onNotify(`La cantidad a retornar de "${r.item.name}" no puede exceder el pendiente (${formatQty(remaining)}).`, 'error');
           return;
         }
+        const key = getReturnLineKey(srcLine);
+        const diff = Number((remaining - r.quantity).toFixed(2));
+        if (diff > 0.0001 && closeRemainderByKey[key]) {
+          const reason = (nonReturnReasonsByKey[key] || '').trim();
+          if (reason.length < 3) {
+            onNotify(`Indica el motivo de no retorno para el faltante de "${r.item.name}" (mín. 3 letras).`, 'error');
+            return;
+          }
+          builtRet.push({
+            item: r.item,
+            quantity: r.quantity,
+            nonReturnedQty: diff,
+            closedWithoutReturn: true,
+            nonReturnReason: reason,
+          });
+        } else {
+          builtRet.push({ item: r.item, quantity: r.quantity });
+        }
       }
-    }
-    if (cart.length === 0 && retCart.length === 0) {
+
+      for (const dItem of selectedSourceNote.items || []) {
+        const { remaining } = getSourceLineBalance(selectedSourceNote, dItem);
+        if (remaining <= 0.0001) continue;
+        const key = getReturnLineKey(dItem);
+        if (!closedNoReturnByKey[key]) continue;
+        const reason = (nonReturnReasonsByKey[key] || '').trim();
+        if (reason.length < 3) {
+          onNotify(`Indica el motivo de no retorno para "${dItem.description || dItem.sku}" (mín. 3 letras).`, 'error');
+          return;
+        }
+        const matchedRet =
+          dItem.inventorySource === 'RETORNABLE'
+            ? companyReturnables.find((r) => r.id === dItem.productId || r.code === dItem.sku)
+            : undefined;
+        if (matchedRet) {
+          if (!builtRet.some((x) => x.item.id === matchedRet.id)) {
+            builtRet.push({
+              item: matchedRet,
+              quantity: 0,
+              nonReturnedQty: remaining,
+              closedWithoutReturn: true,
+              nonReturnReason: reason,
+            });
+          }
+        } else {
+          const prod = resolveProductForNoteItem(dItem);
+          if (
+            !builtCart.some(
+              (x) =>
+                x.product.id === prod.id ||
+                x.product.sku.trim().toUpperCase() === prod.sku.trim().toUpperCase()
+            )
+          ) {
+            builtCart.push({
+              product: prod,
+              quantity: 0,
+              nonReturnedQty: remaining,
+              closedWithoutReturn: true,
+              nonReturnReason: reason,
+            });
+          }
+        }
+      }
+
+      finalItems = builtCart;
+      finalReturnables = builtRet;
+      if (finalItems.length === 0 && finalReturnables.length === 0) {
+        onNotify('Incluye al menos un artículo para retornar o marca "No retorna (Cerrar)" con su motivo.', 'error');
+        return;
+      }
+    } else if (finalItems.length === 0 && finalReturnables.length === 0) {
       onNotify('Agrega al menos un producto o equipo retornable a la nota.', 'error');
       return;
     }
+
     const chosenClient = companyClients.find((c) => c.id === clientId);
     const linkedSs = serviceType === 'SERVICIO_ESPECIAL' ? companyServices.find((s) => s.id === specialServiceId) : undefined;
     const finalClientName = chosenClient?.name || linkedSs?.clientName || customClientName.trim();
@@ -422,13 +591,14 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
         specialServiceCode: linkedSs?.serviceCode,
         specialServiceName: linkedSs?.serviceDescription,
         assignedWorkers: noteScope !== 'MATERIALES' ? selectedWorkers : undefined,
-        items: cart,
-        returnableItems: retCart.length > 0 ? retCart : undefined,
+        items: finalItems,
+        returnableItems: finalReturnables.length > 0 ? finalReturnables : undefined,
       });
       onNotify(`Nota ${code} emitida correctamente.`);
       setCreateOpen(false);
       setCart([]);
       setRetCart([]);
+      resetReturnClosureStates();
       setSelectedWorkers([]);
       setReceiverName('');
       setCarrierName('');
@@ -713,6 +883,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                   setReturnReason('');
                   setCart([]);
                   setRetCart([]);
+                  resetReturnClosureStates();
                   setCreateOpen(true);
                 } else {
                   openSpecialServiceForm();
@@ -785,7 +956,12 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                 </tr>
               </thead>
               <tbody className="divide-y divide-kalpe-border">
-                {filteredNotes.map((n) => (
+                {filteredNotes.map((n) => {
+                  const isOutbound = (n.noteType || 'ENTREGA') === 'ENTREGA';
+                  const isReturn = n.noteType === 'RETORNO';
+                  const life = n.status === 'EMITIDA' && isOutbound ? getSourceNoteLifecycle(n) : null;
+                  const returnHasClosures = n.status === 'EMITIDA' && isReturn && (n.items || []).some((it) => it.closedWithoutReturn);
+                  return (
                   <tr key={n.id} className="hover:bg-kalpe-surfaceAlt/40">
                     <td className="px-4 py-3">
                       <div className="font-mono font-bold text-kalpe-ink">{n.controlNumber}</div>
@@ -816,12 +992,28 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                       <div className="font-mono font-bold">{formatUsd(n.totalUsd)}</div>
                       <div className="font-mono text-[10px] text-kalpe-inkMuted">{formatBs(n.totalUsd, n.bcvRateAtIssue || bcvRate)}</div>
                     </td>
-                    <td className="px-4 py-3"><StatusBadge label={n.status} tone={n.status === 'ANULADA' ? 'crimson' : 'emerald'} /></td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <StatusBadge label={n.status} tone={n.status === 'ANULADA' ? 'crimson' : 'emerald'} />
+                        {life && life.totalPending <= 0.0001 && life.hasClosures && (
+                          <StatusBadge label="Cerrada / Conciliada" tone="emerald" />
+                        )}
+                        {life && life.totalPending <= 0.0001 && !life.hasClosures && life.hasReturns && (
+                          <StatusBadge label="Retornada 100%" tone="emerald" />
+                        )}
+                        {life && life.totalPending > 0.0001 && (life.hasReturns || life.hasClosures) && (
+                          <StatusBadge label={`Retorno Parcial (${life.pendingLines} pend.)`} tone="amber" />
+                        )}
+                        {returnHasClosures && (
+                          <StatusBadge label="Con Cierre / No Retorno" tone="amber" />
+                        )}
+                      </div>
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
                         <button type="button" onClick={() => setDetailNote(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="Ver detalle"><Eye className="h-3.5 w-3.5" /></button>
-                        {n.status === 'EMITIDA' && (n.noteType || 'ENTREGA') === 'ENTREGA' && (
-                          <button type="button" onClick={() => openReturnFromNote(n)} className="rounded-lg border border-kalpe-primary/40 p-1.5 text-kalpe-primary hover:bg-kalpe-primary/10" title="Crear Retorno 1-Click"><RotateCcw className="h-3.5 w-3.5" /></button>
+                        {n.status === 'EMITIDA' && isOutbound && (!life || life.totalPending > 0.0001) && (
+                          <button type="button" onClick={() => openReturnFromNote(n)} className="rounded-lg border border-kalpe-primary/40 p-1.5 text-kalpe-primary hover:bg-kalpe-primary/10" title="Crear Retorno / Cierre"><RotateCcw className="h-3.5 w-3.5" /></button>
                         )}
                         <button type="button" onClick={() => openEditDispatch(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="Estado despacho"><Edit3 className="h-3.5 w-3.5" /></button>
                         <button type="button" onClick={() => setQrNote(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="QR"><QrCode className="h-3.5 w-3.5" /></button>
@@ -842,7 +1034,8 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -978,8 +1171,22 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                   {detailNote.items.map((it, idx) => (
                     <tr key={`${it.productId}_${idx}`}>
                       <td className="px-3 py-2 font-mono">{it.sku}</td>
-                      <td className="px-3 py-2">{it.description}</td>
-                      <td className="px-3 py-2 text-right font-mono">{formatQty(it.quantity)} {it.uom}</td>
+                      <td className="px-3 py-2">
+                        <div>{it.description}</div>
+                        {it.closedWithoutReturn && (it.nonReturnedQty || 0) > 0.0001 && (
+                          <div className="mt-0.5 text-[10px] font-semibold text-kalpe-amber">
+                            No retornó ({formatQty(it.nonReturnedQty || 0)} {it.uom} cerradas) · Motivo: {it.nonReturnReason || 'Cierre definitivo'}
+                          </div>
+                        )}
+                        {it.itemObservation && !it.closedWithoutReturn && (
+                          <div className="mt-0.5 text-[10px] text-kalpe-inkMuted">Obs: {it.itemObservation}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono">
+                        {it.quantity <= 0.0001 && it.closedWithoutReturn
+                          ? `0 ${it.uom} (Cierre)`
+                          : `${formatQty(it.quantity)} ${it.uom}`}
+                      </td>
                       <td className="px-3 py-2 text-right font-mono">{formatUsd(it.unitCostUsd)}</td>
                       <td className="px-3 py-2 text-right font-mono font-bold">{formatUsd(it.quantity * it.unitCostUsd)}</td>
                     </tr>
@@ -1050,9 +1257,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                   setNoteType(next);
                   if (next === 'RETORNO') {
                     const firstEligible =
-                      outboundNotes.find((o) =>
-                        (o.items || []).some((it) => getRemainingForSourceLine(o, it).remaining > 0.0001)
-                      ) || outboundNotes[0] || null;
+                      outboundNotes.find((o) => getSourceNoteLifecycle(o).pendingLines > 0) || outboundNotes[0] || null;
                     selectSourceNoteForReturn(firstEligible);
                   } else {
                     setSourceNoteId('');
@@ -1060,6 +1265,7 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                     setReturnReason('');
                     setCart([]);
                     setRetCart([]);
+                    resetReturnClosureStates();
                   }
                 }}
                 className={inputCls}
@@ -1108,12 +1314,16 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                   >
                     <option value="">-- Selecciona la Nota de Entrega de origen --</option>
                     {outboundNotes.map((o) => {
-                      const pendingCount = (o.items || []).filter(
-                        (it) => getRemainingForSourceLine(o, it).remaining > 0.0001
-                      ).length;
+                      const life = getSourceNoteLifecycle(o);
+                      const statusSuffix =
+                        life.pendingLines > 0
+                          ? `${life.pendingLines} pend.`
+                          : life.hasClosures
+                            ? 'Cerrada (No retorno)'
+                            : 'Completado';
                       return (
                         <option key={o.id} value={o.id}>
-                          {o.controlNumber} — {o.clientName} ({pendingCount > 0 ? `${pendingCount} pend.` : 'Completado'})
+                          {o.controlNumber} — {o.clientName} ({statusSuffix})
                         </option>
                       );
                     })}
@@ -1222,9 +1432,10 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                       : 'Selecciona la Nota de Entrega de origen arriba para listar exclusivamente los artículos despachados.'}
                   </div>
                 ) : (
-                  <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                  <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                     {(selectedSourceNote.items || []).map((dItem, dIdx) => {
-                      const { alreadyReturned, remaining } = getRemainingForSourceLine(selectedSourceNote, dItem);
+                      const { alreadyReturned, alreadyClosed, remaining, priorReasons } = getSourceLineBalance(selectedSourceNote, dItem);
+                      const key = getReturnLineKey(dItem);
                       const isRetPool = dItem.inventorySource === 'RETORNABLE';
                       const matchedRet = isRetPool
                         ? companyReturnables.find((r) => r.id === dItem.productId || r.code === dItem.sku)
@@ -1236,8 +1447,12 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                               (dItem.productId && c.product.id === dItem.productId) ||
                               c.product.sku.trim().toUpperCase() === dItem.sku.trim().toUpperCase()
                           );
+                      const isClosedNoReturn = Boolean(closedNoReturnByKey[key]) && remaining > 0.0001;
+                      const currentReason = nonReturnReasonsByKey[key] || '';
+
                       const toggleSourceItem = () => {
                         if (remaining <= 0.0001) return;
+                        setClosedNoReturnByKey((prev) => ({ ...prev, [key]: false }));
                         if (matchedRet) {
                           if (isIncluded) {
                             setRetCart((prev) => prev.filter((r) => r.item.id !== matchedRet.id));
@@ -1259,41 +1474,125 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                           }
                         }
                       };
+
+                      const toggleNoReturnClose = () => {
+                        if (remaining <= 0.0001) return;
+                        const nextClosed = !isClosedNoReturn;
+                        setClosedNoReturnByKey((prev) => ({ ...prev, [key]: nextClosed }));
+                        setCloseRemainderByKey((prev) => ({ ...prev, [key]: false }));
+                        if (nextClosed) {
+                          if (matchedRet) {
+                            setRetCart((prev) => prev.filter((r) => r.item.id !== matchedRet.id));
+                          } else {
+                            const prod = resolveProductForNoteItem(dItem);
+                            setCart((prev) =>
+                              prev.filter(
+                                (c) =>
+                                  c.product.id !== prod.id &&
+                                  c.product.sku.trim().toUpperCase() !== prod.sku.trim().toUpperCase()
+                              )
+                            );
+                          }
+                        }
+                      };
+
                       return (
-                        <button
+                        <div
                           key={`${dItem.productId || dItem.sku}_${dIdx}`}
-                          type="button"
-                          disabled={remaining <= 0.0001}
-                          onClick={toggleSourceItem}
-                          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] transition ${
+                          className={`rounded-lg border px-2.5 py-2 text-[11px] transition ${
                             remaining <= 0.0001
-                              ? 'cursor-not-allowed border-kalpe-border bg-kalpe-surfaceAlt/50 opacity-60'
-                              : isIncluded
-                                ? 'border-kalpe-emerald bg-kalpe-emerald/10'
-                                : 'border-kalpe-border bg-kalpe-surface hover:border-kalpe-primary'
+                              ? 'border-kalpe-border bg-kalpe-surfaceAlt/50 opacity-70'
+                              : isClosedNoReturn
+                                ? 'border-kalpe-amber bg-kalpe-amber/10'
+                                : isIncluded
+                                  ? 'border-kalpe-emerald bg-kalpe-emerald/10'
+                                  : 'border-kalpe-border bg-kalpe-surface'
                           }`}
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-semibold">{dItem.description || dItem.sku}</div>
-                            <div className="font-mono text-[10px] text-kalpe-inkMuted">
-                              {dItem.sku} · Entregado: {formatQty(dItem.quantity)} · Ya retornado: {formatQty(alreadyReturned)} ·{' '}
-                              <strong className={remaining > 0 ? 'text-kalpe-primary' : 'text-kalpe-emerald'}>
-                                Pendiente: {formatQty(remaining)} {dItem.uom}
-                              </strong>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-semibold">{dItem.description || dItem.sku}</div>
+                              <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                                {dItem.sku} · Entregado: {formatQty(dItem.quantity)} · Ya ret.: {formatQty(alreadyReturned)}
+                                {alreadyClosed > 0.0001 ? ` · Cerrado (No ret.): ${formatQty(alreadyClosed)}` : ''} ·{' '}
+                                <strong className={remaining > 0 ? 'text-kalpe-primary' : 'text-kalpe-emerald'}>
+                                  Pend.: {formatQty(remaining)} {dItem.uom}
+                                </strong>
+                              </div>
+                              {priorReasons.length > 0 && (
+                                <div className="mt-0.5 text-[10px] font-medium text-kalpe-amber">
+                                  Cierres previos: {priorReasons.join(' | ')}
+                                </div>
+                              )}
                             </div>
+                            {remaining <= 0.0001 ? (
+                              <span className="shrink-0 rounded-md bg-kalpe-surfaceAlt px-2 py-0.5 text-[10px] font-bold text-kalpe-inkMuted">
+                                {alreadyClosed > 0.0001 && alreadyReturned <= 0.0001 ? 'Cerrada (No ret.)' : 'Completado'}
+                              </span>
+                            ) : (
+                              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={toggleSourceItem}
+                                  className={`rounded-md px-2 py-1 text-[10px] font-bold transition ${
+                                    isIncluded
+                                      ? 'bg-kalpe-emerald text-white'
+                                      : 'border border-kalpe-primary text-kalpe-primary hover:bg-kalpe-primary/10'
+                                  }`}
+                                >
+                                  {isIncluded ? '✓ Incluido' : '+ Incluir'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={toggleNoReturnClose}
+                                  className={`rounded-md px-2 py-1 text-[10px] font-bold transition ${
+                                    isClosedNoReturn
+                                      ? 'bg-kalpe-amber text-white'
+                                      : 'border border-kalpe-amber/60 text-kalpe-amber hover:bg-kalpe-amber/10'
+                                  }`}
+                                >
+                                  {isClosedNoReturn ? '✓ No retorna (Cierre)' : 'No retorna (Cerrar)'}
+                                </button>
+                              </div>
+                            )}
                           </div>
-                          <span
-                            className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                              remaining <= 0.0001
-                                ? 'bg-kalpe-surfaceAlt text-kalpe-inkMuted'
-                                : isIncluded
-                                  ? 'bg-kalpe-emerald text-white'
-                                  : 'border border-kalpe-primary text-kalpe-primary'
-                            }`}
-                          >
-                            {remaining <= 0.0001 ? 'Completado' : isIncluded ? '✓ Incluido' : '+ Incluir'}
-                          </span>
-                        </button>
+
+                          {isClosedNoReturn && (
+                            <div className="mt-2 space-y-1.5 rounded-lg border border-kalpe-amber/40 bg-kalpe-surface p-2">
+                              <div className="flex items-center justify-between text-[10px] font-bold text-kalpe-amber">
+                                <span>Cierre definitivo: {formatQty(remaining)} {dItem.uom} no retornarán</span>
+                                <span>Motivo obligatorio *</span>
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {NON_RETURN_PRESETS.map((preset) => (
+                                  <button
+                                    key={preset}
+                                    type="button"
+                                    onClick={() => setNonReturnReasonsByKey((prev) => ({ ...prev, [key]: preset }))}
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                                      currentReason === preset
+                                        ? 'bg-kalpe-amber text-white'
+                                        : 'border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted hover:border-kalpe-amber'
+                                    }`}
+                                  >
+                                    {preset}
+                                  </button>
+                                ))}
+                              </div>
+                              <input
+                                value={currentReason}
+                                onChange={(e) => setNonReturnReasonsByKey((prev) => ({ ...prev, [key]: e.target.value }))}
+                                placeholder="Motivo de no retorno * (ej: Consumido en servicio, Extraviado)"
+                                className="w-full rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-1.5 text-[11px] focus:border-kalpe-amber focus:outline-none"
+                              />
+                              {currentReason.trim().length < 3 && (
+                                <div className="text-[10px] font-medium text-kalpe-crimson">
+                                  Escribe o selecciona un motivo (mín. 3 letras) para dar cierre a este artículo.
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -1346,101 +1645,237 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
             )}
 
             <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
-              <div className="flex items-center justify-between text-xs font-bold">
-                <span>{noteType === 'RETORNO' ? `Artículos a retornar (${cart.length + retCart.length})` : `Líneas en la nota (${cart.length + retCart.length})`}</span>
-                <span className="font-mono text-kalpe-emerald">
-                  {formatUsd(
-                    cart.reduce((s, c) => s + c.quantity * c.product.averageCostUsd, 0) +
-                      retCart.reduce((s, r) => s + r.quantity * r.item.unitValueUsd, 0)
-                  )}
-                </span>
-              </div>
+              {(() => {
+                const closedCount =
+                  noteType === 'RETORNO' && selectedSourceNote
+                    ? (selectedSourceNote.items || []).filter(
+                        (dItem) =>
+                          getSourceLineBalance(selectedSourceNote, dItem).remaining > 0.0001 &&
+                          closedNoReturnByKey[getReturnLineKey(dItem)]
+                      ).length
+                    : 0;
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+                    <span>
+                      {noteType === 'RETORNO'
+                        ? `Artículos a retornar (${cart.length + retCart.length}${closedCount > 0 ? ` · +${closedCount} cierre` : ''})`
+                        : `Líneas en la nota (${cart.length + retCart.length})`}
+                    </span>
+                    <span className="font-mono text-kalpe-emerald">
+                      {formatUsd(
+                        cart.reduce((s, c) => s + c.quantity * c.product.averageCostUsd, 0) +
+                          retCart.reduce((s, r) => s + r.quantity * r.item.unitValueUsd, 0)
+                      )}
+                    </span>
+                  </div>
+                );
+              })()}
               {cart.length === 0 && retCart.length === 0 ? (
                 <p className="py-8 text-center text-xs text-kalpe-inkMuted">
                   {noteType === 'RETORNO'
-                    ? 'Selecciona de la izquierda los artículos de la Nota de Entrega que están retornando.'
+                    ? 'Selecciona "+ Incluir" para reingresar al almacén o "No retorna (Cerrar)" en los ítems que no volverán.'
                     : 'Haz clic en los productos o retornables de la izquierda para agregarlos.'}
                 </p>
               ) : (
-                <div className="max-h-56 space-y-2 overflow-y-auto">
+                <div className="max-h-72 space-y-2 overflow-y-auto">
                   {cart.map((c, idx) => {
-                    const maxAllowed =
+                    const srcLine =
                       noteType === 'RETORNO' && selectedSourceNote
-                        ? (() => {
-                            const srcLine = (selectedSourceNote.items || []).find(
-                              (d) =>
-                                (d.inventorySource || 'PRINCIPAL') !== 'RETORNABLE' &&
-                                ((d.productId && d.productId === c.product.id) ||
-                                  d.sku.trim().toUpperCase() === c.product.sku.trim().toUpperCase())
-                            );
-                            return srcLine ? getRemainingForSourceLine(selectedSourceNote, srcLine).remaining : c.quantity;
-                          })()
+                        ? (selectedSourceNote.items || []).find(
+                            (d) =>
+                              (d.inventorySource || 'PRINCIPAL') !== 'RETORNABLE' &&
+                              ((d.productId && d.productId === c.product.id) ||
+                                d.sku.trim().toUpperCase() === c.product.sku.trim().toUpperCase())
+                          )
                         : undefined;
+                    const maxAllowed =
+                      srcLine && selectedSourceNote
+                        ? getSourceLineBalance(selectedSourceNote, srcLine).remaining
+                        : undefined;
+                    const lineKey = srcLine ? getReturnLineKey(srcLine) : c.product.id;
+                    const partialDiff =
+                      typeof maxAllowed === 'number' ? Math.max(0, Number((maxAllowed - c.quantity).toFixed(2))) : 0;
+                    const closingRemainder = partialDiff > 0.0001 && Boolean(closeRemainderByKey[lineKey]);
+                    const partialReason = nonReturnReasonsByKey[lineKey] || '';
                     return (
-                      <div key={c.product.id} className="flex items-center gap-2 rounded-lg border border-kalpe-border bg-kalpe-bg/40 p-2 text-xs">
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate font-semibold">{c.product.description}</div>
-                          <div className="font-mono text-[10px] text-kalpe-inkMuted">
-                            {c.product.sku} · {formatUsd(c.product.averageCostUsd)}
-                            {typeof maxAllowed === 'number' ? ` · Máx pend: ${formatQty(maxAllowed)}` : ''}
+                      <div key={c.product.id} className="space-y-2 rounded-lg border border-kalpe-border bg-kalpe-bg/40 p-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-semibold">{c.product.description}</div>
+                            <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                              {c.product.sku} · {formatUsd(c.product.averageCostUsd)}
+                              {typeof maxAllowed === 'number' ? ` · Máx pend: ${formatQty(maxAllowed)}` : ''}
+                            </div>
                           </div>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            max={maxAllowed}
+                            value={c.quantity}
+                            onChange={(e) => {
+                              const raw = Math.max(0.01, parseFloat(e.target.value) || 0.01);
+                              const q = typeof maxAllowed === 'number' ? Math.min(maxAllowed, raw) : raw;
+                              setCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it)));
+                            }}
+                            className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCloseRemainderByKey((prev) => ({ ...prev, [lineKey]: false }));
+                              setCart((prev) => prev.filter((_, i) => i !== idx));
+                            }}
+                            className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          max={maxAllowed}
-                          value={c.quantity}
-                          onChange={(e) => {
-                            const raw = Math.max(0.01, parseFloat(e.target.value) || 0.01);
-                            const q = typeof maxAllowed === 'number' ? Math.min(maxAllowed, raw) : raw;
-                            setCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it)));
-                          }}
-                          className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs"
-                        />
-                        <button type="button" onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))} className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"><Trash2 className="h-3.5 w-3.5" /></button>
+                        {noteType === 'RETORNO' && partialDiff > 0.0001 && (
+                          <div className="space-y-1.5 rounded-lg border border-kalpe-amber/40 bg-kalpe-amber/5 p-2 text-[11px]">
+                            <label className="flex cursor-pointer items-center gap-2 font-semibold text-kalpe-ink">
+                              <input
+                                type="checkbox"
+                                checked={closingRemainder}
+                                onChange={(e) =>
+                                  setCloseRemainderByKey((prev) => ({ ...prev, [lineKey]: e.target.checked }))
+                                }
+                                className="h-3.5 w-3.5 accent-amber-600"
+                              />
+                              <span>
+                                Dar cierre al faltante ({formatQty(partialDiff)} {c.product.uom} no retornan)
+                              </span>
+                            </label>
+                            {closingRemainder && (
+                              <>
+                                <div className="flex flex-wrap gap-1">
+                                  {NON_RETURN_PRESETS.map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => setNonReturnReasonsByKey((prev) => ({ ...prev, [lineKey]: preset }))}
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                                        partialReason === preset
+                                          ? 'bg-kalpe-amber text-white'
+                                          : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:border-kalpe-amber'
+                                      }`}
+                                    >
+                                      {preset}
+                                    </button>
+                                  ))}
+                                </div>
+                                <input
+                                  value={partialReason}
+                                  onChange={(e) => setNonReturnReasonsByKey((prev) => ({ ...prev, [lineKey]: e.target.value }))}
+                                  placeholder="Motivo de no retorno del faltante * (mín. 3 letras)"
+                                  className="w-full rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1 text-[11px]"
+                                />
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
                   {retCart.map((r, idx) => {
-                    const maxAllowed =
+                    const srcLine =
                       noteType === 'RETORNO' && selectedSourceNote
-                        ? (() => {
-                            const srcLine = (selectedSourceNote.items || []).find(
-                              (d) =>
-                                d.inventorySource === 'RETORNABLE' &&
-                                ((d.productId && d.productId === r.item.id) ||
-                                  d.sku.trim().toUpperCase() === r.item.code.trim().toUpperCase())
-                            );
-                            return srcLine ? getRemainingForSourceLine(selectedSourceNote, srcLine).remaining : r.quantity;
-                          })()
+                        ? (selectedSourceNote.items || []).find(
+                            (d) =>
+                              d.inventorySource === 'RETORNABLE' &&
+                              ((d.productId && d.productId === r.item.id) ||
+                                d.sku.trim().toUpperCase() === r.item.code.trim().toUpperCase())
+                          )
                         : undefined;
+                    const maxAllowed =
+                      srcLine && selectedSourceNote
+                        ? getSourceLineBalance(selectedSourceNote, srcLine).remaining
+                        : undefined;
+                    const lineKey = srcLine ? getReturnLineKey(srcLine) : r.item.id;
+                    const partialDiff =
+                      typeof maxAllowed === 'number' ? Math.max(0, Number((maxAllowed - r.quantity).toFixed(2))) : 0;
+                    const closingRemainder = partialDiff > 0.0001 && Boolean(closeRemainderByKey[lineKey]);
+                    const partialReason = nonReturnReasonsByKey[lineKey] || '';
                     return (
-                      <div key={r.item.id} className="flex items-center gap-2 rounded-lg border border-kalpe-amber/40 bg-kalpe-amber/5 p-2 text-xs">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="rounded bg-kalpe-amber px-1.5 py-0.5 text-[9px] font-bold text-white">RET</span>
-                            <span className="truncate font-semibold">{r.item.name}</span>
+                      <div key={r.item.id} className="space-y-2 rounded-lg border border-kalpe-amber/40 bg-kalpe-amber/5 p-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded bg-kalpe-amber px-1.5 py-0.5 text-[9px] font-bold text-white">RET</span>
+                              <span className="truncate font-semibold">{r.item.name}</span>
+                            </div>
+                            <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                              {r.item.code} · Val: {formatUsd(r.item.unitValueUsd)}
+                              {typeof maxAllowed === 'number' ? ` · Máx pend: ${formatQty(maxAllowed)}` : ''}
+                            </div>
                           </div>
-                          <div className="font-mono text-[10px] text-kalpe-inkMuted">
-                            {r.item.code} · Val: {formatUsd(r.item.unitValueUsd)}
-                            {typeof maxAllowed === 'number' ? ` · Máx pend: ${formatQty(maxAllowed)}` : ''}
-                          </div>
+                          <input
+                            type="number"
+                            step="1"
+                            min="1"
+                            max={maxAllowed}
+                            value={r.quantity}
+                            onChange={(e) => {
+                              const raw = Math.max(1, parseFloat(e.target.value) || 1);
+                              const q = typeof maxAllowed === 'number' ? Math.min(maxAllowed, raw) : raw;
+                              setRetCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it)));
+                            }}
+                            className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCloseRemainderByKey((prev) => ({ ...prev, [lineKey]: false }));
+                              setRetCart((prev) => prev.filter((_, i) => i !== idx));
+                            }}
+                            className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
-                        <input
-                          type="number"
-                          step="1"
-                          min="1"
-                          max={maxAllowed}
-                          value={r.quantity}
-                          onChange={(e) => {
-                            const raw = Math.max(1, parseFloat(e.target.value) || 1);
-                            const q = typeof maxAllowed === 'number' ? Math.min(maxAllowed, raw) : raw;
-                            setRetCart((prev) => prev.map((it, i) => (i === idx ? { ...it, quantity: q } : it)));
-                          }}
-                          className="w-20 rounded-lg border border-kalpe-border bg-kalpe-surfaceAlt px-2 py-1 text-right font-mono text-xs"
-                        />
-                        <button type="button" onClick={() => setRetCart((prev) => prev.filter((_, i) => i !== idx))} className="rounded-lg p-1 text-kalpe-crimson hover:bg-kalpe-crimson-soft"><Trash2 className="h-3.5 w-3.5" /></button>
+                        {noteType === 'RETORNO' && partialDiff > 0.0001 && (
+                          <div className="space-y-1.5 rounded-lg border border-kalpe-amber/40 bg-kalpe-surface p-2 text-[11px]">
+                            <label className="flex cursor-pointer items-center gap-2 font-semibold text-kalpe-ink">
+                              <input
+                                type="checkbox"
+                                checked={closingRemainder}
+                                onChange={(e) =>
+                                  setCloseRemainderByKey((prev) => ({ ...prev, [lineKey]: e.target.checked }))
+                                }
+                                className="h-3.5 w-3.5 accent-amber-600"
+                              />
+                              <span>
+                                Dar cierre al faltante ({formatQty(partialDiff)} {r.item.uom} no retornan)
+                              </span>
+                            </label>
+                            {closingRemainder && (
+                              <>
+                                <div className="flex flex-wrap gap-1">
+                                  {NON_RETURN_PRESETS.map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => setNonReturnReasonsByKey((prev) => ({ ...prev, [lineKey]: preset }))}
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                                        partialReason === preset
+                                          ? 'bg-kalpe-amber text-white'
+                                          : 'border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted hover:border-kalpe-amber'
+                                      }`}
+                                    >
+                                      {preset}
+                                    </button>
+                                  ))}
+                                </div>
+                                <input
+                                  value={partialReason}
+                                  onChange={(e) => setNonReturnReasonsByKey((prev) => ({ ...prev, [lineKey]: e.target.value }))}
+                                  placeholder="Motivo de no retorno del faltante * (mín. 3 letras)"
+                                  className="w-full rounded-lg border border-kalpe-border bg-kalpe-surface px-2.5 py-1 text-[11px]"
+                                />
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1450,16 +1885,63 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
           </div>
 
           <Field label="Observaciones"><input value={notesText} onChange={(e) => setNotesText(e.target.value)} className={inputCls} /></Field>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
-            <button
-              type="submit"
-              disabled={busy || (noteType === 'RETORNO' && (!selectedSourceNote || (cart.length === 0 && retCart.length === 0)))}
-              className="rounded-xl bg-kalpe-primary px-5 py-2 text-xs font-bold text-kalpe-primaryInk disabled:opacity-50"
-            >
-              {busy ? 'Emitiendo...' : noteType === 'RETORNO' ? 'Registrar Retorno y Sumar Kardex' : 'Emitir y descontar Kardex'}
-            </button>
-          </div>
+          {(() => {
+            const fullClosuresCount =
+              noteType === 'RETORNO' && selectedSourceNote
+                ? (selectedSourceNote.items || []).filter(
+                    (dItem) =>
+                      getSourceLineBalance(selectedSourceNote, dItem).remaining > 0.0001 &&
+                      closedNoReturnByKey[getReturnLineKey(dItem)]
+                  ).length
+                : 0;
+            const hasPartialClosures =
+              noteType === 'RETORNO' &&
+              Boolean(selectedSourceNote) &&
+              (cart.some((c) => {
+                const sLine = (selectedSourceNote?.items || []).find(
+                  (d) =>
+                    (d.inventorySource || 'PRINCIPAL') !== 'RETORNABLE' &&
+                    ((d.productId && d.productId === c.product.id) ||
+                      d.sku.trim().toUpperCase() === c.product.sku.trim().toUpperCase())
+                );
+                if (!sLine || !selectedSourceNote) return false;
+                const rem = getSourceLineBalance(selectedSourceNote, sLine).remaining;
+                return rem - c.quantity > 0.0001 && Boolean(closeRemainderByKey[getReturnLineKey(sLine)]);
+              }) ||
+                retCart.some((r) => {
+                  const sLine = (selectedSourceNote?.items || []).find(
+                    (d) =>
+                      d.inventorySource === 'RETORNABLE' &&
+                      ((d.productId && d.productId === r.item.id) ||
+                        d.sku.trim().toUpperCase() === r.item.code.trim().toUpperCase())
+                  );
+                  if (!sLine || !selectedSourceNote) return false;
+                  const rem = getSourceLineBalance(selectedSourceNote, sLine).remaining;
+                  return rem - r.quantity > 0.0001 && Boolean(closeRemainderByKey[getReturnLineKey(sLine)]);
+                }));
+            const hasAnyReturnAction = cart.length > 0 || retCart.length > 0 || fullClosuresCount > 0;
+            const submitLabel = busy
+              ? 'Emitiendo...'
+              : noteType !== 'RETORNO'
+                ? 'Emitir y descontar Kardex'
+                : cart.length === 0 && retCart.length === 0 && fullClosuresCount > 0
+                  ? 'Registrar Cierre de Nota'
+                  : fullClosuresCount > 0 || hasPartialClosures
+                    ? 'Registrar Retorno y Cierre'
+                    : 'Registrar Retorno y Sumar Kardex';
+            return (
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setCreateOpen(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs font-semibold">Cancelar</button>
+                <button
+                  type="submit"
+                  disabled={busy || (noteType === 'RETORNO' && (!selectedSourceNote || !hasAnyReturnAction))}
+                  className="rounded-xl bg-kalpe-primary px-5 py-2 text-xs font-bold text-kalpe-primaryInk disabled:opacity-50"
+                >
+                  {submitLabel}
+                </button>
+              </div>
+            );
+          })()}
         </form>
       </ModalDialog>
 

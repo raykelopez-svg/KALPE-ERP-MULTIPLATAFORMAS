@@ -369,9 +369,12 @@ object ErpPdfGenerator {
         val monoPaint = textPaint(8.5f, primaryColor, bold = true, mono = true)
         val numPaint = textPaint(8.5f, Color.BLACK, bold = false, mono = true)
         val descPaint = textPaint(8.5f, Color.BLACK, bold = false)
+        val closurePaint = textPaint(7.2f, colorSlate, bold = true)
         val linePaint = Paint().apply { color = colorBorder; strokeWidth = 0.6f }
 
         items.forEachIndexed { idx, item ->
+            val hasClosureNote = item.closedWithoutReturn && (item.nonReturnedQty > 0.0001 || item.nonReturnReason.isNotBlank())
+            val rowH = if (hasClosureNote) 28f else 18f
             if (y > PAGE_HEIGHT - 175f) {
                 drawFooter(canvas, pageNum, customFooter ?: company.shortName, customFooter != null)
                 doc.finishPage(page)
@@ -389,24 +392,30 @@ object ErpPdfGenerator {
             }
             if (idx % 2 == 1) {
                 val bg = Paint().apply { color = colorLightBg }
-                canvas.drawRect(MARGIN, y, MARGIN + CONTENT_WIDTH, y + 18f, bg)
+                canvas.drawRect(MARGIN, y, MARGIN + CONTENT_WIDTH, y + rowH, bg)
             }
             val baseline = y + 12.5f
+            val qtyDisplay = if (item.quantity <= 0.0001 && item.closedWithoutReturn) "0 (Cierre)" else formatQty(item.quantity)
             if (showPrices) {
                 canvas.drawText(if (showCodes) item.sku.take(15) else "${idx + 1}", MARGIN + 4f, baseline, monoPaint)
                 canvas.drawText(item.description.take(44), MARGIN + 90f, baseline, descPaint)
                 canvas.drawText(item.uom.take(6), MARGIN + 328f, baseline, numPaint)
-                canvas.drawText(formatQty(item.quantity), MARGIN + 370f, baseline, numPaint)
+                canvas.drawText(qtyDisplay, MARGIN + 370f, baseline, numPaint)
                 canvas.drawText(formatUsd(item.unitCostUsd), MARGIN + 420f, baseline, numPaint)
                 canvas.drawText(formatUsd(item.lineTotalUsd()), MARGIN + 482f, baseline, numPaint)
             } else {
                 canvas.drawText(if (showCodes) item.sku.take(16) else "${idx + 1}", MARGIN + 4f, baseline, monoPaint)
                 canvas.drawText(item.description.take(64), MARGIN + 98f, baseline, descPaint)
                 canvas.drawText(item.uom.take(7), MARGIN + 432f, baseline, numPaint)
-                canvas.drawText(formatQty(item.quantity), MARGIN + 490f, baseline, numPaint)
+                canvas.drawText(qtyDisplay, MARGIN + 490f, baseline, numPaint)
             }
-            canvas.drawLine(MARGIN, y + 18f, MARGIN + CONTENT_WIDTH, y + 18f, linePaint)
-            y += 18f
+            if (hasClosureNote) {
+                val noteX = if (showPrices) MARGIN + 90f else MARGIN + 98f
+                val closureText = "NO RETORNÓ (${formatQty(item.nonReturnedQty)} ${item.uom} cerradas) — Motivo: ${item.nonReturnReason.ifBlank { "Cierre definitivo" }}".take(88)
+                canvas.drawText(closureText, noteX, y + 23.5f, closurePaint)
+            }
+            canvas.drawLine(MARGIN, y + rowH, MARGIN + CONTENT_WIDTH, y + rowH, linePaint)
+            y += rowH
         }
 
         // Totals Bar
@@ -417,12 +426,14 @@ object ErpPdfGenerator {
         canvas.drawRect(MARGIN, y, MARGIN + CONTENT_WIDTH, y + 36f, barBorder)
 
         val totalUnits = items.sumOf { it.quantity }
+        val totalClosedNoReturn = items.filter { it.closedWithoutReturn }.sumOf { it.nonReturnedQty }
         val unitsLabel = if (isReturn) "UNIDADES RETORNADAS" else "UNIDADES DESPACHADAS"
+        val closedSummary = if (isReturn && totalClosedNoReturn > 0.0001) "   •   CERRADAS SIN RETORNO: ${formatQty(totalClosedNoReturn)}" else ""
         canvas.drawText(
-            "TOTAL ÍTEMS: ${items.size}   •   $unitsLabel: ${formatQty(totalUnits)}",
+            "TOTAL ÍTEMS: ${items.size}   •   $unitsLabel: ${formatQty(totalUnits)}$closedSummary",
             MARGIN + 10f,
             y + 22f,
-            textPaint(9f, colorSlate, bold = true)
+            textPaint(8.5f, colorSlate, bold = true)
         )
         if (showPrices) {
             val rightEdge = MARGIN + CONTENT_WIDTH - 10f
@@ -1650,7 +1661,10 @@ object ErpPdfGenerator {
             putExtra(Intent.EXTRA_SUBJECT, subject)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, subject))
+        val chooser = Intent.createChooser(intent, subject).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
     }
 
     fun writeBytesToUri(context: Context, uri: Uri, bytes: ByteArray): Result<Unit> = runCatching {

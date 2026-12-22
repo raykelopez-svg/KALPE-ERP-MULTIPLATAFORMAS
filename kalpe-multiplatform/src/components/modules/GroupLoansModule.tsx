@@ -262,7 +262,7 @@ export const GroupLoansModule: React.FC<Props> = ({ db, user, role, snapshot, on
       <table><thead><tr><th>SKU</th><th>Descripción</th><th style="text-align:right">Cantidad</th><th style="text-align:right">Costo Unit.</th><th style="text-align:right">Subtotal</th></tr></thead><tbody>${rowsHtml}</tbody></table>
       <div style="text-align:right;margin-top:12px;font-size:14px;font-weight:800;">Total Valor Transferido: ${formatUsd(totalUsd)}</div>
       <div class="sigs"><div class="sigline">Entregado por (${req.sourceCompanyName})</div><div class="sigline">Aprobado por Gerencia</div><div class="sigline">Recibido por (${req.requestingCompanyName})</div></div>
-      <script>window.onload=()=>window.print();</script></body></html>`;
+      </body></html>`;
     printHtmlDocument(`Nota Interna ${req.requestCode}`, html);
   };
 

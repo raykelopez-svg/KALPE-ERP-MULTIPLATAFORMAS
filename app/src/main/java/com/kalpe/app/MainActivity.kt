@@ -78,16 +78,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Keep onCreate minimal so the initial window SurfaceSyncGroup completes in < 16ms.
-        // App Check is installed off the main thread immediately after the first frames render,
-        // strictly before FirebaseAuth, Firestore, AI Logic, or any ViewModel is accessed.
+        // Initialize Firebase App Check before setContent and before any FirebaseAuth/Firestore/AI access.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
-        val launchIntent = intent
         setContent {
             KalpeTheme {
                 KalpeRoot(
-                    launchIntent = launchIntent,
                     onClearActivityViewModels = { viewModelStore.clear() }
                 )
             }
@@ -105,7 +102,6 @@ private sealed interface RootAuthState {
 
 @Composable
 private fun KalpeRoot(
-    launchIntent: Intent?,
     onClearActivityViewModels: () -> Unit
 ) {
     val context = LocalContext.current
@@ -127,7 +123,6 @@ private fun KalpeRoot(
         try {
             val resolvedAuth = withTimeout(12_000L) {
                 withContext(Dispatchers.IO) {
-                    configureAppCheck(appContext, launchIntent)
                     val auth = Firebase.auth
                     // Warm the named Firestore instance and operator prefs on IO thread so UI never blocks main thread.
                     FirestoreProvider.get(appContext)

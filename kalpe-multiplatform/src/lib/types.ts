@@ -281,6 +281,9 @@ export interface DocumentLineItem {
   operationMode?: string;
   inventorySource?: string;
   itemObservation?: string;
+  nonReturnedQty?: number;
+  closedWithoutReturn?: boolean;
+  nonReturnReason?: string;
 }
 
 export interface DeliveryNote {

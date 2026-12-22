@@ -46,6 +46,7 @@ import {
   nowTimeHm,
   openExternalLink,
   printCleaningScheduleDocument,
+  printHtmlDocument,
   printOperationsScheduleDocument,
   todayIso,
 } from '../../lib/formatters';
@@ -523,10 +524,8 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
         </tr>`
       )
       .join('');
-    const win = window.open('', '_blank', 'width=1024,height=760');
-    if (!win) return;
-    win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>${title}</title>
-      <style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;font-size:12px}
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>${title}</title>
+      <style>@page{size:landscape;margin:12mm;}body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;font-size:12px}
       h1{font-size:18px;margin:0 0 4px} .sub{color:#475569;margin-bottom:16px}
       table{width:100%;border-collapse:collapse} th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top}
       th{background:#0f172a;color:#fff;font-size:11px;text-transform:uppercase}</style></head>
@@ -534,8 +533,8 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
       <div class="sub">${title} · Emitido ${todayIso()} · ${filteredServicePlans.length} tareas</div>
       <table><thead><tr><th>Servicio / Cliente</th><th>Área / Zona</th><th>Tarea & Checklist</th><th>Frecuencia / Turno</th><th>Operarios</th><th>Insumos</th><th>Cumplimiento</th></tr></thead>
       <tbody>${rowsHtml || '<tr><td colspan="7">Sin tareas registradas</td></tr>'}</tbody></table>
-      <script>window.onload=()=>window.print()</script></body></html>`);
-    win.document.close();
+      </body></html>`;
+    printHtmlDocument(title, html);
   };
 
   const openBatchModal = () => {

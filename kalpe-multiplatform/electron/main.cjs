@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell, ipcMain, session, Notification } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain, session, Notification, dialog } = require('electron');
 const path = require('path');
 const http = require('http');
 const https = require('https');
@@ -651,6 +651,122 @@ ipcMain.handle('kalpe:print', () => {
   });
 });
 
+function sanitizeFileName(name, fallback = 'documento') {
+  const clean = String(name || fallback)
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\s+/g, '_')
+    .slice(0, 120);
+  return clean || fallback;
+}
+
+ipcMain.handle('kalpe:saveFile', async (_evt, payload) => {
+  try {
+    const defaultFileName = sanitizeFileName(payload?.defaultFileName, 'archivo.bin');
+    const base64Data = typeof payload?.base64Data === 'string' ? payload.base64Data : '';
+    const filters = Array.isArray(payload?.filters) ? payload.filters : undefined;
+    const downloadsDir = app.getPath('downloads');
+    const dialogOpts = {
+      title: 'Guardar archivo',
+      defaultPath: path.join(downloadsDir, defaultFileName),
+      ...(filters && filters.length > 0 ? { filters } : {}),
+    };
+    const res = mainWindow && !mainWindow.isDestroyed()
+      ? await dialog.showSaveDialog(mainWindow, dialogOpts)
+      : await dialog.showSaveDialog(dialogOpts);
+    if (res.canceled || !res.filePath) {
+      return { ok: false, canceled: true };
+    }
+    const buf = Buffer.from(base64Data, 'base64');
+    fs.writeFileSync(res.filePath, buf);
+    return { ok: true, canceled: false, filePath: res.filePath };
+  } catch (err) {
+    return { ok: false, canceled: false, reason: err instanceof Error ? err.message : 'Error guardando archivo' };
+  }
+});
+
+ipcMain.handle('kalpe:savePdf', async (_evt, payload) => {
+  const html = typeof payload?.html === 'string' ? payload.html : '';
+  const defaultFileName = sanitizeFileName(payload?.defaultFileName, 'documento.pdf');
+  const ensurePdf = defaultFileName.toLowerCase().endsWith('.pdf') ? defaultFileName : `${defaultFileName}.pdf`;
+  if (!html) return { ok: false, canceled: false, reason: 'Documento HTML vacío' };
+
+  const downloadsDir = app.getPath('downloads');
+  const dialogOpts = {
+    title: 'Guardar como PDF',
+    defaultPath: path.join(downloadsDir, ensurePdf),
+    filters: [{ name: 'Documento PDF', extensions: ['pdf'] }],
+  };
+  const saveRes = mainWindow && !mainWindow.isDestroyed()
+    ? await dialog.showSaveDialog(mainWindow, dialogOpts)
+    : await dialog.showSaveDialog(dialogOpts);
+  if (saveRes.canceled || !saveRes.filePath) {
+    return { ok: false, canceled: true };
+  }
+
+  const baseUrl = await startLocalBundleServer();
+  const token = crypto.randomBytes(12).toString('hex');
+  printHtmlStore.set(token, html);
+
+  const windowIcon = fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined;
+  const isLandscape = Boolean(payload?.landscape) || /@page\s*\{[^}]*size\s*:\s*landscape/i.test(html);
+  const pdfWin = new BrowserWindow({
+    show: false,
+    width: isLandscape ? 1180 : 920,
+    height: 820,
+    icon: windowIcon,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      printHtmlStore.delete(token);
+      if (!pdfWin.isDestroyed()) pdfWin.destroy();
+      resolve(result);
+    };
+
+    const timeout = setTimeout(() => {
+      finish({ ok: false, canceled: false, reason: 'Tiempo agotado generando el PDF.' });
+    }, 30000);
+
+    pdfWin.webContents.once('did-fail-load', (_e, _code, desc) => {
+      clearTimeout(timeout);
+      finish({ ok: false, canceled: false, reason: desc || 'Error cargando contenido PDF.' });
+    });
+
+    pdfWin.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        if (pdfWin.isDestroyed()) return;
+        try {
+          const pdfBuffer = await pdfWin.webContents.printToPDF({
+            printBackground: true,
+            landscape: isLandscape,
+            pageSize: 'Letter',
+            margins: { top: 0.35, bottom: 0.35, left: 0.35, right: 0.35 },
+          });
+          fs.writeFileSync(saveRes.filePath, pdfBuffer);
+          clearTimeout(timeout);
+          finish({ ok: true, canceled: false, filePath: saveRes.filePath });
+        } catch (err) {
+          clearTimeout(timeout);
+          finish({ ok: false, canceled: false, reason: err instanceof Error ? err.message : 'Error generando PDF' });
+        }
+      }, 90);
+    });
+
+    void pdfWin.loadURL(`${baseUrl}/__kalpe_print/${token}`).catch((err) => {
+      clearTimeout(timeout);
+      finish({ ok: false, canceled: false, reason: err instanceof Error ? err.message : 'Error cargando HTML' });
+    });
+  });
+});
+
 ipcMain.handle('kalpe:printHtml', async (_evt, payload) => {
   const html = typeof payload?.html === 'string' ? payload.html : '';
   const title = typeof payload?.title === 'string' ? payload.title : 'Kalpe ERP — Documento';
@@ -702,7 +818,7 @@ ipcMain.handle('kalpe:printHtml', async (_evt, payload) => {
           clearTimeout(timeout);
           finish({ ok: Boolean(success), reason: failureReason || '' });
         });
-      }, 250);
+      }, 90);
     });
 
     void printWin.loadURL(`${baseUrl}/__kalpe_print/${token}`).catch((err) => {

@@ -141,6 +141,61 @@ private data class NoteDraftPreset(
     val presetDispatchedLines: List<ErpLineItem> = emptyList()
 )
 
+private data class SourceNoteReturnStatus(
+    val totalPending: Double,
+    val totalReturned: Double,
+    val totalClosedNonReturned: Double,
+    val pendingLines: Int,
+    val hasNonReturnClosures: Boolean
+)
+
+private fun computeSourceNoteStatus(
+    src: DeliveryNote,
+    allNotes: List<DeliveryNote>
+): SourceNoteReturnStatus {
+    val linkedReturns = allNotes.filter { note ->
+        note.isReturnNote() && !note.voided() && (
+            (src.id.isNotBlank() && note.linkedSourceNoteId == src.id) ||
+                (src.controlNumber.isNotBlank() && note.referenceNoteCode.equals(src.controlNumber, ignoreCase = true))
+            )
+    }
+    var totalPending = 0.0
+    var totalReturned = 0.0
+    var totalClosed = 0.0
+    var pendingLines = 0
+    var hasClosures = false
+    src.parsedItems().forEach { dItem ->
+        var ret = 0.0
+        var closed = 0.0
+        linkedReturns.forEach { rn ->
+            rn.parsedItems().forEach { rItem ->
+                val samePool = dItem.isFromSpecialPool() == rItem.isFromSpecialPool()
+                val sameItem = (dItem.productId.isNotBlank() && dItem.productId == rItem.productId) ||
+                    (dItem.sku.isNotBlank() && dItem.sku.equals(rItem.sku, ignoreCase = true))
+                if (samePool && sameItem) {
+                    ret += rItem.quantity
+                    if (rItem.closedWithoutReturn) {
+                        hasClosures = true
+                        closed += if (rItem.nonReturnedQty > 0.0) rItem.nonReturnedQty else (dItem.quantity - rItem.quantity).coerceAtLeast(0.0)
+                    }
+                }
+            }
+        }
+        val rem = (dItem.quantity - ret - closed).coerceAtLeast(0.0)
+        totalReturned += ret
+        totalClosed += closed
+        totalPending += rem
+        if (rem > 0.0001) pendingLines++
+    }
+    return SourceNoteReturnStatus(
+        totalPending = totalPending,
+        totalReturned = totalReturned,
+        totalClosedNonReturned = totalClosed,
+        pendingLines = pendingLines,
+        hasNonReturnClosures = hasClosures
+    )
+}
+
 @Composable
 fun DeliveryNotesScreen(
     snapshot: ErpWorkspaceSnapshot,
@@ -166,7 +221,8 @@ fun DeliveryNotesScreen(
         specialServiceCode: String,
         linkedSourceNoteId: String,
         specialPoolItems: List<Pair<SpecialServiceInventoryItem, Double>>,
-        returnDestinations: Map<String, Pair<String, String>>
+        returnDestinations: Map<String, Pair<String, String>>,
+        returnClosures: Map<String, com.kalpe.app.data.model.ReturnLineClosure>
     ) -> Unit,
     onVoidDeliveryNote: (DeliveryNote, String, Map<String, Product>, Map<String, SpecialServiceInventoryItem>) -> Unit,
     onUpdateDeliveryNoteDispatch: (DeliveryNote, String) -> Unit = { _, _ -> },
@@ -241,6 +297,11 @@ fun DeliveryNotesScreen(
 
     val outboundNotes = remember(snapshot.deliveryNotes) {
         snapshot.deliveryNotes.filter { !it.isReturnNote() && !it.voided() }
+    }
+    val sourceStatusById = remember(snapshot.deliveryNotes) {
+        snapshot.deliveryNotes
+            .filter { !it.isReturnNote() && !it.voided() }
+            .associate { it.id to computeSourceNoteStatus(it, snapshot.deliveryNotes) }
     }
 
     val filtered = remember(snapshot.deliveryNotes, filter, notesSearchQuery) {
@@ -409,7 +470,8 @@ fun DeliveryNotesScreen(
                                 if (outboundNotes.isEmpty()) {
                                     onNotify("Para registrar una Nota de Retorno primero debe existir al menos una Nota de Entrega emitida.")
                                 } else {
-                                    val defaultSource = outboundNotes.first()
+                                    val defaultSource = outboundNotes.firstOrNull { (sourceStatusById[it.id]?.totalPending ?: 0.0) > 0.0001 }
+                                        ?: outboundNotes.first()
                                     notePreset = NoteDraftPreset(
                                         noteType = DeliveryNoteType.RETORNO,
                                         noteScope = defaultSource.scopeEnum(),
@@ -484,6 +546,7 @@ fun DeliveryNotesScreen(
                         items(filtered, key = { it.id }) { note ->
                             DeliveryNoteCard(
                                 note = note,
+                                returnLifecycleStatus = if (!note.isReturnNote() && !note.voided()) sourceStatusById[note.id] else null,
                                 onPreview = { previewNote = note },
                                 onCreateReturnFromNote = {
                                     notePreset = NoteDraftPreset(
@@ -554,11 +617,11 @@ fun DeliveryNotesScreen(
             bcvRate = snapshot.settings.bcvRate,
             preset = activePreset,
             onDismiss = { notePreset = null },
-            onEmit = { client, receiver, carrier, notes, lines, specialLines, nType, nScope, svcType, spName, customClient, retReason, refCode, wName, wCedula, workersList, spId, spCode, linkedSourceId, returnDestinations ->
+            onEmit = { client, receiver, carrier, notes, lines, specialLines, nType, nScope, svcType, spName, customClient, retReason, refCode, wName, wCedula, workersList, spId, spCode, linkedSourceId, returnDestinations, returnClosures ->
                 onEmitDeliveryNote(
                     company, client, receiver, carrier, notes, lines, snapshot.settings.bcvRate,
                     nType, nScope, svcType, spName, customClient, retReason, refCode, wName, wCedula,
-                    workersList, spId, spCode, linkedSourceId, specialLines, returnDestinations
+                    workersList, spId, spCode, linkedSourceId, specialLines, returnDestinations, returnClosures
                 )
                 notePreset = null
             }
@@ -748,6 +811,7 @@ fun DeliveryNotesScreen(
 @Composable
 private fun DeliveryNoteCard(
     note: DeliveryNote,
+    returnLifecycleStatus: SourceNoteReturnStatus? = null,
     onPreview: () -> Unit,
     onCreateReturnFromNote: () -> Unit,
     onVoid: () -> Unit,
@@ -823,6 +887,18 @@ private fun DeliveryNoteCard(
                         note.hasActiveDispatch() -> StatusPill(note.effectiveDispatchLabel(), CyanContainer, CyanSecondary)
                         dispatchUpper == "REPROGRAMAR" -> StatusPill(note.effectiveDispatchLabel(), AmberContainer, AmberTertiary)
                     }
+                    if (returnLifecycleStatus != null && (returnLifecycleStatus.totalReturned > 0.0001 || returnLifecycleStatus.totalClosedNonReturned > 0.0001)) {
+                        when {
+                            returnLifecycleStatus.totalPending <= 0.0001 && returnLifecycleStatus.hasNonReturnClosures ->
+                                StatusPill("Cerrada / Conciliada", EmeraldContainer, EmeraldSuccess)
+                            returnLifecycleStatus.totalPending <= 0.0001 ->
+                                StatusPill("Retornada 100%", EmeraldContainer, EmeraldSuccess)
+                            else ->
+                                StatusPill("Retorno Parcial (${returnLifecycleStatus.pendingLines} pend.)", AmberContainer, AmberTertiary)
+                        }
+                    }
+                } else if (!note.voided() && isReturn && parsed.any { it.closedWithoutReturn }) {
+                    StatusPill("Con Cierre / No Retorno", AmberContainer, AmberTertiary)
                 }
             }
 
@@ -865,6 +941,15 @@ private fun DeliveryNoteCard(
                     color = kalpeColors.slate
                 )
             }
+            if (isReturn) {
+                parsed.filter { it.closedWithoutReturn && it.nonReturnReason.isNotBlank() }.take(2).forEach { closedIt ->
+                    Text(
+                        text = "No retornó (${formatQty(closedIt.nonReturnedQty)} ${closedIt.uom}) ${closedIt.description}: ${closedIt.nonReturnReason}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberTertiary
+                    )
+                }
+            }
             if (note.voided() && note.voidReason.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -904,14 +989,16 @@ private fun DeliveryNoteCard(
                             Spacer(Modifier.width(4.dp))
                             Text("Ruta")
                         }
-                        FilledTonalButton(
-                            onClick = onCreateReturnFromNote,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("create_return_from_${note.id}")
-                        ) {
-                            Icon(Icons.Rounded.AssignmentReturn, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Retornar")
+                        if (returnLifecycleStatus == null || returnLifecycleStatus.totalPending > 0.0001) {
+                            FilledTonalButton(
+                                onClick = onCreateReturnFromNote,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("create_return_from_${note.id}")
+                            ) {
+                                Icon(Icons.Rounded.AssignmentReturn, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Retornar")
+                            }
                         }
                     }
                     if (!note.voided()) {
@@ -980,7 +1067,8 @@ private fun EmitDeliveryNoteDialog(
         specialServiceId: String,
         specialServiceCode: String,
         linkedSourceNoteId: String,
-        returnDestinations: Map<String, Pair<String, String>>
+        returnDestinations: Map<String, Pair<String, String>>,
+        returnClosures: Map<String, com.kalpe.app.data.model.ReturnLineClosure>
     ) -> Unit
 ) {
     var noteType by remember { mutableStateOf(preset.noteType) }
@@ -1030,7 +1118,13 @@ private fun EmitDeliveryNoteDialog(
         )
     }
     var carrierName by remember { mutableStateOf(preset.sourceNote?.carrierName?.ifBlank { "Transporte Propio" } ?: "Transporte Propio") }
-    var returnReason by remember { mutableStateOf("") }
+    var returnReason by remember {
+        mutableStateOf(
+            if (preset.noteType == DeliveryNoteType.RETORNO && selectedSourceNote != null) {
+                "Retorno de entrega ${selectedSourceNote!!.controlNumber}"
+            } else ""
+        )
+    }
     var referenceNoteCode by remember { mutableStateOf(preset.referenceNoteCode.ifBlank { selectedSourceNote?.controlNumber.orEmpty() }) }
     var notes by remember { mutableStateOf("") }
 
@@ -1076,10 +1170,11 @@ private fun EmitDeliveryNoteDialog(
         val totals = mutableMapOf<String, Double>()
         linkedReturns.forEach { ret ->
             ret.parsedItems().forEach { item ->
+                val accounted = item.quantity + (if (item.closedWithoutReturn) item.nonReturnedQty else 0.0)
                 val byIdKey = (if (item.isFromSpecialPool()) "SP|" else "MN|") + item.productId
                 val bySkuKey = (if (item.isFromSpecialPool()) "SP|" else "MN|") + item.sku.trim().uppercase(Locale.ROOT)
-                if (item.productId.isNotBlank()) totals[byIdKey] = (totals[byIdKey] ?: 0.0) + item.quantity
-                if (item.sku.isNotBlank()) totals[bySkuKey] = (totals[bySkuKey] ?: 0.0) + item.quantity
+                if (item.productId.isNotBlank()) totals[byIdKey] = (totals[byIdKey] ?: 0.0) + accounted
+                if (item.sku.isNotBlank()) totals[bySkuKey] = (totals[bySkuKey] ?: 0.0) + accounted
             }
         }
         totals
@@ -1096,15 +1191,26 @@ private fun EmitDeliveryNoteDialog(
         return (item.quantity - retQty).coerceAtLeast(0.0)
     }
 
+    fun resolveSourceProduct(item: ErpLineItem): Product =
+        productsById[item.productId]
+            ?: productsBySku[item.sku.trim().uppercase(Locale.ROOT)]
+            ?: Product(
+                id = item.productId.ifBlank { item.sku },
+                userId = company.userId,
+                companyId = company.id,
+                sku = item.sku,
+                description = item.description,
+                uom = item.uom,
+                averageCostUsd = item.unitCostUsd
+            )
+
     fun extractItemsFromSourceNote(src: DeliveryNote?): List<Pair<Product, Double>> {
         if (src == null) return emptyList()
         return src.parsedItems()
             .filter { !it.isFromSpecialPool() }
             .mapNotNull { item ->
-                val prod = productsById[item.productId]
-                    ?: productsBySku[item.sku.trim().uppercase(Locale.ROOT)]
                 val rem = remainingForSourceLine(item)
-                if (prod != null && rem > 0.0001) prod to rem else null
+                if (rem > 0.0001) resolveSourceProduct(item) to rem else null
             }
     }
 
@@ -1158,6 +1264,12 @@ private fun EmitDeliveryNoteDialog(
     }
     val returnTargets = remember { mutableStateMapOf<String, String>() }
     val itemObservations = remember { mutableStateMapOf<String, String>() }
+    val closedNonReturnItems = remember { mutableStateMapOf<String, Boolean>() }
+    val closeRemainderChecked = remember { mutableStateMapOf<String, Boolean>() }
+    val nonReturnReasons = remember { mutableStateMapOf<String, String>() }
+    val nonReturnPresets = remember {
+        listOf("Consumido en servicio", "Dañado / Deteriorado", "Extraviado", "Permanece en sede", "Facturado al cliente")
+    }
     var stockError by remember { mutableStateOf<String?>(null) }
 
     val isReturn = noteType == DeliveryNoteType.RETORNO
@@ -1205,7 +1317,8 @@ private fun EmitDeliveryNoteDialog(
                                 noteType = t
                                 stockError = null
                                 if (t == DeliveryNoteType.RETORNO && selectedSourceNote == null && outboundNotes.isNotEmpty()) {
-                                    val firstOut = outboundNotes.first()
+                                    val firstOut = outboundNotes.firstOrNull { computeSourceNoteStatus(it, allNotes).totalPending > 0.0001 }
+                                        ?: outboundNotes.first()
                                     selectedSourceNote = firstOut
                                     referenceNoteCode = firstOut.controlNumber
                                     noteScope = firstOut.scopeEnum()
@@ -1215,10 +1328,14 @@ private fun EmitDeliveryNoteDialog(
                                     specialServiceCode = firstOut.specialServiceCode
                                     specialServiceName = firstOut.specialServiceName
                                     selectedClient = clients.firstOrNull { it.id == firstOut.clientId }
+                                    if (returnReason.isBlank()) returnReason = "Retorno de entrega ${firstOut.controlNumber}"
                                     lines.clear()
                                     lines.addAll(extractItemsFromSourceNote(firstOut))
                                     specialLines.clear()
                                     specialLines.addAll(extractSpecialFromSourceNote(firstOut))
+                                    closedNonReturnItems.clear()
+                                    closeRemainderChecked.clear()
+                                    nonReturnReasons.clear()
                                 }
                             },
                             label = { Text(t.label) },
@@ -1292,12 +1409,18 @@ private fun EmitDeliveryNoteDialog(
                                         specialServiceName = out.specialServiceName
                                         selectedClient = clients.firstOrNull { it.id == out.clientId }
                                         if (receiverName.isBlank()) receiverName = out.receiverName
+                                        if (returnReason.isBlank() || returnReason.startsWith("Retorno de entrega")) {
+                                            returnReason = "Retorno de entrega ${out.controlNumber}"
+                                        }
                                         lines.clear()
                                         lines.addAll(extractItemsFromSourceNote(out))
                                         specialLines.clear()
                                         specialLines.addAll(extractSpecialFromSourceNote(out))
                                         returnTargets.clear()
                                         itemObservations.clear()
+                                        closedNonReturnItems.clear()
+                                        closeRemainderChecked.clear()
+                                        nonReturnReasons.clear()
                                         stockError = null
                                         sourceNoteMenuOpen = false
                                     },
@@ -1653,58 +1776,50 @@ private fun EmitDeliveryNoteDialog(
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "Artículos entregados en ${src.controlNumber} (toca para incluir o quitar):",
+                                    text = "Artículos entregados en ${src.controlNumber} (incluye retorno o marca No retorna para dar cierre):",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 deliveredItems.forEach { dItem ->
                                     val remQty = remainingForSourceLine(dItem)
                                     val isSpecialLine = dItem.isFromSpecialPool()
-                                    val matchedProd = if (!isSpecialLine) {
-                                        productsById[dItem.productId] ?: productsBySku[dItem.sku.trim().uppercase(Locale.ROOT)]
-                                    } else null
+                                    val resolvedProd = if (!isSpecialLine) resolveSourceProduct(dItem) else null
                                     val matchedSp = if (isSpecialLine) {
                                         specialById[dItem.productId] ?: specialByCode[dItem.sku.trim().uppercase(Locale.ROOT)]
                                     } else null
+                                    val itemKey = resolvedProd?.id ?: matchedSp?.id ?: dItem.productId.ifBlank { dItem.sku }
                                     val isSelected = when {
-                                        matchedProd != null -> lines.any { it.first.id == matchedProd.id }
+                                        resolvedProd != null -> lines.any { it.first.id == resolvedProd.id }
                                         matchedSp != null -> specialLines.any { it.first.id == matchedSp.id }
                                         else -> false
                                     }
+                                    val isClosedNoReturn = closedNonReturnItems[itemKey] == true
+                                    val currentReason = nonReturnReasons[itemKey].orEmpty()
+
                                     Surface(
-                                        onClick = {
-                                            if (remQty > 0.0001) {
-                                                if (matchedProd != null) {
-                                                    if (isSelected) {
-                                                        lines.removeAll { it.first.id == matchedProd.id }
-                                                    } else {
-                                                        lines.add(matchedProd to remQty)
-                                                    }
-                                                } else if (matchedSp != null) {
-                                                    if (isSelected) {
-                                                        specialLines.removeAll { it.first.id == matchedSp.id }
-                                                    } else {
-                                                        specialLines.add(matchedSp to remQty)
-                                                    }
-                                                }
-                                            }
-                                        },
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (isSelected) EmeraldContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface,
+                                        color = when {
+                                            isSelected -> EmeraldContainer.copy(alpha = 0.45f)
+                                            isClosedNoReturn -> AmberContainer.copy(alpha = 0.45f)
+                                            else -> MaterialTheme.colorScheme.surface
+                                        },
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isSelected) EmeraldSuccess else MaterialTheme.colorScheme.outlineVariant
+                                            when {
+                                                isSelected -> EmeraldSuccess
+                                                isClosedNoReturn -> AmberTertiary
+                                                else -> MaterialTheme.colorScheme.outlineVariant
+                                            }
                                         ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("return_delivered_item_${dItem.sku}")
                                     ) {
-                                        Row(
+                                        Column(
                                             modifier = Modifier.padding(10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
                                                 Text(
                                                     text = dItem.description.ifBlank { dItem.sku },
                                                     style = MaterialTheme.typography.bodySmall,
@@ -1713,21 +1828,102 @@ private fun EmitDeliveryNoteDialog(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    text = "Entregado: ${formatQty(dItem.quantity)} • Pendiente por retornar: ${formatQty(remQty)} ${dItem.uom}",
+                                                    text = "Entregado: ${formatQty(dItem.quantity)} • Pendiente: ${formatQty(remQty)} ${dItem.uom}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = if (remQty > 0.0001) MaterialTheme.colorScheme.onSurfaceVariant else EmeraldSuccess
                                                 )
                                             }
-                                            Spacer(Modifier.width(8.dp))
-                                            StatusPill(
-                                                label = when {
-                                                    remQty <= 0.0001 -> "Completado"
-                                                    isSelected -> "Incluido"
-                                                    else -> "Agregar"
-                                                },
-                                                containerColor = if (isSelected) kalpeColors.successContainer else kalpeColors.slateContainer,
-                                                contentColor = if (isSelected) kalpeColors.success else kalpeColors.slate
-                                            )
+                                            if (remQty <= 0.0001) {
+                                                StatusPill(
+                                                    label = "Completado / Cerrado",
+                                                    containerColor = kalpeColors.successContainer,
+                                                    contentColor = kalpeColors.success
+                                                )
+                                            } else {
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    FilterChip(
+                                                        selected = isSelected,
+                                                        onClick = {
+                                                            if (resolvedProd != null) {
+                                                                if (isSelected) {
+                                                                    lines.removeAll { it.first.id == resolvedProd.id }
+                                                                } else {
+                                                                    closedNonReturnItems[itemKey] = false
+                                                                    lines.add(resolvedProd to remQty)
+                                                                }
+                                                            } else if (matchedSp != null) {
+                                                                if (isSelected) {
+                                                                    specialLines.removeAll { it.first.id == matchedSp.id }
+                                                                } else {
+                                                                    closedNonReturnItems[itemKey] = false
+                                                                    specialLines.add(matchedSp to remQty)
+                                                                }
+                                                            }
+                                                        },
+                                                        label = {
+                                                            Text(
+                                                                if (isSelected) "✓ Incluido retorno" else "+ Incluir retorno",
+                                                                style = MaterialTheme.typography.labelSmall
+                                                            )
+                                                        },
+                                                        modifier = Modifier.testTag("return_include_${dItem.sku}")
+                                                    )
+                                                    FilterChip(
+                                                        selected = isClosedNoReturn,
+                                                        onClick = {
+                                                            val nextClosed = !isClosedNoReturn
+                                                            closedNonReturnItems[itemKey] = nextClosed
+                                                            if (nextClosed) {
+                                                                if (resolvedProd != null) lines.removeAll { it.first.id == resolvedProd.id }
+                                                                if (matchedSp != null) specialLines.removeAll { it.first.id == matchedSp.id }
+                                                                closeRemainderChecked[itemKey] = false
+                                                            }
+                                                        },
+                                                        label = {
+                                                            Text(
+                                                                if (isClosedNoReturn) "✓ No retorna (Cerrar)" else "No retorna (Cerrar)",
+                                                                style = MaterialTheme.typography.labelSmall
+                                                            )
+                                                        },
+                                                        modifier = Modifier.testTag("return_no_return_close_${dItem.sku}")
+                                                    )
+                                                }
+                                                if (isClosedNoReturn) {
+                                                    Text(
+                                                        text = "Cierre sin retorno: ${formatQty(remQty)} ${dItem.uom} no regresan (no suma Kardex).",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = AmberTertiary,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    FlowRow(
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        nonReturnPresets.forEach { presetLabel ->
+                                                            FilterChip(
+                                                                selected = currentReason.equals(presetLabel, ignoreCase = true),
+                                                                onClick = { nonReturnReasons[itemKey] = presetLabel },
+                                                                label = { Text(presetLabel, style = MaterialTheme.typography.labelSmall) }
+                                                            )
+                                                        }
+                                                    }
+                                                    OutlinedTextField(
+                                                        value = currentReason,
+                                                        onValueChange = { nonReturnReasons[itemKey] = it },
+                                                        label = { Text("Motivo de no retorno (cierre) *") },
+                                                        placeholder = { Text("Ej: Consumido, dañado, extraviado o permanece en sede") },
+                                                        isError = currentReason.trim().length < 3,
+                                                        singleLine = true,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("non_return_reason_${dItem.sku}")
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1867,16 +2063,56 @@ private fun EmitDeliveryNoteDialog(
                                 onValueChange = { itemObservations[prod.id] = it },
                                 label = {
                                     Text(
-                                        if (isShortReturn) "Observación obligatoria de faltante o estado *"
-                                        else "Observación de este artículo (opcional)"
+                                        if (isShortReturn && closeRemainderChecked[prod.id] != true)
+                                            "Observación obligatoria de faltante o estado *"
+                                        else
+                                            "Observación de este artículo (opcional)"
                                     )
                                 },
-                                isError = isShortReturn && itemObs.trim().length < 2,
+                                isError = isShortReturn && closeRemainderChecked[prod.id] != true && itemObs.trim().length < 2,
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("return_obs_${prod.id}")
                             )
+                            if (isShortReturn && maxAllowed != null) {
+                                val diffQty = (maxAllowed - qty).coerceAtLeast(0.0)
+                                val closingRemainder = closeRemainderChecked[prod.id] == true
+                                val partialReason = nonReturnReasons[prod.id].orEmpty()
+                                FilterChip(
+                                    selected = closingRemainder,
+                                    onClick = { closeRemainderChecked[prod.id] = !closingRemainder },
+                                    label = {
+                                        Text(
+                                            if (closingRemainder) "✓ Cerrar faltante (${formatQty(diffQty)} ${prod.uom} no retornan)"
+                                            else "Dar cierre al faltante (${formatQty(diffQty)} ${prod.uom} ya no retornan)",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                )
+                                if (closingRemainder) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        nonReturnPresets.forEach { presetLabel ->
+                                            FilterChip(
+                                                selected = partialReason.equals(presetLabel, ignoreCase = true),
+                                                onClick = { nonReturnReasons[prod.id] = presetLabel },
+                                                label = { Text(presetLabel, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = partialReason,
+                                        onValueChange = { nonReturnReasons[prod.id] = it },
+                                        label = { Text("Motivo de no retorno del faltante *") },
+                                        isError = partialReason.trim().length < 3,
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
                         }
                         if (idx < lines.lastIndex || specialLines.isNotEmpty()) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -1969,16 +2205,56 @@ private fun EmitDeliveryNoteDialog(
                                 onValueChange = { itemObservations[sItem.id] = it },
                                 label = {
                                     Text(
-                                        if (isShortReturn) "Observación obligatoria de faltante o estado *"
-                                        else "Observación de este artículo (opcional)"
+                                        if (isShortReturn && closeRemainderChecked[sItem.id] != true)
+                                            "Observación obligatoria de faltante o estado *"
+                                        else
+                                            "Observación de este artículo (opcional)"
                                     )
                                 },
-                                isError = isShortReturn && itemObs.trim().length < 2,
+                                isError = isShortReturn && closeRemainderChecked[sItem.id] != true && itemObs.trim().length < 2,
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("return_special_obs_${sItem.id}")
                             )
+                            if (isShortReturn && maxAllowed != null) {
+                                val diffQty = (maxAllowed - qty).coerceAtLeast(0.0)
+                                val closingRemainder = closeRemainderChecked[sItem.id] == true
+                                val partialReason = nonReturnReasons[sItem.id].orEmpty()
+                                FilterChip(
+                                    selected = closingRemainder,
+                                    onClick = { closeRemainderChecked[sItem.id] = !closingRemainder },
+                                    label = {
+                                        Text(
+                                            if (closingRemainder) "✓ Cerrar faltante (${formatQty(diffQty)} ${sItem.uom} no retornan)"
+                                            else "Dar cierre al faltante (${formatQty(diffQty)} ${sItem.uom} ya no retornan)",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                )
+                                if (closingRemainder) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        nonReturnPresets.forEach { presetLabel ->
+                                            FilterChip(
+                                                selected = partialReason.equals(presetLabel, ignoreCase = true),
+                                                onClick = { nonReturnReasons[sItem.id] = presetLabel },
+                                                label = { Text(presetLabel, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = partialReason,
+                                        onValueChange = { nonReturnReasons[sItem.id] = it },
+                                        label = { Text("Motivo de no retorno del faltante *") },
+                                        isError = partialReason.trim().length < 3,
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
                         }
                         if (idx < specialLines.lastIndex) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -2001,16 +2277,57 @@ private fun EmitDeliveryNoteDialog(
                 isNoFijo -> selectedClient != null || customClientName.trim().length >= 2
                 else -> selectedClient != null || customClientName.trim().length >= 2
             }
+            val activeFullClosuresCount = if (isReturn && selectedSourceNote != null) {
+                selectedSourceNote!!.parsedItems().count { dItem ->
+                    val rem = remainingForSourceLine(dItem)
+                    if (rem <= 0.0001) return@count false
+                    val itemKey = if (dItem.isFromSpecialPool()) {
+                        (specialById[dItem.productId] ?: specialByCode[dItem.sku.trim().uppercase(Locale.ROOT)])?.id
+                            ?: dItem.productId.ifBlank { dItem.sku }
+                    } else {
+                        resolveSourceProduct(dItem).id
+                    }
+                    closedNonReturnItems[itemKey] == true
+                }
+            } else 0
+            val activePartialClosuresCount = if (isReturn) {
+                lines.count { (prod, qty) ->
+                    val maxAllowed = maxReturnQtyByProductId[prod.id]
+                    maxAllowed != null && qty + 0.0001 < maxAllowed && closeRemainderChecked[prod.id] == true
+                } + specialLines.count { (sItem, qty) ->
+                    val maxAllowed = maxReturnQtyBySpecialId[sItem.id]
+                    maxAllowed != null && qty + 0.0001 < maxAllowed && closeRemainderChecked[sItem.id] == true
+                }
+            } else 0
             val missingShortObs = isReturn && (
                 lines.any { (prod, qty) ->
                     val maxAllowed = maxReturnQtyByProductId[prod.id]
-                    maxAllowed != null && qty + 0.0001 < maxAllowed && itemObservations[prod.id].orEmpty().trim().length < 2
+                    val closing = closeRemainderChecked[prod.id] == true
+                    maxAllowed != null && qty + 0.0001 < maxAllowed && (
+                        (closing && nonReturnReasons[prod.id].orEmpty().trim().length < 3) ||
+                            (!closing && itemObservations[prod.id].orEmpty().trim().length < 2)
+                        )
                 } || specialLines.any { (sItem, qty) ->
                     val maxAllowed = maxReturnQtyBySpecialId[sItem.id]
-                    maxAllowed != null && qty + 0.0001 < maxAllowed && itemObservations[sItem.id].orEmpty().trim().length < 2
-                }
+                    val closing = closeRemainderChecked[sItem.id] == true
+                    maxAllowed != null && qty + 0.0001 < maxAllowed && (
+                        (closing && nonReturnReasons[sItem.id].orEmpty().trim().length < 3) ||
+                            (!closing && itemObservations[sItem.id].orEmpty().trim().length < 2)
+                        )
+                } || (selectedSourceNote?.parsedItems()?.any { dItem ->
+                    val rem = remainingForSourceLine(dItem)
+                    if (rem <= 0.0001) return@any false
+                    val itemKey = if (dItem.isFromSpecialPool()) {
+                        (specialById[dItem.productId] ?: specialByCode[dItem.sku.trim().uppercase(Locale.ROOT)])?.id
+                            ?: dItem.productId.ifBlank { dItem.sku }
+                    } else {
+                        resolveSourceProduct(dItem).id
+                    }
+                    closedNonReturnItems[itemKey] == true && nonReturnReasons[itemKey].orEmpty().trim().length < 3
+                } == true)
             )
             val returnOk = !isReturn || (selectedSourceNote != null && returnReason.trim().length >= 2 && !missingShortObs)
+            val hasAnyAction = lines.isNotEmpty() || specialLines.isNotEmpty() || (isReturn && activeFullClosuresCount > 0)
             Button(
                 onClick = {
                     val typedSingle = workerName.trim().takeIf { it.length >= 2 }?.let {
@@ -2027,13 +2344,63 @@ private fun EmitDeliveryNoteDialog(
                             put(sItem.id, (returnTargets[sItem.id] ?: "SPECIAL_POOL") to itemObservations[sItem.id].orEmpty().trim())
                         }
                     }
+                    val closuresMap = mutableMapOf<String, com.kalpe.app.data.model.ReturnLineClosure>()
+                    val finalRegularLines = lines.toMutableList()
+                    val finalSpecialLines = specialLines.toMutableList()
+                    if (isReturn) {
+                        lines.forEach { (prod, qty) ->
+                            val maxAllowed = maxReturnQtyByProductId[prod.id]
+                            if (maxAllowed != null && qty + 0.0001 < maxAllowed && closeRemainderChecked[prod.id] == true) {
+                                closuresMap[prod.id] = com.kalpe.app.data.model.ReturnLineClosure(
+                                    nonReturnedQty = (maxAllowed - qty).coerceAtLeast(0.0),
+                                    closedWithoutReturn = true,
+                                    nonReturnReason = nonReturnReasons[prod.id].orEmpty().trim()
+                                )
+                            }
+                        }
+                        specialLines.forEach { (sItem, qty) ->
+                            val maxAllowed = maxReturnQtyBySpecialId[sItem.id]
+                            if (maxAllowed != null && qty + 0.0001 < maxAllowed && closeRemainderChecked[sItem.id] == true) {
+                                closuresMap[sItem.id] = com.kalpe.app.data.model.ReturnLineClosure(
+                                    nonReturnedQty = (maxAllowed - qty).coerceAtLeast(0.0),
+                                    closedWithoutReturn = true,
+                                    nonReturnReason = nonReturnReasons[sItem.id].orEmpty().trim()
+                                )
+                            }
+                        }
+                        selectedSourceNote?.parsedItems()?.forEach { dItem ->
+                            val rem = remainingForSourceLine(dItem)
+                            if (rem <= 0.0001) return@forEach
+                            if (dItem.isFromSpecialPool()) {
+                                val sItem = specialById[dItem.productId] ?: specialByCode[dItem.sku.trim().uppercase(Locale.ROOT)]
+                                if (sItem != null && closedNonReturnItems[sItem.id] == true && finalSpecialLines.none { it.first.id == sItem.id }) {
+                                    finalSpecialLines.add(sItem to 0.0)
+                                    closuresMap[sItem.id] = com.kalpe.app.data.model.ReturnLineClosure(
+                                        nonReturnedQty = rem,
+                                        closedWithoutReturn = true,
+                                        nonReturnReason = nonReturnReasons[sItem.id].orEmpty().trim()
+                                    )
+                                }
+                            } else {
+                                val prod = resolveSourceProduct(dItem)
+                                if (closedNonReturnItems[prod.id] == true && finalRegularLines.none { it.first.id == prod.id }) {
+                                    finalRegularLines.add(prod to 0.0)
+                                    closuresMap[prod.id] = com.kalpe.app.data.model.ReturnLineClosure(
+                                        nonReturnedQty = rem,
+                                        closedWithoutReturn = true,
+                                        nonReturnReason = nonReturnReasons[prod.id].orEmpty().trim()
+                                    )
+                                }
+                            }
+                        }
+                    }
                     onEmit(
                         if (isSpecial) null else selectedClient,
                         receiverName,
                         carrierName,
                         notes,
-                        lines.toList(),
-                        specialLines.toList(),
+                        finalRegularLines,
+                        finalSpecialLines,
                         noteType,
                         noteScope,
                         serviceType,
@@ -2047,13 +2414,21 @@ private fun EmitDeliveryNoteDialog(
                         specialServiceId,
                         specialServiceCode,
                         selectedSourceNote?.id.orEmpty(),
-                        destinationsMap
+                        destinationsMap,
+                        closuresMap
                     )
                 },
-                enabled = hasClient && receiverName.trim().length >= 2 && (lines.isNotEmpty() || specialLines.isNotEmpty()) && returnOk,
+                enabled = hasClient && receiverName.trim().length >= 2 && hasAnyAction && returnOk,
                 modifier = Modifier.testTag("confirm_emit_delivery_note_button")
             ) {
-                Text(if (isReturn) "Registrar Retorno" else "Emitir y Descontar")
+                Text(
+                    when {
+                        !isReturn -> "Emitir y Descontar"
+                        lines.isEmpty() && specialLines.isEmpty() && activeFullClosuresCount > 0 -> "Registrar Cierre de Nota"
+                        activeFullClosuresCount > 0 || activePartialClosuresCount > 0 -> "Registrar Retorno y Cierre"
+                        else -> "Registrar Retorno"
+                    }
+                )
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
@@ -2148,15 +2523,28 @@ private fun DeliveryReceiptDialog(
                 }
                 HorizontalDivider()
                 items.forEach { item ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.description.ifBlank { item.sku }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                            Text("Código ${item.sku}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.description.ifBlank { item.sku }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                Text("Código ${item.sku}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(
+                                text = if (item.quantity <= 0.0001 && item.closedWithoutReturn) "0 ${item.uom} (Cierre)"
+                                else "${formatQty(item.quantity)} ${item.uom}",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
-                        Text("${formatQty(item.quantity)} ${item.uom}", style = MaterialTheme.typography.labelMedium)
+                        if (item.closedWithoutReturn && item.nonReturnedQty > 0.0001) {
+                            Text(
+                                text = "No retornó (${formatQty(item.nonReturnedQty)} ${item.uom} cerradas) • Motivo: ${item.nonReturnReason.ifBlank { "Cierre definitivo" }}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AmberTertiary
+                            )
+                        }
                     }
                 }
                 HorizontalDivider()

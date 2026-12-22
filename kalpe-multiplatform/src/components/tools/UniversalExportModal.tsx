@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, Printer, Table2, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import type { Company } from '../../lib/types';
-import { exportRowsToCsv, printHtmlDocument, resolveCompanyLogoSrc } from '../../lib/formatters';
+import { exportRowsToCsv, printHtmlDocument, resolveCompanyLogoSrc, saveBinaryFile } from '../../lib/formatters';
 
 export interface UniversalExportDataset {
   id: string;
@@ -91,7 +91,7 @@ export const UniversalExportModal: React.FC<Props> = ({
     onNotify?.(`CSV exportado (${activeDataset.rows.length} registros).`);
   };
 
-  const handleExportExcel = (allSheets: boolean) => {
+  const handleExportExcel = async (allSheets: boolean) => {
     const wb = XLSX.utils.book_new();
     const list = allSheets ? effectiveDatasets : [activeDataset];
     list.forEach((ds, idx) => {
@@ -107,12 +107,20 @@ export const UniversalExportModal: React.FC<Props> = ({
     const outName = allSheets
       ? `${sanitizeFile(fileBaseName)}_COMPLETO_${stamp}.xlsx`
       : `${safeBase}.xlsx`;
-    XLSX.writeFile(wb, outName);
-    onNotify?.(
-      allSheets
-        ? `Libro Excel multi-hoja exportado (${list.length} hojas).`
-        : `Excel exportado (${activeDataset.rows.length} registros).`
+    const ab = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+    const res = await saveBinaryFile(
+      outName,
+      new Uint8Array(ab),
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Libro Excel (.xlsx)'
     );
+    if (res.ok) {
+      onNotify?.(
+        allSheets
+          ? `Libro Excel multi-hoja exportado (${list.length} hojas).`
+          : `Excel exportado (${activeDataset.rows.length} registros).`
+      );
+    }
   };
 
   const handleExportPdf = () => {
@@ -158,10 +166,9 @@ export const UniversalExportModal: React.FC<Props> = ({
       </div>
       <table><thead>${thead}</thead><tbody>${tbody || '<tr><td colspan="99" style="text-align:center;">Sin registros</td></tr>'}</tbody></table>
       <div class="ftr"><span>Generado desde Kalpe ERP — Exportador Universal</span><span>Emitido: ${new Date().toLocaleString('es-VE')}</span></div>
-      <script>window.onload=()=>window.print();</script></body></html>`;
+      </body></html>`;
 
     printHtmlDocument(`${title} — ${activeDataset.label}`, html);
-    onNotify?.('Vista de impresión / PDF corporativo abierta.');
   };
 
   return (
@@ -283,7 +290,7 @@ export const UniversalExportModal: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              onClick={() => handleExportExcel(false)}
+              onClick={() => void handleExportExcel(false)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -292,7 +299,7 @@ export const UniversalExportModal: React.FC<Props> = ({
             {effectiveDatasets.length > 1 && (
               <button
                 type="button"
-                onClick={() => handleExportExcel(true)}
+                onClick={() => void handleExportExcel(true)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5" />

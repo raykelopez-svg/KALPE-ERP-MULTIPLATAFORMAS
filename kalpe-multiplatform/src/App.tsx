@@ -73,6 +73,7 @@ import { AppShell } from './components/AppShell';
 import { QrScannerModal } from './components/tools/QrScannerModal';
 import { ImportCenterModal } from './components/tools/ImportCenterModal';
 import { LegalPrivacyModal } from './components/tools/LegalPrivacyModal';
+import { PrintPreviewModal } from './components/tools/PrintPreviewModal';
 import { SuperAdminModal } from './components/tools/SuperAdminModal';
 import { ModuleErrorBoundary } from './components/tools/ModuleErrorBoundary';
 import {
@@ -82,6 +83,11 @@ import {
 } from './components/tools/PermissionsSignalModal';
 import { DepartmentEfficiencyBanner } from './components/tools/DepartmentKpiComponents';
 import type { DepartmentKpiItem } from './lib/departmentKpis';
+import {
+  subscribeExportFeedback,
+  subscribePrintPreview,
+  type PrintPreviewRequest,
+} from './lib/formatters';
 import { DashboardModule } from './components/modules/DashboardModule';
 import { DeliveryNotesModule } from './components/modules/DeliveryNotesModule';
 import { PurchasesModule } from './components/modules/PurchasesModule';
@@ -189,6 +195,7 @@ export function App() {
   const [connectionLabel, setConnectionLabel] = useState('Red estable');
   const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
   const [firstLaunchPermsPrompt, setFirstLaunchPermsPrompt] = useState(false);
+  const [printPreviewReq, setPrintPreviewReq] = useState<PrintPreviewRequest | null>(null);
 
   const lastLocalCompanySwitchRef = useRef<string | null>(null);
   const prevKnownCompanyIdRef = useRef<string | null>(null);
@@ -209,6 +216,19 @@ export function App() {
     }
     setToast({ msg, tone });
   }, []);
+
+  useEffect(() => {
+    const unsubPrint = subscribePrintPreview((req) => {
+      setPrintPreviewReq(req);
+    });
+    const unsubExport = subscribeExportFeedback((msg, tone) => {
+      notify(msg, tone);
+    });
+    return () => {
+      unsubPrint();
+      unsubExport();
+    };
+  }, [notify]);
 
   const openImport = useCallback((entity: ImportEntityType = 'PRODUCTS') => {
     setImportEntity(entity);
@@ -777,6 +797,11 @@ export function App() {
           onBack={() => setVendorPortalOpen(false)}
           onNotify={notify}
         />
+        <PrintPreviewModal
+          request={printPreviewReq}
+          onClose={() => setPrintPreviewReq(null)}
+          onNotify={notify}
+        />
         {toast && (
           <div
             className={`fixed bottom-5 right-5 z-50 rounded-xl px-4 py-3 text-xs font-bold shadow-xl ${
@@ -1027,6 +1052,12 @@ export function App() {
           setPermissionsModalOpen(false);
           setFirstLaunchPermsPrompt(false);
         }}
+      />
+
+      <PrintPreviewModal
+        request={printPreviewReq}
+        onClose={() => setPrintPreviewReq(null)}
+        onNotify={notify}
       />
 
       {toast && (

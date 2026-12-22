@@ -227,7 +227,7 @@ export const ReceptionModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         <tbody>${bodyRows || '<tr><td colspan="8" style="text-align:center;">Sin novedades registradas</td></tr>'}</tbody>
       </table>
       <div class="sig"><div>Recepcionista / Oficial de Garita</div><div>Supervisión / Administración</div></div>
-      <script>window.onload=()=>window.print();</script></body></html>`;
+      </body></html>`;
     printHtmlDocument(`Bitácora Diaria de Recepción — ${today}`, html);
   };
 

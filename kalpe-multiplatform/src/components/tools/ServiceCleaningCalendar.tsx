@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Company, ServiceCleaningPlan } from '../../lib/types';
-import { todayIso } from '../../lib/formatters';
+import { printHtmlDocument, todayIso } from '../../lib/formatters';
 import { EmptyState, StatusBadge } from '../UiPrimitives';
 
 export type ServiceCalendarViewMode = 'month' | 'week' | 'list';
@@ -183,11 +183,10 @@ export function printServiceCleaningCalendarPdf(
     .join('');
 
   const pct = totalScheduled > 0 ? Math.round((totalDone / totalScheduled) * 100) : 100;
-  const win = window.open('', '_blank', 'width=1080,height=780');
-  if (!win) return;
-  win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"/>
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"/>
     <title>Calendario Limpieza por Servicio — ${periodTitle}</title>
     <style>
+      @page{size:landscape;margin:12mm;}
       body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;font-size:11.5px}
       h1{font-size:18px;margin:0 0 4px}
       .sub{color:#475569;margin-bottom:14px}
@@ -210,8 +209,8 @@ export function printServiceCleaningCalendarPdf(
       <thead><tr><th>Día / Fecha</th><th>Prog.</th><th>Cumpl.</th><th>Detalle de Rutinas por Servicio y Área</th></tr></thead>
       <tbody>${rowsHtml}</tbody>
     </table>
-    <script>window.onload=()=>window.print()</script></body></html>`);
-  win.document.close();
+    </body></html>`;
+  printHtmlDocument(`Calendario Limpieza por Servicio — ${periodTitle}`, html);
 }
 
 interface Props {

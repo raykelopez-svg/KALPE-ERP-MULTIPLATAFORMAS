@@ -15,7 +15,8 @@ env:
   VITE_FIREBASE_DATABASE_ID: ${{ vars.VITE_FIREBASE_DATABASE_ID || 'ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777' }}
   VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
   VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-  VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY: ${{ vars.VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY || '6Ld35ksuAAAAADriQeMdKXKASbkUOoXdR8EfqK_w' }}
+  VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY: ${{ secrets.VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY || vars.VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY || '' }}
+  VITE_FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN || vars.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN || '' }}
 
 jobs:
   build-android:
@@ -137,21 +138,30 @@ jobs:
           node-version: '22'
       - run: npm install
       - run: npm run build
-      - name: Deploy Web & iOS PWA to Firebase Hosting
+      - name: Deploy Web, iOS PWA & Cloud Functions to Firebase
         shell: bash
+        working-directory: .
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           if [ -n "${FIREBASE_SERVICE_ACCOUNT:-}" ]; then
             trap 'rm -f /tmp/fb-sa.json' EXIT
             printf '%s\n' "$FIREBASE_SERVICE_ACCOUNT" > /tmp/fb-sa.json
-            GOOGLE_APPLICATION_CREDENTIALS=/tmp/fb-sa.json npx --yes firebase-tools deploy \
+            export GOOGLE_APPLICATION_CREDENTIALS=/tmp/fb-sa.json
+            if [ -d functions ]; then
+              npm --prefix functions ci && npm --prefix functions run build || true
+              npx --yes firebase-tools deploy \
+                --only functions \
+                --project "${VITE_FIREBASE_PROJECT_ID:-gen-lang-client-0897966859}" \
+                --non-interactive --force || echo "::warning::No se pudieron desplegar Cloud Functions automáticamente (verifica permisos/Blaze en Firebase)."
+            fi
+            npx --yes firebase-tools deploy \
               --only hosting \
-              --config firebase.hosting.json \
+              --config kalpe-multiplatform/firebase.hosting.json \
               --project "${VITE_FIREBASE_PROJECT_ID:-gen-lang-client-0897966859}" \
               --non-interactive
           else
-            echo "::notice::Agrega el secreto FIREBASE_SERVICE_ACCOUNT en GitHub para publicar automáticamente la versión Web/iPhone en https://gen-lang-client-0897966859.web.app"
+            echo "::notice::Agrega el secreto FIREBASE_SERVICE_ACCOUNT en GitHub para publicar automáticamente Web/iPhone y Cloud Functions."
           fi
       - name: Package Web/iOS PWA ZIP
         run: zip -r ../kalpe-web-ios-pwa.zip dist firebase.hosting.json

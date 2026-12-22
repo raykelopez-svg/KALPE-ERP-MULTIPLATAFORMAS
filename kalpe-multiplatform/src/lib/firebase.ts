@@ -38,8 +38,7 @@ export interface KalpeFirebaseConfig {
 
 const RUNTIME_CONFIG_KEY = 'kalpe_firebase_web_config_v1';
 export const KALPE_FUNCTIONS_REGION = 'us-central1';
-const DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY =
-  '6Ld35ksuAAAAADriQeMdKXKASbkUOoXdR8EfqK_w';
+const ANDROID_RECAPTCHA_SITE_KEY = '6Ld35ksuAAAAADriQeMdKXKASbkUOoXdR8EfqK_w';
 
 const autoCfg =
   typeof __KALPE_AUTO_FIREBASE__ !== 'undefined' && __KALPE_AUTO_FIREBASE__
@@ -70,9 +69,10 @@ export const DEFAULT_PROJECT_METADATA = {
   databaseId:
     import.meta.env.VITE_FIREBASE_DATABASE_ID ||
     'ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777',
-  recaptchaSiteKey:
-    import.meta.env.VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY ||
-    DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY,
+  recaptchaSiteKey: (() => {
+    const envKey = String(import.meta.env.VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY || '').trim();
+    return envKey && envKey !== ANDROID_RECAPTCHA_SITE_KEY ? envKey : '';
+  })(),
 };
 
 function sanitizeApiKey(candidate?: string | null): string {
@@ -204,7 +204,7 @@ export function getKalpeFirebase(): {
       cachedApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseOptions);
     }
 
-    // Initialize Firebase App Check (reCAPTCHA Enterprise) aligned with Android APK on ALL platforms (Web, PWA & Windows Desktop)
+    // Initialize Web Firebase App Check only when a genuine Web reCAPTCHA Enterprise key (not Android's) or Debug Token is set
     if (!appCheckAttempted && typeof window !== 'undefined') {
       appCheckAttempted = true;
       try {
@@ -215,7 +215,8 @@ export function getKalpeFirebase(): {
           (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
             debugToken === 'true' ? true : debugToken;
         }
-        const siteKey = config.recaptchaSiteKey?.trim();
+        const rawKey = (config.recaptchaSiteKey || '').trim();
+        const siteKey = rawKey && rawKey !== ANDROID_RECAPTCHA_SITE_KEY ? rawKey : '';
         if (siteKey) {
           cachedAppCheck = initializeAppCheck(cachedApp, {
             provider: new ReCaptchaEnterpriseProvider(siteKey),

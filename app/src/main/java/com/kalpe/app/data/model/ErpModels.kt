@@ -273,7 +273,10 @@ data class ErpLineItem(
     val selectedSupplierName: String = "",
     val saleUnitUsd: Double = 0.0,
     val manualPriceOverride: Boolean = false,
-    val isUncoded: Boolean = false
+    val isUncoded: Boolean = false,
+    val nonReturnedQty: Double = 0.0,
+    val closedWithoutReturn: Boolean = false,
+    val nonReturnReason: String = ""
 ) {
     fun lineTotalUsd(): Double = quantity * unitCostUsd
     fun lineSaleTotalUsd(): Double = quantity * (if (saleUnitUsd > 0.0) saleUnitUsd else unitCostUsd)
@@ -311,6 +314,9 @@ data class ErpLineItem(
         if (saleUnitUsd > 0.0) put("saleUnitUsd", saleUnitUsd)
         if (manualPriceOverride) put("manualPriceOverride", true)
         if (isUncoded) put("isUncoded", true)
+        if (nonReturnedQty > 0.0) put("nonReturnedQty", nonReturnedQty)
+        if (closedWithoutReturn) put("closedWithoutReturn", true)
+        if (nonReturnReason.isNotBlank()) put("nonReturnReason", nonReturnReason.trim().take(240))
     }
 
     companion object {
@@ -350,10 +356,20 @@ data class ErpLineItem(
             selectedSupplierName = raw["selectedSupplierName"] as? String ?: "",
             saleUnitUsd = (raw["saleUnitUsd"] as? Number)?.toDouble() ?: 0.0,
             manualPriceOverride = (raw["manualPriceOverride"] as? Boolean) ?: (raw["manualOverride"] as? Boolean) ?: false,
-            isUncoded = (raw["isUncoded"] as? Boolean) ?: (raw["uncataloged"] as? Boolean) ?: false
+            isUncoded = (raw["isUncoded"] as? Boolean) ?: (raw["uncataloged"] as? Boolean) ?: false,
+            nonReturnedQty = (raw["nonReturnedQty"] as? Number)?.toDouble() ?: 0.0,
+            closedWithoutReturn = (raw["closedWithoutReturn"] as? Boolean) ?: false,
+            nonReturnReason = raw["nonReturnReason"] as? String ?: ""
         )
     }
 }
+
+@Keep
+data class ReturnLineClosure(
+    val nonReturnedQty: Double = 0.0,
+    val closedWithoutReturn: Boolean = false,
+    val nonReturnReason: String = ""
+)
 
 @Keep
 @IgnoreExtraProperties

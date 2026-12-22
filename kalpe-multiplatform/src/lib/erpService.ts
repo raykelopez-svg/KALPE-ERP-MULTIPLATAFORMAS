@@ -1035,8 +1035,22 @@ export async function issueDeliveryNote(
     specialServiceCode?: string;
     specialServiceName?: string;
     assignedWorkers?: AssignedWorkerRef[];
-    items: Array<{ product: Product; quantity: number }>;
-    returnableItems?: Array<{ item: SpecialServiceInventoryItem; quantity: number }>;
+    items: Array<{
+      product: Product;
+      quantity: number;
+      nonReturnedQty?: number;
+      closedWithoutReturn?: boolean;
+      nonReturnReason?: string;
+      itemObservation?: string;
+    }>;
+    returnableItems?: Array<{
+      item: SpecialServiceInventoryItem;
+      quantity: number;
+      nonReturnedQty?: number;
+      closedWithoutReturn?: boolean;
+      nonReturnReason?: string;
+      itemObservation?: string;
+    }>;
   }
 ): Promise<string> {
   const docType = input.noteType === 'RETORNO' ? 'RETURN_NOTE' : 'DELIVERY_NOTE';
@@ -1046,7 +1060,7 @@ export async function issueDeliveryNote(
     atomic?.code || `${defaultPrefix}-${String(company.nextNeNumber || 1).padStart(5, '0')}`;
   const noteId = makeSafeId('ne');
   const docItems: DocumentLineItem[] = [
-    ...input.items.map(({ product, quantity }) => ({
+    ...input.items.map(({ product, quantity, nonReturnedQty, closedWithoutReturn, nonReturnReason, itemObservation }) => ({
       productId: product.id,
       sku: product.sku,
       description: product.description,
@@ -1055,8 +1069,12 @@ export async function issueDeliveryNote(
       unitCostUsd: product.averageCostUsd,
       ivaPercent: product.ivaPercent,
       inventorySource: 'PRINCIPAL',
+      ...(itemObservation?.trim() ? { itemObservation: itemObservation.trim().slice(0, 240) } : {}),
+      ...(nonReturnedQty && nonReturnedQty > 0 ? { nonReturnedQty: Number(nonReturnedQty.toFixed(2)) } : {}),
+      ...(closedWithoutReturn ? { closedWithoutReturn: true } : {}),
+      ...(nonReturnReason?.trim() ? { nonReturnReason: nonReturnReason.trim().slice(0, 240) } : {}),
     })),
-    ...(input.returnableItems || []).map(({ item, quantity }) => ({
+    ...(input.returnableItems || []).map(({ item, quantity, nonReturnedQty, closedWithoutReturn, nonReturnReason, itemObservation }) => ({
       productId: item.id,
       sku: item.code,
       description: item.name,
@@ -1065,6 +1083,10 @@ export async function issueDeliveryNote(
       unitCostUsd: item.unitValueUsd || 0,
       ivaPercent: 0,
       inventorySource: 'RETORNABLE',
+      ...(itemObservation?.trim() ? { itemObservation: itemObservation.trim().slice(0, 240) } : {}),
+      ...(nonReturnedQty && nonReturnedQty > 0 ? { nonReturnedQty: Number(nonReturnedQty.toFixed(2)) } : {}),
+      ...(closedWithoutReturn ? { closedWithoutReturn: true } : {}),
+      ...(nonReturnReason?.trim() ? { nonReturnReason: nonReturnReason.trim().slice(0, 240) } : {}),
     })),
   ];
   const totalUsd = Number(
@@ -1111,6 +1133,7 @@ export async function issueDeliveryNote(
   });
 
   for (const { product, quantity } of input.items) {
+    if (quantity <= 0.0001) continue;
     const nextStock =
       input.noteType === 'RETORNO'
         ? Number((product.currentStock + quantity).toFixed(2))
@@ -1137,6 +1160,7 @@ export async function issueDeliveryNote(
   }
 
   for (const { item, quantity } of input.returnableItems || []) {
+    if (quantity <= 0.0001) continue;
     const nextAvail =
       input.noteType === 'RETORNO'
         ? Math.min(item.totalQuantity, Number((item.availableQuantity + quantity).toFixed(2)))
@@ -1207,6 +1231,7 @@ export async function voidDeliveryNote(
     updatedAt: serverTimestamp(),
   });
   for (const item of note.items) {
+    if (item.quantity <= 0.0001) continue;
     const prod = products.find((p) => p.id === item.productId);
     if (!prod) continue;
     const restored =
@@ -1255,6 +1280,7 @@ export async function deleteDeliveryNoteGerencia(
 
   if (note.status === 'EMITIDA') {
     for (const item of note.items || []) {
+      if (item.quantity <= 0.0001) continue;
       const prod = products.find((p) => p.id === item.productId || (item.sku && p.sku.toUpperCase() === item.sku.toUpperCase()));
       if (!prod) continue;
       const restored =

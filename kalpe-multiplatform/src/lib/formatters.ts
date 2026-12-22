@@ -811,14 +811,104 @@ export function exportRowsToCsv(
   downloadTextFile(filename, '\uFEFF' + csv, 'text/csv;charset=utf-8;');
 }
 
+type ExportFeedbackListener = (msg: string, tone: 'success' | 'error') => void;
+const exportFeedbackListeners = new Set<ExportFeedbackListener>();
+
+export function subscribeExportFeedback(listener: ExportFeedbackListener): () => void {
+  exportFeedbackListeners.add(listener);
+  return () => {
+    exportFeedbackListeners.delete(listener);
+  };
+}
+
+function emitExportFeedback(msg: string, tone: 'success' | 'error' = 'success'): void {
+  exportFeedbackListeners.forEach((fn) => {
+    try {
+      fn(msg, tone);
+    } catch {
+      // ignore listener error
+    }
+  });
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...sub);
+  }
+  return btoa(binary);
+}
+
+export async function saveBinaryFile(
+  filename: string,
+  bytes: Uint8Array,
+  mime = 'application/octet-stream',
+  filterName = 'Archivo'
+): Promise<{ ok: boolean; canceled?: boolean; filePath?: string }> {
+  const desktopSave = typeof window !== 'undefined' ? window.kalpeDesktop?.saveFile : undefined;
+  if (desktopSave) {
+    try {
+      const ext = filename.includes('.') ? filename.split('.').pop()?.toLowerCase() || '' : '';
+      const res = await desktopSave({
+        defaultFileName: filename,
+        base64Data: uint8ToBase64(bytes),
+        filters: ext ? [{ name: filterName, extensions: [ext] }] : undefined,
+      });
+      if (res?.ok && !res.canceled) {
+        emitExportFeedback(`Archivo guardado: ${filename}`, 'success');
+        return { ok: true, filePath: res.filePath };
+      }
+      if (res?.canceled) {
+        emitExportFeedback('Guardado cancelado.', 'success');
+        return { ok: false, canceled: true };
+      }
+    } catch {
+      // fall through to browser download
+    }
+  }
+
+  try {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy.buffer], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener';
+    a.style.position = 'fixed';
+    a.style.left = '-9999px';
+    a.style.top = '-9999px';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      try {
+        if (a.parentNode) a.parentNode.removeChild(a);
+      } catch {
+        // ignore
+      }
+      URL.revokeObjectURL(url);
+    }, 10000);
+    return { ok: true };
+  } catch (err) {
+    emitExportFeedback(
+      err instanceof Error ? `No se pudo descargar ${filename}: ${err.message}` : `No se pudo descargar ${filename}.`,
+      'error'
+    );
+    return { ok: false };
+  }
+}
+
 export function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8;'): void {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  const bytes = new TextEncoder().encode(content);
+  const filterName = filename.toLowerCase().endsWith('.csv')
+    ? 'Archivo CSV'
+    : filename.toLowerCase().endsWith('.txt')
+      ? 'Archivo TXT'
+      : 'Documento';
+  void saveBinaryFile(filename, bytes, mime, filterName);
 }
 
 /**
@@ -1048,7 +1138,37 @@ export function wrapDocumentHtml(
   `;
 }
 
-export function printHtmlDocument(title: string, bodyHtml: string): void {
+export interface PrintPreviewRequest {
+  id: number;
+  title: string;
+  defaultFileName: string;
+  fullHtml: string;
+  isLandscape: boolean;
+}
+
+type PrintPreviewListener = (req: PrintPreviewRequest) => void;
+const printPreviewListeners = new Set<PrintPreviewListener>();
+let nextPrintPreviewId = 1;
+
+export function subscribePrintPreview(listener: PrintPreviewListener): () => void {
+  printPreviewListeners.add(listener);
+  return () => {
+    printPreviewListeners.delete(listener);
+  };
+}
+
+function sanitizePdfFileName(title: string): string {
+  const base = title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 72);
+  return `${base || 'Documento_Kalpe'}_${todayIso().replace(/-/g, '')}.pdf`;
+}
+
+export function buildPrintableHtmlDocument(title: string, bodyHtml: string): string {
   const safeTitle = title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const trimmed = bodyHtml.trimStart();
   const isFullDoc = /^<!doctype\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed);
@@ -1071,36 +1191,77 @@ export function printHtmlDocument(title: string, bodyHtml: string): void {
   <body>${bodyHtml}</body>
   </html>`;
 
-  const cleanForElectron = fullHtml.replace(
-    /<script>\s*window\.onload\s*=\s*\(\)\s*=>\s*\{?\s*window\.print\(\);?\s*\}?;?\s*<\/script>/gi,
+  return fullHtml.replace(
+    /<script[^>]*>[\s\S]*?window\.print\(\)[\s\S]*?<\/script>/gi,
     ''
   );
+}
 
-  // 1. Native Windows/macOS Desktop Electron print/PDF bridge (zero popup blocking, full logo/table support)
+export async function printHtmlDirect(title: string, cleanFullHtml: string): Promise<{ ok: boolean; reason?: string }> {
   if (typeof window !== 'undefined' && window.kalpeDesktop?.printHtml) {
-    void window.kalpeDesktop.printHtml(title, cleanForElectron).then((res) => {
-      if (!res?.ok) {
-        printViaHiddenIframe(cleanForElectron);
+    try {
+      const res = await window.kalpeDesktop.printHtml(title, cleanFullHtml);
+      if (res?.ok) return { ok: true };
+    } catch {
+      // fall through to iframe print
+    }
+  }
+  printViaHiddenIframe(cleanFullHtml);
+  return { ok: true };
+}
+
+export async function savePdfDocument(
+  title: string,
+  defaultFileName: string,
+  cleanFullHtml: string,
+  isLandscape = false
+): Promise<{ ok: boolean; canceled?: boolean; usedPrintDialog?: boolean; filePath?: string; reason?: string }> {
+  if (typeof window !== 'undefined' && window.kalpeDesktop?.savePdf) {
+    try {
+      const res = await window.kalpeDesktop.savePdf({
+        title,
+        defaultFileName,
+        html: cleanFullHtml,
+        landscape: isLandscape,
+      });
+      if (res?.ok && !res.canceled) {
+        return { ok: true, filePath: res.filePath };
       }
-    }).catch(() => {
-      printViaHiddenIframe(cleanForElectron);
+      if (res?.canceled) {
+        return { ok: false, canceled: true };
+      }
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : 'Error generando PDF' };
+    }
+  }
+  // Web / PWA / Mobile Safari: trigger clean print-to-PDF sheet
+  await printHtmlDirect(title, cleanFullHtml);
+  return { ok: true, usedPrintDialog: true };
+}
+
+export function printHtmlDocument(title: string, bodyHtml: string): void {
+  const cleanFullHtml = buildPrintableHtmlDocument(title, bodyHtml);
+  const isLandscape = /@page\s*\{[^}]*size\s*:\s*landscape/i.test(cleanFullHtml);
+
+  if (printPreviewListeners.size > 0) {
+    const req: PrintPreviewRequest = {
+      id: nextPrintPreviewId++,
+      title,
+      defaultFileName: sanitizePdfFileName(title),
+      fullHtml: cleanFullHtml,
+      isLandscape,
+    };
+    printPreviewListeners.forEach((fn) => {
+      try {
+        fn(req);
+      } catch {
+        // ignore
+      }
     });
     return;
   }
 
-  // 2. Web / PWA: open print window with hidden-iframe fallback if popups are blocked
-  const win = window.open('', '_blank', 'width=960,height=780');
-  if (!win) {
-    printViaHiddenIframe(cleanForElectron);
-    return;
-  }
-  const hasOnloadPrint = /window\.print\(\)/i.test(fullHtml);
-  win.document.write(
-    hasOnloadPrint
-      ? fullHtml
-      : fullHtml.replace('</body>', '<script>window.onload = () => { window.print(); };</script></body>')
-  );
-  win.document.close();
+  void printHtmlDirect(title, cleanFullHtml);
 }
 
 function printViaHiddenIframe(fullHtml: string): void {
@@ -1131,8 +1292,8 @@ function printViaHiddenIframe(fullHtml: string): void {
     }
     setTimeout(() => {
       if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-    }, 4000);
-  }, 300);
+    }, 6000);
+  }, 120);
 }
 
 function openPrintWindow(title: string, bodyHtml: string): void {
@@ -1152,17 +1313,29 @@ export function printDeliveryNoteDocument(
       ? 'SERVICIO_ESPECIAL'
       : 'NOTA_ENTREGA';
   const tpl = resolveTemplate(templates, company, typeKey);
+  const closedNonReturnUnits = note.items.reduce(
+    (sum, item) => sum + (item.closedWithoutReturn ? Number(item.nonReturnedQty || 0) : 0),
+    0
+  );
   const rowsHtml = note.items
-    .map(
-      (item, idx) => `
+    .map((item, idx) => {
+      const isPureClosure = item.quantity <= 0.0001 && Boolean(item.closedWithoutReturn);
+      const qtyText = isPureClosure
+        ? `0 ${item.uom || ''} (Cierre)`
+        : `${formatQty(item.quantity)} ${item.uom || ''}`;
+      const closureNote =
+        item.closedWithoutReturn && Number(item.nonReturnedQty || 0) > 0.0001
+          ? `<div style="margin-top:3px;font-size:0.86em;color:#B45309;font-weight:600;">NO RETORNÓ (${formatQty(Number(item.nonReturnedQty || 0))} ${item.uom || ''} cerradas) — Motivo: ${item.nonReturnReason || 'Cierre definitivo'}</div>`
+          : '';
+      return `
       <tr>
         <td>${idx + 1}</td>
         ${tpl.showCodes ? `<td style="font-family:monospace;">${item.sku || '—'}</td>` : ''}
-        <td>${item.description}</td>
-        <td class="right">${formatQty(item.quantity)} ${item.uom || ''}</td>
+        <td>${item.description}${closureNote}</td>
+        <td class="right">${qtyText}</td>
         ${tpl.showPrices ? `<td class="right">${formatUsd(item.unitCostUsd)}</td><td class="right">${formatUsd(item.quantity * item.unitCostUsd)}</td>` : ''}
-      </tr>`
-    )
+      </tr>`;
+    })
     .join('');
 
   const tableHtml = `
@@ -1174,9 +1347,12 @@ export function printDeliveryNoteDocument(
 
   const totalsHtml = tpl.showPrices
     ? `<div style="margin-top:14px;text-align:right;">
+        ${closedNonReturnUnits > 0.0001 ? `<div style="color:#B45309;font-size:0.9em;font-weight:700;margin-bottom:4px;">CERRADAS SIN RETORNO: ${formatQty(closedNonReturnUnits)}</div>` : ''}
         <div><strong>Total USD:</strong> <span style="font-family:monospace;font-size:1.15em;">${formatUsd(note.totalUsd)}</span></div>
         <div style="color:#4B5563;font-size:0.9em;">Equivalente BCV: ${formatBs(note.totalUsd, note.bcvRateAtIssue || bcvRate)}</div>
       </div>`
+    : closedNonReturnUnits > 0.0001
+    ? `<div style="margin-top:14px;text-align:right;color:#B45309;font-size:0.9em;font-weight:700;">CERRADAS SIN RETORNO: ${formatQty(closedNonReturnUnits)}</div>`
     : '';
 
   const html = wrapDocumentHtml(
@@ -2081,7 +2257,14 @@ export function exportMultiSheetXlsx(filename: string, sheets: ExportPreviewShee
     const safeName = s.sheetName.replace(/[:\\/?*\[\]]/g, '_').slice(0, 31) || 'Hoja';
     XLSX.utils.book_append_sheet(wb, ws, safeName);
   }
-  XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
+  const outName = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`;
+  const ab = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+  void saveBinaryFile(
+    outName,
+    new Uint8Array(ab),
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'Libro Excel'
+  );
 }
 
 export function exportInventoryXlsx(

@@ -2621,7 +2621,8 @@ class ErpViewModel(
         specialServiceCode: String = "",
         linkedSourceNoteId: String = "",
         specialPoolItems: List<Pair<SpecialServiceInventoryItem, Double>> = emptyList(),
-        returnDestinations: Map<String, Pair<String, String>> = emptyMap()
+        returnDestinations: Map<String, Pair<String, String>> = emptyMap(),
+        returnClosures: Map<String, com.kalpe.app.data.model.ReturnLineClosure> = emptyMap()
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -2648,20 +2649,24 @@ class ErpViewModel(
             if (noteType == DeliveryNoteType.RETORNO && linkedSourceNoteId.isNotBlank() && currentSnap != null) {
                 val srcNote = currentSnap.deliveryNotes.firstOrNull { it.id == linkedSourceNoteId }
                 if (srcNote != null) {
-                    val prevReturned = currentSnap.deliveryNotes
+                    val prevAccounted = currentSnap.deliveryNotes
                         .filter { !it.voided() && it.isReturnNote() && (it.linkedSourceNoteId == srcNote.id || it.referenceNoteCode.equals(srcNote.controlNumber, ignoreCase = true)) }
                         .flatMap { it.parsedItems() }
                         .groupBy { "${it.inventorySource}:${it.productId.ifBlank { it.sku }}" }
-                        .mapValues { (_, list) -> list.sumOf { it.quantity } }
+                        .mapValues { (_, list) ->
+                            list.sumOf { it.quantity + (if (it.closedWithoutReturn) it.nonReturnedQty else 0.0) }
+                        }
                     val dispatchedByKey = srcNote.parsedItems()
                         .groupBy { "${it.inventorySource}:${it.productId.ifBlank { it.sku }}" }
                         .mapValues { (_, list) -> list.sumOf { it.quantity } }
                     for ((prod, qty) in items) {
                         val key = "MAIN:${prod.id}"
                         val disp = dispatchedByKey[key] ?: dispatchedByKey["MAIN:${prod.sku}"] ?: continue
-                        val prev = prevReturned[key] ?: prevReturned["MAIN:${prod.sku}"] ?: 0.0
-                        if (qty + prev > disp + 0.0001) {
-                            _snackbarMessage.value = "Candado anti-doble retorno: ${prod.description} solo tiene ${(disp - prev).coerceAtLeast(0.0)} ${prod.uom} pendientes de retorno."
+                        val prev = prevAccounted[key] ?: prevAccounted["MAIN:${prod.sku}"] ?: 0.0
+                        val closure = returnClosures[prod.id] ?: returnClosures[prod.sku]
+                        val closedNow = if (closure?.closedWithoutReturn == true) closure.nonReturnedQty else 0.0
+                        if (qty + closedNow + prev > disp + 0.0001) {
+                            _snackbarMessage.value = "Candado anti-doble retorno: ${prod.description} solo tiene ${(disp - prev).coerceAtLeast(0.0)} ${prod.uom} pendientes."
                             _isBusy.value = false
                             return@launch
                         }
@@ -2669,9 +2674,11 @@ class ErpViewModel(
                     for ((sItem, qty) in specialPoolItems) {
                         val key = "SPECIAL_POOL:${sItem.id}"
                         val disp = dispatchedByKey[key] ?: dispatchedByKey["SPECIAL_POOL:${sItem.code}"] ?: continue
-                        val prev = prevReturned[key] ?: prevReturned["SPECIAL_POOL:${sItem.code}"] ?: 0.0
-                        if (qty + prev > disp + 0.0001) {
-                            _snackbarMessage.value = "Candado anti-doble retorno: ${sItem.name} solo tiene ${(disp - prev).coerceAtLeast(0.0)} ${sItem.uom} pendientes de retorno."
+                        val prev = prevAccounted[key] ?: prevAccounted["SPECIAL_POOL:${sItem.code}"] ?: 0.0
+                        val closure = returnClosures[sItem.id] ?: returnClosures[sItem.code]
+                        val closedNow = if (closure?.closedWithoutReturn == true) closure.nonReturnedQty else 0.0
+                        if (qty + closedNow + prev > disp + 0.0001) {
+                            _snackbarMessage.value = "Candado anti-doble retorno: ${sItem.name} solo tiene ${(disp - prev).coerceAtLeast(0.0)} ${sItem.uom} pendientes."
                             _isBusy.value = false
                             return@launch
                         }
@@ -2704,7 +2711,8 @@ class ErpViewModel(
                 specialPoolItems = specialPoolItems,
                 returnDestinations = returnDestinations,
                 allProductsById = productsById,
-                allSpecialInventoryById = specialById
+                allSpecialInventoryById = specialById,
+                returnClosures = returnClosures
             ).onSuccess { ctrl ->
                 if (specialServiceId.isNotBlank()) {
                     erpRepository.appendSpecialServiceDispatchedOrReturned(

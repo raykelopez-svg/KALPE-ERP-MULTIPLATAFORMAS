@@ -553,12 +553,8 @@ fun QuoterPanel(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
-                                onClick = {
-                                    val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                                    val slug = (company?.shortName ?: "EMPRESA").replace(" ", "_")
-                                    saveExecutivePdfLauncher.launch("Cotizacion_General_${slug}_$stamp.pdf")
-                                },
-                                enabled = company != null,
+                                onClick = { showQuotePdfPreview = true },
+                                enabled = company != null && draftLines.isNotEmpty(),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -566,38 +562,8 @@ fun QuoterPanel(
                                 Text("Guardar PDF")
                             }
                             OutlinedButton(
-                                onClick = {
-                                    if (company != null) {
-                                        runCatching {
-                                            val aiOpt = (quoteAiState as? QuoteAiState.Success)?.optimization
-                                            val bytes = QuoteExecutivePdfGenerator.buildManagementQuotationPdf(
-                                                context = context,
-                                                company = company,
-                                                batchTitle = batchTitle.ifBlank { batchMode.label },
-                                                requesterName = requesterName,
-                                                mode = batchMode,
-                                                lines = draftLines,
-                                                plans = corridorPlans,
-                                                allSuppliers = snapshot.suppliers,
-                                                allPrices = snapshot.supplierPrices,
-                                                bcvRate = bcv,
-                                                aiOptimization = aiOpt,
-                                                overrides = savedQuoteTemplate?.toOverrides()
-                                            )
-                                            val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                                            val slug = company.shortName.replace(" ", "_")
-                                            ErpPdfGenerator.sharePdf(
-                                                context = context,
-                                                fileName = "Cotizacion_General_${slug}_$stamp.pdf",
-                                                pdfBytes = bytes,
-                                                subject = "Cotización General Gerencia — ${company.shortName}"
-                                            )
-                                        }.onFailure { err ->
-                                            onNotify(err.localizedMessage ?: "No se pudo compartir el PDF Gerencial.")
-                                        }
-                                    }
-                                },
-                                enabled = company != null,
+                                onClick = { showQuotePdfPreview = true },
+                                enabled = company != null && draftLines.isNotEmpty(),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("share_management_quote_pdf_button")

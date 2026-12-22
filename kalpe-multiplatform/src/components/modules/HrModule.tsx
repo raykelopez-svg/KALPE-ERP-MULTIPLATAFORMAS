@@ -282,7 +282,7 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, 
         <tbody>${rowsHtml}</tbody>
       </table>
       <div class="tot">Total Neto Sede: ${formatUsd(totalUsd)} · ${formatBs(totalUsd, bcvRate)}</div>
-      <script>window.onload=()=>window.print();</script></body></html>`;
+      </body></html>`;
     printHtmlDocument(`Planilla Resumen — ${sede}`, html);
   };
 

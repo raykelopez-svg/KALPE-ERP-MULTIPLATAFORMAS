@@ -813,8 +813,13 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
               <button
                 type="button"
                 onClick={() => {
+                  const eligibleCount = seniatAp.filter((i) => i.status !== 'ANULADA' && i.withholdingUsd > 0).length;
+                  if (eligibleCount === 0) {
+                    onNotify(`No hay facturas con retención IVA > 0 en el período ${seniatMonth}.`, 'error');
+                    return;
+                  }
                   exportSeniatRetencionTxt(company, seniatAp, seniatMonth, bcvRate);
-                  onNotify(`Archivo TXT Providencia 0049 generado (${seniatAp.length} facturas).`);
+                  onNotify(`Archivo TXT Providencia 0049 generado (${eligibleCount} comprobantes).`);
                 }}
                 className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk"
               >
@@ -823,9 +828,15 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
               <button
                 type="button"
                 onClick={() => {
+                  if (seniatAp.length === 0 && seniatAr.length === 0) {
+                    onNotify(`Sin facturas registradas en Compras ni Ventas para el período ${seniatMonth}.`, 'error');
+                    return;
+                  }
                   exportSeniatBooksCsv('COMPRA', company, seniatAp, seniatAr, bcvRate);
-                  exportSeniatBooksCsv('VENTA', company, seniatAp, seniatAr, bcvRate);
-                  onNotify('Libros de Compras y Ventas SENIAT descargados.');
+                  window.setTimeout(() => {
+                    exportSeniatBooksCsv('VENTA', company, seniatAp, seniatAr, bcvRate);
+                  }, 500);
+                  onNotify('Exportando Libros de Compras y Ventas SENIAT (.csv).');
                 }}
                 className="flex items-center gap-1.5 rounded-xl bg-kalpe-emerald px-4 py-2 font-bold text-white"
               >
@@ -1209,7 +1220,14 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
               <span>Archivo TXT Providencia 0049 ({seniatTxtLines.length} registros)</span>
               <button
                 type="button"
-                onClick={() => { exportSeniatRetencionTxt(company, seniatAp, seniatMonth, bcvRate); onNotify('TXT descargado.'); }}
+                onClick={() => {
+                  if (seniatTxtLines.length === 0) {
+                    onNotify(`No hay facturas con retención IVA > 0 en el período ${seniatMonth}.`, 'error');
+                    return;
+                  }
+                  exportSeniatRetencionTxt(company, seniatAp, seniatMonth, bcvRate);
+                  onNotify(`Archivo TXT descargado (${seniatTxtLines.length} líneas).`);
+                }}
                 className="rounded-lg bg-kalpe-primary px-3 py-1 text-[11px] font-bold text-kalpe-primaryInk"
               >
                 Descargar TXT

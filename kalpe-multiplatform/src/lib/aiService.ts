@@ -1,4 +1,5 @@
 import { getAI, getGenerativeModel, GoogleAIBackend, type Part } from 'firebase/ai';
+import { httpsCallable } from 'firebase/functions';
 import * as XLSX from 'xlsx';
 import { getKalpeFirebase } from './firebase';
 import type {
@@ -162,10 +163,107 @@ function isTransientAiFailure(err: unknown): boolean {
   );
 }
 
+function shouldFallbackToCloudProxy(err: unknown): boolean {
+  const raw = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    raw.includes('app-check') ||
+    raw.includes('appcheck') ||
+    raw.includes('recaptcha') ||
+    raw.includes('unauthorized') ||
+    raw.includes('401') ||
+    raw.includes('403') ||
+    raw.includes('unauthenticated') ||
+    raw.includes('permission-denied') ||
+    raw.includes('api_key') ||
+    raw.includes('api key') ||
+    raw.includes('referer') ||
+    raw.includes('blocked') ||
+    raw.includes('no-app-id') ||
+    raw.includes('appid')
+  );
+}
+
+interface ProxyPartPayload {
+  text?: string;
+  inlineData?: { mimeType: string; data: string };
+}
+
+function normalizePartsForProxy(parts: string | Array<string | Part>): ProxyPartPayload[] {
+  const arr = Array.isArray(parts) ? parts : [parts];
+  const out: ProxyPartPayload[] = [];
+  for (const p of arr) {
+    if (typeof p === 'string') {
+      if (p.trim()) out.push({ text: p });
+    } else if (p && typeof p === 'object') {
+      if ('inlineData' in p && p.inlineData?.data && p.inlineData?.mimeType) {
+        out.push({
+          inlineData: {
+            mimeType: p.inlineData.mimeType,
+            data: p.inlineData.data,
+          },
+        });
+      } else if ('text' in p && typeof p.text === 'string' && p.text.trim()) {
+        out.push({ text: p.text });
+      }
+    }
+  }
+  return out;
+}
+
+async function callKalpeAiProxy(params: {
+  model: string;
+  systemInstruction: string;
+  parts: string | Array<string | Part>;
+  responseMimeType?: string;
+  maxOutputTokens: number;
+}): Promise<string> {
+  const fb = getKalpeFirebase();
+  if (!fb) {
+    throw new Error('Firebase no está inicializado para ejecutar Asesoría IA.');
+  }
+  if (!fb.auth.currentUser) {
+    throw new Error('Debes iniciar sesión con Google para consultar al Asesor IA.');
+  }
+  const fn = httpsCallable<
+    {
+      model: string;
+      systemInstruction: string;
+      parts: ProxyPartPayload[];
+      responseMimeType?: string;
+      maxOutputTokens: number;
+    },
+    { text?: string; model?: string; provider?: string }
+  >(fb.functions, 'kalpeAiProxy', { timeout: 120_000 });
+
+  const res = await fn({
+    model: params.model,
+    systemInstruction: params.systemInstruction,
+    parts: normalizePartsForProxy(params.parts),
+    responseMimeType: params.responseMimeType,
+    maxOutputTokens: params.maxOutputTokens,
+  });
+  const text = String(res.data?.text || '').trim();
+  if (!text) {
+    throw new Error('El servidor IA devolvió una respuesta vacía. Intenta nuevamente.');
+  }
+  return text;
+}
+
 function formatAiError(err: unknown): Error {
   const raw = err instanceof Error ? err.message : String(err || '');
+  const code = String((err as { code?: string })?.code || '').toLowerCase();
   const lower = raw.toLowerCase();
-  const shortDetail = raw.length > 180 ? `${raw.slice(0, 180)}…` : raw;
+  const shortDetail = raw.length > 220 ? `${raw.slice(0, 220)}…` : raw;
+
+  if (code.includes('not-found') || lower.includes('not-found') || lower.includes('cors')) {
+    return new Error(
+      'No se pudo conectar con la IA en Firebase AI Logic (plan Spark gratuito). ' +
+        'Verifica en Firebase Console → App Check → Apps → Web que tu clave reCAPTCHA Enterprise Web esté vinculada y que localhost esté permitido.'
+    );
+  }
+  if (lower.includes('aiplatform.googleapis.com') || lower.includes('gemini_api_key')) {
+    return new Error(raw);
+  }
   if (lower.includes('appid') || lower.includes('app-id') || lower.includes('no-app-id')) {
     return new Error(
       'Falta configurar el Web App ID de Firebase (VITE_FIREBASE_APP_ID) para activar el Asesor IA en Windows.'
@@ -173,18 +271,19 @@ function formatAiError(err: unknown): Error {
   }
   if (lower.includes('api_key') || lower.includes('api key') || lower.includes('referer') || lower.includes('blocked')) {
     return new Error(
-      `La clave Web de Firebase bloqueó la llamada desde escritorio. Verifica que VITE_FIREBASE_API_KEY permita la API Firebase AI Logic. (${shortDetail})`
+      `La clave Web de Firebase bloqueó la llamada desde escritorio. (${shortDetail})`
     );
   }
-  if (lower.includes('app-check') || lower.includes('appcheck') || lower.includes('401') || lower.includes('403')) {
+  if (lower.includes('app-check') || lower.includes('appcheck') || lower.includes('recaptcha') || lower.includes('401') || lower.includes('403')) {
     return new Error(
-      `Firebase AI Logic rechazó la verificación en este equipo (${shortDetail}). Si estás en Windows local y persiste, abre la versión Web segura (gen-lang-client-0897966859.web.app) o verifica que localhost esté habilitado en reCAPTCHA Enterprise.`
+      `Firebase AI Logic rechazó App Check en este equipo (${shortDetail}). ` +
+        'En Firebase Console (gratis en plan Spark) → App Check: vincula la clave reCAPTCHA Web a tu App Web y verifica en «APIs → Firebase AI Logic» si está en modo Sin aplicar (Unenforced) o agrega localhost en Google Cloud reCAPTCHA.'
     );
   }
   if (lower.includes('quota') || lower.includes('429') || lower.includes('resource_exhausted')) {
     return new Error('El Asesor IA alcanzó temporalmente el límite de consultas. Espera unos segundos e intenta de nuevo.');
   }
-  if (lower.includes('timeout')) {
+  if (lower.includes('timeout') || lower.includes('deadline-exceeded')) {
     return new Error('El Asesor IA tardó demasiado en responder. Intenta de nuevo o reduce el tamaño del archivo adjunto.');
   }
   if (lower.includes('network') || lower.includes('failed to fetch') || lower.includes('offline')) {
@@ -193,20 +292,18 @@ function formatAiError(err: unknown): Error {
   return new Error(raw || 'No se pudo obtener respuesta de Gemini IA.');
 }
 
-function requireAi() {
+function tryRequireDirectAi() {
   const fb = getKalpeFirebase();
   if (!fb) {
     throw new Error('Firebase no está inicializado para ejecutar Asesoría IA.');
   }
   if (!fb.app.options.appId) {
-    throw new Error(
-      'Falta el Web App ID de Firebase (VITE_FIREBASE_APP_ID) en este ejecutable de Windows para conectar con Gemini IA.'
-    );
+    return null;
   }
   try {
     return getAI(fb.app, { backend: new GoogleAIBackend() });
-  } catch (err) {
-    throw formatAiError(err);
+  } catch {
+    return null;
   }
 }
 
@@ -235,7 +332,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 async function runWithFallback<T>(
-  runner: (spec: AiModelSpec) => Promise<T>
+  runner: (spec: AiModelSpec) => Promise<T>,
+  proxyFallback?: () => Promise<T>
 ): Promise<T> {
   let lastError: unknown;
   for (let idx = 0; idx < AI_MODELS.length; idx++) {
@@ -244,7 +342,18 @@ async function runWithFallback<T>(
       return await withTimeout(runner(spec), spec.timeoutMs);
     } catch (err) {
       lastError = err;
-      // Only fail over on transient availability / timeout / 404 errors; surface auth/AppCheck/400 immediately
+      if (proxyFallback && shouldFallbackToCloudProxy(err)) {
+        try {
+          return await proxyFallback();
+        } catch (proxyErr) {
+          const pCode = String((proxyErr as { code?: string })?.code || '').toLowerCase();
+          const pMsg = (proxyErr instanceof Error ? proxyErr.message : String(proxyErr || '')).toLowerCase();
+          if (pCode.includes('not-found') || pMsg.includes('not-found') || pMsg.includes('cors')) {
+            throw formatAiError(err);
+          }
+          throw formatAiError(proxyErr);
+        }
+      }
       if (idx < AI_MODELS.length - 1 && isTransientAiFailure(err)) {
         continue;
       }
@@ -333,7 +442,7 @@ export async function streamExecutiveBriefing(input: {
   attachedDocument?: AttachedAiDocument | null;
   onChunk: (accumulatedText: string) => void;
 }): Promise<string> {
-  const ai = requireAi();
+  const ai = tryRequireDirectAi();
   const {
     company,
     products,
@@ -483,6 +592,25 @@ ${pendingList}${textDocSection}`;
   }
   parts.push(fullPromptText);
 
+  const proxyExec = async (): Promise<string> => {
+    const text = await callKalpeAiProxy({
+      model: 'gemini-2.5-flash',
+      systemInstruction: EXECUTIVE_SYSTEM_PROMPT,
+      parts,
+      maxOutputTokens: 6144,
+    });
+    onChunk(text);
+    return text;
+  };
+
+  if (!ai) {
+    try {
+      return await proxyExec();
+    } catch (err) {
+      throw formatAiError(err);
+    }
+  }
+
   return runWithFallback(async (spec) => {
     const model = getGenerativeModel(ai, {
       model: spec.model,
@@ -502,7 +630,7 @@ ${pendingList}${textDocSection}`;
       throw new Error('El Asesor IA no devolvió texto. Intenta nuevamente.');
     }
     return accumulated;
-  });
+  }, proxyExec);
 }
 
 export async function analyzePurchaseRequestWithAi(input: {
@@ -512,7 +640,7 @@ export async function analyzePurchaseRequestWithAi(input: {
   products: Product[];
   bcvRate: number;
 }): Promise<AiPurchaseDecision> {
-  const ai = requireAi();
+  const ai = tryRequireDirectAi();
   const { company, request, suppliers, products, bcvRate } = input;
   const prodById = new Map(products.map((p) => [p.id, p]));
 
@@ -560,18 +688,31 @@ Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
   "riskAlerts": ["string"]
 }`;
 
-  const rawJson = await runWithFallback(async (spec) => {
-    const model = getGenerativeModel(ai, {
-      model: spec.model,
+  const proxyPurchase = () =>
+    callKalpeAiProxy({
+      model: 'gemini-2.5-flash',
       systemInstruction: PROCUREMENT_SYSTEM_PROMPT,
-      generationConfig: buildGenerationConfig(spec, {
-        responseMimeType: 'application/json',
-        maxOutputTokens: 4096,
-      }),
+      parts: prompt,
+      responseMimeType: 'application/json',
+      maxOutputTokens: 4096,
     });
-    const res = await model.generateContent(prompt);
-    return res.response.text();
-  });
+
+  const rawJson = ai
+    ? await runWithFallback(async (spec) => {
+        const model = getGenerativeModel(ai, {
+          model: spec.model,
+          systemInstruction: PROCUREMENT_SYSTEM_PROMPT,
+          generationConfig: buildGenerationConfig(spec, {
+            responseMimeType: 'application/json',
+            maxOutputTokens: 4096,
+          }),
+        });
+        const res = await model.generateContent(prompt);
+        return res.response.text();
+      }, proxyPurchase)
+    : await proxyPurchase().catch((err) => {
+        throw formatAiError(err);
+      });
 
   const parsed = JSON.parse(cleanJsonBlock(rawJson)) as Partial<AiPurchaseDecision>;
   return {
@@ -591,7 +732,7 @@ export async function optimizeQuoteWithAi(input: {
   suppliers: Supplier[];
   bcvRate: number;
 }): Promise<AiQuoteOptimization> {
-  const ai = requireAi();
+  const ai = tryRequireDirectAi();
   const { company, lines, allPrices, suppliers, bcvRate } = input;
   const supMap = new Map(suppliers.map((s) => [s.id, s]));
 
@@ -644,18 +785,31 @@ Responde ÚNICAMENTE en JSON válido:
   "logisticsWarnings": ["string"]
 }`;
 
-  const rawJson = await runWithFallback(async (spec) => {
-    const model = getGenerativeModel(ai, {
-      model: spec.model,
+  const proxyQuote = () =>
+    callKalpeAiProxy({
+      model: 'gemini-2.5-flash',
       systemInstruction: PROCUREMENT_SYSTEM_PROMPT,
-      generationConfig: buildGenerationConfig(spec, {
-        responseMimeType: 'application/json',
-        maxOutputTokens: 4096,
-      }),
+      parts: prompt,
+      responseMimeType: 'application/json',
+      maxOutputTokens: 4096,
     });
-    const res = await model.generateContent(prompt);
-    return res.response.text();
-  });
+
+  const rawJson = ai
+    ? await runWithFallback(async (spec) => {
+        const model = getGenerativeModel(ai, {
+          model: spec.model,
+          systemInstruction: PROCUREMENT_SYSTEM_PROMPT,
+          generationConfig: buildGenerationConfig(spec, {
+            responseMimeType: 'application/json',
+            maxOutputTokens: 4096,
+          }),
+        });
+        const res = await model.generateContent(prompt);
+        return res.response.text();
+      }, proxyQuote)
+    : await proxyQuote().catch((err) => {
+        throw formatAiError(err);
+      });
 
   const parsed = JSON.parse(cleanJsonBlock(rawJson)) as Partial<AiQuoteOptimization>;
   return {
@@ -671,7 +825,7 @@ export async function extractImportRowsWithAi(input: {
   document: AttachedAiDocument;
   existingHints: string[];
 }): Promise<AiExtractedImportResult> {
-  const ai = requireAi();
+  const ai = tryRequireDirectAi();
   const { entityType, document, existingHints } = input;
 
   const mappingGuide: Record<ImportEntityType, string> = {
@@ -728,19 +882,33 @@ Responde ÚNICAMENTE con JSON válido:
   }
   parts.push(prompt);
 
-  const rawJson = await runWithFallback(async (spec) => {
-    const model = getGenerativeModel(ai, {
-      model: spec.model,
-      systemInstruction:
-        'Eres el Extractor Inteligente de Datos ERP de Kalpe. Conviertes documentos PDF, imágenes, listas de precios o hojas Excel en filas JSON limpias sin inventar información.',
-      generationConfig: buildGenerationConfig(spec, {
-        responseMimeType: 'application/json',
-        maxOutputTokens: 8192,
-      }),
+  const extractorSystem =
+    'Eres el Extractor Inteligente de Datos ERP de Kalpe. Conviertes documentos PDF, imágenes, listas de precios o hojas Excel en filas JSON limpias sin inventar información.';
+  const proxyExtract = () =>
+    callKalpeAiProxy({
+      model: 'gemini-2.5-flash',
+      systemInstruction: extractorSystem,
+      parts,
+      responseMimeType: 'application/json',
+      maxOutputTokens: 8192,
     });
-    const res = await model.generateContent(parts);
-    return res.response.text();
-  });
+
+  const rawJson = ai
+    ? await runWithFallback(async (spec) => {
+        const model = getGenerativeModel(ai, {
+          model: spec.model,
+          systemInstruction: extractorSystem,
+          generationConfig: buildGenerationConfig(spec, {
+            responseMimeType: 'application/json',
+            maxOutputTokens: 8192,
+          }),
+        });
+        const res = await model.generateContent(parts);
+        return res.response.text();
+      }, proxyExtract)
+    : await proxyExtract().catch((err) => {
+        throw formatAiError(err);
+      });
 
   const parsed = JSON.parse(cleanJsonBlock(rawJson)) as Partial<AiExtractedImportResult>;
   const rows = Array.isArray(parsed.rows)

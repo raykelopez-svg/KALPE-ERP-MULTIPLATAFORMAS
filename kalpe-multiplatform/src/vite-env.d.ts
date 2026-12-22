@@ -22,6 +22,17 @@ interface Window {
     openExternal: (url: string) => Promise<void>;
     print: () => Promise<boolean>;
     printHtml?: (title: string, html: string) => Promise<{ ok: boolean; reason?: string }>;
+    saveFile?: (payload: {
+      defaultFileName: string;
+      base64Data: string;
+      filters?: Array<{ name: string; extensions: string[] }>;
+    }) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; reason?: string }>;
+    savePdf?: (payload: {
+      title: string;
+      defaultFileName: string;
+      html: string;
+      landscape?: boolean;
+    }) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; reason?: string }>;
     resolveMapsLink?: (url: string) => Promise<{ ok: boolean; finalUrl?: string; lat?: number | null; lng?: number | null }>;
     showNotification?: (title: string, body: string) => Promise<{ ok: boolean }>;
     getApproxLocation?: () => Promise<{ ok: boolean; lat?: number; lng?: number; city?: string; region?: string; country?: string }>;

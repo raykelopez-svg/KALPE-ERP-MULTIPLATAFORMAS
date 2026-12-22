@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { ErpRole, ErpSnapshot, SslRecord } from '../../lib/types';
 import { deleteSslRecord, saveSslRecord } from '../../lib/erpService';
-import { getCompanyScopedWorkers, normalizeSearch, todayIso } from '../../lib/formatters';
+import { getCompanyScopedWorkers, normalizeSearch, printHtmlDocument, todayIso } from '../../lib/formatters';
 import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
   ConfirmDialog,
@@ -227,10 +227,8 @@ export const SslLopcymatTab: React.FC<Props> = ({ db, user, role, snapshot, onNo
         </tr>`
       )
       .join('');
-    const win = window.open('', '_blank', 'width=1050,height=780');
-    if (!win) return;
-    win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>Expediente LOPCYMAT / INPSASEL</title>
-      <style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;font-size:12px}
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>Expediente LOPCYMAT / INPSASEL</title>
+      <style>@page{size:landscape;margin:12mm;}body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;font-size:12px}
       h1{font-size:18px;margin:0 0 4px} .sub{color:#475569;margin-bottom:16px}
       table{width:100%;border-collapse:collapse} th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top}
       th{background:#0f172a;color:#fff;font-size:11px;text-transform:uppercase}</style></head>
@@ -238,8 +236,8 @@ export const SslLopcymatTab: React.FC<Props> = ({ db, user, role, snapshot, onNo
       <div class="sub">Expediente de Cumplimiento LOPCYMAT / INPSASEL · Emitido ${todayIso()} · ${filteredRecords.length} registro(s)</div>
       <table><thead><tr><th>Fecha</th><th>Tipo LOPCYMAT</th><th>Asunto / Código</th><th>Trabajador / Sede</th><th>Hallazgos / Riesgos</th><th>Medidas Preventivas</th><th>Estado</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="7">Sin registros en este filtro</td></tr>'}</tbody></table>
-      <script>window.onload=()=>window.print()</script></body></html>`);
-    win.document.close();
+      </body></html>`;
+    printHtmlDocument('Expediente LOPCYMAT / INPSASEL', html);
   };
 
   return (

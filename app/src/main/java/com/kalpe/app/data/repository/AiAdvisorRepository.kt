@@ -23,6 +23,7 @@ import com.kalpe.app.data.model.SupplierPriceEntry
 import com.kalpe.app.data.model.UserEnergyLevel
 import com.kalpe.app.data.model.VendorInvoice
 import com.kalpe.app.data.model.Worker
+import android.util.Base64
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -34,15 +35,18 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.functions.functions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 private const val AI_TAG = "KalpeAi"
 private const val PRIMARY_TIMEOUT_MS = 35_000L
@@ -326,9 +330,49 @@ Evita tablas Markdown complejas; usa encabezados cortos y viñetas limpias.
         return "timeout" in msg || "unavailable" in msg || "reset" in msg || "connection" in msg
     }
 
+    private fun shouldFallbackToCloudProxy(e: Exception): Boolean {
+        val msg = e.message.orEmpty().lowercase(Locale.ROOT)
+        return "app check" in msg ||
+            "appcheck" in msg ||
+            "401" in msg ||
+            "403" in msg ||
+            "unauthenticated" in msg ||
+            "permission" in msg
+    }
+
+    private suspend fun callCloudAiProxy(
+        modelName: String,
+        systemInstruction: String,
+        parts: List<Map<String, Any>>,
+        responseMimeType: String? = null,
+        maxOutputTokens: Int = 4096
+    ): String = withContext(Dispatchers.IO) {
+        val payload = hashMapOf<String, Any>(
+            "model" to modelName,
+            "systemInstruction" to systemInstruction,
+            "parts" to parts,
+            "maxOutputTokens" to maxOutputTokens
+        )
+        if (!responseMimeType.isNullOrBlank()) {
+            payload["responseMimeType"] = responseMimeType
+        }
+        val result = Firebase.functions("us-central1")
+            .getHttpsCallable("kalpeAiProxy")
+            .withTimeout(120L, TimeUnit.SECONDS)
+            .call(payload)
+            .await()
+        val data = result.getData() as? Map<*, *>
+        val text = (data?.get("text") as? String).orEmpty().trim()
+        if (text.isBlank()) {
+            throw IllegalStateException("El Asesor IA no devolvió respuesta.")
+        }
+        text
+    }
+
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
+        cloudProxy: (suspend () -> T)? = null,
         block: suspend (GenerativeModel) -> T
     ): T = withContext(Dispatchers.IO) {
         try {
@@ -339,10 +383,43 @@ Evita tablas Markdown complejas; usa encabezados cortos y viñetas limpias.
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (cloudProxy != null && shouldFallbackToCloudProxy(e)) {
+                Log.w(AI_TAG, "Direct AI rejected (App Check/Auth), trying kalpeAiProxy", e)
+                val proxyAttempt = runCatching { cloudProxy() }
+                if (proxyAttempt.isSuccess) return@withContext proxyAttempt.getOrThrow()
+                val proxyErr = proxyAttempt.exceptionOrNull()
+                val pMsg = (proxyErr?.message ?: "").lowercase(Locale.ROOT)
+                if ("not_found" in pMsg || "not found" in pMsg || "unimplemented" in pMsg) {
+                    throw IllegalStateException(
+                        "Firebase AI Logic rechazó App Check en esta APK (${e.localizedMessage ?: "401"}). " +
+                            "En Firebase Console (gratis en Spark) → App Check → APIs → Firebase AI Logic usa «Sin aplicar (Unenforced)» o registra el token de depuración Android.",
+                        e
+                    )
+                }
+                throw (proxyErr ?: e)
+            }
             if (!isTransientAiFailure(e)) throw e
             Log.w(AI_TAG, "Primary model hit transient error; falling back", e)
         }
-        withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        try {
+            withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        } catch (e: Exception) {
+            if (cloudProxy != null && shouldFallbackToCloudProxy(e)) {
+                val proxyAttempt = runCatching { cloudProxy() }
+                if (proxyAttempt.isSuccess) return@withContext proxyAttempt.getOrThrow()
+                val proxyErr = proxyAttempt.exceptionOrNull()
+                val pMsg = (proxyErr?.message ?: "").lowercase(Locale.ROOT)
+                if ("not_found" in pMsg || "not found" in pMsg || "unimplemented" in pMsg) {
+                    throw IllegalStateException(
+                        "Firebase AI Logic rechazó App Check en esta APK (${e.localizedMessage ?: "401"}). " +
+                            "En Firebase Console (gratis en Spark) → App Check → APIs → Firebase AI Logic usa «Sin aplicar (Unenforced)» o registra el token de depuración Android.",
+                        e
+                    )
+                }
+                throw (proxyErr ?: e)
+            }
+            throw e
+        }
     }
 
     suspend fun analyzePurchaseRequest(
@@ -386,7 +463,19 @@ $suppliersText
 Devuelve el análisis estructurado comparando costo logístico, cumplimiento de monto mínimo para Delivery Gratis, impacto de retención SENIAT y urgencia de reposición.
         """.trimIndent()
 
-        val jsonString = runWithFallback(primaryDecisionModel, fallbackDecisionModel) { model ->
+        val jsonString = runWithFallback(
+            primaryDecisionModel,
+            fallbackDecisionModel,
+            cloudProxy = {
+                callCloudAiProxy(
+                    modelName = "gemini-2.5-flash",
+                    systemInstruction = "Eres el Director de Compras, Logística e Inventario IA de Kálpe en Venezuela. Responde en JSON válido con: recommendedAction, recommendedSupplierName, decisionScore, executiveSummary, logisticsNotes, riskAlerts.",
+                    parts = listOf(mapOf("text" to prompt)),
+                    responseMimeType = "application/json",
+                    maxOutputTokens = 4096
+                )
+            }
+        ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
@@ -566,7 +655,34 @@ $textDocSection
             text(fullPromptText)
         }
 
-        return runWithFallback(primaryExecutiveModel, fallbackExecutiveModel) { model ->
+        return runWithFallback(
+            primaryExecutiveModel,
+            fallbackExecutiveModel,
+            cloudProxy = {
+                val proxyParts = buildList<Map<String, Any>> {
+                    val rawBytes = attachedDocument?.rawBytes
+                    if (rawBytes != null && rawBytes.isNotEmpty() && attachedDocument.mimeType.isNotBlank()) {
+                        add(
+                            mapOf(
+                                "inlineData" to mapOf(
+                                    "mimeType" to attachedDocument.mimeType,
+                                    "data" to Base64.encodeToString(rawBytes, Base64.NO_WRAP)
+                                )
+                            )
+                        )
+                    }
+                    add(mapOf("text" to fullPromptText))
+                }
+                val text = callCloudAiProxy(
+                    modelName = "gemini-2.5-flash",
+                    systemInstruction = "Eres el Asesor Gerencial IA Unificado de Kálpe (Venezuela): CEO Crítico + Enfoque de Energía + 5 Ideas Frescas.",
+                    parts = proxyParts,
+                    maxOutputTokens = 6144
+                )
+                onChunk(text)
+                text
+            }
+        ) { model ->
             val accumulated = StringBuilder()
             model.generateContentStream(requestContent).collect { chunk ->
                 val delta = chunk.text
@@ -621,7 +737,19 @@ $linesSummary
 Analiza si conviene mover líneas entre proveedores para alcanzar mínimos de Delivery Gratis, evitar viajes a corredores distintos, ahorrar flete y optimizar flujo de caja en Bs./USD.
         """.trimIndent()
 
-        val jsonString = runWithFallback(primaryQuoteOptimizerModel, fallbackQuoteOptimizerModel) { model ->
+        val jsonString = runWithFallback(
+            primaryQuoteOptimizerModel,
+            fallbackQuoteOptimizerModel,
+            cloudProxy = {
+                callCloudAiProxy(
+                    modelName = "gemini-2.5-flash",
+                    systemInstruction = "Eres el Director de Compras IA de Kálpe. Responde en JSON válido con: executiveSummary, estimatedSavingsUsd, consolidationTips, logisticsWarnings.",
+                    parts = listOf(mapOf("text" to prompt)),
+                    responseMimeType = "application/json",
+                    maxOutputTokens = 4096
+                )
+            }
+        ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
@@ -771,7 +899,33 @@ $docTextSection
             text(prompt)
         }
 
-        val jsonString = runWithFallback(primaryImportExtractorModel, fallbackImportExtractorModel) { model ->
+        val jsonString = runWithFallback(
+            primaryImportExtractorModel,
+            fallbackImportExtractorModel,
+            cloudProxy = {
+                val proxyParts = buildList<Map<String, Any>> {
+                    val raw = document.rawBytes
+                    if (raw != null && raw.isNotEmpty() && document.mimeType.isNotBlank()) {
+                        add(
+                            mapOf(
+                                "inlineData" to mapOf(
+                                    "mimeType" to document.mimeType,
+                                    "data" to Base64.encodeToString(raw, Base64.NO_WRAP)
+                                )
+                            )
+                        )
+                    }
+                    add(mapOf("text" to "$prompt\nResponde en JSON válido con { summary, warnings, rows }."))
+                }
+                callCloudAiProxy(
+                    modelName = "gemini-2.5-flash",
+                    systemInstruction = "Eres el Extractor Inteligente de Datos ERP de Kálpe. Extrae registros estructurados JSON sin inventar datos.",
+                    parts = proxyParts,
+                    responseMimeType = "application/json",
+                    maxOutputTokens = 8192
+                )
+            }
+        ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(requestContent).collect { chunk ->
                 val delta = chunk.text

@@ -20,3 +20,5 @@ export {
   getNextAtomicCorrelative,
   deleteUserAccountData,
 } from "./operations";
+
+export { kalpeAiProxy } from "./ai";
