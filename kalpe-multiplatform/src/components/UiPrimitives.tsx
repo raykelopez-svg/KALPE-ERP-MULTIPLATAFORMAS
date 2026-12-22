@@ -142,7 +142,7 @@ export const ModalDialog: React.FC<{
     xl: 'max-w-5xl',
   }[size];
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div className={`flex max-h-[92vh] w-full ${maxW} flex-col overflow-hidden rounded-2xl border border-kalpe-border bg-kalpe-surface shadow-2xl`}>
         <div className="flex items-center justify-between border-b border-kalpe-border px-5 py-3.5">
           <div className="min-w-0 pr-3">

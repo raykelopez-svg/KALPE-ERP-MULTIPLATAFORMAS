@@ -121,8 +121,7 @@ import java.util.Locale
 enum class CatalogSubTab(val label: String) {
     PRODUCTS("Inventario General"),
     RETURNABLE("Inventario Retornable"),
-    PRICES("Precios de Proveedores"),
-    SUPPLIERS("Proveedores"),
+    SUPPLIERS("Proveedores y Precios"),
     CLIENTS("Estructuras"),
     COMPANIES("Empresas")
 }
@@ -156,10 +155,12 @@ fun CatalogsScreen(
     onOpenMarketExplorer: () -> Unit = {},
     onPublishProductToMarket: (Product, Double, Boolean, MarketPriceMode, MarketAvailability, String) -> Unit = { _, _, _, _, _, _ -> },
     onSyncMarketConnection: (MarketConnection, Supplier) -> Unit = { _, _ -> },
+    workspaceMembers: List<com.kalpe.app.data.model.WorkspaceMember> = emptyList(),
     onNotifyMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var activeTab by remember { mutableStateOf(initialTab ?: CatalogSubTab.PRODUCTS) }
+    var suppliersViewMode by remember { mutableStateOf(0) } // 0 = Cartera Proveedores, 1 = Precios de Proveedores
     androidx.compose.runtime.LaunchedEffect(initialTab) {
         if (initialTab != null) {
             activeTab = initialTab
@@ -219,15 +220,19 @@ fun CatalogsScreen(
                     when (activeTab) {
                         CatalogSubTab.PRODUCTS -> { editingProduct = null; showProductDialog = true }
                         CatalogSubTab.RETURNABLE -> { editingReturnable = null; showReturnableDialog = true }
-                        CatalogSubTab.PRICES -> {
-                            if (snapshot.suppliers.isNotEmpty()) {
-                                editingPrice = null
-                                showPriceDialog = true
+                        CatalogSubTab.SUPPLIERS -> {
+                            if (suppliersViewMode == 1) {
+                                if (snapshot.suppliers.isNotEmpty()) {
+                                    editingPrice = null
+                                    showPriceDialog = true
+                                } else {
+                                    onNotifyMessage("Registra al menos un proveedor primero.")
+                                }
                             } else {
-                                onNotifyMessage("Registra al menos un proveedor primero.")
+                                editingSupplier = null
+                                showSupplierDialog = true
                             }
                         }
-                        CatalogSubTab.SUPPLIERS -> { editingSupplier = null; showSupplierDialog = true }
                         CatalogSubTab.CLIENTS -> { editingClient = null; showClientDialog = true }
                         CatalogSubTab.COMPANIES -> { editingCompany = null; showCompanyDialog = true }
                     }
@@ -271,8 +276,7 @@ fun CatalogsScreen(
             val entityForTab = when (activeTab) {
                 CatalogSubTab.PRODUCTS -> ImportEntityType.PRODUCTS
                 CatalogSubTab.RETURNABLE -> ImportEntityType.PRODUCTS
-                CatalogSubTab.PRICES -> ImportEntityType.SUPPLIER_PRICES
-                CatalogSubTab.SUPPLIERS -> ImportEntityType.SUPPLIERS
+                CatalogSubTab.SUPPLIERS -> if (suppliersViewMode == 1) ImportEntityType.SUPPLIER_PRICES else ImportEntityType.SUPPLIERS
                 CatalogSubTab.CLIENTS -> ImportEntityType.CLIENT_DOTATIONS
                 CatalogSubTab.COMPANIES -> ImportEntityType.PRODUCTS
             }
@@ -592,84 +596,103 @@ fun CatalogsScreen(
                         }
                     }
 
-                    CatalogSubTab.PRICES -> {
-                        val filtered = snapshot.supplierPrices.filter {
-                            SearchUtils.matchesNormalized(searchQuery, it.productDescription, it.productSku, it.supplierName, it.presentation)
-                        }
-                        if (filtered.isEmpty()) {
-                            item {
-                                ErpEmptyState(
-                                    icon = Icons.Rounded.PriceChange,
-                                    title = "Sin matriz de precios por proveedor",
-                                    subtitle = "Importa precios en Excel, CSV, TXT o JSON o agrega uno con +."
-                                )
-                            }
-                        } else {
-                            items(filtered, key = { it.id }) { entry ->
-                                val isBest = (lowestNetBySku[entry.productSku.trim().uppercase(Locale.ROOT)] ?: Double.MAX_VALUE) >= entry.netBasePriceUsd() - 0.001
-                                SupplierPriceCard(
-                                    entry = entry,
-                                    isLowestForSku = isBest,
-                                    bcvRate = bcv,
-                                    onEdit = { editingPrice = entry; showPriceDialog = true },
-                                    onDelete = { onDeleteSupplierPrice(entry.id) }
-                                )
-                            }
-                        }
-                    }
-
                     CatalogSubTab.SUPPLIERS -> {
-                        val filtered = snapshot.suppliers.filter { sup ->
-                            val contactFields = sup.parsedContacts().flatMap { listOf(it.name, it.role, it.phone, it.email) }
-                            SearchUtils.matchesNormalized(
-                                searchQuery,
-                                sup.name, sup.rif, sup.category, sup.contactName,
-                                sup.corridor, sup.address, sup.phone, sup.whatsapp,
-                                sup.paymentTerms,
-                                *sup.allEmails().toTypedArray(),
-                                *contactFields.toTypedArray()
-                            )
-                        }
-                        if (filtered.isEmpty()) {
-                            item {
-                                ErpEmptyState(
-                                    icon = Icons.Rounded.LocalShipping,
-                                    title = "Sin proveedores",
-                                    subtitle = "Registra proveedores con RIF, rubro, encargados, correos corporativos y ubicación en Maps."
+                        item(key = "suppliers_prices_subtoggle") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = suppliersViewMode == 0,
+                                    onClick = { suppliersViewMode = 0; searchQuery = "" },
+                                    label = { Text("Cartera (${snapshot.suppliers.size})") },
+                                    modifier = Modifier.testTag("suppliers_subtab_directory")
+                                )
+                                FilterChip(
+                                    selected = suppliersViewMode == 1,
+                                    onClick = { suppliersViewMode = 1; searchQuery = "" },
+                                    label = { Text("Precios de Proveedores (${snapshot.supplierPrices.size})") },
+                                    modifier = Modifier.testTag("suppliers_subtab_prices")
                                 )
                             }
+                        }
+                        if (suppliersViewMode == 1) {
+                            val filteredPrices = snapshot.supplierPrices.filter {
+                                SearchUtils.matchesNormalized(searchQuery, it.productDescription, it.productSku, it.supplierName, it.presentation)
+                            }
+                            if (filteredPrices.isEmpty()) {
+                                item {
+                                    ErpEmptyState(
+                                        icon = Icons.Rounded.PriceChange,
+                                        title = "Sin matriz de precios por proveedor",
+                                        subtitle = "Importa precios en Excel, CSV, TXT o JSON o agrega uno con +."
+                                    )
+                                }
+                            } else {
+                                items(filteredPrices, key = { it.id }) { entry ->
+                                    val isBest = (lowestNetBySku[entry.productSku.trim().uppercase(Locale.ROOT)] ?: Double.MAX_VALUE) >= entry.netBasePriceUsd() - 0.001
+                                    SupplierPriceCard(
+                                        entry = entry,
+                                        isLowestForSku = isBest,
+                                        bcvRate = bcv,
+                                        onEdit = { editingPrice = entry; showPriceDialog = true },
+                                        onDelete = { onDeleteSupplierPrice(entry.id) }
+                                    )
+                                }
+                            }
                         } else {
-                            items(filtered, key = { it.id }) { sup ->
-                                val marketConn = remember(marketBuyerConnections, sup.id) {
-                                    marketBuyerConnections.firstOrNull { it.localSupplierId == sup.id }
-                                }
-                                val hasMarketUpdates = remember(marketConn, marketVendorLatestListingMillis) {
-                                    val c = marketConn ?: return@remember false
-                                    val latest = marketVendorLatestListingMillis[c.vendorId] ?: 0L
-                                    latest > c.lastSyncedAtMillis
-                                }
-                                SupplierCard(
-                                    supplier = sup,
-                                    marketConnection = marketConn,
-                                    hasMarketUpdates = hasMarketUpdates,
-                                    marketIsBusy = marketIsBusy,
-                                    onSyncMarket = {
-                                        if (marketConn != null) {
-                                            onSyncMarketConnection(marketConn, sup)
-                                        }
-                                    },
-                                    onEdit = { editingSupplier = sup; showSupplierDialog = true },
-                                    onOpenMaps = {
-                                        GeoDistanceHelper.openGoogleMapsLocation(
-                                            context = context,
-                                            mapsUrl = sup.mapsUrl,
-                                            address = sup.address.ifBlank { "${sup.name}, Caracas, Venezuela" },
-                                            lat = sup.latitude,
-                                            lng = sup.longitude
-                                        )
-                                    },
-                                    onNotify = onNotifyMessage
+                            val filtered = snapshot.suppliers.filter { sup ->
+                                val contactFields = sup.parsedContacts().flatMap { listOf(it.name, it.role, it.phone, it.email) }
+                                SearchUtils.matchesNormalized(
+                                    searchQuery,
+                                    sup.name, sup.rif, sup.category, sup.contactName,
+                                    sup.corridor, sup.address, sup.phone, sup.whatsapp,
+                                    sup.paymentTerms,
+                                    *sup.allEmails().toTypedArray(),
+                                    *contactFields.toTypedArray()
                                 )
+                            }
+                            if (filtered.isEmpty()) {
+                                item {
+                                    ErpEmptyState(
+                                        icon = Icons.Rounded.LocalShipping,
+                                        title = "Sin proveedores",
+                                        subtitle = "Registra proveedores con RIF, rubro, encargados, correos corporativos y ubicación en Maps."
+                                    )
+                                }
+                            } else {
+                                items(filtered, key = { it.id }) { sup ->
+                                    val marketConn = remember(marketBuyerConnections, sup.id) {
+                                        marketBuyerConnections.firstOrNull { it.localSupplierId == sup.id }
+                                    }
+                                    val hasMarketUpdates = remember(marketConn, marketVendorLatestListingMillis) {
+                                        val c = marketConn ?: return@remember false
+                                        val latest = marketVendorLatestListingMillis[c.vendorId] ?: 0L
+                                        latest > c.lastSyncedAtMillis
+                                    }
+                                    SupplierCard(
+                                        supplier = sup,
+                                        marketConnection = marketConn,
+                                        hasMarketUpdates = hasMarketUpdates,
+                                        marketIsBusy = marketIsBusy,
+                                        onSyncMarket = {
+                                            if (marketConn != null) {
+                                                onSyncMarketConnection(marketConn, sup)
+                                            }
+                                        },
+                                        onEdit = { editingSupplier = sup; showSupplierDialog = true },
+                                        onOpenMaps = {
+                                            GeoDistanceHelper.openGoogleMapsLocation(
+                                                context = context,
+                                                mapsUrl = sup.mapsUrl,
+                                                address = sup.address.ifBlank { "${sup.name}, Caracas, Venezuela" },
+                                                lat = sup.latitude,
+                                                lng = sup.longitude
+                                            )
+                                        },
+                                        onNotify = onNotifyMessage
+                                    )
+                                }
                             }
                         }
                     }
@@ -882,6 +905,7 @@ fun CatalogsScreen(
             existing = editingClient,
             products = snapshot.products,
             workers = snapshot.workers,
+            workspaceMembers = workspaceMembers,
             onDismiss = { showClientDialog = false },
             onSave = { payload ->
                 onSaveClient(editingClient?.id, companyId, payload)
@@ -927,8 +951,11 @@ fun CatalogsScreen(
                         it.statusEnum().label, it.notes
                     )
                 }
-            CatalogSubTab.PRICES -> UniversalExporter.supplierPricesTable(snapshot.supplierPrices)
-            CatalogSubTab.SUPPLIERS -> UniversalExporter.suppliersTable(snapshot.suppliers)
+            CatalogSubTab.SUPPLIERS -> if (suppliersViewMode == 1) {
+                UniversalExporter.supplierPricesTable(snapshot.supplierPrices)
+            } else {
+                UniversalExporter.suppliersTable(snapshot.suppliers)
+            }
             CatalogSubTab.CLIENTS -> UniversalExporter.clientsTable(snapshot.clients)
             CatalogSubTab.COMPANIES -> UniversalExporter.companiesTable(snapshot.companies)
         }

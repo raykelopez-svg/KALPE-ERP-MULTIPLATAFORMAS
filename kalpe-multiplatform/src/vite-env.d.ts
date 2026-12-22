@@ -22,6 +22,9 @@ interface Window {
     openExternal: (url: string) => Promise<void>;
     print: () => Promise<boolean>;
     printHtml?: (title: string, html: string) => Promise<{ ok: boolean; reason?: string }>;
+    resolveMapsLink?: (url: string) => Promise<{ ok: boolean; finalUrl?: string; lat?: number | null; lng?: number | null }>;
+    showNotification?: (title: string, body: string) => Promise<{ ok: boolean }>;
+    getApproxLocation?: () => Promise<{ ok: boolean; lat?: number; lng?: number; city?: string; region?: string; country?: string }>;
   };
 }
 

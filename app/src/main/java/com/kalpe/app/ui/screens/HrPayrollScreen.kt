@@ -51,6 +51,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -122,13 +123,67 @@ fun HrPayrollScreen(
     onHireCandidate: (RecruitmentCandidate, Company) -> Unit,
     onDeleteCandidate: (String) -> Unit,
     onNotify: (String) -> Unit,
-    initialTab: Int = 0
+    initialTab: Int = 0,
+    eppCatalogs: com.kalpe.app.data.model.EppCatalogData = com.kalpe.app.data.model.EppCatalogData(),
+    eppNextControlNumber: Int = 1,
+    onSaveWorker: (
+        existingId: String?,
+        companyId: String,
+        companyName: String,
+        cedula: String,
+        fullName: String,
+        role: String,
+        workCenter: String,
+        status: com.kalpe.app.data.model.WorkerStatus,
+        hireDate: String,
+        exitDate: String,
+        shirtSize: String,
+        pantsSize: String,
+        bootSize: String,
+        workStartTime: String,
+        workEndTime: String,
+        workDaysPattern: String,
+        isInterdiario: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onRecordEppBatchNote: (
+        companyId: String,
+        recordType: com.kalpe.app.data.model.EppRecordType,
+        worker: com.kalpe.app.data.model.Worker,
+        lines: List<com.kalpe.app.data.model.EppBatchLineInput>,
+        notes: String,
+        controlNumber: String
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onOpenImporter: (com.kalpe.app.data.importer.ImportEntityType) -> Unit = {},
+    onSaveSslRecord: (
+        existingId: String?,
+        companyId: String,
+        category: String,
+        recordCode: String,
+        title: String,
+        workerId: String,
+        workerName: String,
+        workerCedula: String,
+        workCenter: String,
+        eventDate: String,
+        expiryDate: String,
+        severity: String,
+        status: String,
+        inpsasel60MinDone: Boolean,
+        inpsasel24HrDone: Boolean,
+        inpsaselRefCode: String,
+        medicalResult: String,
+        responsibleName: String,
+        details: String,
+        correctiveActions: String,
+        notes: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteSslRecord: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val company = snapshot.activeCompany
     val bcv = snapshot.settings.bcvRate
 
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) } // 0=Nómina, 1=Selección
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) } // 0=Nómina, 1=Selección, 2=EPP/Uniformes, 3=Seguridad LOPCYMAT
     var searchQuery by remember { mutableStateOf("") }
     var payrollFilter by remember { mutableStateOf<PayrollStatus?>(null) }
     var payrollClientFilter by remember { mutableStateOf<String?>(null) }
@@ -190,7 +245,7 @@ fun HrPayrollScreen(
 
     Scaffold(
         floatingActionButton = {
-            if (company != null) {
+            if (company != null && (selectedTab == 0 || selectedTab == 1)) {
                 FloatingActionButton(
                     onClick = {
                         when (selectedTab) {
@@ -218,8 +273,9 @@ fun HrPayrollScreen(
                 .padding(innerPadding)
                 .testTag("hr_payroll_screen")
         ) {
-            PrimaryTabRow(
+            PrimaryScrollableTabRow(
                 selectedTabIndex = selectedTab,
+                edgePadding = 12.dp,
                 modifier = Modifier.spotlightTarget("hr_tabs_bar")
             ) {
                 Tab(
@@ -234,26 +290,47 @@ fun HrPayrollScreen(
                     text = { Text("Selección (${snapshot.recruitmentCandidates.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("hr_tab_recruitment")
                 )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text("EPP y Uniformes (${snapshot.workers.count { it.isActive() }})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("hr_tab_epp")
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("Seguridad LOPCYMAT (${snapshot.sslRecords.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("hr_tab_ssl_lopcymat")
+                )
             }
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Buscar por trabajador, cédula, cargo o postulante...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotBlank()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+            if (selectedTab != 2) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            when (selectedTab) {
+                                3 -> "Buscar registro LOPCYMAT, trabajador, sede o código INPSASEL..."
+                                else -> "Buscar por trabajador, cédula, cargo o postulante..."
+                            }
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                            }
                         }
-                    }
-                },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .testTag("hr_search_input")
-            )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag("hr_search_input")
+                )
+            }
 
             when (selectedTab) {
                 0 -> {
@@ -476,6 +553,27 @@ fun HrPayrollScreen(
                         }
                         item { Spacer(Modifier.height(72.dp)) }
                     }
+                }
+
+                2 -> {
+                    EppControlScreen(
+                        snapshot = snapshot,
+                        catalogs = eppCatalogs,
+                        nextControlNumber = eppNextControlNumber,
+                        onSaveWorker = onSaveWorker,
+                        onRecordEppBatchNote = onRecordEppBatchNote,
+                        onOpenImporter = onOpenImporter,
+                        onNotify = onNotify
+                    )
+                }
+
+                3 -> {
+                    SslLopcymatSection(
+                        snapshot = snapshot,
+                        searchQuery = searchQuery,
+                        onSaveSslRecord = onSaveSslRecord,
+                        onDeleteSslRecord = onDeleteSslRecord
+                    )
                 }
             }
         }

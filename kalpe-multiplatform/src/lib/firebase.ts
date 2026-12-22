@@ -62,6 +62,10 @@ export const DEFAULT_PROJECT_METADATA = {
     import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ||
     autoCfg?.messagingSenderId ||
     '1037535174419',
+  appId:
+    import.meta.env.VITE_FIREBASE_APP_ID ||
+    (autoCfg?.appId && !autoCfg.appId.includes(':android:') ? autoCfg.appId : '') ||
+    '1:1037535174419:web:ad07f193f20a45fcb4c4e6',
   databaseId:
     import.meta.env.VITE_FIREBASE_DATABASE_ID ||
     'ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777',
@@ -69,6 +73,12 @@ export const DEFAULT_PROJECT_METADATA = {
     import.meta.env.VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY ||
     DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY,
 };
+
+function sanitizeWebAppId(candidate?: string | null): string {
+  const clean = (candidate || '').trim();
+  if (!clean || clean.includes(':android:') || clean.includes(':ios:')) return '';
+  return clean;
+}
 
 export function loadFirebaseConfig(): KalpeFirebaseConfig {
   let saved: Partial<KalpeFirebaseConfig> = {};
@@ -81,6 +91,12 @@ export function loadFirebaseConfig(): KalpeFirebaseConfig {
     // Ignore storage read issues
   }
 
+  const resolvedAppId =
+    sanitizeWebAppId(import.meta.env.VITE_FIREBASE_APP_ID) ||
+    sanitizeWebAppId(saved.appId) ||
+    sanitizeWebAppId(autoCfg?.appId) ||
+    DEFAULT_PROJECT_METADATA.appId;
+
   return {
     apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || saved.apiKey || autoCfg?.apiKey || '').trim(),
     authDomain: (saved.authDomain || DEFAULT_PROJECT_METADATA.authDomain).trim(),
@@ -89,7 +105,7 @@ export function loadFirebaseConfig(): KalpeFirebaseConfig {
     messagingSenderId: (
       saved.messagingSenderId || DEFAULT_PROJECT_METADATA.messagingSenderId
     ).trim(),
-    appId: (import.meta.env.VITE_FIREBASE_APP_ID || saved.appId || autoCfg?.appId || '').trim(),
+    appId: resolvedAppId,
     databaseId: (saved.databaseId || DEFAULT_PROJECT_METADATA.databaseId).trim(),
     recaptchaSiteKey: (
       saved.recaptchaSiteKey || DEFAULT_PROJECT_METADATA.recaptchaSiteKey

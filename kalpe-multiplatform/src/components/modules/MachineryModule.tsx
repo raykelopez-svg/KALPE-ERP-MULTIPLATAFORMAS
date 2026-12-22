@@ -1484,27 +1484,39 @@ export const MachineryModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                           </div>
                           {t.notes && <div className="truncate text-[10px] text-kalpe-inkMuted">{t.notes}</div>}
                           <div className="flex flex-wrap gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openOutcomeModal(t, 'EJECUTADA')}
-                              className="rounded bg-kalpe-emerald px-2 py-1 text-[10px] font-bold text-white"
-                            >
-                              Ejecutar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openOutcomeModal(t, 'REPROGRAMADA')}
-                              className="rounded border border-kalpe-primary/50 px-2 py-1 text-[10px] font-bold text-kalpe-primary"
-                            >
-                              Reprogramar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openOutcomeModal(t, 'NO_EJECUTADA')}
-                              className="rounded border border-kalpe-crimson/50 px-2 py-1 text-[10px] font-bold text-kalpe-crimson"
-                            >
-                              No Ejecut.
-                            </button>
+                            {t.status !== 'EJECUTADA' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openOutcomeModal(t, 'EJECUTADA')}
+                                  className="rounded bg-kalpe-emerald px-2 py-1 text-[10px] font-bold text-white"
+                                >
+                                  Ejecutar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openOutcomeModal(t, 'REPROGRAMADA')}
+                                  className="rounded border border-kalpe-primary/50 px-2 py-1 text-[10px] font-bold text-kalpe-primary"
+                                >
+                                  Reprogramar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openOutcomeModal(t, 'NO_EJECUTADA')}
+                                  className="rounded border border-kalpe-crimson/50 px-2 py-1 text-[10px] font-bold text-kalpe-crimson"
+                                >
+                                  No Ejecut.
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openOutcomeModal(t, 'EJECUTADA')}
+                                className="rounded border border-kalpe-emerald/50 px-2 py-1 text-[10px] font-bold text-kalpe-emerald"
+                              >
+                                Actualizar Resultado
+                              </button>
+                            )}
                           </div>
                         </div>
                       ))}

@@ -5,7 +5,9 @@ import { Crosshair, ExternalLink, Layers, MapPin, Navigation, Search, X } from '
 import {
   distanceKmHaversine,
   getCurrentBrowserPosition,
+  openExternalLink,
   resolveGoogleMapsCoordsFromText,
+  resolveGoogleMapsLinkAsync,
 } from '../../lib/formatters';
 
 export interface MapMarkerPoint {
@@ -225,9 +227,9 @@ export function InteractiveRouteWebMap({
   const noCoordsYet = !hasOrigin && !hasDriver && validStops.length === 0;
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-kalpe-border dark:border-slate-800">
+    <div className="relative isolate z-0 overflow-hidden rounded-2xl border border-kalpe-border dark:border-slate-800">
       <div ref={containerRef} className={`${heightClass} w-full z-0`} />
-      <div className="pointer-events-none absolute left-3 top-3 z-[400] flex flex-wrap gap-2">
+      <div className="pointer-events-none absolute left-3 top-3 z-[20] flex flex-wrap gap-2">
         {routeSummary && (
           <div className="pointer-events-auto rounded-lg bg-slate-900/85 px-2.5 py-1 text-[11px] font-bold text-white shadow">
             Ruta ({routeSummary.source}): {routeSummary.km} km · ~{routeSummary.mins} min
@@ -242,7 +244,7 @@ export function InteractiveRouteWebMap({
       <button
         type="button"
         onClick={() => setTileMode((m) => (m === 'OSM' ? 'SAT' : 'OSM'))}
-        className="absolute right-3 top-3 z-[400] inline-flex items-center gap-1 rounded-lg bg-white/95 px-2.5 py-1.5 text-xs font-bold text-slate-800 shadow hover:bg-white"
+        className="absolute right-3 top-3 z-[20] inline-flex items-center gap-1 rounded-lg bg-white/95 px-2.5 py-1.5 text-xs font-bold text-slate-800 shadow hover:bg-white"
       >
         <Layers className="h-3.5 w-3.5" />
         {tileMode === 'OSM' ? 'Satélite' : 'Calles'}
@@ -305,14 +307,18 @@ export function LocationPinPickerModal({
   const [searching, setSearching] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<string>('');
 
-  const placeOrMoveMarker = (nextLat: number, nextLng: number, nextAddress?: string, zoom = 16) => {
+  const placeOrMoveMarker = (nextLat: number, nextLng: number, nextAddress?: string, zoom = 16, preserveMapsUrl = false) => {
     const fLat = Number(nextLat.toFixed(6));
     const fLng = Number(nextLng.toFixed(6));
     setLat(fLat);
     setLng(fLng);
     setHasPin(true);
-    setMapsInput(`https://www.google.com/maps?q=${fLat},${fLng}`);
-    if (nextAddress) setAddress(nextAddress.slice(0, 220));
+    if (!preserveMapsUrl) {
+      setMapsInput(`https://www.google.com/maps?q=${fLat},${fLng}`);
+    }
+    if (nextAddress && !/^https?:\/\//i.test(nextAddress.trim())) {
+      setAddress(nextAddress.slice(0, 220));
+    }
     const map = mapObjRef.current;
     if (map) {
       if (!markerRef.current) {
@@ -503,9 +509,33 @@ export function LocationPinPickerModal({
     }
   };
 
-  const handleParseUrl = () => {
-    const coords = resolveGoogleMapsCoordsFromText(mapsInput);
-    if (coords) placeOrMoveMarker(coords.lat, coords.lng);
+  const handleParseUrl = async () => {
+    const raw = mapsInput.trim();
+    if (!raw) return;
+    setGpsStatus('Resolviendo enlace de Google Maps...');
+    const resolved = await resolveGoogleMapsLinkAsync(raw);
+    if (resolved.lat !== null && resolved.lng !== null) {
+      placeOrMoveMarker(resolved.lat, resolved.lng, undefined, 16, true);
+      if (resolved.finalUrl && resolved.finalUrl !== raw) {
+        setMapsInput(resolved.finalUrl);
+      }
+      if (!address.trim() || /^https?:\/\//i.test(address.trim())) {
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${resolved.lat}&lon=${resolved.lng}`);
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.display_name) setAddress(String(data.display_name).slice(0, 220));
+          }
+        } catch {
+          // Keep coords
+        }
+      }
+      setGpsStatus(`Enlace resuelto correctamente (${resolved.lat.toFixed(5)}, ${resolved.lng.toFixed(5)}).`);
+    } else if (/^https?:\/\//i.test(raw)) {
+      setGpsStatus('Enlace guardado. Puedes confirmar con el enlace directo o tocar el mapa para fijar el pin.');
+    } else {
+      setGpsStatus('No se detectaron coordenadas válidas en el texto pegado.');
+    }
   };
 
   const handleUseMyLocation = async () => {
@@ -523,7 +553,13 @@ export function LocationPinPickerModal({
         // Offline fallback uses coords only
       }
       placeOrMoveMarker(pos.lat, pos.lng, resolvedAddr || undefined);
-      setGpsStatus(resolvedAddr ? 'Ubicación GPS fijada.' : `GPS fijado (${pos.lat}, ${pos.lng}).`);
+      setGpsStatus(
+        pos.source === 'NETWORK'
+          ? `Ubicación estimada por red (${pos.lat}, ${pos.lng}). Arrastra el pin para afinar.`
+          : resolvedAddr
+          ? 'Ubicación GPS fijada.'
+          : `GPS fijado (${pos.lat}, ${pos.lng}).`
+      );
     } catch (err) {
       setGpsStatus(err instanceof Error ? err.message : 'No se pudo obtener la señal GPS.');
     }
@@ -532,7 +568,7 @@ export function LocationPinPickerModal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
       <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-kalpe-border bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-kalpe-border px-5 py-3.5 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -585,8 +621,17 @@ export function LocationPinPickerModal({
           </div>
 
           {gpsStatus && (
-            <div className="rounded-xl bg-slate-100 px-3 py-1.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-              {gpsStatus}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-100 px-3 py-1.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+              <span>{gpsStatus}</span>
+              {typeof window !== 'undefined' && window.kalpeDesktop?.platform === 'win32' && (
+                <button
+                  type="button"
+                  onClick={() => openExternalLink('ms-settings:privacy-location')}
+                  className="rounded-lg border border-kalpe-border bg-white px-2 py-0.5 text-[10px] font-bold text-kalpe-primary hover:underline dark:bg-slate-900"
+                >
+                  Privacidad Ubicación Windows
+                </button>
+              )}
             </div>
           )}
 
@@ -608,11 +653,13 @@ export function LocationPinPickerModal({
             </div>
           )}
 
-          <div ref={mapElRef} className="h-72 w-full rounded-xl border border-kalpe-border dark:border-slate-700" />
+          <div className="relative isolate z-0 overflow-hidden rounded-xl border border-kalpe-border dark:border-slate-700">
+            <div ref={mapElRef} className="h-72 w-full" />
+          </div>
 
           <div className="grid gap-3 md:grid-cols-2">
             <div>
-              <label className="text-[11px] font-bold text-kalpe-inkMuted">Dirección descriptiva</label>
+              <label className="text-[11px] font-bold text-kalpe-inkMuted">Dirección descriptiva (no se cruza con el enlace)</label>
               <input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
@@ -621,17 +668,23 @@ export function LocationPinPickerModal({
               />
             </div>
             <div>
-              <label className="text-[11px] font-bold text-kalpe-inkMuted">Link Google Maps / Coordenadas (Pegar & Resolver)</label>
+              <label className="text-[11px] font-bold text-kalpe-inkMuted">Link Google Maps / Coordenadas (soporta maps.app.goo.gl)</label>
               <div className="mt-1 flex gap-1.5">
                 <input
                   value={mapsInput}
                   onChange={(e) => setMapsInput(e.target.value)}
-                  placeholder="Pegar enlace de Google Maps o Lat, Lng"
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData.getData('text');
+                    if (pasted && /^https?:\/\//i.test(pasted.trim())) {
+                      setTimeout(() => void handleParseUrl(), 60);
+                    }
+                  }}
+                  placeholder="Pegar enlace Google Maps o Lat, Lng"
                   className="w-full rounded-xl border border-kalpe-border bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                 />
                 <button
                   type="button"
-                  onClick={handleParseUrl}
+                  onClick={() => void handleParseUrl()}
                   className="rounded-xl bg-slate-200 px-2.5 text-xs font-bold text-slate-800 dark:bg-slate-700 dark:text-slate-100"
                 >
                   Resolver
@@ -642,17 +695,16 @@ export function LocationPinPickerModal({
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-100 px-3 py-2 text-xs dark:bg-slate-800">
             <span className="font-mono font-bold">
-              {hasPin ? `Lat: ${lat.toFixed(6)} · Lng: ${lng.toFixed(6)}` : 'Sin pin seleccionado — toca el mapa o usa «Mi GPS»'}
+              {hasPin ? `Lat: ${lat.toFixed(6)} · Lng: ${lng.toFixed(6)}` : 'Sin pin seleccionado — toca el mapa, pega un link o usa «Mi GPS»'}
             </span>
-            {hasPin && (
-              <a
-                href={mapsInput || `https://www.google.com/maps?q=${lat},${lng}`}
-                target="_blank"
-                rel="noreferrer"
+            {(hasPin || mapsInput.trim()) && (
+              <button
+                type="button"
+                onClick={() => openExternalLink(mapsInput.trim() || `https://www.google.com/maps?q=${lat},${lng}`)}
                 className="inline-flex items-center gap-1 font-bold text-kalpe-teal hover:underline"
               >
                 <Navigation className="h-3.5 w-3.5" /> Abrir Google Maps <ExternalLink className="h-3 w-3" />
-              </a>
+              </button>
             )}
           </div>
         </div>
@@ -663,10 +715,11 @@ export function LocationPinPickerModal({
           </button>
           <button
             type="button"
-            disabled={!hasPin && !address.trim()}
+            disabled={!hasPin && !address.trim() && !mapsInput.trim()}
             onClick={() => {
+              const cleanAddr = /^https?:\/\//i.test(address.trim()) ? '' : address.trim();
               const picked: PickedLocation = {
-                address: address.trim() || (hasPin ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : ''),
+                address: cleanAddr || (hasPin ? `${lat.toFixed(5)}, ${lng.toFixed(5)}` : 'Ubicación por enlace Google Maps'),
                 mapsUrl: mapsInput.trim() || (hasPin ? `https://www.google.com/maps?q=${lat},${lng}` : ''),
                 lat: hasPin ? lat : 0,
                 lng: hasPin ? lng : 0,

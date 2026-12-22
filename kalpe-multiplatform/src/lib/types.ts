@@ -115,6 +115,7 @@ export interface SharedWorkspace {
   memberNames: Record<string, string>;
   memberEmails: Record<string, string>;
   memberCompanyIds?: Record<string, string>;
+  memberCustomTitles?: Record<string, string>;
   blockedUids?: string[];
   blockedEmails?: string[];
   customRoles?: Record<string, CustomRoleDefinition> | CustomRoleDefinition[];
@@ -222,6 +223,7 @@ export interface ClientSite {
   contactPhone: string;
   dotationSummary: string;
   assignedLeaderWorkerId?: string;
+  assignedLeaderUid?: string;
   assignedLeaderName?: string;
   operatorCount?: number;
   utilityCount?: number;
@@ -513,6 +515,15 @@ export interface CompanyFixedAsset {
   acquisitionCostUsd: number;
   status: 'OPERATIVO' | 'EN_MANTENIMIENTO' | 'EN_RESGUARDO' | 'DESINCORPORADO';
   notes: string;
+  vehiclePlate?: string;
+  vehicleType?: string;
+  vehicleBrand?: string;
+  vehicleModel?: string;
+  vehicleYear?: number;
+  vehicleColor?: string;
+  defaultDriverName?: string;
+  currentOdometerKm?: number;
+  insuranceExpiryDate?: string;
 }
 
 export interface Worker {
@@ -836,6 +847,7 @@ export interface OperationSupervision {
   leaderPhone: string;
   clientId: string;
   clientName: string;
+  assignedLeaderUid?: string;
   reportDate: string;
   shift: string;
   assignedOperators: number;
@@ -853,6 +865,7 @@ export interface WorkerAttendanceEntry {
   companyId: string;
   clientId: string;
   clientName: string;
+  assignedLeaderUid?: string;
   leaderName?: string;
   workerId: string;
   workerName: string;
@@ -873,6 +886,7 @@ export interface CleaningScheduleItem {
   companyId: string;
   clientId: string;
   clientName: string;
+  assignedLeaderUid?: string;
   leaderName: string;
   areaName: string;
   taskDescription: string;
@@ -966,7 +980,10 @@ export interface SalesOpportunity {
   marginPercent?: number;
   pricingMode?: string;
   linkedQuoteTitle?: string;
+  selectedSupplierId?: string;
   selectedSupplierName?: string;
+  linkedQuoteRequestId?: string;
+  linkedQuoteRequestCode?: string;
   linkedRfqId?: string;
   linkedRfqCode?: string;
   clientId?: string;
@@ -981,10 +998,144 @@ export interface SalesOpportunity {
   warehouseNotified?: boolean;
   transportNotified?: boolean;
   recruitmentNotified?: boolean;
-  quotedItems?: Array<{ sku: string; description: string; uom: string; quantity: number; unitCostUsd: number; saleUnitUsd: number }>;
+  quotedItems?: Array<{
+    sku: string;
+    description: string;
+    specs?: string;
+    uom: string;
+    quantity: number;
+    unitCostUsd: number;
+    saleUnitUsd: number;
+    marginPercent?: number;
+    manualOverride?: boolean;
+    manualPriceOverride?: boolean;
+    uncataloged?: boolean;
+    isUncoded?: boolean;
+    selectedSupplierId?: string;
+    selectedSupplierName?: string;
+  }>;
   items?: Array<Record<string, unknown>>;
   notes: string;
   createdAt?: unknown;
+}
+
+export interface ServiceCleaningPlan {
+  id: string;
+  userId: string;
+  companyId: string;
+  clientId: string;
+  clientName: string;
+  assignedLeaderUid?: string;
+  assignedLeaderName?: string;
+  leaderName: string;
+  areaZone: string;
+  areaName?: string;
+  taskTitle: string;
+  taskChecklist?: string;
+  checklistItems?: string;
+  frequency: 'DIARIA' | 'INTERDIARIA' | 'SEMANAL' | 'QUINCENAL' | 'MENSUAL' | 'PROFUNDA' | string;
+  daysOfWeek?: string;
+  shift: string;
+  assignedOperators?: string;
+  assignedWorkerNames?: string;
+  requiredSupplies?: string;
+  status: 'PENDIENTE' | 'EN_PROCESO' | 'CUMPLIDO' | 'OBSERVACION' | string;
+  lastVerifiedDate?: string;
+  notes?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type SslRecordCategory =
+  | 'RIESGO_NOTIFICACION'
+  | 'EXAMEN_MEDICO'
+  | 'INDUCCION_CHARLA'
+  | 'ACCIDENTE_INCIDENTE'
+  | 'CSSL_ACTA'
+  | 'DELEGADO_PREVENCION'
+  | 'VIGENCIA_EPP';
+
+export interface SslRecord {
+  id: string;
+  userId: string;
+  companyId: string;
+  category: SslRecordCategory | string;
+  recordType?: SslRecordCategory | string;
+  recordCode?: string;
+  title: string;
+  workerId?: string;
+  workerName?: string;
+  workerCedula?: string;
+  workCenter?: string;
+  clientName?: string;
+  eventDate: string;
+  recordDate?: string;
+  expiryDate?: string;
+  dueDate?: string;
+  severity?: 'LEVE' | 'MODERADO' | 'GRAVE' | 'MUY_GRAVE' | 'MORTAL' | 'NA' | string;
+  status: 'VIGENTE' | 'POR_VENCER' | 'VENCIDO' | 'PENDIENTE_INPSASEL' | 'NOTIFICADO_60M' | 'DECLARADO_24H' | 'CERRADO' | string;
+  inpsasel60MinDone?: boolean;
+  inpsasel60MinNotified?: boolean;
+  inpsasel24HrDone?: boolean;
+  inpsasel24hDeclared?: boolean;
+  inpsaselRefCode?: string;
+  inpsaselCode?: string;
+  medicalResult?: 'APTO' | 'APTO_CON_RESTRICCIONES' | 'NO_APTO' | 'PENDIENTE' | string;
+  medicalFitness?: 'APTO' | 'APTO_CON_RESTRICCIONES' | 'NO_APTO' | 'PENDIENTE' | string;
+  responsibleName?: string;
+  details?: string;
+  findings?: string;
+  correctiveActions?: string;
+  notes?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SalesQuoteSupplierOffer {
+  supplierId: string;
+  supplierName: string;
+  unitCostUsd: number;
+  includesIva: boolean;
+  deliveryDays?: number;
+  notes?: string;
+}
+
+export interface SalesQuoteRequestItem {
+  tempId: string;
+  id?: string;
+  sku?: string;
+  description: string;
+  specs: string;
+  uom: string;
+  quantity: number;
+  uncataloged: boolean;
+  offers: SalesQuoteSupplierOffer[];
+  supplierOffers?: SalesQuoteSupplierOffer[];
+  selectedSupplierId?: string;
+  selectedSupplierName?: string;
+  selectedUnitCostUsd?: number;
+}
+
+export interface SalesQuoteRequest {
+  id: string;
+  userId: string;
+  companyId: string;
+  requestCode: string;
+  salesOpportunityId?: string;
+  linkedProposalId?: string;
+  salesProposalCode?: string;
+  linkedProposalCode?: string;
+  clientName: string;
+  requestedByUid?: string;
+  requestedByName: string;
+  requestDate?: string;
+  status: 'PENDIENTE_COMPRAS' | 'EN_COTIZACION' | 'COTIZADO_PARA_VENTAS' | 'APLICADO_EN_VENTAS' | 'APLICADO_VENTAS' | 'CANCELADA' | string;
+  items: SalesQuoteRequestItem[];
+  notes?: string;
+  purchasesNotes?: string;
+  respondedByName?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export type NoteTemplateType =
@@ -1304,6 +1455,9 @@ export interface ErpSnapshot {
   supervisions: OperationSupervision[];
   workerAttendance: WorkerAttendanceEntry[];
   cleaningSchedules: CleaningScheduleItem[];
+  serviceCleaningPlans: ServiceCleaningPlan[];
+  sslRecords: SslRecord[];
+  salesQuoteRequests: SalesQuoteRequest[];
   specialServices: SpecialService[];
   specialServiceInventory: SpecialServiceInventoryItem[];
   salesOpportunities: SalesOpportunity[];

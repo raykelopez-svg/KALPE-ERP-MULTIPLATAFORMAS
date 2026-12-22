@@ -442,34 +442,96 @@ async function fetchApproxIpPosition(timeoutMs = 4500): Promise<{ lat: number; l
   return null;
 }
 
+export function openExternalLink(url: string): void {
+  const clean = (url || '').trim();
+  if (!clean) return;
+  if (typeof window !== 'undefined' && window.kalpeDesktop?.openExternal) {
+    void window.kalpeDesktop.openExternal(clean);
+    return;
+  }
+  window.open(clean, '_blank', 'noopener,noreferrer');
+}
+
+export function sanitizeDialPhone(raw: string): string {
+  const cleaned = (raw || '').replace(/[^\d+]/g, '');
+  if (!cleaned) return '';
+  if (cleaned.startsWith('+')) return cleaned;
+  if (cleaned.startsWith('00')) return `+${cleaned.slice(2)}`;
+  if (cleaned.startsWith('0') && cleaned.length === 11) return `+58${cleaned.slice(1)}`;
+  return cleaned;
+}
+
+export function dialPhoneNumber(rawPhone: string): void {
+  const phone = sanitizeDialPhone(rawPhone);
+  if (!phone) return;
+  openExternalLink(`tel:${phone}`);
+}
+
+export function sendSmsMessage(rawPhone: string, body = ''): void {
+  const phone = sanitizeDialPhone(rawPhone);
+  if (!phone) return;
+  const suffix = body.trim() ? `?body=${encodeURIComponent(body.trim())}` : '';
+  openExternalLink(`sms:${phone}${suffix}`);
+}
+
+export function openWhatsAppChat(rawPhone: string, text = ''): void {
+  const digits = sanitizeDialPhone(rawPhone).replace(/[^\d]/g, '');
+  if (!digits) return;
+  const query = text.trim() ? `?text=${encodeURIComponent(text.trim())}` : '';
+  openExternalLink(`https://wa.me/${digits}${query}`);
+}
+
+export function showNativeNotification(title: string, body: string): void {
+  if (typeof window === 'undefined') return;
+  if (window.kalpeDesktop?.showNotification) {
+    void window.kalpeDesktop.showNotification(title, body);
+    return;
+  }
+  if ('Notification' in window) {
+    if (Notification.permission === 'granted') {
+      new Notification(title, { body });
+    } else if (Notification.permission !== 'denied') {
+      void Notification.requestPermission().then((perm) => {
+        if (perm === 'granted') new Notification(title, { body });
+      });
+    }
+  }
+}
+
 export async function getCurrentBrowserPosition(
   timeoutMs = 7000,
   fallbackCoords?: { lat?: number; lng?: number } | null
 ): Promise<{ lat: number; lng: number; source?: 'GPS' | 'NETWORK' | 'FALLBACK' }> {
-  // 1. Native GPS / High Accuracy
   try {
     const pos = await requestGeoOnce({
       enableHighAccuracy: true,
-      timeout: Math.min(timeoutMs, 6000),
+      timeout: Math.min(timeoutMs, 5500),
       maximumAge: 30000,
     });
     return { ...pos, source: 'GPS' };
   } catch {
-    // 2. Low-accuracy / Wi-Fi system location
     try {
       const pos = await requestGeoOnce({
         enableHighAccuracy: false,
-        timeout: 4500,
+        timeout: 4000,
         maximumAge: 120000,
       });
       return { ...pos, source: 'GPS' };
     } catch {
-      // 3. Windows desktop Electron lacks Google Geolocation API key -> fallback to IP network geolocation
+      if (typeof window !== 'undefined' && window.kalpeDesktop?.getApproxLocation) {
+        try {
+          const deskPos = await window.kalpeDesktop.getApproxLocation();
+          if (deskPos && typeof deskPos.lat === 'number' && typeof deskPos.lng === 'number' && Number.isFinite(deskPos.lat) && Number.isFinite(deskPos.lng)) {
+            return { lat: deskPos.lat, lng: deskPos.lng, source: 'NETWORK' };
+          }
+        } catch {
+          // Continue
+        }
+      }
       const ipPos = await fetchApproxIpPosition(4500);
       if (ipPos) {
         return { ...ipPos, source: 'NETWORK' };
       }
-      // 4. Company warehouse saved coordinates fallback
       if (
         fallbackCoords &&
         typeof fallbackCoords.lat === 'number' &&
@@ -485,7 +547,7 @@ export async function getCurrentBrowserPosition(
         };
       }
       throw new Error(
-        'Windows no devolvió señal GPS automática. Puedes hacer clic directo sobre el mapa o pegar un enlace de Google Maps.'
+        'Windows no devolvió señal GPS automática. Verifica Privacidad → Ubicación en Windows, haz clic en el mapa o pega un enlace de Google Maps.'
       );
     }
   }
@@ -509,9 +571,10 @@ export function resolveGoogleMapsCoordsFromText(raw: string): { lat: number; lng
   const text = (raw || '').trim();
   if (!text) return null;
   const patterns = [
-    /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
-    /[?&](?:q|ll|destination|origin)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
     /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+    /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+    /[?&](?:q|ll|destination|origin|center)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+    /\/search\/(-?\d+(?:\.\d+)?),\+?(-?\d+(?:\.\d+)?)/,
     /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/,
   ];
   for (const re of patterns) {
@@ -520,17 +583,54 @@ export function resolveGoogleMapsCoordsFromText(raw: string): { lat: number; lng
       const lat = Number(m[1]);
       const lng = Number(m[2]);
       if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
-        return { lat, lng };
+        return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
       }
     }
   }
   return null;
 }
 
+export async function resolveGoogleMapsLinkAsync(
+  rawInput: string
+): Promise<{ lat: number | null; lng: number | null; finalUrl: string; resolvedFromShortLink: boolean }> {
+  const input = (rawInput || '').trim();
+  if (!input) return { lat: null, lng: null, finalUrl: '', resolvedFromShortLink: false };
+  const direct = resolveGoogleMapsCoordsFromText(input);
+  if (direct) {
+    return { lat: direct.lat, lng: direct.lng, finalUrl: input, resolvedFromShortLink: false };
+  }
+  if (/^https?:\/\//i.test(input) && typeof window !== 'undefined' && window.kalpeDesktop?.resolveMapsLink) {
+    try {
+      const res = await window.kalpeDesktop.resolveMapsLink(input);
+      if (res && (res.lat !== null || res.finalUrl)) {
+        return {
+          lat: typeof res.lat === 'number' ? res.lat : null,
+          lng: typeof res.lng === 'number' ? res.lng : null,
+          finalUrl: res.finalUrl || input,
+          resolvedFromShortLink: true,
+        };
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+  return { lat: null, lng: null, finalUrl: input, resolvedFromShortLink: false };
+}
+
+function cleanMapsTextWaypoint(raw?: string): string {
+  const txt = (raw || '').trim();
+  if (!txt) return '';
+  if (/^https?:\/\//i.test(txt)) {
+    const coords = resolveGoogleMapsCoordsFromText(txt);
+    return coords ? `${coords.lat},${coords.lng}` : '';
+  }
+  return txt;
+}
+
 export function buildGoogleMapsDirectionsUrl(
   originLat: number,
   originLng: number,
-  stops: Array<{ lat: number; lng: number; address?: string; name?: string }>
+  stops: Array<{ lat: number; lng: number; address?: string; name?: string; mapsUrl?: string }>
 ): string {
   const hasOrigin =
     Number.isFinite(originLat) &&
@@ -542,12 +642,21 @@ export function buildGoogleMapsDirectionsUrl(
     .map((s) => {
       const hasCoords = Number.isFinite(s.lat) && Number.isFinite(s.lng) && (s.lat !== 0 || s.lng !== 0);
       if (hasCoords) return `${s.lat},${s.lng}`;
-      const label = (s.address || s.name || '').trim();
-      return label ? encodeURIComponent(label) : '';
+      if (s.mapsUrl) {
+        const fromLink = resolveGoogleMapsCoordsFromText(s.mapsUrl);
+        if (fromLink) return `${fromLink.lat},${fromLink.lng}`;
+      }
+      const cleanAddr = cleanMapsTextWaypoint(s.address);
+      if (cleanAddr) return encodeURIComponent(cleanAddr);
+      const cleanName = cleanMapsTextWaypoint(s.name);
+      if (cleanName) return encodeURIComponent(cleanName);
+      return '';
     })
     .filter(Boolean);
 
   if (resolvedPoints.length === 0) {
+    const directLink = stops.find((s) => s.mapsUrl && /^https?:\/\//i.test(s.mapsUrl.trim()))?.mapsUrl?.trim();
+    if (directLink) return directLink;
     return 'https://www.google.com/maps/@?api=1&map_action=map';
   }
   const dest = resolvedPoints[resolvedPoints.length - 1];
@@ -1379,7 +1488,7 @@ export function printSalesProposalDocument(
       (i, idx) => `
       <tr>
         <td>${idx + 1}</td>
-        ${tpl.showCodes ? `<td style="font-family:monospace;">${i.sku}</td>` : ''}
+        ${tpl.showCodes ? `<td style="font-family:monospace;">${!i.sku || i.sku === 'SIN_CODIFICAR' ? '—' : i.sku}</td>` : ''}
         <td>${i.description}</td>
         <td class="right">${formatQty(i.quantity)} ${i.uom}</td>
         ${tpl.showPrices ? `<td class="right">${formatUsd(i.saleUnitUsd)}</td><td class="right">${formatUsd(i.quantity * i.saleUnitUsd)}</td>` : ''}

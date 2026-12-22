@@ -234,8 +234,17 @@ fun FinancePayablesScreen(
         acquisitionDate: String,
         acquisitionCostUsd: Double,
         status: FixedAssetStatus,
-        notes: String
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+        notes: String,
+        vehiclePlate: String,
+        vehicleType: String,
+        vehicleBrand: String,
+        vehicleModel: String,
+        vehicleYear: String,
+        vehicleColor: String,
+        defaultDriverName: String,
+        currentOdometerKm: Double,
+        insuranceExpiryDate: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onDeleteFixedAsset: (String) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
@@ -1178,7 +1187,7 @@ fun FinancePayablesScreen(
                 showFixedAssetDialog = false
                 editingFixedAsset = null
             },
-            onSave = { code, name, cat, location, responsible, brandSerial, acqDate, costUsd, status, notes ->
+            onSave = { code, name, cat, location, responsible, brandSerial, acqDate, costUsd, status, notes, vPlate, vType, vBrand, vModel, vYear, vColor, vDriver, vOdo, vIns ->
                 onSaveFixedAsset(
                     editingFixedAsset?.id,
                     company.id,
@@ -1191,7 +1200,16 @@ fun FinancePayablesScreen(
                     acqDate,
                     costUsd,
                     status,
-                    notes
+                    notes,
+                    vPlate,
+                    vType,
+                    vBrand,
+                    vModel,
+                    vYear,
+                    vColor,
+                    vDriver,
+                    vOdo,
+                    vIns
                 )
                 showFixedAssetDialog = false
                 editingFixedAsset = null
@@ -1998,7 +2016,8 @@ private val FIXED_ASSET_CATEGORIES = listOf(
     "Equipos de Computación",
     "Equipos de Oficina",
     "Equipos Operativos",
-    "Infraestructura y Redes"
+    "Infraestructura y Redes",
+    "Vehículos de Empresa"
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2293,13 +2312,26 @@ private fun FixedAssetEditorDialog(
         acquisitionDate: String,
         acquisitionCostUsd: Double,
         status: FixedAssetStatus,
-        notes: String
+        notes: String,
+        vehiclePlate: String,
+        vehicleType: String,
+        vehicleBrand: String,
+        vehicleModel: String,
+        vehicleYear: String,
+        vehicleColor: String,
+        defaultDriverName: String,
+        currentOdometerKm: Double,
+        insuranceExpiryDate: String
     ) -> Unit
 ) {
     val today = remember { BcvRateService.todayIso() }
     var category by remember { mutableStateOf(existing?.category?.ifBlank { "Mobiliario de Oficina" } ?: "Mobiliario de Oficina") }
     fun suggestedCodeFor(cat: String): String {
-        val prefix = if (cat.contains("equipo", ignoreCase = true) || cat.contains("comput", ignoreCase = true)) "EQP" else "MOB"
+        val prefix = when {
+            cat.contains("veh", ignoreCase = true) || cat.contains("flota", ignoreCase = true) -> "VEH"
+            cat.contains("equipo", ignoreCase = true) || cat.contains("comput", ignoreCase = true) -> "EQP"
+            else -> "MOB"
+        }
         val nextNum = existingAssets.count { it.assetCode.startsWith("$prefix-", ignoreCase = true) } + 1
         return String.format(Locale.US, "%s-%03d", prefix, nextNum)
     }
@@ -2314,7 +2346,20 @@ private fun FixedAssetEditorDialog(
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var showResponsibleMenu by remember { mutableStateOf(false) }
 
+    // Vehicle-specific fields (when category is Vehículos de Empresa)
+    var vehiclePlate by remember { mutableStateOf(existing?.vehiclePlate ?: "") }
+    var vehicleType by remember { mutableStateOf(existing?.vehicleType?.ifBlank { "Camioneta / Carga" } ?: "Camioneta / Carga") }
+    var vehicleBrand by remember { mutableStateOf(existing?.vehicleBrand ?: "") }
+    var vehicleModel by remember { mutableStateOf(existing?.vehicleModel ?: "") }
+    var vehicleYear by remember { mutableStateOf(existing?.vehicleYear?.takeIf { it > 0 }?.toString() ?: "") }
+    var vehicleColor by remember { mutableStateOf(existing?.vehicleColor ?: "") }
+    var defaultDriverName by remember { mutableStateOf(existing?.defaultDriverName ?: "") }
+    var odometerText by remember { mutableStateOf(existing?.currentOdometerKm?.takeIf { it > 0.0 }?.toString() ?: "") }
+    var insuranceExpiryDate by remember { mutableStateOf(existing?.insuranceExpiryDate ?: "") }
+
+    val isVehicleCategory = category.contains("veh", ignoreCase = true) || category.contains("flota", ignoreCase = true)
     val parsedCost = costText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val parsedOdo = odometerText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2443,6 +2488,46 @@ private fun FixedAssetEditorDialog(
                         )
                     }
                 }
+                if (isVehicleCategory) {
+                    HorizontalDivider()
+                    Text("Datos del Vehículo (Disponible en Transporte)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = kalpeColors.navy)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = vehiclePlate,
+                            onValueChange = { vehiclePlate = it.uppercase() },
+                            label = { Text("Placa *") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("fixed_asset_vehicle_plate_input")
+                        )
+                        OutlinedTextField(
+                            value = vehicleType,
+                            onValueChange = { vehicleType = it },
+                            label = { Text("Tipo") },
+                            placeholder = { Text("Camión / Van / Moto") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = vehicleBrand, onValueChange = { vehicleBrand = it }, label = { Text("Marca") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = vehicleModel, onValueChange = { vehicleModel = it }, label = { Text("Modelo") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = vehicleYear, onValueChange = { vehicleYear = it }, label = { Text("Año") }, singleLine = true, modifier = Modifier.weight(0.8f))
+                        OutlinedTextField(value = vehicleColor, onValueChange = { vehicleColor = it }, label = { Text("Color") }, singleLine = true, modifier = Modifier.weight(1.2f))
+                    }
+                    OutlinedTextField(
+                        value = defaultDriverName,
+                        onValueChange = { defaultDriverName = it },
+                        label = { Text("Chofer Habitual") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = odometerText, onValueChange = { odometerText = it }, label = { Text("Odómetro (km)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = insuranceExpiryDate, onValueChange = { insuranceExpiryDate = it }, label = { Text("Venc. Seguro/RCV") }, placeholder = { Text("AAAA-MM-DD") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                }
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
@@ -2465,7 +2550,16 @@ private fun FixedAssetEditorDialog(
                         acquisitionDate,
                         parsedCost,
                         status,
-                        notes
+                        notes,
+                        if (isVehicleCategory) vehiclePlate.trim() else "",
+                        if (isVehicleCategory) vehicleType.trim() else "",
+                        if (isVehicleCategory) vehicleBrand.trim() else "",
+                        if (isVehicleCategory) vehicleModel.trim() else "",
+                        if (isVehicleCategory) vehicleYear.trim() else "",
+                        if (isVehicleCategory) vehicleColor.trim() else "",
+                        if (isVehicleCategory) defaultDriverName.trim() else "",
+                        if (isVehicleCategory) parsedOdo else 0.0,
+                        if (isVehicleCategory) insuranceExpiryDate.trim() else ""
                     )
                 },
                 enabled = assetCode.trim().length >= 2 && name.trim().length >= 2 && locationArea.trim().isNotBlank(),

@@ -52,6 +52,10 @@ import com.kalpe.app.data.model.Product
 import com.kalpe.app.data.model.PurchaseRequest
 import com.kalpe.app.data.model.PurchaseStatus
 import com.kalpe.app.data.model.PurchaseUrgency
+import com.kalpe.app.data.model.SalesQuoteRequest
+import com.kalpe.app.data.model.SalesQuoteRequestItem
+import com.kalpe.app.data.model.ServiceCleaningPlan
+import com.kalpe.app.data.model.SslRecord
 import com.kalpe.app.data.model.CustomRoleDefinition
 import com.kalpe.app.data.model.ErpActionPermission
 import com.kalpe.app.data.model.QuoteBatchMode
@@ -258,7 +262,10 @@ data class ErpWorkspaceSnapshot(
     val workerLoans: List<WorkerLoan> = emptyList(),
     val interCompanyRequests: List<InterCompanyStockRequest> = emptyList(),
     val clientInvoices: List<ClientInvoice> = emptyList(),
-    val quoteDrafts: List<QuoteDraftDocument> = emptyList()
+    val quoteDrafts: List<QuoteDraftDocument> = emptyList(),
+    val serviceCleaningPlans: List<ServiceCleaningPlan> = emptyList(),
+    val sslRecords: List<SslRecord> = emptyList(),
+    val salesQuoteRequests: List<SalesQuoteRequest> = emptyList()
 )
 
 private fun <T> Flow<T>.toSafeStateFlow(
@@ -533,9 +540,15 @@ class ErpViewModel(
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
     private val companyFixedAssetsFlow = departmentRepository.observeCompanyFixedAssets()
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
+    private val sslRecordsFlow = departmentRepository.observeSslRecords()
+        .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
+    private val salesQuoteRequestsFlow = departmentRepository.observeSalesQuoteRequests()
+        .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
     private val workerAttendanceFlow = v3OperationsRepository.observeWorkerAttendance()
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
     private val cleaningSchedulesFlow = v3OperationsRepository.observeCleaningSchedules()
+        .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
+    private val serviceCleaningPlansFlow = v3OperationsRepository.observeServiceCleaningPlans()
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
     private val receptionLogsFlow = v3OperationsRepository.observeReceptionLogs()
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal if empty */ }
@@ -598,13 +611,26 @@ class ErpViewModel(
         initialValue = ErpUserRole.GERENCIA.label
     )
 
+    fun isGerenciaOrOwnerNow(): Boolean {
+        val ws = activeSharedWorkspace.value
+        val code = _activeRoleCode.value.uppercase(Locale.ROOT)
+        if (ws == null) return code == ErpUserRole.GERENCIA.code
+        val isOwnerUser = ws.isOwner(currentUserId)
+        val memberRole = ws.roleCodeForUser(currentUserId).uppercase(Locale.ROOT)
+        return isOwnerUser || memberRole == ErpUserRole.GERENCIA.code || code == ErpUserRole.GERENCIA.code
+    }
+
     fun hasActionPermission(action: ErpActionPermission): Boolean {
         val ws = activeSharedWorkspace.value
         val code = _activeRoleCode.value
         return if (ws != null) {
             val isOwnerUser = ws.isOwner(currentUserId)
             val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
-            ws.hasActionPermission(effectiveCode, isOwnerUser && effectiveCode == ErpUserRole.GERENCIA.code, action)
+            if (isOwnerUser || effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)) {
+                true
+            } else {
+                ws.hasActionPermission(effectiveCode, false, action)
+            }
         } else {
             ErpUserRole.fromCode(code).hasAction(action)
         }
@@ -617,7 +643,8 @@ class ErpViewModel(
         if (ws != null) {
             val isOwnerUser = ws.isOwner(currentUserId)
             val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
-            ws.hasActionPermission(effectiveCode, isOwnerUser && effectiveCode == ErpUserRole.GERENCIA.code, ErpActionPermission.APPROVE_PURCHASES)
+            isOwnerUser || effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
+                ws.hasActionPermission(effectiveCode, false, ErpActionPermission.APPROVE_PURCHASES)
         } else {
             ErpUserRole.fromCode(code).hasAction(ErpActionPermission.APPROVE_PURCHASES)
         }
@@ -630,7 +657,8 @@ class ErpViewModel(
         if (ws != null) {
             val isOwnerUser = ws.isOwner(currentUserId)
             val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
-            ws.hasActionPermission(effectiveCode, isOwnerUser && effectiveCode == ErpUserRole.GERENCIA.code, ErpActionPermission.PAY_INVOICES)
+            isOwnerUser || effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
+                ws.hasActionPermission(effectiveCode, false, ErpActionPermission.PAY_INVOICES)
         } else {
             ErpUserRole.fromCode(code).hasAction(ErpActionPermission.PAY_INVOICES)
         }
@@ -643,9 +671,24 @@ class ErpViewModel(
         if (ws != null) {
             val isOwnerUser = ws.isOwner(currentUserId)
             val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
-            ws.hasActionPermission(effectiveCode, isOwnerUser && effectiveCode == ErpUserRole.GERENCIA.code, ErpActionPermission.VOID_NOTES)
+            isOwnerUser || effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
+                ws.hasActionPermission(effectiveCode, false, ErpActionPermission.VOID_NOTES)
         } else {
             ErpUserRole.fromCode(code).hasAction(ErpActionPermission.VOID_NOTES)
+        }
+    }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
+
+    val canDeleteDeliveryNotes: StateFlow<Boolean> = combine(
+        activeSharedWorkspace,
+        activeRoleCode
+    ) { ws, code ->
+        if (ws != null) {
+            val isOwnerUser = ws.isOwner(currentUserId)
+            val memberRole = ws.roleCodeForUser(currentUserId)
+            isOwnerUser || memberRole.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
+                code.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
+        } else {
+            code.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
         }
     }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
 
@@ -656,7 +699,8 @@ class ErpViewModel(
         if (ws != null) {
             val isOwnerUser = ws.isOwner(currentUserId)
             val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
-            ws.hasActionPermission(effectiveCode, isOwnerUser && effectiveCode == ErpUserRole.GERENCIA.code, ErpActionPermission.MANAGE_QUOTES)
+            isOwnerUser || effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
+                ws.hasActionPermission(effectiveCode, false, ErpActionPermission.MANAGE_QUOTES)
         } else {
             ErpUserRole.fromCode(code).hasAction(ErpActionPermission.MANAGE_QUOTES)
         }
@@ -737,9 +781,15 @@ class ErpViewModel(
 
     private val deptBundle = combine(
         deptBundleA,
-        companyFixedAssetsFlow
-    ) { bundle, fixedAssets ->
-        bundle.copy(fixedAssets = fixedAssets)
+        companyFixedAssetsFlow,
+        sslRecordsFlow,
+        salesQuoteRequestsFlow
+    ) { bundle, fixedAssets, sslRecords, salesQuoteRequests ->
+        bundle.copy(
+            fixedAssets = fixedAssets,
+            sslRecords = sslRecords,
+            salesQuoteRequests = salesQuoteRequests
+        )
     }
 
     private val v3OpsBundleA = combine(
@@ -749,14 +799,18 @@ class ErpViewModel(
         transportTripsFlow,
         noteTemplatesFlow
     ) { attendance, cleaning, reception, trips, templates ->
-        V3OpsBundle(attendance, cleaning, reception, trips, templates, emptyList())
+        V3OpsBundle(attendance, cleaning, reception, trips, templates, emptyList(), emptyList())
     }
 
     private val v3OpsBundle = combine(
         v3OpsBundleA,
-        machineryTechniciansFlow
-    ) { bundle, technicians ->
-        bundle.copy(technicians = technicians)
+        machineryTechniciansFlow,
+        serviceCleaningPlansFlow
+    ) { bundle, technicians, serviceCleaningPlans ->
+        bundle.copy(
+            technicians = technicians,
+            serviceCleaningPlans = serviceCleaningPlans
+        )
     }
 
     private val groupLoansBundle = combine(
@@ -896,7 +950,13 @@ class ErpViewModel(
                     clientInvoices = p5.loans.clientInvoices.filter { it.companyId == cid }
                         .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE },
                     quoteDrafts = p5.loans.quoteDrafts.filter { it.companyId == cid }
-                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: Long.MAX_VALUE }
+                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: Long.MAX_VALUE },
+                    serviceCleaningPlans = p5.v3.serviceCleaningPlans.filter { it.companyId == cid }
+                        .sortedBy { it.clientName },
+                    sslRecords = p5.dept.sslRecords.filter { it.companyId == cid }
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE },
+                    salesQuoteRequests = p5.dept.salesQuoteRequests.filter { it.companyId == cid }
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 )
             )
         }
@@ -1486,6 +1546,7 @@ class ErpViewModel(
         longitude: Double = 0.0,
         assignedLeaderWorkerId: String = "",
         assignedLeaderName: String = "",
+        assignedLeaderUid: String = "",
         operatorCount: Int = 0,
         utilityCount: Int = 0,
         vacationerCount: Int = 0,
@@ -1519,6 +1580,7 @@ class ErpViewModel(
             longitude = longitude,
             assignedLeaderWorkerId = assignedLeaderWorkerId,
             assignedLeaderName = assignedLeaderName,
+            assignedLeaderUid = assignedLeaderUid,
             operatorCount = operatorCount,
             utilityCount = utilityCount,
             vacationerCount = vacationerCount,
@@ -1538,6 +1600,15 @@ class ErpViewModel(
             paymentTerms = paymentTerms,
             commercialNotes = commercialNotes
         )
+    }
+
+    fun assignLeaderToClient(
+        clientId: String,
+        leaderUid: String,
+        leaderName: String,
+        leaderWorkerId: String = ""
+    ) = runAction("Líder asignado al servicio correctamente") {
+        erpRepository.updateClientAssignedLeader(clientId, leaderUid, leaderName, leaderWorkerId)
     }
 
     fun saveSupplierPrice(
@@ -2684,6 +2755,34 @@ class ErpViewModel(
                 }.onFailure { err ->
                     _snackbarMessage.value = ErpErrorFormatter.format(err, "anulando nota de entrega")
                 }
+            _isBusy.value = false
+        }
+    }
+
+    fun deleteDeliveryNoteGerencia(
+        note: DeliveryNote,
+        reason: String,
+        productsById: Map<String, Product>,
+        specialInventoryById: Map<String, SpecialServiceInventoryItem> = emptyMap()
+    ) {
+        if (!isGerenciaOrOwnerNow()) {
+            _snackbarMessage.value = "Solo Gerencia General / Administrador puede eliminar Notas de Entrega."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            erpRepository.deleteDeliveryNoteGerencia(
+                note = note,
+                reason = reason,
+                productsById = productsById,
+                actorName = currentUserName,
+                actorRole = _activeRoleCode.value,
+                specialInventoryById = specialInventoryById
+            ).onSuccess {
+                _snackbarMessage.value = "Nota ${note.controlNumber} eliminada (stock reversado y auditado)."
+            }.onFailure { err ->
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "eliminando nota de entrega")
+            }
             _isBusy.value = false
         }
     }
@@ -4831,7 +4930,8 @@ class ErpViewModel(
         serviceStatus: SupervisionStatus,
         checklistSummary: String,
         incidents: String,
-        actionsTaken: String
+        actionsTaken: String,
+        assignedLeaderUid: String = ""
     ) = runAction(if (existingId == null) "Reporte de supervisión registrado" else "Reporte de supervisión actualizado") {
         departmentRepository.saveOperationSupervision(
             existingId = existingId,
@@ -4847,7 +4947,8 @@ class ErpViewModel(
             serviceStatus = serviceStatus,
             checklistSummary = checklistSummary,
             incidents = incidents,
-            actionsTaken = actionsTaken
+            actionsTaken = actionsTaken,
+            assignedLeaderUid = assignedLeaderUid
         )
     }
 
@@ -4896,7 +4997,10 @@ class ErpViewModel(
         corporateEmails: List<String> = emptyList(),
         contacts: List<DirectoryContact> = emptyList(),
         paymentTerms: String = "",
-        syncToClientDirectory: Boolean = false
+        syncToClientDirectory: Boolean = false,
+        selectedSupplierId: String = "",
+        linkedQuoteRequestId: String = "",
+        linkedQuoteRequestCode: String = ""
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -4953,7 +5057,10 @@ class ErpViewModel(
                 clientMapsUrl = clientMapsUrl,
                 corporateEmails = corporateEmails,
                 contacts = contacts,
-                paymentTerms = paymentTerms
+                paymentTerms = paymentTerms,
+                selectedSupplierId = selectedSupplierId,
+                linkedQuoteRequestId = linkedQuoteRequestId,
+                linkedQuoteRequestCode = linkedQuoteRequestCode
             )
             result.onSuccess {
                 val baseMsg = if (existingId == null) "Oportunidad comercial creada" else "Oportunidad comercial actualizada"
@@ -4965,6 +5072,59 @@ class ErpViewModel(
             _isBusy.value = false
         }
     }
+
+    fun saveSalesQuoteRequest(
+        existingId: String?,
+        companyId: String,
+        requestCode: String,
+        salesOpportunityId: String,
+        salesProposalCode: String,
+        clientName: String,
+        requestDate: String,
+        status: String,
+        items: List<SalesQuoteRequestItem>,
+        notes: String = "",
+        purchasesNotes: String = "",
+        respondedByName: String = "",
+        onSavedId: ((String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            departmentRepository.saveSalesQuoteRequest(
+                existingId = existingId,
+                companyId = companyId,
+                requestCode = requestCode,
+                salesOpportunityId = salesOpportunityId,
+                salesProposalCode = salesProposalCode,
+                clientName = clientName,
+                requestedByName = currentUserName,
+                requestDate = requestDate,
+                status = status,
+                items = items,
+                notes = notes,
+                purchasesNotes = purchasesNotes,
+                respondedByName = respondedByName
+            ).onSuccess { docId ->
+                _snackbarMessage.value = if (status == "COTIZADO_PARA_VENTAS") {
+                    "Cotización devuelta a Ventas correctamente."
+                } else {
+                    "Solicitud de cotización enviada a Compras."
+                }
+                onSavedId?.invoke(docId)
+            }.onFailure { err ->
+                _snackbarMessage.value = ErpErrorFormatter.format(err, "guardar solicitud de cotización")
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun deleteSalesQuoteRequest(id: String) = runAuditedDelete(
+        collection = "sales_quote_requests",
+        docId = id,
+        module = "VENTAS",
+        label = "Solicitud de cotización",
+        successMessage = "Solicitud de cotización eliminada"
+    ) { departmentRepository.deleteSalesQuoteRequest(id) }
 
     private suspend fun syncClientDirectoryFromOpportunity(
         companyId: String,
@@ -5069,6 +5229,7 @@ class ErpViewModel(
         val supById = snapshot.suppliers.associateBy { it.id }
         val erpItems = lines.map { line ->
             val rubro = com.kalpe.app.data.model.ProductRubro.classifyProduct(line.product).label
+            val supName = supById[line.selectedSupplierId]?.name.orEmpty()
             ErpLineItem(
                 productId = if (line.product.id.startsWith("spot_")) "" else line.product.id,
                 sku = line.product.sku,
@@ -5077,13 +5238,16 @@ class ErpViewModel(
                 quantity = line.realQuantity,
                 unitCostUsd = line.unitBasePriceUsd,
                 rubro = rubro,
-                operationMode = "VENTA"
+                operationMode = "VENTA",
+                selectedSupplierId = line.selectedSupplierId,
+                selectedSupplierName = supName
             )
         }
         val costBase = erpItems.sumOf { it.lineTotalUsd() }
         val clampedMargin = marginPercent.coerceIn(0.0, 500.0)
         val salePrice = costBase * (1.0 + clampedMargin / 100.0)
         val supplierNames = lines.mapNotNull { supById[it.selectedSupplierId]?.name }.distinct().joinToString(", ")
+        val primarySupplierId = lines.map { it.selectedSupplierId }.firstOrNull { it.isNotBlank() }.orEmpty()
         val nextCode = "PROP-2026-%03d".format(snapshot.salesOpportunities.size + 1)
         val cleanTitle = quoteTitle.trim().ifBlank { "Cotización Compras (${lines.size} ítems)" }
         viewModelScope.launch {
@@ -5102,12 +5266,13 @@ class ErpViewModel(
                 probabilityPercent = 60,
                 expectedCloseDate = BcvRateService.todayIso(),
                 scopeDescription = "Generado desde Cotizador de Compras: $cleanTitle (${lines.size} ítems). Proveedores base: ${supplierNames.ifBlank { "Matriz" }}.",
-                notes = "Costo base Compras: $${String.format(Locale.US, "%.2f", costBase)} • Margen inicial: ${String.format(Locale.US, "%.1f", clampedMargin)}%.",
+                notes = "Costos referenciales enviados por Compras (Base: $${String.format(Locale.US, "%.2f", costBase)}). Definir precio de venta al cliente en Ventas.",
                 items = erpItems,
                 costBaseUsd = costBase,
                 marginPercent = clampedMargin,
                 pricingMode = "AUTO_MARGIN",
                 linkedQuoteTitle = cleanTitle,
+                selectedSupplierId = primarySupplierId,
                 selectedSupplierName = supplierNames
             )
             _isBusy.value = false
@@ -5119,10 +5284,10 @@ class ErpViewModel(
                         draftId = activeId,
                         newCodes = listOf(nextCode),
                         existingCodes = existingCodes,
-                        approverNotes = "Enviada a Ventas como propuesta $nextCode"
+                        approverNotes = "Costos enviados a Ventas como propuesta $nextCode"
                     )
                 }
-                notifyMessage("Cotización enviada a Ventas ($nextCode) con margen ${String.format(Locale.US, "%.1f", clampedMargin)}%.")
+                notifyMessage("Costos enviados a Ventas ($nextCode). Define el precio final y margen desde Ventas.")
                 selectDestination(ErpDestination.SALES)
             }.onFailure { err ->
                 notifyMessage(ErpErrorFormatter.format(err, "enviar la cotización a Ventas"))
@@ -5485,7 +5650,16 @@ class ErpViewModel(
         acquisitionDate: String,
         acquisitionCostUsd: Double,
         status: FixedAssetStatus,
-        notes: String
+        notes: String,
+        vehiclePlate: String = "",
+        vehicleType: String = "",
+        vehicleBrand: String = "",
+        vehicleModel: String = "",
+        vehicleYear: String = "",
+        vehicleColor: String = "",
+        defaultDriverName: String = "",
+        currentOdometerKm: Double = 0.0,
+        insuranceExpiryDate: String = ""
     ) = runAction(if (existingId == null) "Activo fijo registrado" else "Activo fijo actualizado") {
         departmentRepository.saveCompanyFixedAsset(
             existingId = existingId,
@@ -5499,7 +5673,16 @@ class ErpViewModel(
             acquisitionDate = acquisitionDate,
             acquisitionCostUsd = acquisitionCostUsd,
             status = status,
-            notes = notes
+            notes = notes,
+            vehiclePlate = vehiclePlate,
+            vehicleType = vehicleType,
+            vehicleBrand = vehicleBrand,
+            vehicleModel = vehicleModel,
+            vehicleYear = vehicleYear,
+            vehicleColor = vehicleColor,
+            defaultDriverName = defaultDriverName,
+            currentOdometerKm = currentOdometerKm,
+            insuranceExpiryDate = insuranceExpiryDate
         )
     }
 
@@ -5510,6 +5693,62 @@ class ErpViewModel(
         label = "Mobiliario o equipo",
         successMessage = "Activo fijo eliminado"
     ) { departmentRepository.deleteCompanyFixedAsset(id) }
+
+    fun saveSslRecord(
+        existingId: String?,
+        companyId: String,
+        category: String,
+        recordCode: String,
+        title: String,
+        workerId: String = "",
+        workerName: String = "",
+        workerCedula: String = "",
+        workCenter: String = "",
+        eventDate: String = "",
+        expiryDate: String = "",
+        severity: String = "NA",
+        status: String = "VIGENTE",
+        inpsasel60MinDone: Boolean = false,
+        inpsasel24HrDone: Boolean = false,
+        inpsaselRefCode: String = "",
+        medicalResult: String = "",
+        responsibleName: String = "",
+        details: String = "",
+        correctiveActions: String = "",
+        notes: String = ""
+    ) = runAction(if (existingId == null) "Registro LOPCYMAT guardado" else "Registro LOPCYMAT actualizado") {
+        departmentRepository.saveSslRecord(
+            existingId = existingId,
+            companyId = companyId,
+            category = category,
+            recordCode = recordCode,
+            title = title,
+            workerId = workerId,
+            workerName = workerName,
+            workerCedula = workerCedula,
+            workCenter = workCenter,
+            eventDate = eventDate,
+            expiryDate = expiryDate,
+            severity = severity,
+            status = status,
+            inpsasel60MinDone = inpsasel60MinDone,
+            inpsasel24HrDone = inpsasel24HrDone,
+            inpsaselRefCode = inpsaselRefCode,
+            medicalResult = medicalResult,
+            responsibleName = responsibleName,
+            details = details,
+            correctiveActions = correctiveActions,
+            notes = notes
+        )
+    }
+
+    fun deleteSslRecord(id: String) = runAuditedDelete(
+        collection = "ssl_records",
+        docId = id,
+        module = "NOMINA_SSL",
+        label = "Registro SSL / LOPCYMAT",
+        successMessage = "Registro LOPCYMAT eliminado"
+    ) { departmentRepository.deleteSslRecord(id) }
 
     // --- KÁLPE V3: ATTENDANCE, CLEANING SCHEDULES, RECEPTION, TRANSPORT, NOTE TEMPLATES & TECHNICIANS ---
 
@@ -5528,11 +5767,12 @@ class ErpViewModel(
         checkInTime: String,
         checkOutTime: String,
         status: AttendanceStatus,
-        notes: String
+        notes: String,
+        assignedLeaderUid: String = ""
     ) = runAction(if (existingId == null) "Entrada/salida registrada" else "Asistencia actualizada") {
         v3OperationsRepository.saveWorkerAttendance(
             existingId, companyId, workerId, workerCedula, workerName, hiringCompanyName,
-            isBackup, clientId, clientName, leaderName, attendanceDate, checkInTime, checkOutTime, status, notes
+            isBackup, clientId, clientName, leaderName, attendanceDate, checkInTime, checkOutTime, status, notes, assignedLeaderUid
         )
     }
 
@@ -5570,8 +5810,9 @@ class ErpViewModel(
         weeklyFrequencyCount: Int = 1,
         monthlyFrequencyCount: Int = 4,
         scheduledTimeRange: String = "",
-        estimatedTransitMinutes: Int = 0
-    ) = runAction(if (existingId == null) "Actividad de cronograma de limpieza agregada" else "Cronograma de limpieza actualizado") {
+        estimatedTransitMinutes: Int = 0,
+        assignedLeaderUid: String = ""
+    ) = runAction(if (existingId == null) "Actividad de cronograma de visitas agregada" else "Cronograma de visitas actualizado") {
         v3OperationsRepository.saveCleaningSchedule(
             existingId = existingId,
             companyId = companyId,
@@ -5598,7 +5839,8 @@ class ErpViewModel(
             weeklyFrequencyCount = weeklyFrequencyCount,
             monthlyFrequencyCount = monthlyFrequencyCount,
             scheduledTimeRange = scheduledTimeRange,
-            estimatedTransitMinutes = estimatedTransitMinutes
+            estimatedTransitMinutes = estimatedTransitMinutes,
+            assignedLeaderUid = assignedLeaderUid
         )
     }
 
@@ -5610,6 +5852,56 @@ class ErpViewModel(
         successMessage = "Actividad de cronograma eliminada (respaldada en Auditoría)."
     ) {
         v3OperationsRepository.deleteCleaningSchedule(id)
+    }
+
+    fun saveServiceCleaningPlan(
+        existingId: String?,
+        companyId: String,
+        clientId: String,
+        clientName: String,
+        assignedLeaderUid: String,
+        leaderName: String,
+        areaZone: String,
+        taskTitle: String,
+        taskChecklist: String,
+        frequency: String,
+        daysOfWeek: String,
+        shift: String,
+        assignedOperators: String,
+        requiredSupplies: String,
+        status: String,
+        lastVerifiedDate: String = "",
+        notes: String = ""
+    ) = runAction(if (existingId == null) "Plan de limpieza del servicio registrado" else "Plan de limpieza actualizado") {
+        v3OperationsRepository.saveServiceCleaningPlan(
+            existingId = existingId,
+            companyId = companyId,
+            clientId = clientId,
+            clientName = clientName,
+            assignedLeaderUid = assignedLeaderUid,
+            leaderName = leaderName,
+            areaZone = areaZone,
+            taskTitle = taskTitle,
+            taskChecklist = taskChecklist,
+            frequency = frequency,
+            daysOfWeek = daysOfWeek,
+            shift = shift,
+            assignedOperators = assignedOperators,
+            requiredSupplies = requiredSupplies,
+            status = status,
+            lastVerifiedDate = lastVerifiedDate,
+            notes = notes
+        )
+    }
+
+    fun deleteServiceCleaningPlan(id: String) = runAuditedDelete(
+        collection = "service_cleaning_plans",
+        docId = id,
+        module = "OPERACIONES_LIMPIEZA",
+        label = "Plan de limpieza por servicio",
+        successMessage = "Plan de limpieza eliminado"
+    ) {
+        v3OperationsRepository.deleteServiceCleaningPlan(id)
     }
 
     fun generateMonthlyLeaderCleaningSchedule(
@@ -6601,7 +6893,9 @@ class ErpViewModel(
         val supervisions: List<OperationSupervision>,
         val sales: List<SalesOpportunity>,
         val accounting: List<AccountingEntry>,
-        val fixedAssets: List<CompanyFixedAsset>
+        val fixedAssets: List<CompanyFixedAsset>,
+        val sslRecords: List<SslRecord> = emptyList(),
+        val salesQuoteRequests: List<SalesQuoteRequest> = emptyList()
     )
 
     private data class V3OpsBundle(
@@ -6610,7 +6904,8 @@ class ErpViewModel(
         val reception: List<ReceptionLogEntry>,
         val trips: List<TransportTrip>,
         val templates: List<NoteTemplateConfig>,
-        val technicians: List<MachineryTechnician>
+        val technicians: List<MachineryTechnician>,
+        val serviceCleaningPlans: List<ServiceCleaningPlan> = emptyList()
     )
 
     private data class GroupLoansBundle(

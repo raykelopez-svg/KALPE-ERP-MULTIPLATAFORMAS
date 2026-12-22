@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -47,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -80,9 +83,11 @@ import com.kalpe.app.data.model.ClientSite
 import com.kalpe.app.data.model.Company
 import com.kalpe.app.data.model.LeaderVisitTransportMode
 import com.kalpe.app.data.model.OperationSupervision
+import com.kalpe.app.data.model.ServiceCleaningPlan
 import com.kalpe.app.data.model.SupervisionStatus
 import com.kalpe.app.data.model.Worker
 import com.kalpe.app.data.model.WorkerAttendanceEntry
+import com.kalpe.app.data.model.WorkspaceMember
 import com.kalpe.app.data.network.BcvRateService
 import com.kalpe.app.data.util.GeoDistanceHelper
 import com.kalpe.app.data.util.SearchUtils
@@ -166,16 +171,77 @@ fun OperationsScreen(
         workWeekends: Boolean,
         leaderWorker: Worker?
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
-    onClearCleaningMonth: (companyId: String, yearMonth: String, leaderName: String?) -> Unit = { _, _, _ -> }
+    onClearCleaningMonth: (companyId: String, yearMonth: String, leaderName: String?) -> Unit = { _, _, _ -> },
+    currentUserId: String = "",
+    currentUserName: String = "",
+    activeRoleCode: String = "GERENCIA",
+    activeRoleLabel: String = "Gerencia General",
+    isOwnerOrGerencia: Boolean = true,
+    workspaceMembers: List<WorkspaceMember> = emptyList(),
+    onAssignLeaderToClient: (clientId: String, leaderUid: String, leaderName: String, leaderWorkerId: String) -> Unit = { _, _, _, _ -> },
+    onSaveServiceCleaningPlan: (
+        existingId: String?,
+        companyId: String,
+        clientId: String,
+        clientName: String,
+        assignedLeaderUid: String,
+        leaderName: String,
+        areaZone: String,
+        taskTitle: String,
+        taskChecklist: String,
+        frequency: String,
+        daysOfWeek: String,
+        shift: String,
+        assignedOperators: String,
+        requiredSupplies: String,
+        status: String,
+        lastVerifiedDate: String,
+        notes: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteServiceCleaningPlan: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val company = snapshot.activeCompany
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Supervisión, 1=Entradas/Salidas, 2=Limpieza y Recorridos
+    var selectedTab by remember { mutableIntStateOf(0) } // 0=Supervisión, 1=Asistencia, 2=Visitas Líderes, 3=Limpieza Servicio
     var searchQuery by remember { mutableStateOf("") }
+
+    // Strict Leader scoping: Leaders ONLY see their assigned services (Gerencia / Ops Managers see all)
+    val isOpsManager = remember(isOwnerOrGerencia, activeRoleCode, activeRoleLabel) {
+        isOwnerOrGerencia ||
+            activeRoleCode.equals("GERENCIA", ignoreCase = true) ||
+            activeRoleLabel.contains("gerente", ignoreCase = true) ||
+            activeRoleLabel.contains("jefe", ignoreCase = true) ||
+            activeRoleLabel.contains("coordinador", ignoreCase = true)
+    }
+    val isScopedLeader = !isOpsManager && (
+        activeRoleCode.equals("OPERACIONES", ignoreCase = true) ||
+            activeRoleLabel.contains("lider", ignoreCase = true) ||
+            activeRoleLabel.contains("líder", ignoreCase = true)
+        )
+
+    val scopedClients = remember(snapshot.clients, isScopedLeader, currentUserId, currentUserName) {
+        if (!isScopedLeader) snapshot.clients
+        else snapshot.clients.filter { cli ->
+            (currentUserId.isNotBlank() && cli.assignedLeaderUid == currentUserId) ||
+                (currentUserName.isNotBlank() && cli.assignedLeaderName.equals(currentUserName, ignoreCase = true))
+        }
+    }
+    val scopedClientIds = remember(scopedClients) { scopedClients.map { it.id }.toSet() }
+    val scopedClientNames = remember(scopedClients) { scopedClients.map { it.name.trim().lowercase(Locale.ROOT) }.toSet() }
+
+    fun matchesScopedService(clientId: String, clientName: String, leaderUid: String, leaderName: String): Boolean {
+        if (!isScopedLeader) return true
+        if (currentUserId.isNotBlank() && leaderUid == currentUserId) return true
+        if (clientId.isNotBlank() && clientId in scopedClientIds) return true
+        if (clientName.isNotBlank() && clientName.trim().lowercase(Locale.ROOT) in scopedClientNames) return true
+        if (currentUserName.isNotBlank() && leaderName.equals(currentUserName, ignoreCase = true)) return true
+        return false
+    }
 
     var statusFilter by remember { mutableStateOf<SupervisionStatus?>(null) }
     var editingReport by remember { mutableStateOf<OperationSupervision?>(null) }
     var showSupervisionDialog by remember { mutableStateOf(false) }
+    var showAssignServicesDialog by remember { mutableStateOf(false) }
 
     var editingAttendance by remember { mutableStateOf<WorkerAttendanceEntry?>(null) }
     var showAttendanceDialog by remember { mutableStateOf(false) }
@@ -194,7 +260,30 @@ fun OperationsScreen(
     var cleaningLeaderFilter by remember { mutableStateOf<String?>(null) }
     var showCleaningPdfPreview by remember { mutableStateOf(false) }
 
-    val reports = snapshot.operationSupervisions
+    var editingServicePlan by remember { mutableStateOf<ServiceCleaningPlan?>(null) }
+    var showServicePlanDialog by remember { mutableStateOf(false) }
+    var servicePlanClientFilter by remember { mutableStateOf<String?>(null) }
+
+    val reports = remember(snapshot.operationSupervisions, isScopedLeader, scopedClientIds, scopedClientNames, currentUserId, currentUserName) {
+        snapshot.operationSupervisions.filter {
+            matchesScopedService(it.clientId, it.clientName, it.assignedLeaderUid, it.leaderName)
+        }
+    }
+    val scopedAttendance = remember(snapshot.workerAttendance, isScopedLeader, scopedClientIds, scopedClientNames, currentUserId, currentUserName) {
+        snapshot.workerAttendance.filter {
+            matchesScopedService(it.clientId, it.clientName, it.assignedLeaderUid, it.leaderName)
+        }
+    }
+    val scopedCleaningSchedules = remember(snapshot.cleaningSchedules, isScopedLeader, scopedClientIds, scopedClientNames, currentUserId, currentUserName) {
+        snapshot.cleaningSchedules.filter {
+            matchesScopedService(it.clientId, it.clientName, it.assignedLeaderUid, it.leaderName)
+        }
+    }
+    val scopedServicePlans = remember(snapshot.serviceCleaningPlans, isScopedLeader, scopedClientIds, scopedClientNames, currentUserId, currentUserName) {
+        snapshot.serviceCleaningPlans.filter {
+            matchesScopedService(it.clientId, it.clientName, it.assignedLeaderUid, it.leaderName)
+        }
+    }
     val filteredReports = remember(reports, statusFilter, searchQuery) {
         reports.filter {
             (statusFilter == null || it.statusEnum() == statusFilter) &&
@@ -230,7 +319,8 @@ fun OperationsScreen(
                         when (selectedTab) {
                             0 -> { editingReport = null; showSupervisionDialog = true }
                             1 -> { editingAttendance = null; showAttendanceDialog = true }
-                            else -> { editingCleaning = null; showCleaningDialog = true }
+                            2 -> { editingCleaning = null; showCleaningDialog = true }
+                            else -> { editingServicePlan = null; showServicePlanDialog = true }
                         }
                     },
                     containerColor = NavyPrimary,
@@ -244,7 +334,8 @@ fun OperationsScreen(
                         contentDescription = when (selectedTab) {
                             0 -> "Nuevo reporte de supervisión"
                             1 -> "Registrar entrada o salida"
-                            else -> "Nueva actividad de limpieza"
+                            2 -> "Nueva visita de líder"
+                            else -> "Nuevo plan de limpieza del servicio"
                         }
                     )
                 }
@@ -257,8 +348,9 @@ fun OperationsScreen(
                 .padding(innerPadding)
                 .testTag("operations_screen")
         ) {
-            PrimaryTabRow(
+            PrimaryScrollableTabRow(
                 selectedTabIndex = selectedTab,
+                edgePadding = 12.dp,
                 modifier = Modifier.spotlightTarget("ops_tabs_bar")
             ) {
                 Tab(
@@ -270,15 +362,51 @@ fun OperationsScreen(
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Asistencia (${snapshot.workerAttendance.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    text = { Text("Asistencia (${scopedAttendance.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("ops_tab_attendance")
                 )
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text("Limpieza (${snapshot.cleaningSchedules.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    text = { Text("Visitas Líderes (${scopedCleaningSchedules.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier.testTag("ops_tab_cleaning")
                 )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("Limpieza Servicio (${scopedServicePlans.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.testTag("ops_tab_service_cleaning")
+                )
+            }
+
+            if (isScopedLeader) {
+                Surface(
+                    color = CyanContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Text(
+                        text = "Vista de Líder: mostrando únicamente tus ${scopedClients.size} servicio(s) asignado(s).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanSecondary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            } else if (isOpsManager) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    FilledTonalButton(
+                        onClick = { showAssignServicesDialog = true },
+                        modifier = Modifier.testTag("ops_assign_leaders_button")
+                    ) {
+                        Icon(Icons.Rounded.HowToReg, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Asignar Servicios a Líderes")
+                    }
+                }
             }
 
             OutlinedTextField(
@@ -341,7 +469,7 @@ fun OperationsScreen(
                 }
 
                 1 -> {
-                    val entries = snapshot.workerAttendance
+                    val entries = scopedAttendance
                     val filteredEntries = remember(entries, attendanceClientFilter, searchQuery) {
                         entries.filter {
                             (attendanceClientFilter == null || it.clientName == attendanceClientFilter) &&
@@ -405,8 +533,8 @@ fun OperationsScreen(
                     }
                 }
 
-                else -> {
-                    val itemsList = snapshot.cleaningSchedules
+                2 -> {
+                    val itemsList = scopedCleaningSchedules
                     val filteredItems = remember(itemsList, cleaningClientFilter, cleaningLeaderFilter, searchQuery) {
                         itemsList.filter {
                             (cleaningClientFilter == null || it.clientName == cleaningClientFilter) &&
@@ -665,6 +793,124 @@ fun OperationsScreen(
                         item { Spacer(Modifier.height(72.dp)) }
                     }
                 }
+
+                else -> {
+                    val filteredPlans = remember(scopedServicePlans, servicePlanClientFilter, searchQuery) {
+                        scopedServicePlans.filter { p ->
+                            (servicePlanClientFilter == null || p.clientName == servicePlanClientFilter) &&
+                                SearchUtils.matchesNormalized(searchQuery, p.clientName, p.effectiveArea(), p.taskTitle, p.effectiveChecklist(), p.effectiveOperators(), p.leaderName)
+                        }
+                    }
+                    val donePlans = scopedServicePlans.count { it.status.equals("CUMPLIDO", ignoreCase = true) }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().testTag("ops_service_cleaning_list"),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            Column {
+                                Text("Cronograma de Limpieza por Servicio", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Rutinas obligatorias que ejecutan los operarios de limpieza y mantenimiento en cada sede",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        item {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                KpiCard("Tareas Totales", "${scopedServicePlans.size}", "Rutinas activas", Icons.Rounded.CleaningServices, NavyPrimary, Modifier.weight(1f))
+                                KpiCard("Cumplidas", "$donePlans", "${scopedServicePlans.size - donePlans} pendientes", Icons.Rounded.Schedule, EmeraldSuccess, Modifier.weight(1f))
+                            }
+                        }
+                        if (scopedClients.isNotEmpty()) {
+                            item {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    FilterChip(
+                                        selected = servicePlanClientFilter == null,
+                                        onClick = { servicePlanClientFilter = null },
+                                        label = { Text("Todos (${scopedServicePlans.size})") }
+                                    )
+                                    scopedClients.take(15).forEach { cli ->
+                                        FilterChip(
+                                            selected = servicePlanClientFilter == cli.name,
+                                            onClick = { servicePlanClientFilter = if (servicePlanClientFilter == cli.name) null else cli.name },
+                                            label = { Text(cli.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (filteredPlans.isEmpty()) {
+                            item {
+                                ErpEmptyState(
+                                    icon = Icons.Rounded.CleaningServices,
+                                    title = "Sin cronograma de limpieza por servicio",
+                                    subtitle = "Pulsa + para programar áreas, checklists, turnos e insumos de limpieza que deben cumplir los trabajadores."
+                                )
+                            }
+                        } else {
+                            items(filteredPlans, key = { it.id }) { plan ->
+                                val (stBg, stFg) = when (plan.status.uppercase(Locale.ROOT)) {
+                                    "CUMPLIDO" -> EmeraldContainer to EmeraldSuccess
+                                    "EN_PROCESO" -> CyanContainer to CyanSecondary
+                                    else -> AmberContainer to AmberTertiary
+                                }
+                                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("${plan.clientName} — ${plan.effectiveArea()}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                                Text(plan.taskTitle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                            }
+                                            StatusPill(plan.status.ifBlank { "PENDIENTE" }, stBg, stFg)
+                                        }
+                                        if (plan.effectiveChecklist().isNotBlank()) {
+                                            Text("Checklist: ${plan.effectiveChecklist()}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            StatusPill(plan.frequency.ifBlank { "DIARIA" }, NavyContainer, NavyPrimary)
+                                            StatusPill(plan.daysOfWeek.ifBlank { "Lun-Vie" }, CyanContainer, CyanSecondary)
+                                            StatusPill("Turno: ${plan.shift.ifBlank { "MAÑANA" }}", AmberContainer, AmberTertiary)
+                                        }
+                                        if (plan.effectiveOperators().isNotBlank()) {
+                                            Text("Operarios: ${plan.effectiveOperators()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (plan.requiredSupplies.isNotBlank()) {
+                                            Text("Insumos: ${plan.requiredSupplies}", style = MaterialTheme.typography.labelSmall, color = kalpeColors.slate)
+                                        }
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            val nextStatus = when (plan.status.uppercase(Locale.ROOT)) {
+                                                "PENDIENTE" -> "EN_PROCESO"
+                                                "EN_PROCESO" -> "CUMPLIDO"
+                                                else -> "PENDIENTE"
+                                            }
+                                            Button(onClick = {
+                                                if (company != null) {
+                                                    onSaveServiceCleaningPlan(
+                                                        plan.id, company.id, plan.clientId, plan.clientName,
+                                                        plan.assignedLeaderUid, plan.leaderName, plan.effectiveArea(),
+                                                        plan.taskTitle, plan.effectiveChecklist(), plan.frequency,
+                                                        plan.daysOfWeek, plan.shift, plan.effectiveOperators(),
+                                                        plan.requiredSupplies, nextStatus, BcvRateService.todayIso(), plan.notes
+                                                    )
+                                                }
+                                            }) {
+                                                Text(if (plan.status.equals("CUMPLIDO", ignoreCase = true)) "Reabrir" else "Marcar $nextStatus")
+                                            }
+                                            OutlinedButton(onClick = { editingServicePlan = plan; showServicePlanDialog = true }) { Text("Editar") }
+                                            Spacer(Modifier.weight(1f))
+                                            IconButton(onClick = { onDeleteServiceCleaningPlan(plan.id) }) {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar plan de limpieza", tint = kalpeColors.danger)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item { Spacer(Modifier.height(72.dp)) }
+                    }
+                }
             }
         }
     }
@@ -672,7 +918,7 @@ fun OperationsScreen(
     if (showSupervisionDialog && company != null) {
         SupervisionEditorDialog(
             existing = editingReport,
-            clients = snapshot.clients,
+            clients = scopedClients,
             workers = hiredLeadersPool,
             onDismiss = { showSupervisionDialog = false },
             onSave = { id, leader, phone, clientId, clientName, date, shift, assigned, present, st, check, inc, act ->
@@ -685,7 +931,7 @@ fun OperationsScreen(
     if (showAttendanceDialog && company != null) {
         AttendanceEditorDialog(
             existing = editingAttendance,
-            clients = snapshot.clients,
+            clients = scopedClients,
             companyWorkers = snapshot.workers.filter { it.isActive() },
             allProjectWorkers = companyAndLoanedWorkers,
             defaultCompanyName = company.shortName,
@@ -701,7 +947,7 @@ fun OperationsScreen(
         CleaningScheduleEditorDialog(
             existing = editingCleaning,
             activeCompanyId = company.id,
-            clients = snapshot.clients,
+            clients = scopedClients,
             companyWorkers = snapshot.workers,
             allWorkers = companyAndLoanedWorkers,
             workerLoans = snapshot.workerLoans,
@@ -714,17 +960,45 @@ fun OperationsScreen(
         )
     }
 
+    if (showServicePlanDialog && company != null) {
+        ServiceCleaningPlanDialog(
+            existing = editingServicePlan,
+            clients = scopedClients,
+            defaultLeaderUid = currentUserId,
+            defaultLeaderName = currentUserName,
+            onDismiss = { showServicePlanDialog = false },
+            onSave = { cId, cName, lUid, lName, area, title, checklist, freq, days, shift, ops, supplies, status, notes ->
+                onSaveServiceCleaningPlan(
+                    editingServicePlan?.id, company.id, cId, cName, lUid, lName, area, title,
+                    checklist, freq, days, shift, ops, supplies, status, BcvRateService.todayIso(), notes
+                )
+                showServicePlanDialog = false
+            }
+        )
+    }
+
+    if (showAssignServicesDialog && company != null) {
+        AssignServicesToLeadersDialog(
+            clients = snapshot.clients,
+            workspaceMembers = workspaceMembers,
+            onDismiss = { showAssignServicesDialog = false },
+            onAssign = { clientId, leaderUid, leaderName ->
+                onAssignLeaderToClient(clientId, leaderUid, leaderName, "")
+            }
+        )
+    }
+
     if (showGenerateLeaderDialog && company != null) {
         val currentYm = String.format(Locale.US, "%04d-%02d", cleaningCalYear, cleaningCalMonth)
         GenerateCleaningLeaderScheduleDialog(
             company = company,
             activeCompanyId = company.id,
             initialYearMonth = currentYm,
-            clients = snapshot.clients,
+            clients = scopedClients,
             workers = companyAndLoanedWorkers,
             workerLoans = snapshot.workerLoans,
             allTransportTrips = snapshot.allTransportTrips,
-            existingSchedules = snapshot.cleaningSchedules,
+            existingSchedules = scopedCleaningSchedules,
             onDismiss = { showGenerateLeaderDialog = false },
             onGenerate = { leader, ym, sites, insp, follow, delivery, includeAdmin, weekdays, freq, perWeek, perMonth, adminDays, wknd, leaderWorker, mode, driver, overwrite ->
                 onGenerateLeaderCleaningSchedule(
@@ -991,4 +1265,234 @@ private fun CleaningTaskCard(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ServiceCleaningPlanDialog(
+    existing: ServiceCleaningPlan?,
+    clients: List<ClientSite>,
+    defaultLeaderUid: String,
+    defaultLeaderName: String,
+    onDismiss: () -> Unit,
+    onSave: (
+        clientId: String,
+        clientName: String,
+        assignedLeaderUid: String,
+        leaderName: String,
+        areaZone: String,
+        taskTitle: String,
+        taskChecklist: String,
+        frequency: String,
+        daysOfWeek: String,
+        shift: String,
+        assignedOperators: String,
+        requiredSupplies: String,
+        status: String,
+        notes: String
+    ) -> Unit
+) {
+    var selectedClient by remember {
+        mutableStateOf(
+            clients.firstOrNull { it.id == existing?.clientId || it.name.equals(existing?.clientName, ignoreCase = true) }
+                ?: clients.firstOrNull()
+        )
+    }
+    var clientNameManual by remember { mutableStateOf(existing?.clientName ?: selectedClient?.name.orEmpty()) }
+    var areaZone by remember { mutableStateOf(existing?.effectiveArea() ?: "") }
+    var taskTitle by remember { mutableStateOf(existing?.taskTitle ?: "") }
+    var taskChecklist by remember { mutableStateOf(existing?.effectiveChecklist() ?: "") }
+    var frequency by remember { mutableStateOf(existing?.frequency?.ifBlank { "DIARIA" } ?: "DIARIA") }
+    var daysOfWeek by remember { mutableStateOf(existing?.daysOfWeek?.ifBlank { "Lun-Vie" } ?: "Lun-Vie") }
+    var shift by remember { mutableStateOf(existing?.shift?.ifBlank { "MAÑANA" } ?: "MAÑANA") }
+    var assignedOperators by remember { mutableStateOf(existing?.effectiveOperators() ?: "") }
+    var requiredSupplies by remember { mutableStateOf(existing?.requiredSupplies ?: "") }
+    var status by remember { mutableStateOf(existing?.status?.ifBlank { "PENDIENTE" } ?: "PENDIENTE") }
+    var notes by remember { mutableStateOf(existing?.notes ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Nuevo Plan de Limpieza del Servicio" else "Editar Plan de Limpieza") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (clients.isNotEmpty()) {
+                    Text("Servicio / Sede:", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        clients.take(15).forEach { cli ->
+                            FilterChip(
+                                selected = selectedClient?.id == cli.id,
+                                onClick = { selectedClient = cli; clientNameManual = cli.name },
+                                label = { Text(cli.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = clientNameManual,
+                    onValueChange = { clientNameManual = it },
+                    label = { Text("Cliente / Servicio *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = areaZone,
+                    onValueChange = { areaZone = it },
+                    label = { Text("Área / Zona * (Ej. Baños, Pasillos, Recepción)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = taskTitle,
+                    onValueChange = { taskTitle = it },
+                    label = { Text("Tarea de Limpieza *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = taskChecklist,
+                    onValueChange = { taskChecklist = it },
+                    label = { Text("Checklist paso a paso para operarios") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Frecuencia:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("DIARIA", "INTERDIARIA", "SEMANAL", "QUINCENAL", "MENSUAL").forEach { f ->
+                        FilterChip(selected = frequency == f, onClick = { frequency = f }, label = { Text(f) })
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = daysOfWeek, onValueChange = { daysOfWeek = it }, label = { Text("Días") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = shift, onValueChange = { shift = it }, label = { Text("Turno") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                OutlinedTextField(
+                    value = assignedOperators,
+                    onValueChange = { assignedOperators = it },
+                    label = { Text("Trabajadores de Limpieza Asignados") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = requiredSupplies,
+                    onValueChange = { requiredSupplies = it },
+                    label = { Text("Insumos / Equipos requeridos") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Observaciones") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val c = selectedClient
+                    onSave(
+                        c?.id.orEmpty(),
+                        clientNameManual.trim(),
+                        c?.assignedLeaderUid?.ifBlank { defaultLeaderUid } ?: defaultLeaderUid,
+                        c?.assignedLeaderName?.ifBlank { defaultLeaderName } ?: defaultLeaderName,
+                        areaZone.trim(),
+                        taskTitle.trim(),
+                        taskChecklist.trim(),
+                        frequency,
+                        daysOfWeek.trim(),
+                        shift.trim(),
+                        assignedOperators.trim(),
+                        requiredSupplies.trim(),
+                        status,
+                        notes.trim()
+                    )
+                },
+                enabled = clientNameManual.trim().length >= 2 && areaZone.trim().length >= 2 && taskTitle.trim().length >= 2
+            ) { Text("Guardar Plan") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AssignServicesToLeadersDialog(
+    clients: List<ClientSite>,
+    workspaceMembers: List<WorkspaceMember>,
+    onDismiss: () -> Unit,
+    onAssign: (clientId: String, leaderUid: String, leaderName: String) -> Unit
+) {
+    var selectedLeader by remember { mutableStateOf(workspaceMembers.firstOrNull { it.roleCode.equals("OPERACIONES", ignoreCase = true) } ?: workspaceMembers.firstOrNull()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Asignar Servicios a Líderes", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Selecciona un usuario Líder y toca los servicios que supervisará. Los líderes solo verán sus servicios asignados.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (workspaceMembers.isEmpty()) {
+                    Text("No hay usuarios del equipo sincronizados aún en este proyecto.", style = MaterialTheme.typography.bodySmall, color = AmberTertiary)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        workspaceMembers.forEach { m ->
+                            FilterChip(
+                                selected = selectedLeader?.uid == m.uid,
+                                onClick = { selectedLeader = m },
+                                label = { Text("${m.displayName.ifBlank { m.email.substringBefore('@') }} (${m.roleCode})") }
+                            )
+                        }
+                    }
+                    clients.forEach { cli ->
+                        val isAssignedToSelected = selectedLeader != null && cli.assignedLeaderUid == selectedLeader!!.uid
+                        Surface(
+                            onClick = {
+                                val target = selectedLeader ?: return@Surface
+                                if (isAssignedToSelected) {
+                                    onAssign(cli.id, "", "")
+                                } else {
+                                    onAssign(cli.id, target.uid, target.displayName.ifBlank { target.email.substringBefore('@') })
+                                }
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            color = if (isAssignedToSelected) EmeraldContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(cli.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        if (cli.assignedLeaderName.isNotBlank()) "Líder actual: ${cli.assignedLeaderName}" else "Sin líder asignado",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    if (isAssignedToSelected) "Asignado ✓" else "Asignar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isAssignedToSelected) EmeraldSuccess else NavyPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = onDismiss) { Text("Listo") } }
+    )
 }

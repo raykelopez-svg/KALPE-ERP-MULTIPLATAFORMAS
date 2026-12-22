@@ -45,8 +45,12 @@ import type {
   QuoteDraftDocument,
   RecruitmentCandidate,
   SalesOpportunity,
+  SalesQuoteRequest,
+  SalesQuoteRequestItem,
+  ServiceCleaningPlan,
   SpecialService,
   SpecialServiceInventoryItem,
+  SslRecord,
   Supplier,
   SupplierPriceEntry,
   TransportRouteStop,
@@ -113,7 +117,8 @@ export async function logAudit(
   module: string,
   action: string,
   documentRef: string,
-  summary: string
+  summary: string,
+  snapshot?: { collection: string; docId: string; snapshotData: Record<string, unknown> }
 ): Promise<void> {
   if (!companyId) return;
   const id = makeSafeId('aud');
@@ -126,6 +131,14 @@ export async function logAudit(
     summary: summary.slice(0, 240),
     actorName: (user.displayName || user.email || 'Usuario').slice(0, 100),
     actorRole: role,
+    ...(snapshot
+      ? {
+          snapshotCollection: snapshot.collection.slice(0, 60),
+          snapshotDocId: snapshot.docId.slice(0, 128),
+          snapshotJson: JSON.stringify(snapshot.snapshotData).slice(0, 32000),
+          restorable: true,
+        }
+      : {}),
     createdAt: serverTimestamp(),
   });
 }
@@ -807,6 +820,7 @@ export async function createClientSite(
       contactPhone: (input.contactPhone || '').trim().slice(0, 40),
       dotationSummary: (input.dotationSummary || '').trim().slice(0, 300),
       assignedLeaderWorkerId: (input.assignedLeaderWorkerId || '').trim().slice(0, 128),
+      assignedLeaderUid: (input.assignedLeaderUid || '').trim().slice(0, 128),
       assignedLeaderName: (input.assignedLeaderName || '').trim().slice(0, 120),
       operatorCount: Math.max(0, Math.min(5000, Math.round(Number(input.operatorCount || 0)))),
       utilityCount: Math.max(0, Math.min(5000, Math.round(Number(input.utilityCount || 0)))),
@@ -852,6 +866,7 @@ export async function updateClientSite(
   if (typeof clean.contactName === 'string') clean.contactName = clean.contactName.trim().slice(0, 100);
   if (typeof clean.contactPhone === 'string') clean.contactPhone = clean.contactPhone.trim().slice(0, 40);
   if (typeof clean.dotationSummary === 'string') clean.dotationSummary = clean.dotationSummary.trim().slice(0, 300);
+  if (typeof clean.assignedLeaderUid === 'string') clean.assignedLeaderUid = clean.assignedLeaderUid.trim().slice(0, 128);
   if (typeof clean.assignedLeaderName === 'string') clean.assignedLeaderName = clean.assignedLeaderName.trim().slice(0, 120);
   if (typeof clean.uniformType === 'string') clean.uniformType = clean.uniformType.trim().slice(0, 120);
   if (typeof clean.eppFrequency === 'string') clean.eppFrequency = clean.eppFrequency.trim().slice(0, 40);
@@ -1220,6 +1235,75 @@ export async function voidDeliveryNote(
   await logAudit(db, workspaceId, user, note.companyId, role, 'NOTES', 'ANULAR_NOTA', note.controlNumber, `Anulada: ${reason.trim()}`);
 }
 
+export async function deleteDeliveryNoteGerencia(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  role: ErpRole,
+  note: DeliveryNote,
+  products: Product[],
+  reason = ''
+): Promise<void> {
+  if (note.status === 'EMITIDA' && (note.dispatchStatus === 'PROGRAMADA' || note.dispatchStatus === 'EN_RUTA')) {
+    throw new Error('No se puede eliminar una nota que está PROGRAMADA o EN RUTA en Transporte. Cancela o completa el despacho primero.');
+  }
+  const actor = (user.displayName || user.email || 'Gerencia').slice(0, 100);
+  const batch = writeBatch(db);
+  const safeReason = (reason.trim() || 'Eliminada permanentemente por Gerencia').slice(0, 200);
+
+  if (note.status === 'EMITIDA') {
+    for (const item of note.items || []) {
+      const prod = products.find((p) => p.id === item.productId || (item.sku && p.sku.toUpperCase() === item.sku.toUpperCase()));
+      if (!prod) continue;
+      const restored =
+        note.noteType === 'RETORNO'
+          ? Math.max(0, Number((prod.currentStock - item.quantity).toFixed(2)))
+          : Number((prod.currentStock + item.quantity).toFixed(2));
+      batch.update(wsDoc(db, workspaceId, 'products', prod.id), {
+        currentStock: restored,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(wsDoc(db, workspaceId, 'kardex', makeSafeId('kdx')), {
+        userId: user.uid,
+        companyId: note.companyId,
+        productId: prod.id,
+        productSku: prod.sku,
+        productName: prod.description,
+        movementType: 'REVERSO_ANULACION',
+        documentRef: note.controlNumber,
+        quantity: item.quantity,
+        unitCostUsd: item.unitCostUsd || prod.averageCostUsd || 0,
+        resultingStock: restored,
+        notes: `Reverso por eliminación Gerencia de ${note.controlNumber}: ${safeReason}`.slice(0, 240),
+        actorName: actor,
+        createdAt: serverTimestamp(),
+      });
+    }
+  }
+
+  batch.delete(wsDoc(db, workspaceId, 'delivery_notes', note.id));
+  await batch.commit();
+
+  const snapshotPayload: Record<string, unknown> = { ...note };
+  delete snapshotPayload.id;
+  await logAudit(
+    db,
+    workspaceId,
+    user,
+    note.companyId,
+    role,
+    'NOTES',
+    'ELIMINAR_NOTA',
+    note.controlNumber,
+    `Nota ${note.controlNumber} (${note.status}) eliminada por Gerencia: ${safeReason}`.slice(0, 240),
+    {
+      collection: 'delivery_notes',
+      docId: note.id,
+      snapshotData: snapshotPayload,
+    }
+  );
+}
+
 // ---------- TRANSPORT TRIPS (MULTI-STOP & 1:1 DELIVERY NOTE LOCK) ----------
 export async function createTransportTripWithStops(
   db: Firestore,
@@ -1568,15 +1652,32 @@ export async function decidePurchaseRequest(
   decision: 'APROBADA' | 'RECHAZADA',
   notes: string
 ): Promise<void> {
-  await updateDoc(wsDoc(db, workspaceId, 'purchase_requests', req.id), {
-    status: decision,
-    approverNotes: notes.trim(),
-    supplierId: req.supplierId,
-    supplierName: req.supplierName,
-    selectedSupplierReason: notes.trim() || 'Decisión de Gerencia',
-    updatedAt: serverTimestamp(),
-  });
-  await logAudit(db, workspaceId, user, req.companyId, role, 'PURCHASES', decision, req.requestCode, `${decision} por Gerencia: ${notes || req.title}`);
+  const cleanNotes = (notes || '').trim().slice(0, 280);
+  const safeSupplierId = (req.supplierId || '').trim().slice(0, 128);
+  const safeSupplierName = ((req.supplierName || '').trim() || 'Por definir').slice(0, 120);
+  const reasonText = (cleanNotes || (decision === 'APROBADA' ? 'Aprobada por Gerencia' : 'Rechazada por Gerencia')).slice(0, 240);
+  await updateDoc(
+    wsDoc(db, workspaceId, 'purchase_requests', req.id),
+    stripUndefinedDeep({
+      status: decision,
+      approverNotes: cleanNotes,
+      supplierId: safeSupplierId,
+      supplierName: safeSupplierName,
+      selectedSupplierReason: reasonText,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await logAudit(
+    db,
+    workspaceId,
+    user,
+    req.companyId,
+    role,
+    'PURCHASES',
+    decision,
+    req.requestCode,
+    `${decision} por Gerencia: ${cleanNotes || req.title}`.slice(0, 240)
+  );
 }
 
 export async function receivePurchaseRequest(
@@ -4472,5 +4573,213 @@ export async function fetchMyAccessRequestsOnce(
     ...(d.data() as Omit<WorkspaceAccessRequest, 'id'>),
   }));
 }
+
+// ---------- SERVICE CLEANING PLANS (CRONOGRAMA DE LIMPIEZA POR SERVICIO) ----------
+export async function saveServiceCleaningPlan(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  companyIdOrInput: string | Partial<ServiceCleaningPlan>,
+  maybeInput?: Partial<ServiceCleaningPlan>
+): Promise<string> {
+  const input: Partial<ServiceCleaningPlan> =
+    typeof companyIdOrInput === 'string' ? (maybeInput || {}) : companyIdOrInput;
+  const companyId =
+    typeof companyIdOrInput === 'string' ? companyIdOrInput : (input.companyId || '');
+  const id = input.id || makeSafeId('scl');
+  const area = (input.areaZone || input.areaName || 'Área General').trim().slice(0, 140);
+  const checklist = (input.taskChecklist || input.checklistItems || '').trim().slice(0, 600);
+  const operators = (input.assignedOperators || input.assignedWorkerNames || '').trim().slice(0, 240);
+  const leader = (input.leaderName || input.assignedLeaderName || user.displayName || 'Líder Operaciones').trim().slice(0, 120);
+  const mutable = stripUndefinedDeep({
+    clientId: (input.clientId || '').trim().slice(0, 128),
+    clientName: (input.clientName || '').trim().slice(0, 140),
+    assignedLeaderUid: (input.assignedLeaderUid || '').trim().slice(0, 128),
+    assignedLeaderName: leader,
+    leaderName: leader,
+    areaZone: area,
+    areaName: area,
+    taskTitle: (input.taskTitle || 'Limpieza de Servicio').trim().slice(0, 180),
+    taskChecklist: checklist,
+    checklistItems: checklist,
+    frequency: (input.frequency || 'DIARIA').trim().slice(0, 30),
+    daysOfWeek: (input.daysOfWeek || 'Lun-Vie').trim().slice(0, 80),
+    shift: (input.shift || 'MAÑANA').trim().slice(0, 40),
+    assignedOperators: operators,
+    assignedWorkerNames: operators,
+    requiredSupplies: (input.requiredSupplies || '').trim().slice(0, 240),
+    status: (input.status || 'PENDIENTE').trim().slice(0, 30),
+    lastVerifiedDate: (input.lastVerifiedDate || '').trim().slice(0, 30),
+    notes: (input.notes || '').trim().slice(0, 400),
+    updatedAt: serverTimestamp(),
+  });
+  if (input.id) {
+    await updateDoc(wsDoc(db, workspaceId, 'service_cleaning_plans', id), mutable);
+  } else {
+    await setDoc(wsDoc(db, workspaceId, 'service_cleaning_plans', id), {
+      userId: user.uid,
+      companyId,
+      ...mutable,
+      createdAt: serverTimestamp(),
+    });
+  }
+  return id;
+}
+
+export async function deleteServiceCleaningPlan(
+  db: Firestore,
+  workspaceId: string,
+  planId: string
+): Promise<void> {
+  await deleteDoc(wsDoc(db, workspaceId, 'service_cleaning_plans', planId));
+}
+
+// ---------- LOPCYMAT / INPSASEL SSL RECORDS ----------
+export async function saveSslRecord(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  companyIdOrInput: string | Partial<SslRecord>,
+  maybeInput?: Partial<SslRecord>
+): Promise<string> {
+  const input: Partial<SslRecord> =
+    typeof companyIdOrInput === 'string' ? (maybeInput || {}) : companyIdOrInput;
+  const companyId =
+    typeof companyIdOrInput === 'string' ? companyIdOrInput : (input.companyId || '');
+  const id = input.id || makeSafeId('ssl');
+  const category = (input.category || input.recordType || 'RIESGO_NOTIFICACION').trim().slice(0, 40);
+  const eventDate = (input.eventDate || input.recordDate || todayIso()).trim().slice(0, 30);
+  const expiryDate = (input.expiryDate || input.dueDate || '').trim().slice(0, 30);
+  const workCenter = (input.workCenter || input.clientName || '').trim().slice(0, 140);
+  const done60 = Boolean(input.inpsasel60MinDone ?? input.inpsasel60MinNotified);
+  const done24 = Boolean(input.inpsasel24HrDone ?? input.inpsasel24hDeclared);
+  const refCode = (input.inpsaselRefCode || input.inpsaselCode || '').trim().slice(0, 60);
+  const medResult = (input.medicalResult || input.medicalFitness || '').trim().slice(0, 40);
+  const details = (input.details || input.findings || '').trim().slice(0, 800);
+  const mutable = stripUndefinedDeep({
+    category,
+    recordType: category,
+    recordCode: (input.recordCode || `SSL-${Date.now().toString().slice(-6)}`).trim().slice(0, 40),
+    title: (input.title || 'Registro LOPCYMAT').trim().slice(0, 180),
+    workerId: (input.workerId || '').trim().slice(0, 128),
+    workerName: (input.workerName || '').trim().slice(0, 140),
+    workerCedula: (input.workerCedula || '').trim().slice(0, 40),
+    workCenter,
+    clientName: workCenter,
+    eventDate,
+    recordDate: eventDate,
+    expiryDate,
+    dueDate: expiryDate,
+    severity: (input.severity || 'NA').trim().slice(0, 30),
+    status: (input.status || 'VIGENTE').trim().slice(0, 30),
+    inpsasel60MinDone: done60,
+    inpsasel60MinNotified: done60,
+    inpsasel24HrDone: done24,
+    inpsasel24hDeclared: done24,
+    inpsaselRefCode: refCode,
+    inpsaselCode: refCode,
+    medicalResult: medResult,
+    medicalFitness: medResult,
+    responsibleName: (input.responsibleName || user.displayName || 'SSL').trim().slice(0, 120),
+    details,
+    findings: details,
+    correctiveActions: (input.correctiveActions || '').trim().slice(0, 600),
+    notes: (input.notes || '').trim().slice(0, 600),
+    updatedAt: serverTimestamp(),
+  });
+  if (input.id) {
+    await updateDoc(wsDoc(db, workspaceId, 'ssl_records', id), mutable);
+  } else {
+    await setDoc(wsDoc(db, workspaceId, 'ssl_records', id), {
+      userId: user.uid,
+      companyId,
+      ...mutable,
+      createdAt: serverTimestamp(),
+    });
+  }
+  return id;
+}
+
+export async function deleteSslRecord(
+  db: Firestore,
+  workspaceId: string,
+  recordId: string
+): Promise<void> {
+  await deleteDoc(wsDoc(db, workspaceId, 'ssl_records', recordId));
+}
+
+// ---------- SALES -> PURCHASES QUOTATION REQUESTS (UNCODED ITEMS) ----------
+export async function saveSalesQuoteRequest(
+  db: Firestore,
+  workspaceId: string,
+  user: User,
+  companyIdOrInput: string | Partial<SalesQuoteRequest>,
+  maybeInput?: Partial<SalesQuoteRequest>
+): Promise<{ id: string; requestCode: string }> {
+  const input: Partial<SalesQuoteRequest> =
+    typeof companyIdOrInput === 'string' ? (maybeInput || {}) : companyIdOrInput;
+  const companyId =
+    typeof companyIdOrInput === 'string' ? companyIdOrInput : (input.companyId || '');
+  const id = input.id || makeSafeId('sqr');
+  const requestCode = (input.requestCode || `SCV-${Date.now().toString().slice(-6)}`).trim().slice(0, 40);
+  const proposalId = (input.salesOpportunityId || input.linkedProposalId || '').trim().slice(0, 128);
+  const proposalCode = (input.salesProposalCode || input.linkedProposalCode || '').trim().slice(0, 50);
+  const normalizedItems = (input.items || []).slice(0, 100).map((it, idx) => {
+    const tid = (it.tempId || it.id || `item_${idx}_${Date.now()}`).trim();
+    const mergedOffers = (it.offers && it.offers.length > 0 ? it.offers : it.supplierOffers || []);
+    return {
+      tempId: tid,
+      id: tid,
+      sku: it.sku || 'SIN_CODIFICAR',
+      description: (it.description || '').trim().slice(0, 200),
+      specs: (it.specs || '').trim().slice(0, 300),
+      uom: (it.uom || 'UND').trim().slice(0, 30),
+      quantity: Math.max(0.01, Number(it.quantity) || 1),
+      uncataloged: it.uncataloged !== false,
+      offers: mergedOffers,
+      supplierOffers: mergedOffers,
+      selectedSupplierId: it.selectedSupplierId || '',
+      selectedSupplierName: it.selectedSupplierName || '',
+      selectedUnitCostUsd: Number(it.selectedUnitCostUsd || 0),
+    };
+  });
+  const mutable = stripUndefinedDeep({
+    requestCode,
+    salesOpportunityId: proposalId,
+    linkedProposalId: proposalId,
+    salesProposalCode: proposalCode,
+    linkedProposalCode: proposalCode,
+    clientName: (input.clientName || 'Prospecto').trim().slice(0, 140),
+    requestedByUid: (input.requestedByUid || user.uid).trim().slice(0, 128),
+    requestedByName: (input.requestedByName || user.displayName || user.email || 'Ventas').trim().slice(0, 120),
+    requestDate: (input.requestDate || todayIso()).trim().slice(0, 30),
+    status: (input.status || 'PENDIENTE_COMPRAS').trim().slice(0, 30),
+    items: normalizedItems,
+    notes: (input.notes || '').trim().slice(0, 500),
+    purchasesNotes: (input.purchasesNotes || '').trim().slice(0, 500),
+    respondedByName: (input.respondedByName || '').trim().slice(0, 120),
+    updatedAt: serverTimestamp(),
+  });
+  if (input.id) {
+    await updateDoc(wsDoc(db, workspaceId, 'sales_quote_requests', id), mutable);
+  } else {
+    await setDoc(wsDoc(db, workspaceId, 'sales_quote_requests', id), {
+      userId: user.uid,
+      companyId,
+      ...mutable,
+      createdAt: serverTimestamp(),
+    });
+  }
+  return { id, requestCode };
+}
+
+export async function deleteSalesQuoteRequest(
+  db: Firestore,
+  workspaceId: string,
+  reqId: string
+): Promise<void> {
+  await deleteDoc(wsDoc(db, workspaceId, 'sales_quote_requests', reqId));
+}
+
 
 

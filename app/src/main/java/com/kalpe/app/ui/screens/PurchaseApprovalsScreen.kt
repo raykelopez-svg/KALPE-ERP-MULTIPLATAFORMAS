@@ -94,6 +94,7 @@ import com.kalpe.app.data.model.QuoteBatchMode
 import com.kalpe.app.data.model.QuoteDraftDocument
 import com.kalpe.app.data.model.QuoteDraftLine
 import com.kalpe.app.data.model.QuoteDraftStatus
+import com.kalpe.app.data.model.SalesQuoteRequestItem
 import com.kalpe.app.data.model.Supplier
 import com.kalpe.app.data.model.SupplierCorridorPlan
 import com.kalpe.app.data.model.NoteTemplateType
@@ -179,6 +180,21 @@ fun PurchaseApprovalsScreen(
     marketBuyerOrders: List<MarketOrder> = emptyList(),
     onSendOrderToMarket: (PurchaseRequest, MarketConnection) -> Unit = { _, _ -> },
     onOpenMarketRfqFromQuoter: (() -> Unit)? = null,
+    onSaveSalesQuoteRequest: (
+        existingId: String?,
+        companyId: String,
+        requestCode: String,
+        salesOpportunityId: String,
+        salesProposalCode: String,
+        clientName: String,
+        requestDate: String,
+        status: String,
+        items: List<SalesQuoteRequestItem>,
+        notes: String,
+        purchasesNotes: String,
+        respondedByName: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteSalesQuoteRequest: (String) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -251,28 +267,46 @@ fun PurchaseApprovalsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            val pendingSalesQuotes = snapshot.salesQuoteRequests.count { it.status == "PENDIENTE_COMPRAS" }
+            val safeSubTab = selectedSubTab.coerceIn(0, 2)
             TabRow(
-                selectedTabIndex = selectedSubTab,
+                selectedTabIndex = safeSubTab,
                 modifier = Modifier.spotlightTarget("purchases_tabs_bar")
             ) {
                 Tab(
-                    selected = selectedSubTab == 0,
+                    selected = safeSubTab == 0,
                     onClick = { onSelectSubTab(0) },
-                    text = { Text("Órdenes (${snapshot.purchaseRequests.size})") },
+                    text = { Text("Órdenes (${snapshot.purchaseRequests.size})", maxLines = 1) },
                     modifier = Modifier.testTag("purchases_tab_orders")
                 )
                 Tab(
-                    selected = selectedSubTab == 1,
+                    selected = safeSubTab == 1,
                     onClick = { onSelectSubTab(1) },
                     text = {
                         val badge = if (quoteDraftLines.isNotEmpty()) " (${quoteDraftLines.size})" else ""
-                        Text("Cotizador y Rutas$badge")
+                        Text("Cotizador$badge", maxLines = 1)
                     },
                     modifier = Modifier.testTag("purchases_tab_quoter")
                 )
+                Tab(
+                    selected = safeSubTab == 2,
+                    onClick = { onSelectSubTab(2) },
+                    text = {
+                        val badge = if (pendingSalesQuotes > 0) " ($pendingSalesQuotes)" else if (snapshot.salesQuoteRequests.isNotEmpty()) " (${snapshot.salesQuoteRequests.size})" else ""
+                        Text("Sol. Ventas$badge", maxLines = 1)
+                    },
+                    modifier = Modifier.testTag("purchases_tab_sales_quotes")
+                )
             }
 
-            if (selectedSubTab == 1) {
+            if (safeSubTab == 2) {
+                PurchasesSalesQuotesTab(
+                    snapshot = snapshot,
+                    responderName = requesterName,
+                    onSaveSalesQuoteRequest = onSaveSalesQuoteRequest,
+                    onDeleteSalesQuoteRequest = onDeleteSalesQuoteRequest
+                )
+            } else if (safeSubTab == 1) {
                 QuoterPanel(
                     snapshot = snapshot,
                     draftLines = quoteDraftLines,

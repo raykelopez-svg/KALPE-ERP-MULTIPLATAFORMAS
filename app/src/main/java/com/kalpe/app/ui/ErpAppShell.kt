@@ -214,19 +214,19 @@ private val DEPARTMENT_GROUPS = listOf(
         )
     ),
     DepartmentGroup(
-        title = "Operaciones, EPP y Flota",
+        title = "Operaciones y Maquinarias",
         items = listOf(
-            Triple(ErpDestination.OPERATIONS, "Operaciones, Asistencia y Limpieza", "Líderes contratados, entradas y salidas, y cronograma de limpieza"),
-            Triple(ErpDestination.EPP, "Equipos de Protección Personal y Uniformes", "Actas LOPCYMAT, filtros anuales y mensuales, y personal"),
+            Triple(ErpDestination.OPERATIONS, "Operaciones, Asistencia y Limpieza", "Líderes asignados, asistencia, cronograma de visitas y limpieza por servicio"),
             Triple(ErpDestination.MACHINERY, "Maquinarias y Cronograma", "Flota completa, técnicos editables, calendario, traslados y retiros")
         )
     ),
     DepartmentGroup(
-        title = "Talento Humano, Recepción y Comercial",
+        title = "Talento Humano, Seguridad Laboral y Comercial",
         items = listOf(
-            Triple(ErpDestination.HR_PAYROLL, "Nómina y Selección", "Nómina por cliente y archivo de entrevistas"),
+            Triple(ErpDestination.HR_PAYROLL, "Nómina, EPP y Seguridad LOPCYMAT", "Nómina, selección, dotación EPP/uniformes y departamento SSL (INPSASEL)"),
+            Triple(ErpDestination.EPP, "EPP, Uniformes y LOPCYMAT (Acceso Directo)", "Control de dotación EPP, retornos y alertas de reposición en Nómina"),
             Triple(ErpDestination.RECEPTION, "Recepción y Vigilancia", "Visitas, paquetes y validación de salidas internas"),
-            Triple(ErpDestination.SALES, "Ventas y Licitaciones", "Cotización con inventario, solicitudes a Compras y propuestas PDF")
+            Triple(ErpDestination.SALES, "Ventas y Licitaciones", "Cotización por proveedor, precios aislados, solicitudes a Compras y propuestas PDF")
         )
     ),
     DepartmentGroup(
@@ -359,10 +359,24 @@ fun ErpAppShell(
     val activeRoleLabel by viewModel.activeRoleLabel.collectAsStateWithLifecycle()
     val canApprovePurchases by viewModel.canApprovePurchases.collectAsStateWithLifecycle()
     val canPayInvoices by viewModel.canPayInvoices.collectAsStateWithLifecycle()
+    val canDeleteDeliveryNotes by viewModel.canDeleteDeliveryNotes.collectAsStateWithLifecycle()
     val activeSharedWorkspace by viewModel.activeSharedWorkspace.collectAsStateWithLifecycle()
     val activeWorkspaceInviteCodes by viewModel.activeWorkspaceInviteCodes.collectAsStateWithLifecycle()
     val incomingAccessRequests by viewModel.incomingAccessRequests.collectAsStateWithLifecycle()
     val activeMemberCredentials by viewModel.activeWorkspaceMemberCredentials.collectAsStateWithLifecycle()
+    val workspaceMembers = remember(activeSharedWorkspace, activeMemberCredentials) {
+        val fromWs = activeSharedWorkspace?.parsedMembers().orEmpty()
+        val fromCreds = activeMemberCredentials.map { c ->
+            com.kalpe.app.data.model.WorkspaceMember(
+                uid = c.memberUid.ifBlank { c.id },
+                displayName = c.memberName.ifBlank { c.username },
+                email = c.memberEmail.ifBlank { c.username },
+                roleCode = c.assignedRole,
+                roleLabel = c.roleLabel(activeSharedWorkspace)
+            )
+        }
+        (fromWs + fromCreds).distinctBy { it.uid.ifBlank { it.email } }
+    }
     val isRefreshingBcv by viewModel.isRefreshingBcv.collectAsStateWithLifecycle()
     val purchasesSubTab by viewModel.purchasesSubTab.collectAsStateWithLifecycle()
     val workspaceState by viewModel.workspaceState.collectAsStateWithLifecycle()
@@ -979,6 +993,7 @@ fun ErpAppShell(
                                                 longitude = input.longitude,
                                                 assignedLeaderWorkerId = input.assignedLeaderWorkerId,
                                                 assignedLeaderName = input.assignedLeaderName,
+                                                assignedLeaderUid = input.assignedLeaderUid,
                                                 operatorCount = input.operatorCount,
                                                 utilityCount = input.utilityCount,
                                                 vacationerCount = input.vacationerCount,
@@ -999,6 +1014,7 @@ fun ErpAppShell(
                                                 commercialNotes = input.commercialNotes
                                             )
                                         },
+                                        workspaceMembers = workspaceMembers,
                                         onSaveSupplierPrice = viewModel::saveSupplierPrice,
                                         onDeleteSupplierPrice = viewModel::deleteSupplierPrice,
                                         onCreateCompany = viewModel::createCompany,
@@ -1071,6 +1087,8 @@ fun ErpAppShell(
                                         snapshot = data,
                                         onEmitDeliveryNote = viewModel::emitDeliveryNote,
                                         onVoidDeliveryNote = viewModel::voidDeliveryNote,
+                                        canDeleteDeliveryNotes = canDeleteDeliveryNotes,
+                                        onDeleteDeliveryNoteGerencia = viewModel::deleteDeliveryNoteGerencia,
                                         onSaveSpecialService = viewModel::saveSpecialService,
                                         onReconcileSpecialServiceReturn = viewModel::reconcileSpecialServiceReturn,
                                         onUpdateSpecialServiceStatus = { id, status -> viewModel.updateSpecialServiceStatus(id, status) },
@@ -1201,6 +1219,23 @@ fun ErpAppShell(
                                                 initialItems = rfqItems
                                             )
                                         },
+                                        onSaveSalesQuoteRequest = { existingId, cid, reqCode, oppId, propCode, cliName, reqDate, status, items, notes, pNotes, respBy ->
+                                            viewModel.saveSalesQuoteRequest(
+                                                existingId = existingId,
+                                                companyId = cid,
+                                                requestCode = reqCode,
+                                                salesOpportunityId = oppId,
+                                                salesProposalCode = propCode,
+                                                clientName = cliName,
+                                                requestDate = reqDate,
+                                                status = status,
+                                                items = items,
+                                                notes = notes,
+                                                purchasesNotes = pNotes,
+                                                respondedByName = respBy
+                                            )
+                                        },
+                                        onDeleteSalesQuoteRequest = viewModel::deleteSalesQuoteRequest,
                                         onNotify = viewModel::notifyMessage
                                     )
 
@@ -1223,16 +1258,6 @@ fun ErpAppShell(
                                         onDeleteAccountingEntry = viewModel::deleteAccountingEntry,
                                         onSaveFixedAsset = viewModel::saveCompanyFixedAsset,
                                         onDeleteFixedAsset = viewModel::deleteCompanyFixedAsset,
-                                        onNotify = viewModel::notifyMessage
-                                    )
-
-                                    ErpDestination.EPP -> EppControlScreen(
-                                        snapshot = data,
-                                        catalogs = eppCatalogs,
-                                        nextControlNumber = viewModel.computeNextEppControlNumber(data),
-                                        onSaveWorker = viewModel::saveWorker,
-                                        onRecordEppBatchNote = viewModel::recordEppBatchNote,
-                                        onOpenImporter = { entity -> importerInitialEntity = entity },
                                         onNotify = viewModel::notifyMessage
                                     )
 
@@ -1266,8 +1291,17 @@ fun ErpAppShell(
                                         onNotify = viewModel::notifyMessage
                                     )
 
+                                    ErpDestination.EPP,
                                     ErpDestination.HR_PAYROLL -> HrPayrollScreen(
                                         snapshot = data,
+                                        initialTab = if (destination == ErpDestination.EPP) 2 else 0,
+                                        eppCatalogs = eppCatalogs,
+                                        eppNextControlNumber = viewModel.computeNextEppControlNumber(data),
+                                        onSaveWorker = viewModel::saveWorker,
+                                        onRecordEppBatchNote = viewModel::recordEppBatchNote,
+                                        onOpenImporter = { entity -> importerInitialEntity = entity },
+                                        onSaveSslRecord = viewModel::saveSslRecord,
+                                        onDeleteSslRecord = viewModel::deleteSslRecord,
                                         onSavePayroll = { cid, input, bcv ->
                                             viewModel.savePayrollRecord(
                                                 existingId = input.existingId,
@@ -1367,11 +1401,51 @@ fun ErpAppShell(
 
                                     ErpDestination.OPERATIONS -> OperationsScreen(
                                         snapshot = data,
-                                        onSaveSupervision = viewModel::saveOperationSupervision,
+                                        onSaveSupervision = { id, cid, lName, lPhone, cliId, cliName, rDate, shift, assOps, presOps, st, chk, inc, act ->
+                                            val matchedCli = data.clients.firstOrNull { it.id == cliId || it.name.equals(cliName, ignoreCase = true) }
+                                            viewModel.saveOperationSupervision(
+                                                existingId = id,
+                                                companyId = cid,
+                                                leaderName = lName,
+                                                leaderPhone = lPhone,
+                                                clientId = cliId,
+                                                clientName = cliName,
+                                                reportDate = rDate,
+                                                shift = shift,
+                                                assignedOperators = assOps,
+                                                presentOperators = presOps,
+                                                serviceStatus = st,
+                                                checklistSummary = chk,
+                                                incidents = inc,
+                                                actionsTaken = act,
+                                                assignedLeaderUid = matchedCli?.assignedLeaderUid.orEmpty().ifBlank { viewModel.currentUserId }
+                                            )
+                                        },
                                         onDeleteSupervision = viewModel::deleteOperationSupervision,
-                                        onSaveAttendance = viewModel::saveWorkerAttendance,
+                                        onSaveAttendance = { id, cid, wId, wCed, wName, hComp, isBk, cliId, cliName, lName, aDate, inT, outT, st, n ->
+                                            val matchedCli = data.clients.firstOrNull { it.id == cliId || it.name.equals(cliName, ignoreCase = true) }
+                                            viewModel.saveWorkerAttendance(
+                                                existingId = id,
+                                                companyId = cid,
+                                                workerId = wId,
+                                                workerCedula = wCed,
+                                                workerName = wName,
+                                                hiringCompanyName = hComp,
+                                                isBackup = isBk,
+                                                clientId = cliId,
+                                                clientName = cliName,
+                                                leaderName = lName,
+                                                attendanceDate = aDate,
+                                                checkInTime = inT,
+                                                checkOutTime = outT,
+                                                status = st,
+                                                notes = n,
+                                                assignedLeaderUid = matchedCli?.assignedLeaderUid.orEmpty().ifBlank { viewModel.currentUserId }
+                                            )
+                                        },
                                         onDeleteAttendance = viewModel::deleteWorkerAttendance,
                                         onSaveCleaningSchedule = { cid, input ->
+                                            val matchedCli = data.clients.firstOrNull { it.id == input.clientId || it.name.equals(input.clientName, ignoreCase = true) }
                                             viewModel.saveCleaningSchedule(
                                                 existingId = input.existingId,
                                                 companyId = cid,
@@ -1398,12 +1472,22 @@ fun ErpAppShell(
                                                 weeklyFrequencyCount = input.weeklyFrequencyCount,
                                                 monthlyFrequencyCount = input.monthlyFrequencyCount,
                                                 scheduledTimeRange = input.scheduledTimeRange,
-                                                estimatedTransitMinutes = input.estimatedTransitMinutes
+                                                estimatedTransitMinutes = input.estimatedTransitMinutes,
+                                                assignedLeaderUid = matchedCli?.assignedLeaderUid.orEmpty().ifBlank { viewModel.currentUserId }
                                             )
                                         },
                                         onDeleteCleaningSchedule = viewModel::deleteCleaningSchedule,
                                         onGenerateLeaderCleaningSchedule = viewModel::generateMonthlyLeaderCleaningSchedule,
-                                        onClearCleaningMonth = viewModel::clearCleaningMonth
+                                        onClearCleaningMonth = viewModel::clearCleaningMonth,
+                                        currentUserId = viewModel.currentUserId,
+                                        currentUserName = viewModel.currentUserName,
+                                        activeRoleCode = activeRoleCode,
+                                        activeRoleLabel = activeRoleLabel,
+                                        isOwnerOrGerencia = viewModel.isGerenciaOrOwnerNow(),
+                                        workspaceMembers = workspaceMembers,
+                                        onAssignLeaderToClient = viewModel::assignLeaderToClient,
+                                        onSaveServiceCleaningPlan = viewModel::saveServiceCleaningPlan,
+                                        onDeleteServiceCleaningPlan = viewModel::deleteServiceCleaningPlan
                                     )
 
                                     ErpDestination.SALES -> SalesScreen(
@@ -1440,7 +1524,10 @@ fun ErpAppShell(
                                                 corporateEmails = clientDir.corporateEmails,
                                                 contacts = clientDir.contacts,
                                                 paymentTerms = clientDir.paymentTerms,
-                                                syncToClientDirectory = clientDir.syncToClientDirectory
+                                                syncToClientDirectory = clientDir.syncToClientDirectory,
+                                                selectedSupplierId = clientDir.selectedSupplierId,
+                                                linkedQuoteRequestId = clientDir.linkedQuoteRequestId,
+                                                linkedQuoteRequestCode = clientDir.linkedQuoteRequestCode
                                             )
                                         },
                                         onCreateSalesRfq = viewModel::createSalesRfqToPurchases,
@@ -1473,6 +1560,23 @@ fun ErpAppShell(
                                                 initialItems = oppLines
                                             )
                                         },
+                                        onSaveSalesQuoteRequest = { existingId, cid, reqCode, oppId, propCode, cliName, reqDate, status, items, notes, pNotes, respBy ->
+                                            viewModel.saveSalesQuoteRequest(
+                                                existingId = existingId,
+                                                companyId = cid,
+                                                requestCode = reqCode,
+                                                salesOpportunityId = oppId,
+                                                salesProposalCode = propCode,
+                                                clientName = cliName,
+                                                requestDate = reqDate,
+                                                status = status,
+                                                items = items,
+                                                notes = notes,
+                                                purchasesNotes = pNotes,
+                                                respondedByName = respBy
+                                            )
+                                        },
+                                        onDeleteSalesQuoteRequest = viewModel::deleteSalesQuoteRequest,
                                         onDeleteOpportunity = viewModel::deleteSalesOpportunity,
                                         onNotify = viewModel::notifyMessage
                                     )

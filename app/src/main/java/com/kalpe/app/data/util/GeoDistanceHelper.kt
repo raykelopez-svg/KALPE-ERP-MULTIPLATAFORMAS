@@ -71,11 +71,13 @@ object GeoDistanceHelper {
         name: String = ""
     ): GeoPoint {
         val label = name.ifBlank { address.ifBlank { "Ubicación" } }
+        // If mapsUrl contains an explicit pin (!3d!4d or q=lat,lng), honor it when explicitLat/Lng are empty or when URL pin differs
+        val urlCoords = parseCoordinatesFromMapsUrl(mapsUrl)
         if (hasValidCoords(explicitLat, explicitLng)) {
             return GeoPoint(explicitLat, explicitLng, label)
         }
-        parseCoordinatesFromMapsUrl(mapsUrl)?.let {
-            return it.copy(label = label)
+        if (urlCoords != null) {
+            return urlCoords.copy(label = label)
         }
         parseCoordinatesFromMapsUrl(address)?.let {
             return it.copy(label = label)
@@ -127,7 +129,7 @@ object GeoDistanceHelper {
      * when coordinates are missing so Google Maps resolves them locally instead of jumping abroad.
      */
     fun contextualizeAddress(rawAddress: String, fallbackRegion: String = "Venezuela"): String {
-        val clean = rawAddress.trim()
+        val clean = rawAddress.replace(Regex("[\\r\\n\\t]+"), " ").replace(Regex("\\s{2,}"), " ").trim()
         if (clean.isBlank()) return fallbackRegion.trim().ifBlank { "Venezuela" }
         val region = fallbackRegion.trim().ifBlank { "Venezuela" }
         val lower = clean.lowercase()
@@ -226,6 +228,21 @@ object GeoDistanceHelper {
         useMyLocationFallback: Boolean = false,
         navigateAction: Boolean = false
     ): Boolean {
+        val resolvedDestPt = resolveCoordinates(
+            explicitLat = destLat,
+            explicitLng = destLng,
+            mapsUrl = destMapsUrl,
+            address = destAddress
+        )
+        // If no exact coordinates exist yet, but a direct Google Maps link was provided (e.g. maps.app.goo.gl),
+        // open the Google Maps link directly instead of guessing from a written address that could jump elsewhere.
+        val cleanLink = destMapsUrl.trim()
+        if (!resolvedDestPt.hasValidCoords() &&
+            (cleanLink.startsWith("https://", ignoreCase = true) || cleanLink.startsWith("http://", ignoreCase = true)) &&
+            (cleanLink.contains("maps", ignoreCase = true) || cleanLink.contains("goo.gl", ignoreCase = true) || cleanLink.contains("g.co", ignoreCase = true))
+        ) {
+            return launchMapsUrl(context, cleanLink)
+        }
         val url = buildGoogleMapsDirectionsUrl(
             originAddress = originAddress,
             originLat = originLat,

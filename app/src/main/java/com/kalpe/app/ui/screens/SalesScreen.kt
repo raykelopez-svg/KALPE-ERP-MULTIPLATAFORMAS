@@ -83,7 +83,11 @@ import com.kalpe.app.data.model.Product
 import com.kalpe.app.data.model.ProductRubro
 import com.kalpe.app.data.model.SalesOpportunity
 import com.kalpe.app.data.model.SalesOpportunityType
+import com.kalpe.app.data.model.SalesQuoteRequest
+import com.kalpe.app.data.model.SalesQuoteRequestItem
 import com.kalpe.app.data.model.SalesStage
+import com.kalpe.app.data.model.Supplier
+import com.kalpe.app.data.network.BcvRateService
 import com.kalpe.app.data.pdf.DepartmentPdfGenerator
 import com.kalpe.app.data.pdf.ErpPdfGenerator
 import com.kalpe.app.data.util.SearchUtils
@@ -122,7 +126,10 @@ data class SalesClientDirectoryInput(
     val corporateEmails: List<String> = emptyList(),
     val contacts: List<DirectoryContact> = emptyList(),
     val paymentTerms: String = "",
-    val syncToClientDirectory: Boolean = true
+    val syncToClientDirectory: Boolean = true,
+    val selectedSupplierId: String = "",
+    val linkedQuoteRequestId: String = "",
+    val linkedQuoteRequestCode: String = ""
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -157,6 +164,21 @@ fun SalesScreen(
     onCreateSalesRfq: (Company, SalesOpportunity, List<ErpLineItem>, String) -> Unit = { _, _, _, _ -> },
     onExecuteWonAutomation: (Company, SalesOpportunity, ErpWorkspaceSnapshot) -> Unit = { _, _, _ -> },
     onOpenMarketRfqFromOpportunity: ((SalesOpportunity) -> Unit)? = null,
+    onSaveSalesQuoteRequest: (
+        existingId: String?,
+        companyId: String,
+        requestCode: String,
+        salesOpportunityId: String,
+        salesProposalCode: String,
+        clientName: String,
+        requestDate: String,
+        status: String,
+        items: List<SalesQuoteRequestItem>,
+        notes: String,
+        purchasesNotes: String,
+        respondedByName: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteSalesQuoteRequest: (String) -> Unit = {},
     onDeleteOpportunity: (String) -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -173,6 +195,8 @@ fun SalesScreen(
     var searchQuery by remember { mutableStateOf("") }
     var editingOpp by remember { mutableStateOf<SalesOpportunity?>(null) }
     var showDialog by remember { mutableStateOf(false) }
+    var showQuoteResponsesDialog by remember { mutableStateOf(false) }
+    var prefillFromQuote by remember { mutableStateOf<Pair<SalesQuoteRequest, List<ErpLineItem>>?>(null) }
     var pdfOpp by remember { mutableStateOf<SalesOpportunity?>(null) }
     var rfqTarget by remember { mutableStateOf<Pair<SalesOpportunity, List<ErpLineItem>>?>(null) }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -180,6 +204,9 @@ fun SalesScreen(
     var pdfTablePreview by remember { mutableStateOf<Triple<String, String, Pair<List<String>, List<List<String>>>>?>(null) }
 
     val opps = snapshot.salesOpportunities
+    val readyQuotesFromPurchases = remember(snapshot.salesQuoteRequests) {
+        snapshot.salesQuoteRequests.count { it.status == "COTIZADO_PARA_VENTAS" }
+    }
     val filtered = remember(opps, stageFilter, searchQuery) {
         opps.filter {
             (stageFilter == null || it.stageEnum() == stageFilter) &&
@@ -245,6 +272,48 @@ fun SalesScreen(
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Historial")
+                    }
+                }
+            }
+            item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (readyQuotesFromPurchases > 0) kalpeColors.successContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (readyQuotesFromPurchases > 0) EmeraldSuccess.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (readyQuotesFromPurchases > 0) {
+                                    "$readyQuotesFromPurchases cotización(es) devueltas por Compras"
+                                } else {
+                                    "Solicitudes de Cotización a Compras (${snapshot.salesQuoteRequests.size})"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (readyQuotesFromPurchases > 0) kalpeColors.success else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "Evalúa precios de proveedores y selecciona tu proveedor base sin alterar los precios maestros.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FilledTonalButton(
+                            onClick = { showQuoteResponsesDialog = true },
+                            modifier = Modifier.testTag("sales_open_quote_responses_button")
+                        ) {
+                            Text("Ver (${snapshot.salesQuoteRequests.size})")
+                        }
                     }
                 }
             }
@@ -370,15 +439,65 @@ fun SalesScreen(
         }
     }
 
+    if (showQuoteResponsesDialog && company != null) {
+        SalesQuoteResponsesDialog(
+            requests = snapshot.salesQuoteRequests,
+            onDismiss = { showQuoteResponsesDialog = false },
+            onApplySelectedToProposal = { req, importedLines, updatedItems ->
+                onSaveSalesQuoteRequest(
+                    req.id,
+                    req.companyId.ifBlank { company.id },
+                    req.requestCode,
+                    req.effectiveProposalId(),
+                    req.effectiveProposalCode(),
+                    req.clientName,
+                    req.requestDate,
+                    "SELECCIONADO_VENTAS",
+                    updatedItems,
+                    req.notes,
+                    req.purchasesNotes,
+                    req.respondedByName
+                )
+                showQuoteResponsesDialog = false
+                editingOpp = snapshot.salesOpportunities.firstOrNull { it.id == req.effectiveProposalId() }
+                prefillFromQuote = req to importedLines
+                showDialog = true
+            },
+            onDeleteRequest = onDeleteSalesQuoteRequest
+        )
+    }
+
     if (showDialog && company != null) {
         SalesOpportunityDialog(
             existing = editingOpp,
+            prefillFromQuote = prefillFromQuote,
             existingCount = opps.size,
+            existingQuoteRequestCount = snapshot.salesQuoteRequests.size,
             products = snapshot.products,
             clients = snapshot.clients,
+            suppliers = snapshot.suppliers,
             supplierPrices = snapshot.supplierPrices,
             bcvRate = bcv,
-            onDismiss = { showDialog = false },
+            onRequestQuoteFromPurchases = { reqCode, oppId, propCode, cliName, reqItems, reqNotes ->
+                onSaveSalesQuoteRequest(
+                    null,
+                    company.id,
+                    reqCode,
+                    oppId,
+                    propCode,
+                    cliName,
+                    BcvRateService.todayIso(),
+                    "PENDIENTE_COMPRAS",
+                    reqItems,
+                    reqNotes,
+                    "",
+                    ""
+                )
+            },
+            onDismiss = {
+                showDialog = false
+                prefillFromQuote = null
+            },
             onSave = { id, code, client, contact, phone, type, stage, est, mrr, prob, close, scope, notes, items, rfqId, rfqCode, costBase, marginPct, pricingMode, linkedQuote, supName, clientDir ->
                 onSaveOpportunity(
                     id, company.id, code, client, contact, phone, type, stage, est, mrr, prob, close, scope, notes, items,
@@ -405,7 +524,10 @@ fun SalesScreen(
                         marginPercent = marginPct,
                         pricingMode = pricingMode,
                         linkedQuoteTitle = linkedQuote,
+                        selectedSupplierId = clientDir.selectedSupplierId,
                         selectedSupplierName = supName,
+                        linkedQuoteRequestId = clientDir.linkedQuoteRequestId,
+                        linkedQuoteRequestCode = clientDir.linkedQuoteRequestCode,
                         clientId = clientDir.clientId,
                         clientRif = clientDir.clientRif,
                         clientLegalName = clientDir.clientLegalName,
@@ -418,6 +540,7 @@ fun SalesScreen(
                     onExecuteWonAutomation(company, updatedOpp, snapshot)
                 }
                 showDialog = false
+                prefillFromQuote = null
             }
         )
     }
@@ -955,11 +1078,22 @@ private fun SalesOpportunityCard(
 @Composable
 private fun SalesOpportunityDialog(
     existing: SalesOpportunity?,
+    prefillFromQuote: Pair<SalesQuoteRequest, List<ErpLineItem>>? = null,
     existingCount: Int,
+    existingQuoteRequestCount: Int = 0,
     products: List<Product>,
     clients: List<ClientSite> = emptyList(),
+    suppliers: List<Supplier> = emptyList(),
     supplierPrices: List<com.kalpe.app.data.model.SupplierPriceEntry> = emptyList(),
     bcvRate: Double = 1.0,
+    onRequestQuoteFromPurchases: (
+        requestCode: String,
+        salesOpportunityId: String,
+        salesProposalCode: String,
+        clientName: String,
+        items: List<SalesQuoteRequestItem>,
+        notes: String
+    ) -> Unit = { _, _, _, _, _, _ -> },
     onDismiss: () -> Unit,
     onSave: (
         String?, String, String, String, String,
@@ -970,7 +1104,7 @@ private fun SalesOpportunityDialog(
 ) {
     var proposalCode by remember { mutableStateOf(existing?.proposalCode ?: "PROP-2026-%03d".format(existingCount + 1)) }
     var linkedClientId by remember { mutableStateOf(existing?.clientId ?: "") }
-    var clientName by remember { mutableStateOf(existing?.clientName ?: "") }
+    var clientName by remember { mutableStateOf(existing?.clientName?.ifBlank { prefillFromQuote?.first?.clientName.orEmpty() } ?: prefillFromQuote?.first?.clientName.orEmpty()) }
     var clientRif by remember { mutableStateOf(existing?.clientRif ?: "") }
     var clientLegalName by remember { mutableStateOf(existing?.clientLegalName ?: "") }
     var clientAddress by remember { mutableStateOf(existing?.clientAddress ?: "") }
@@ -1004,7 +1138,21 @@ private fun SalesOpportunityDialog(
     var closeDate by remember { mutableStateOf(existing?.expectedCloseDate ?: "") }
     var scope by remember { mutableStateOf(existing?.scopeDescription ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
-    var selectedSupplierName by remember { mutableStateOf(existing?.selectedSupplierName ?: "") }
+    var selectedSupplierId by remember {
+        mutableStateOf(
+            existing?.selectedSupplierId?.ifBlank { prefillFromQuote?.second?.firstOrNull { it.selectedSupplierId.isNotBlank() }?.selectedSupplierId.orEmpty() }
+                ?: prefillFromQuote?.second?.firstOrNull { it.selectedSupplierId.isNotBlank() }?.selectedSupplierId.orEmpty()
+        )
+    }
+    var selectedSupplierName by remember {
+        mutableStateOf(
+            existing?.selectedSupplierName?.ifBlank {
+                prefillFromQuote?.second?.map { it.selectedSupplierName }?.filter { it.isNotBlank() }?.distinct()?.joinToString(", ").orEmpty()
+            } ?: prefillFromQuote?.second?.map { it.selectedSupplierName }?.filter { it.isNotBlank() }?.distinct()?.joinToString(", ").orEmpty()
+        )
+    }
+    val linkedQuoteReqId = prefillFromQuote?.first?.id ?: existing?.linkedQuoteRequestId.orEmpty()
+    val linkedQuoteReqCode = prefillFromQuote?.first?.requestCode ?: existing?.linkedQuoteRequestCode.orEmpty()
     val pricesBySku = remember(supplierPrices) {
         supplierPrices.groupBy { it.productSku.trim().uppercase(java.util.Locale.ROOT) }
     }
@@ -1012,6 +1160,13 @@ private fun SalesOpportunityDialog(
     val lineItems = remember {
         mutableStateListOf<ErpLineItem>().apply {
             existing?.parsedItems()?.let { addAll(it) }
+            prefillFromQuote?.second?.let { imported ->
+                imported.forEach { imp ->
+                    if (none { it.description.equals(imp.description, ignoreCase = true) && it.selectedSupplierName == imp.selectedSupplierName }) {
+                        add(imp)
+                    }
+                }
+            }
         }
     }
     var showCatalogPicker by remember { mutableStateOf(false) }
@@ -1020,6 +1175,7 @@ private fun SalesOpportunityDialog(
 
     var showCustomItemForm by remember { mutableStateOf(false) }
     var customDesc by remember { mutableStateOf("") }
+    var customSpecs by remember { mutableStateOf("") }
     var customUom by remember { mutableStateOf("UND") }
     var customQtyText by remember { mutableStateOf("1") }
     var customPriceText by remember { mutableStateOf("") }
@@ -1033,12 +1189,30 @@ private fun SalesOpportunityDialog(
 
     fun syncTotalFromItems() {
         val sumCost = lineItems.sumOf { it.lineTotalWithDepreciationUsd() }
-        if (sumCost > 0.0) {
+        val hasLineOverrides = lineItems.any { it.saleUnitUsd > 0.0 }
+        if (sumCost > 0.0 || hasLineOverrides) {
             costBaseText = String.format(java.util.Locale.US, "%.2f", sumCost)
-            if (pricingMode == "AUTO_MARGIN") {
+            if (hasLineOverrides) {
+                val sumSale = lineItems.sumOf { line ->
+                    val m = marginText.replace(',', '.').toDoubleOrNull() ?: 30.0
+                    val u = if (line.saleUnitUsd > 0.0) line.saleUnitUsd else line.unitCostUsd * (1.0 + m / 100.0)
+                    (u * line.quantity) + line.rentalDepreciationUsd
+                }
+                pricingMode = "MANUAL_PRICE"
+                amountText = String.format(java.util.Locale.US, "%.2f", sumSale)
+                if (sumCost > 0.0) {
+                    marginText = String.format(java.util.Locale.US, "%.1f", ((sumSale - sumCost) / sumCost) * 100.0)
+                }
+            } else if (pricingMode == "AUTO_MARGIN") {
                 val m = marginText.replace(',', '.').toDoubleOrNull() ?: 30.0
                 amountText = String.format(java.util.Locale.US, "%.2f", sumCost * (1.0 + m / 100.0))
             }
+        }
+        val names = lineItems.map { it.selectedSupplierName }.filter { it.isNotBlank() }.distinct()
+        if (names.isNotEmpty()) {
+            selectedSupplierName = names.joinToString(", ")
+            val firstId = lineItems.firstOrNull { it.selectedSupplierId.isNotBlank() }?.selectedSupplierId.orEmpty()
+            if (firstId.isNotBlank()) selectedSupplierId = firstId
         }
     }
 
@@ -1209,12 +1383,13 @@ private fun SalesOpportunityDialog(
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                "Ítem fuera de catálogo (podrás enviar RFQ a Compras)",
+                                "Ítem sin codificar (Solo Descripción y Especificaciones — la codificación corresponde a Almacén)",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = kalpeColors.warning
                             )
                             OutlinedTextField(value = customDesc, onValueChange = { customDesc = it }, label = { Text("Descripción del producto / servicio *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = customSpecs, onValueChange = { customSpecs = it }, label = { Text("Especificaciones técnicas (marca, medidas, capacidad)") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 ProductRubro.entries.forEach { r ->
                                     FilterChip(
@@ -1252,7 +1427,7 @@ private fun SalesOpportunityDialog(
                                 OutlinedTextField(
                                     value = customPriceText,
                                     onValueChange = { customPriceText = it },
-                                    label = { Text(if (customOpMode == "ALQUILER") "Material USD" else "Estimado USD") },
+                                    label = { Text(if (customOpMode == "ALQUILER") "Material USD" else "Ref. USD (opc.)") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1298,8 +1473,9 @@ private fun SalesOpportunityDialog(
                                         lineItems.add(
                                             ErpLineItem(
                                                 productId = "",
-                                                sku = "NEW-${lineItems.size + 1}",
+                                                sku = "SIN_CODIFICAR",
                                                 description = customDesc.trim(),
+                                                specs = customSpecs.trim(),
                                                 uom = customUom.trim().ifBlank { "UND" },
                                                 quantity = qty,
                                                 unitCostUsd = price,
@@ -1309,10 +1485,12 @@ private fun SalesOpportunityDialog(
                                                 usefulLifeCycles = cyclesVal,
                                                 rentalDays = daysVal,
                                                 depreciationPercent = depPctVal,
-                                                rentalDepreciationUsd = depUsd
+                                                rentalDepreciationUsd = depUsd,
+                                                isUncoded = true
                                             )
                                         )
                                         customDesc = ""
+                                        customSpecs = ""
                                         customQtyText = "1"
                                         customPriceText = ""
                                         customAcqValText = ""
@@ -1324,8 +1502,43 @@ private fun SalesOpportunityDialog(
                                 },
                                 enabled = customDesc.trim().length >= 2,
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text("Agregar Ítem No Catalogado") }
+                            ) { Text("Agregar Ítem Sin Codificar") }
                         }
+                    }
+                }
+
+                val uncodedOrZeroItems = lineItems.filter { it.isUncoded || it.productId.isBlank() || it.unitCostUsd <= 0.0 }
+                if (uncodedOrZeroItems.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = {
+                            val reqCode = "SOL-VTA-${existingQuoteRequestCount + 1}"
+                            val reqItems = uncodedOrZeroItems.mapIndexed { i, it ->
+                                SalesQuoteRequestItem(
+                                    tempId = "itm_${System.currentTimeMillis()}_$i",
+                                    sku = "SIN_CODIFICAR",
+                                    description = it.description.ifBlank { it.sku },
+                                    specs = it.specs,
+                                    uom = it.uom,
+                                    quantity = it.quantity,
+                                    uncataloged = it.isUncoded || it.productId.isBlank()
+                                )
+                            }
+                            onRequestQuoteFromPurchases(
+                                reqCode,
+                                existing?.id.orEmpty(),
+                                proposalCode,
+                                clientName.trim().ifBlank { "Prospecto Comercial" },
+                                reqItems,
+                                "Solicitud desde propuesta $proposalCode (${type.label}). Buscar proveedores y devolver costos para evaluación de Ventas."
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sales_send_uncoded_to_purchases_button")
+                    ) {
+                        Icon(Icons.Rounded.ShoppingCartCheckout, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Solicitar Cotización a Compras (${uncodedOrZeroItems.size} ítem(s))")
                     }
                 }
 
@@ -1342,13 +1555,17 @@ private fun SalesOpportunityDialog(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("[$modeBadge] ${line.description.ifBlank { line.sku }}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                    if (line.specs.isNotBlank()) {
+                                        Text("Especificaciones: ${line.specs}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                     Text(
-                                        "${formatQty(line.quantity)} ${line.uom} × ${formatUsd(line.unitCostUsd)}" +
-                                            (if (line.rentalDepreciationUsd > 0.0) " + Depreciación ${formatUsd(line.rentalDepreciationUsd)}" else "") +
-                                            " = ${formatUsd(line.lineTotalWithDepreciationUsd())}" +
-                                            if (line.productId.isBlank()) " • Requiere Solicitud" else "",
+                                        "${formatQty(line.quantity)} ${line.uom} × Costo ${formatUsd(line.unitCostUsd)}" +
+                                            (if (line.saleUnitUsd > 0.0) " → Venta ${formatUsd(line.saleUnitUsd)} (manual)" else "") +
+                                            (if (line.rentalDepreciationUsd > 0.0) " + Dep. ${formatUsd(line.rentalDepreciationUsd)}" else "") +
+                                            (if (line.selectedSupplierName.isNotBlank()) " • Prov: ${line.selectedSupplierName}" else "") +
+                                            if (line.isUncoded || line.productId.isBlank()) " • Sin codificar" else "",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (line.productId.isBlank()) kalpeColors.warning else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (line.saleUnitUsd > 0.0) kalpeColors.success else if (line.productId.isBlank()) kalpeColors.warning else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 IconButton(
@@ -1381,11 +1598,17 @@ private fun SalesOpportunityDialog(
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     skuOffers.take(4).forEach { offer ->
                                         val net = offer.netBasePriceUsd(16)
-                                        val active = kotlin.math.abs(line.unitCostUsd - net) < 0.01
+                                        val active = (line.selectedSupplierId.isNotBlank() && line.selectedSupplierId == offer.supplierId) ||
+                                            (line.selectedSupplierName.equals(offer.supplierName, ignoreCase = true) && kotlin.math.abs(line.unitCostUsd - net) < 0.01)
                                         FilterChip(
                                             selected = active,
                                             onClick = {
-                                                lineItems[idx] = line.copy(unitCostUsd = net)
+                                                lineItems[idx] = line.copy(
+                                                    unitCostUsd = net,
+                                                    selectedSupplierId = offer.supplierId,
+                                                    selectedSupplierName = offer.supplierName
+                                                )
+                                                selectedSupplierId = offer.supplierId
                                                 selectedSupplierName = offer.supplierName
                                                 syncTotalFromItems()
                                             },
@@ -1458,24 +1681,40 @@ private fun SalesOpportunityDialog(
                     val targetLine = lineItems.getOrNull(editIdx)
                     if (targetLine != null) {
                         var editDesc by remember(editIdx, targetLine) { mutableStateOf(targetLine.description) }
+                        var editSpecs by remember(editIdx, targetLine) { mutableStateOf(targetLine.specs) }
                         var editQty by remember(editIdx, targetLine) { mutableStateOf(formatQty(targetLine.quantity)) }
                         var editUom by remember(editIdx, targetLine) { mutableStateOf(targetLine.uom) }
-                        var editPrice by remember(editIdx, targetLine) {
+                        var editCostPrice by remember(editIdx, targetLine) {
                             mutableStateOf(String.format(java.util.Locale.US, "%.2f", targetLine.unitCostUsd))
                         }
+                        var editSalePrice by remember(editIdx, targetLine) {
+                            mutableStateOf(targetLine.saleUnitUsd.takeIf { it > 0.0 }?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "")
+                        }
+                        var editSupId by remember(editIdx, targetLine) { mutableStateOf(targetLine.selectedSupplierId) }
+                        var editSupName by remember(editIdx, targetLine) { mutableStateOf(targetLine.selectedSupplierName) }
                         var editMode by remember(editIdx, targetLine) {
                             mutableStateOf(if (targetLine.operationMode.equals("ALQUILER", ignoreCase = true)) "ALQUILER" else "VENTA")
                         }
                         AlertDialog(
                             onDismissRequest = { editingLineIndex = null },
-                            title = { Text("Editar Ítem de Cotización") },
+                            title = { Text("Editar Ítem y Precio de Venta (Aislado)") },
                             text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(
+                                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     OutlinedTextField(
                                         value = editDesc,
                                         onValueChange = { editDesc = it },
                                         label = { Text("Descripción *") },
                                         singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = editSpecs,
+                                        onValueChange = { editSpecs = it },
+                                        label = { Text("Especificaciones técnicas") },
+                                        maxLines = 2,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1494,12 +1733,49 @@ private fun SalesOpportunityDialog(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
+                                    if (suppliers.isNotEmpty()) {
+                                        Text("Proveedor de Referencia (Compras sabrá dónde adquirirlo):", style = MaterialTheme.typography.labelSmall)
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            suppliers.take(10).forEach { sup ->
+                                                FilterChip(
+                                                    selected = editSupId == sup.id || editSupName.equals(sup.name, ignoreCase = true),
+                                                    onClick = {
+                                                        editSupId = sup.id
+                                                        editSupName = sup.name
+                                                    },
+                                                    label = { Text(sup.name.take(18)) }
+                                                )
+                                            }
+                                        }
+                                    }
                                     OutlinedTextField(
-                                        value = editPrice,
-                                        onValueChange = { editPrice = it },
-                                        label = { Text("Precio / Costo Unitario USD") },
+                                        value = editSupName,
+                                        onValueChange = { editSupName = it },
+                                        label = { Text("Proveedor Referencia") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = editCostPrice,
+                                            onValueChange = { editCostPrice = it },
+                                            label = { Text("Costo Base USD") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        OutlinedTextField(
+                                            value = editSalePrice,
+                                            onValueChange = { editSalePrice = it },
+                                            label = { Text("Precio Venta USD") },
+                                            placeholder = { Text("Automático") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Text(
+                                        "Incrementar el Precio Venta USD aquí es interno para esta propuesta y NO altera los precios maestros de proveedores ni del catálogo.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = kalpeColors.success
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         FilterChip(selected = editMode == "VENTA", onClick = { editMode = "VENTA" }, label = { Text("Venta") })
@@ -1511,12 +1787,18 @@ private fun SalesOpportunityDialog(
                                 Button(
                                     onClick = {
                                         val nextQty = editQty.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.01) ?: targetLine.quantity
-                                        val nextPrice = editPrice.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: targetLine.unitCostUsd
+                                        val nextCost = editCostPrice.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: targetLine.unitCostUsd
+                                        val nextSale = editSalePrice.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
                                         lineItems[editIdx] = targetLine.copy(
                                             description = editDesc.trim().ifBlank { targetLine.description },
+                                            specs = editSpecs.trim(),
                                             quantity = nextQty,
                                             uom = editUom.trim().ifBlank { targetLine.uom },
-                                            unitCostUsd = nextPrice,
+                                            unitCostUsd = nextCost,
+                                            saleUnitUsd = nextSale,
+                                            manualPriceOverride = nextSale > 0.0,
+                                            selectedSupplierId = editSupId,
+                                            selectedSupplierName = editSupName.trim(),
                                             operationMode = editMode
                                         )
                                         syncTotalFromItems()
@@ -1725,7 +2007,10 @@ private fun SalesOpportunityDialog(
                             corporateEmails = finalEmails,
                             contacts = directoryContacts,
                             paymentTerms = clientPaymentTerms.trim(),
-                            syncToClientDirectory = syncToClientDirectory
+                            syncToClientDirectory = syncToClientDirectory,
+                            selectedSupplierId = selectedSupplierId,
+                            linkedQuoteRequestId = linkedQuoteReqId,
+                            linkedQuoteRequestCode = linkedQuoteReqCode
                         )
                     )
                 },

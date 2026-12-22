@@ -174,6 +174,7 @@ data class ClientSite(
     val contactName: String = "",
     val contactPhone: String = "",
     val dotationSummary: String = "",
+    val assignedLeaderUid: String = "",
     val assignedLeaderWorkerId: String = "",
     val assignedLeaderName: String = "",
     val operatorCount: Int = 0,
@@ -266,9 +267,16 @@ data class ErpLineItem(
     val rentalDepreciationUsd: Double = 0.0,
     val inventorySource: String = "MAIN",
     val returnTargetInventory: String = "",
-    val itemObservation: String = ""
+    val itemObservation: String = "",
+    val specs: String = "",
+    val selectedSupplierId: String = "",
+    val selectedSupplierName: String = "",
+    val saleUnitUsd: Double = 0.0,
+    val manualPriceOverride: Boolean = false,
+    val isUncoded: Boolean = false
 ) {
     fun lineTotalUsd(): Double = quantity * unitCostUsd
+    fun lineSaleTotalUsd(): Double = quantity * (if (saleUnitUsd > 0.0) saleUnitUsd else unitCostUsd)
     fun lineTotalWithDepreciationUsd(): Double = (quantity * unitCostUsd) + rentalDepreciationUsd
     fun isFromSpecialPool(): Boolean = inventorySource.equals("SPECIAL_POOL", ignoreCase = true)
     fun effectiveReturnTarget(): String = when {
@@ -297,6 +305,12 @@ data class ErpLineItem(
         if (inventorySource.isNotBlank() && inventorySource != "MAIN") put("inventorySource", inventorySource)
         if (returnTargetInventory.isNotBlank()) put("returnTargetInventory", returnTargetInventory.trim().uppercase(java.util.Locale.ROOT))
         if (itemObservation.isNotBlank()) put("itemObservation", itemObservation.trim().take(240))
+        if (specs.isNotBlank()) put("specs", specs.trim().take(300))
+        if (selectedSupplierId.isNotBlank()) put("selectedSupplierId", selectedSupplierId.trim().take(128))
+        if (selectedSupplierName.isNotBlank()) put("selectedSupplierName", selectedSupplierName.trim().take(120))
+        if (saleUnitUsd > 0.0) put("saleUnitUsd", saleUnitUsd)
+        if (manualPriceOverride) put("manualPriceOverride", true)
+        if (isUncoded) put("isUncoded", true)
     }
 
     companion object {
@@ -330,7 +344,13 @@ data class ErpLineItem(
             rentalDepreciationUsd = (raw["rentalDepreciationUsd"] as? Number)?.toDouble() ?: 0.0,
             inventorySource = raw["inventorySource"] as? String ?: "MAIN",
             returnTargetInventory = raw["returnTargetInventory"] as? String ?: "",
-            itemObservation = raw["itemObservation"] as? String ?: ""
+            itemObservation = raw["itemObservation"] as? String ?: "",
+            specs = raw["specs"] as? String ?: "",
+            selectedSupplierId = raw["selectedSupplierId"] as? String ?: "",
+            selectedSupplierName = raw["selectedSupplierName"] as? String ?: "",
+            saleUnitUsd = (raw["saleUnitUsd"] as? Number)?.toDouble() ?: 0.0,
+            manualPriceOverride = (raw["manualPriceOverride"] as? Boolean) ?: (raw["manualOverride"] as? Boolean) ?: false,
+            isUncoded = (raw["isUncoded"] as? Boolean) ?: (raw["uncataloged"] as? Boolean) ?: false
         )
     }
 }
@@ -1596,7 +1616,34 @@ data class SharedWorkspace(
         val builtIn = ErpUserRole.entries.firstOrNull { it.code.equals(clean, ignoreCase = true) } ?: return false
         return builtIn.hasAction(action)
     }
+
+    fun parsedMembers(): List<WorkspaceMember> {
+        val allUids = (listOf(ownerUid) + memberUids + memberNames.keys + memberRoles.keys)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        return allUids.map { uid ->
+            val roleCode = roleCodeForUser(uid)
+            WorkspaceMember(
+                uid = uid,
+                displayName = memberNames[uid]?.trim()?.ifBlank { null }
+                    ?: if (uid == ownerUid) ownerName.ifBlank { "Gerencia" } else memberEmails[uid]?.substringBefore('@').orEmpty(),
+                email = memberEmails[uid]?.trim().orEmpty(),
+                roleCode = roleCode,
+                roleLabel = roleLabelForCode(roleCode)
+            )
+        }
+    }
 }
+
+@Keep
+data class WorkspaceMember(
+    val uid: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val roleCode: String = ErpUserRole.ALMACEN.code,
+    val roleLabel: String = ErpUserRole.ALMACEN.label
+)
 
 @Keep
 @IgnoreExtraProperties

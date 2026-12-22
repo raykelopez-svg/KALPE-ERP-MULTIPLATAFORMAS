@@ -4,10 +4,12 @@ import type { Firestore } from 'firebase/firestore';
 import {
   AlertTriangle,
   CheckCircle2,
+  ClipboardList,
   Download,
   Edit3,
   Globe2,
   MapPin,
+  PackagePlus,
   Plus,
   Printer,
   Receipt,
@@ -16,13 +18,23 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
-import type { DirectoryContact, ErpModuleId, ErpRole, ErpSnapshot, Product, SalesOpportunity } from '../../lib/types';
+import type {
+  DirectoryContact,
+  ErpModuleId,
+  ErpRole,
+  ErpSnapshot,
+  Product,
+  SalesOpportunity,
+  SalesQuoteRequest,
+} from '../../lib/types';
 import {
   createGenericWorkspaceRecord,
   createMarketRfq,
   deleteGenericWorkspaceRecord,
+  deleteSalesQuoteRequest,
   executeSalesWonWorkflow,
   saveQuoteDraft,
+  saveSalesQuoteRequest,
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
 import {
@@ -41,6 +53,7 @@ import {
   SectionHeader,
   StatTile,
   StatusBadge,
+  TabPills,
   inputCls,
 } from '../UiPrimitives';
 import { LocationPinPickerModal } from '../tools/InteractiveMapComponents';
@@ -63,6 +76,7 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
   const wsId = snapshot.workspace?.id || '';
   const bcvRate = snapshot.settings?.bcvRate || 45;
 
+  const [salesTab, setSalesTab] = useState<'proposals' | 'quote_requests'>('proposals');
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('TODOS');
   const [modalOpen, setModalOpen] = useState(false);
@@ -76,6 +90,16 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
   const [pvNotes, setPvNotes] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<SalesOpportunity | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Uncoded item mini-form (Sales adds description + specs ONLY — Warehouse owns SKU coding)
+  const [uncDesc, setUncDesc] = useState('');
+  const [uncSpecs, setUncSpecs] = useState('');
+  const [uncQty, setUncQty] = useState('1');
+  const [uncUom, setUncUom] = useState('UND');
+
+  // Evaluate returned Purchases quote request modal
+  const [evalReq, setEvalReq] = useState<SalesQuoteRequest | null>(null);
+  const [evalSelections, setEvalSelections] = useState<Record<string, { supplierId: string; supplierName: string; unitCostUsd: number; saleUnitUsd: number }>>({});
 
   // Opportunity core & SalesClientDirectoryInput fields
   const [code, setCode] = useState('');
@@ -134,6 +158,50 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
     return Array.from(bySku.values()).sort((a, b) => a.description.localeCompare(b.description));
   }, [companyProducts, snapshot.products, snapshot.supplierPrices, cid, user.uid]);
   const opps = useMemo(() => snapshot.salesOpportunities.filter((o) => o.companyId === cid), [snapshot.salesOpportunities, cid]);
+  const companyQuoteRequests = useMemo(
+    () => snapshot.salesQuoteRequests.filter((r) => !r.companyId || r.companyId === cid),
+    [snapshot.salesQuoteRequests, cid]
+  );
+  const readyQuotesCount = useMemo(
+    () => companyQuoteRequests.filter((r) => r.status === 'COTIZADO_PARA_VENTAS').length,
+    [companyQuoteRequests]
+  );
+
+  // Helper: collect all supplier price references (ERP SupplierPrices + Market B2B listings) for an item
+  const getSupplierOptionsForLine = (line: QuotedLine) => {
+    const opts: Array<{ id: string; name: string; unitCostUsd: number; source: 'ERP' | 'MARKET' }> = [];
+    const normSku = (line.sku || '').trim().toUpperCase();
+    const normDesc = normalizeSearch(line.description);
+    if (normSku && normSku !== 'SIN_CODIFICAR') {
+      for (const sp of snapshot.supplierPrices) {
+        if (sp.productSku.trim().toUpperCase() === normSku) {
+          const baseUsd = sp.includesIva ? Number((sp.unitPriceUsd / 1.16).toFixed(2)) : sp.unitPriceUsd;
+          opts.push({
+            id: sp.supplierId || sp.id,
+            name: sp.supplierName,
+            unitCostUsd: baseUsd,
+            source: 'ERP',
+          });
+        }
+      }
+    }
+    for (const ml of snapshot.marketListings) {
+      if (!ml.active || ml.publicPriceUsd <= 0) continue;
+      const matchSku = normSku && normSku !== 'SIN_CODIFICAR' && (ml.sku || '').trim().toUpperCase() === normSku;
+      const matchTitle = normDesc.length >= 4 && normalizeSearch(ml.title).includes(normDesc);
+      if (matchSku || matchTitle) {
+        const baseUsd = ml.includesIva ? Number((ml.publicPriceUsd / 1.16).toFixed(2)) : ml.publicPriceUsd;
+        opts.push({
+          id: `mkt_${ml.vendorId}`,
+          name: `${ml.vendorName} (Market B2B)`,
+          unitCostUsd: baseUsd,
+          source: 'MARKET',
+        });
+      }
+    }
+    return opts.sort((a, b) => a.unitCostUsd - b.unitCostUsd);
+  };
+
   const filteredOpps = useMemo(() => {
     const q = normalizeSearch(search);
     return opps.filter((o) => (stageFilter === 'TODOS' || o.stage === stageFilter) && (!q || normalizeSearch(`${o.proposalCode} ${o.clientName} ${o.clientRif || ''} ${o.contactName} ${o.scopeDescription}`).includes(q)));
@@ -210,18 +278,216 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
 
   const addItem = (p: Product) => {
     const m = Math.max(0, parseFloat(marginPct) || 0);
-    const saleUnit = Number((p.averageCostUsd * (1 + m / 100)).toFixed(2));
+    // Find best ERP/Market supplier reference automatically if available
+    const supMatches = snapshot.supplierPrices
+      .filter((sp) => sp.productSku.trim().toUpperCase() === p.sku.trim().toUpperCase())
+      .map((sp) => ({
+        supplierId: sp.supplierId || sp.id,
+        supplierName: sp.supplierName,
+        baseUsd: sp.includesIva ? Number((sp.unitPriceUsd / 1.16).toFixed(2)) : sp.unitPriceUsd,
+      }))
+      .sort((a, b) => a.baseUsd - b.baseUsd);
+    const bestSup = supMatches[0];
+    const refCost = bestSup ? bestSup.baseUsd : p.averageCostUsd;
+    const saleUnit = Number((refCost * (1 + m / 100)).toFixed(2));
     setAutoMargin(true);
     setQuotedItems((prev) => [
       ...prev,
-      { sku: p.sku, description: p.description, uom: p.uom, quantity: 1, unitCostUsd: p.averageCostUsd, saleUnitUsd: saleUnit },
+      {
+        sku: p.sku,
+        description: p.description,
+        specs: p.specs || '',
+        uom: p.uom,
+        quantity: 1,
+        unitCostUsd: refCost,
+        saleUnitUsd: saleUnit,
+        selectedSupplierId: bestSup?.supplierId || '',
+        selectedSupplierName: bestSup?.supplierName || 'Almacén / Costo Maestro',
+        manualPriceOverride: false,
+        isUncoded: false,
+      },
     ]);
+  };
+
+  const addUncodedItem = () => {
+    if (!uncDesc.trim()) {
+      onNotify('Ingresa la descripción del ítem sin codificar.', 'error');
+      return;
+    }
+    setAutoMargin(true);
+    setQuotedItems((prev) => [
+      ...prev,
+      {
+        sku: 'SIN_CODIFICAR',
+        description: uncDesc.trim(),
+        specs: uncSpecs.trim(),
+        uom: uncUom.trim().toUpperCase() || 'UND',
+        quantity: Math.max(0.1, parseFloat(uncQty) || 1),
+        unitCostUsd: 0,
+        saleUnitUsd: 0,
+        selectedSupplierId: '',
+        selectedSupplierName: 'Pendiente cotizar en Compras',
+        manualPriceOverride: true,
+        isUncoded: true,
+      },
+    ]);
+    setUncDesc('');
+    setUncSpecs('');
+    setUncQty('1');
+    setUncUom('UND');
+  };
+
+  const sendUncodedToPurchases = async () => {
+    if (!wsId || !cid) return;
+    const uncodedLines = quotedItems.filter((i) => i.isUncoded || i.sku === 'SIN_CODIFICAR' || i.unitCostUsd <= 0);
+    if (uncodedLines.length === 0) {
+      onNotify('Agrega al menos 1 ítem sin codificar (o sin costo) para solicitar cotización a Compras.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const reqCode = `SOL-VTA-${String(Date.now()).slice(-5)}`;
+      await saveSalesQuoteRequest(db, wsId, user, {
+        companyId: cid,
+        requestCode: reqCode,
+        linkedProposalId: editing?.id || '',
+        linkedProposalCode: code.toUpperCase() || 'BORRADOR',
+        clientName: client.trim() || 'Prospecto en cotización',
+        requestedByUid: user.uid,
+        requestedByName: user.displayName || user.email || 'Ventas',
+        requestDate: todayIso(),
+        status: 'PENDIENTE_COMPRAS',
+        notes: `Solicitud de cotización de ítems no codificados para propuesta ${code.toUpperCase()} (${type}). Almacén codificará solo si se concreta compra.`,
+        items: uncodedLines.map((l, idx) => {
+          const tid = `ui_${idx}_${Date.now()}`;
+          return {
+            tempId: tid,
+            id: tid,
+            description: l.description,
+            specs: l.specs || '',
+            quantity: l.quantity,
+            uom: l.uom || 'UND',
+            uncataloged: true,
+            offers: [],
+            supplierOffers: [],
+          };
+        }),
+      });
+      onNotify(`Solicitud ${reqCode} (${uncodedLines.length} ítem(s)) enviada a Compras para buscar proveedores y precios.`);
+    } catch (err) {
+      onNotify(formatFirestoreError(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openEvaluateQuote = (req: SalesQuoteRequest) => {
+    const init: Record<string, { supplierId: string; supplierName: string; unitCostUsd: number; saleUnitUsd: number }> = {};
+    const m = Math.max(0, parseFloat(marginPct) || 30);
+    req.items.forEach((it, idx) => {
+      const key = it.tempId || it.id || `item_${idx}`;
+      const offersList = (it.offers && it.offers.length > 0 ? it.offers : it.supplierOffers || []);
+      const best = [...offersList].sort((a, b) => a.unitCostUsd - b.unitCostUsd)[0];
+      if (best) {
+        init[key] = {
+          supplierId: best.supplierId,
+          supplierName: best.supplierName,
+          unitCostUsd: best.unitCostUsd,
+          saleUnitUsd: Number((best.unitCostUsd * (1 + m / 100)).toFixed(2)),
+        };
+      }
+    });
+    setEvalSelections(init);
+    setEvalReq(req);
+  };
+
+  const applyEvaluatedQuoteToProposal = async () => {
+    if (!evalReq || !wsId) return;
+    const importedLines: QuotedLine[] = evalReq.items.map((it, idx) => {
+      const key = it.tempId || it.id || `item_${idx}`;
+      const pick = evalSelections[key];
+      const cost = pick?.unitCostUsd ?? 0;
+      const sale = pick?.saleUnitUsd ?? cost;
+      return {
+        sku: 'SIN_CODIFICAR',
+        description: it.description,
+        specs: it.specs || '',
+        uom: it.uom || 'UND',
+        quantity: it.quantity,
+        unitCostUsd: cost,
+        saleUnitUsd: sale,
+        selectedSupplierId: pick?.supplierId || '',
+        selectedSupplierName: pick?.supplierName || 'Sin proveedor seleccionado',
+        manualPriceOverride: true,
+        isUncoded: true,
+      };
+    });
+    const linkedOpp = opps.find(
+      (o) =>
+        ((evalReq.salesOpportunityId || evalReq.linkedProposalId) && o.id === (evalReq.salesOpportunityId || evalReq.linkedProposalId)) ||
+        ((evalReq.salesProposalCode || evalReq.linkedProposalCode) &&
+          o.proposalCode.toUpperCase() === (evalReq.salesProposalCode || evalReq.linkedProposalCode || '').toUpperCase())
+    );
+    setBusy(true);
+    try {
+      await saveSalesQuoteRequest(db, wsId, user, {
+        ...evalReq,
+        status: 'APLICADO_VENTAS',
+        items: evalReq.items.map((it, idx) => {
+          const key = it.tempId || it.id || `item_${idx}`;
+          return {
+            ...it,
+            selectedSupplierId: evalSelections[key]?.supplierId || '',
+            selectedSupplierName: evalSelections[key]?.supplierName || '',
+            selectedUnitCostUsd: evalSelections[key]?.unitCostUsd || 0,
+          };
+        }),
+      });
+      if (linkedOpp) {
+        const existing = linkedOpp.quotedItems || [];
+        const merged = [...existing];
+        for (const nl of importedLines) {
+          const idx = merged.findIndex(
+            (x) => normalizeSearch(x.description) === normalizeSearch(nl.description)
+          );
+          if (idx >= 0) merged[idx] = { ...merged[idx], ...nl };
+          else merged.push(nl);
+        }
+        const nextCost = Number(merged.reduce((s, x) => s + x.quantity * x.unitCostUsd, 0).toFixed(2));
+        const nextTotal = Number(merged.reduce((s, x) => s + x.quantity * x.saleUnitUsd, 0).toFixed(2));
+        await updateGenericWorkspaceRecord(db, wsId, 'sales_opportunities', linkedOpp.id, {
+          quotedItems: merged,
+          costBaseUsd: nextCost,
+          estimatedAmountUsd: nextTotal,
+          linkedQuoteRequestId: evalReq.id,
+          linkedQuoteRequestCode: evalReq.requestCode,
+        });
+        onNotify(`Proveedores seleccionados cargados en la propuesta ${linkedOpp.proposalCode} (sin alterar precios maestros).`);
+      } else {
+        openForm();
+        setClient(evalReq.clientName);
+        setQuotedItems(importedLines);
+        setSalesTab('proposals');
+        onNotify(`Precios de ${evalReq.requestCode} cargados en nueva propuesta.`);
+      }
+      setEvalReq(null);
+    } catch (err) {
+      onNotify(formatFirestoreError(err), 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const applyMarginToItems = (nextMarginStr: string) => {
     setMarginPct(nextMarginStr);
     const m = parseFloat(nextMarginStr) || 0;
-    setQuotedItems((prev) => prev.map((it) => ({ ...it, saleUnitUsd: Number((it.unitCostUsd * (1 + m / 100)).toFixed(2)) })));
+    setQuotedItems((prev) =>
+      prev.map((it) =>
+        it.manualPriceOverride
+          ? it
+          : { ...it, saleUnitUsd: Number((it.unitCostUsd * (1 + m / 100)).toFixed(2)) }
+      )
+    );
   };
 
   const save = async (e: React.FormEvent) => {
@@ -279,8 +545,8 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
       description: i.description,
       uom: i.uom,
       quantity: i.quantity,
-      selectedSupplierId: '',
-      selectedSupplierName: 'Por cotizar',
+      selectedSupplierId: i.selectedSupplierId || '',
+      selectedSupplierName: i.selectedSupplierName || 'Por cotizar',
       unitBasePriceUsd: i.unitCostUsd,
       ivaPercent: 16,
     }));
@@ -449,16 +715,110 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
         <StatTile label="Embudo Activo" value={formatUsd(pipelineTotal)} tone="primary" />
         <StatTile label="Cerrado Ganado" value={formatUsd(wonTotal)} tone="emerald" />
         <StatTile label="MRR Recurrente" value={formatUsd(mrrTotal)} />
-        <StatTile label="Propuestas Activas" value={String(opps.length)} />
+        <StatTile
+          label="Cotizaciones de Compras"
+          value={String(companyQuoteRequests.length)}
+          tone={readyQuotesCount > 0 ? 'emerald' : 'primary'}
+          helper={readyQuotesCount > 0 ? `${readyQuotesCount} lista(s) para evaluar` : 'Ítems sin codificar'}
+          onClick={() => setSalesTab('quote_requests')}
+        />
       </div>
 
-      <div data-tour-id="sales_search_input">
-        <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar cliente, RIF, código, alcance...">
-          <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-            <option value="TODOS">Etapa: Todas</option><option value="PROSPECTO">Prospecto</option><option value="COTIZADO">Cotizado</option><option value="NEGOCIACION">Negociación</option><option value="GANADO">Ganado</option><option value="PERDIDO">Perdido</option>
-          </select>
-        </SearchFilterBar>
-      </div>
+      <TabPills
+        active={salesTab}
+        onChange={(id) => setSalesTab(id as typeof salesTab)}
+        tabs={[
+          { id: 'proposals', label: 'Propuestas Comerciales', count: opps.length },
+          {
+            id: 'quote_requests',
+            label: readyQuotesCount > 0 ? `Cotizaciones de Compras (${readyQuotesCount} nuevas)` : 'Cotizaciones de Compras',
+            count: companyQuoteRequests.length,
+            icon: <ClipboardList className="h-3.5 w-3.5" />,
+          },
+        ]}
+      />
+
+      {salesTab === 'quote_requests' && (
+        <div className="space-y-3">
+          {companyQuoteRequests.length === 0 ? (
+            <EmptyState
+              title="Sin solicitudes enviadas a Compras"
+              subtitle="Al crear una propuesta puedes añadir ítems sin codificar (solo descripción y especificación) y enviarlos a Compras para que busque proveedores y te devuelva precios."
+            />
+          ) : (
+            companyQuoteRequests.map((req) => (
+              <div key={req.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-kalpe-primary">{req.requestCode}</span>
+                    <StatusBadge
+                      label={req.status}
+                      tone={req.status === 'COTIZADO_PARA_VENTAS' ? 'emerald' : req.status === 'APLICADO_VENTAS' ? 'primary' : 'amber'}
+                    />
+                    {req.linkedProposalCode && <span className="rounded bg-kalpe-surfaceAlt px-2 py-0.5 font-mono text-[10px]">{req.linkedProposalCode}</span>}
+                    <span className="text-kalpe-inkMuted">{req.requestDate} · {req.clientName}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {req.status === 'COTIZADO_PARA_VENTAS' && (
+                      <button
+                        type="button"
+                        onClick={() => openEvaluateQuote(req)}
+                        className="rounded-xl bg-kalpe-emerald px-3 py-1.5 font-bold text-white"
+                      >
+                        Evaluar Proveedores y Cargar a Propuesta
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void deleteSalesQuoteRequest(db, wsId, req.id)
+                          .then(() => onNotify('Solicitud eliminada.'))
+                          .catch((err) => onNotify(formatFirestoreError(err), 'error'))
+                      }
+                      className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {req.items.map((it, itemIdx) => {
+                    const offersList = it.offers && it.offers.length > 0 ? it.offers : it.supplierOffers || [];
+                    return (
+                      <div key={it.tempId || it.id || itemIdx} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-2.5">
+                        <div className="font-bold">{it.description} <span className="font-mono text-kalpe-primary">×{it.quantity} {it.uom}</span></div>
+                        {it.specs && <div className="text-[10px] text-kalpe-inkMuted">{it.specs}</div>}
+                        {offersList.length > 0 ? (
+                          <div className="mt-1 space-y-0.5 text-[11px]">
+                            {offersList.map((of, i) => (
+                              <div key={i} className="flex items-center justify-between">
+                                <span>{of.supplierName}</span>
+                                <span className="font-mono font-bold text-kalpe-emerald">{formatUsd(of.unitCostUsd)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="mt-1 text-[10px] text-kalpe-amber">Esperando precios de proveedores desde Compras...</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {salesTab === 'proposals' && (
+        <>
+          <div data-tour-id="sales_search_input">
+            <SearchFilterBar search={search} onSearchChange={setSearch} placeholder="Buscar cliente, RIF, código, alcance...">
+              <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+                <option value="TODOS">Etapa: Todas</option><option value="PROSPECTO">Prospecto</option><option value="COTIZADO">Cotizado</option><option value="NEGOCIACION">Negociación</option><option value="GANADO">Ganado</option><option value="PERDIDO">Perdido</option>
+              </select>
+            </SearchFilterBar>
+          </div>
 
       {filteredOpps.length === 0 ? (
         <EmptyState title="Sin propuestas comerciales" subtitle="Registra propuestas con directorio completo, verifica stock en almacén y ejecuta cierres GANADO en 4 departamentos." />
@@ -541,6 +901,8 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
           })}
         </div>
       )}
+        </>
+      )}
 
       <ModalDialog open={modalOpen} title={editing ? `Editar ${editing.proposalCode}` : 'Nueva Propuesta Comercial'} size="xl" onClose={() => setModalOpen(false)}>
         <form onSubmit={save} className="space-y-3 text-xs">
@@ -607,13 +969,13 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
           </div>
 
           <div className="grid gap-3 lg:grid-cols-2">
-            <div className="space-y-1.5 rounded-xl border border-kalpe-border p-3">
+            <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
               <div className="flex items-center justify-between font-bold">
-                <span>Agregar Productos / Insumos (Catálogo + Proveedores)</span>
+                <span>Agregar Productos / Insumos (Catálogo + Proveedores + Market)</span>
                 <span className="font-mono text-[10px] text-kalpe-inkMuted">{allQuotableProducts.length} SKUs</span>
               </div>
               <input value={skuSearch} onChange={(e) => setSkuSearch(e.target.value)} placeholder="Buscar SKU o descripción..." className={inputCls} />
-              <div className="max-h-44 space-y-1 overflow-y-auto">
+              <div className="max-h-36 space-y-1 overflow-y-auto">
                 {allQuotableProducts
                   .filter((p) => !skuSearch || normalizeSearch(`${p.sku} ${p.description} ${p.category}`).includes(normalizeSearch(skuSearch)))
                   .slice(0, 60)
@@ -629,22 +991,136 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
                     </button>
                   ))}
               </div>
+
+              {/* Uncoded Item Mini-Form (No SKU — Almacén owns SKU coding) */}
+              <div className="mt-2 space-y-1.5 rounded-xl border border-kalpe-amber/40 bg-kalpe-amber-soft/15 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1 font-bold text-kalpe-amber">
+                    <PackagePlus className="h-3.5 w-3.5" /> Ítem sin codificar (Cotizar en Compras)
+                  </span>
+                  <span className="text-[10px] text-kalpe-inkMuted">Sin código SKU (solo Almacén codifica)</span>
+                </div>
+                <input value={uncDesc} onChange={(e) => setUncDesc(e.target.value)} placeholder="Descripción del producto o servicio nuevo..." className={inputCls} />
+                <div className="grid grid-cols-12 gap-1.5">
+                  <input value={uncSpecs} onChange={(e) => setUncSpecs(e.target.value)} placeholder="Especificaciones técnicas / marca" className={`${inputCls} col-span-6`} />
+                  <input type="number" step="0.1" min="0.1" value={uncQty} onChange={(e) => setUncQty(e.target.value)} placeholder="Cant." className={`${inputCls} col-span-2`} />
+                  <input value={uncUom} onChange={(e) => setUncUom(e.target.value)} placeholder="UND" className={`${inputCls} col-span-2`} />
+                  <button type="button" onClick={addUncodedItem} className="col-span-2 rounded-xl bg-kalpe-amber px-2 py-1.5 font-bold text-white">+ Añadir</button>
+                </div>
+              </div>
             </div>
-            <div className="space-y-1.5 rounded-xl border border-kalpe-border p-3">
-              <div className="flex justify-between font-bold">
+
+            <div className="space-y-2 rounded-xl border border-kalpe-border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-1 font-bold">
                 <span>Ítems en propuesta ({quotedItems.length})</span>
-                <span className="font-mono text-kalpe-inkMuted">Costo base: {formatUsd(costBase)}</span>
+                <span className="font-mono text-kalpe-inkMuted">Costo interno: {formatUsd(costBase)} · Oferta: <strong className="text-kalpe-emerald">{formatUsd(computedEstimatedUsd)}</strong></span>
               </div>
-              <div className="max-h-40 space-y-1.5 overflow-y-auto">
-                {quotedItems.map((it, idx) => (
-                  <div key={`${it.sku}_${idx}`} className="flex items-center gap-1.5">
-                    <span className="min-w-0 flex-1 truncate">{it.description}</span>
-                    <input type="number" step="0.1" value={it.quantity} onChange={(e) => setQuotedItems((prev) => prev.map((x, i) => i === idx ? { ...x, quantity: parseFloat(e.target.value) || 0 } : x))} className="w-14 rounded border border-kalpe-border bg-kalpe-bg px-1 py-0.5 text-right font-mono" />
-                    <input type="number" step="0.01" value={it.saleUnitUsd} onChange={(e) => setQuotedItems((prev) => prev.map((x, i) => i === idx ? { ...x, saleUnitUsd: parseFloat(e.target.value) || 0 } : x))} className="w-16 rounded border border-kalpe-border bg-kalpe-bg px-1 py-0.5 text-right font-mono" />
-                    <button type="button" onClick={() => setQuotedItems((prev) => prev.filter((_, i) => i !== idx))} className="text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
-                  </div>
-                ))}
+              <div className="rounded-lg bg-kalpe-primary-soft/15 px-2.5 py-1.5 text-[10px] text-kalpe-inkMuted">
+                El proveedor seleccionado y cualquier aumento manual de precio aplican <strong>solo a esta propuesta comercial</strong> (no modifican precios maestros ni de proveedores). El PDF al cliente oculta costos, proveedor y margen.
               </div>
+              <div className="max-h-56 space-y-2 overflow-y-auto pr-0.5">
+                {quotedItems.map((it, idx) => {
+                  const supOptions = getSupplierOptionsForLine(it);
+                  const lineMarginPct = it.unitCostUsd > 0 ? Math.round(((it.saleUnitUsd - it.unitCostUsd) / it.unitCostUsd) * 100) : 0;
+                  return (
+                    <div key={`${it.sku}_${idx}`} className="space-y-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/35 p-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-bold">
+                            {it.isUncoded || it.sku === 'SIN_CODIFICAR' ? (
+                              <span className="mr-1 rounded bg-kalpe-amber/20 px-1.5 py-0.5 text-[9px] text-kalpe-amber">SIN CODIFICAR</span>
+                            ) : (
+                              <span className="mr-1 font-mono text-[10px] text-kalpe-primary">{it.sku}</span>
+                            )}
+                            {it.description}
+                          </div>
+                          {it.specs && <div className="truncate text-[10px] text-kalpe-inkMuted">{it.specs}</div>}
+                        </div>
+                        <button type="button" onClick={() => setQuotedItems((prev) => prev.filter((_, i) => i !== idx))} className="text-kalpe-crimson">
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-12 items-center gap-1.5 text-[11px]">
+                        <div className="col-span-6">
+                          <select
+                            value={it.selectedSupplierId || ''}
+                            onChange={(e) => {
+                              const pickedId = e.target.value;
+                              const picked = supOptions.find((o) => o.id === pickedId);
+                              const m = Math.max(0, parseFloat(marginPct) || 0);
+                              setQuotedItems((prev) =>
+                                prev.map((x, i) => {
+                                  if (i !== idx) return x;
+                                  if (!picked) return { ...x, selectedSupplierId: '', selectedSupplierName: 'Almacén / Manual' };
+                                  const nextSale = x.manualPriceOverride
+                                    ? x.saleUnitUsd
+                                    : Number((picked.unitCostUsd * (1 + m / 100)).toFixed(2));
+                                  return {
+                                    ...x,
+                                    selectedSupplierId: picked.id,
+                                    selectedSupplierName: picked.name,
+                                    unitCostUsd: picked.unitCostUsd,
+                                    saleUnitUsd: nextSale,
+                                  };
+                                })
+                              );
+                            }}
+                            className="w-full rounded-lg border border-kalpe-border bg-kalpe-bg px-1.5 py-1 text-[10px]"
+                            title="Proveedor de referencia para Compras"
+                          >
+                            <option value="">{it.selectedSupplierName || 'Proveedor ref. (Almacén/Manual)'}</option>
+                            {supOptions.map((op) => (
+                              <option key={`${op.source}_${op.id}`} value={op.id}>
+                                {op.name} — {formatUsd(op.unitCostUsd)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="col-span-2">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0.1"
+                            value={it.quantity}
+                            onChange={(e) => setQuotedItems((prev) => prev.map((x, i) => i === idx ? { ...x, quantity: parseFloat(e.target.value) || 0 } : x))}
+                            className="w-full rounded-lg border border-kalpe-border bg-kalpe-bg px-1.5 py-1 text-right font-mono text-[11px]"
+                            title="Cantidad"
+                          />
+                        </div>
+                        <div className="col-span-4 flex items-center gap-1">
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={it.saleUnitUsd}
+                            onChange={(e) =>
+                              setQuotedItems((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? { ...x, saleUnitUsd: parseFloat(e.target.value) || 0, manualPriceOverride: true } : x
+                                )
+                              )
+                            }
+                            className="w-full rounded-lg border border-kalpe-emerald/50 bg-kalpe-bg px-1.5 py-1 text-right font-mono text-[11px] font-bold text-kalpe-emerald"
+                            title="Precio Venta Unitario USD (ajuste manual aislado)"
+                          />
+                          <span className="shrink-0 font-mono text-[9px] text-kalpe-inkMuted" title={`Costo ref. ${formatUsd(it.unitCostUsd)}`}>
+                            {it.unitCostUsd > 0 ? `+${lineMarginPct}%` : 'Man.'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {quotedItems.some((i) => i.isUncoded || i.sku === 'SIN_CODIFICAR' || i.unitCostUsd <= 0) && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void sendUncodedToPurchases()}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-kalpe-amber bg-kalpe-amber/15 py-2 text-xs font-bold text-kalpe-amber hover:bg-kalpe-amber/25"
+                >
+                  <Send className="h-3.5 w-3.5" /> Solicitar Cotización de Ítems sin Codificar a Compras
+                </button>
+              )}
             </div>
           </div>
 
@@ -733,6 +1209,93 @@ export const SalesModule: React.FC<Props> = ({ db, user, role, snapshot, onNotif
         onClose={() => setExportOpen(false)}
         onNotify={onNotify}
       />
+
+      {/* Evaluate Purchases Quote Offers Modal */}
+      <ModalDialog
+        open={Boolean(evalReq)}
+        title={`Evaluar Proveedores Cotizados — ${evalReq?.requestCode || ''}`}
+        subtitle={evalReq ? `Cliente: ${evalReq.clientName} · Propuesta: ${evalReq.linkedProposalCode || 'Nueva'}` : ''}
+        size="lg"
+        onClose={() => setEvalReq(null)}
+      >
+        {evalReq && (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-xl bg-kalpe-primary-soft/15 p-3 text-[11px] text-kalpe-inkMuted">
+              Elige el proveedor de compra para cada ítem y ajusta manualmente el precio de venta al cliente (proceso interno de Ventas; nunca modifica costos maestros).
+            </div>
+            <div className="max-h-[55vh] space-y-2.5 overflow-y-auto pr-1">
+              {evalReq.items.map((it, itemIdx) => {
+                const key = it.tempId || it.id || `item_${itemIdx}`;
+                const offersList = it.offers && it.offers.length > 0 ? it.offers : it.supplierOffers || [];
+                const picked = evalSelections[key];
+                return (
+                  <div key={key} className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
+                    <div className="font-bold">{it.description} <span className="font-mono text-kalpe-primary">×{it.quantity} {it.uom}</span></div>
+                    {it.specs && <div className="text-[10px] text-kalpe-inkMuted">{it.specs}</div>}
+                    <div className="flex flex-wrap gap-1.5">
+                      {offersList.map((of, i) => {
+                        const active = picked?.supplierName === of.supplierName && picked?.unitCostUsd === of.unitCostUsd;
+                        return (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={() => {
+                              const m = Math.max(0, parseFloat(marginPct) || 30);
+                              setEvalSelections((prev) => ({
+                                ...prev,
+                                [key]: {
+                                  supplierId: of.supplierId,
+                                  supplierName: of.supplierName,
+                                  unitCostUsd: of.unitCostUsd,
+                                  saleUnitUsd: Number((of.unitCostUsd * (1 + m / 100)).toFixed(2)),
+                                },
+                              }));
+                            }}
+                            className={`rounded-xl border px-2.5 py-1.5 text-left transition ${
+                              active ? 'border-kalpe-emerald bg-kalpe-emerald/15 font-bold text-kalpe-emerald' : 'border-kalpe-border bg-kalpe-surface'
+                            }`}
+                          >
+                            <div>{of.supplierName}</div>
+                            <div className="font-mono text-[11px]">Costo: {formatUsd(of.unitCostUsd)} {of.deliveryDays ? `· ${of.deliveryDays}d` : ''}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {picked && (
+                      <div className="grid gap-2 sm:grid-cols-2 pt-1">
+                        <div className="rounded-lg bg-kalpe-surface px-2.5 py-1.5">
+                          <span className="text-kalpe-inkMuted">Proveedor elegido:</span> <strong>{picked.supplierName}</strong> ({formatUsd(picked.unitCostUsd)})
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="shrink-0 font-bold text-kalpe-emerald">Precio Venta USD:</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={picked.saleUnitUsd}
+                            onChange={(e) =>
+                              setEvalSelections((prev) => ({
+                                ...prev,
+                                [key]: { ...picked, saleUnitUsd: parseFloat(e.target.value) || 0 },
+                              }))
+                            }
+                            className="w-28 rounded-lg border border-kalpe-emerald/50 bg-kalpe-surface px-2 py-1 text-right font-mono font-bold text-kalpe-emerald"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEvalReq(null)} className="rounded-xl border border-kalpe-border px-4 py-2">Cancelar</button>
+              <button type="button" disabled={busy} onClick={() => void applyEvaluatedQuoteToProposal()} className="rounded-xl bg-kalpe-emerald px-4 py-2 font-bold text-white">
+                Cargar Proveedores y Precios en Propuesta
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
 
       <ConfirmDialog open={Boolean(deleteTarget)} title="Eliminar propuesta" message={`¿Eliminar ${deleteTarget?.proposalCode || ''}?`} danger busy={busy} onCancel={() => setDeleteTarget(null)} onConfirm={() => { if (!deleteTarget) return; setBusy(true); void deleteGenericWorkspaceRecord(db, wsId, 'sales_opportunities', deleteTarget.id).then(() => { onNotify('Eliminada.'); setDeleteTarget(null); }).catch((err) => onNotify(formatFirestoreError(err), 'error')).finally(() => setBusy(false)); }} />
     </div>

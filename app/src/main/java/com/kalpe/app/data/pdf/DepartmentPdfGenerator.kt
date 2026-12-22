@@ -874,12 +874,25 @@ object DepartmentPdfGenerator {
                     drawItemsHeader()
                 }
                 val modeShort = if (item.operationMode.equals("ALQUILER", ignoreCase = true)) "ALQUILER" else "VENTA"
-                val descShort = item.description.ifBlank { item.sku }.take(33)
+                val cleanSku = if (item.isUncoded || item.sku.equals("SIN_CODIFICAR", ignoreCase = true)) "" else item.sku
+                val descWithSpecs = buildString {
+                    append(item.description.ifBlank { cleanSku.ifBlank { "Ítem" } })
+                    if (item.specs.isNotBlank()) append(" (${item.specs.take(22)})")
+                }.take(34)
                 val qtyStr = "${String.format(Locale.US, "%.1f", item.quantity)} ${item.uom}".take(10)
-                canvas.drawText(descShort, MARGIN + 6f, y + 13f, paint(8f, Color.BLACK))
+                val marginFactor = if (opportunity.pricingMode == "AUTO_MARGIN" && opportunity.marginPercent > 0.0) {
+                    1.0 + (opportunity.marginPercent / 100.0)
+                } else 1.0
+                val clientUnitUsd = when {
+                    item.saleUnitUsd > 0.0 -> item.saleUnitUsd
+                    item.unitCostUsd > 0.0 -> item.unitCostUsd * marginFactor
+                    else -> 0.0
+                }
+                val clientLineTotalUsd = (clientUnitUsd * item.quantity) + item.rentalDepreciationUsd
+                canvas.drawText(descWithSpecs, MARGIN + 6f, y + 13f, paint(8f, Color.BLACK))
                 canvas.drawText(modeShort, MARGIN + 216f, y + 13f, paint(7.6f, colorSlate))
                 canvas.drawText(qtyStr, MARGIN + 272f, y + 13f, paint(7.8f, Color.BLACK, mono = true))
-                canvas.drawText(formatUsd(item.unitCostUsd), MARGIN + 332f, y + 13f, paint(7.8f, Color.BLACK, mono = true))
+                canvas.drawText(formatUsd(clientUnitUsd), MARGIN + 332f, y + 13f, paint(7.8f, Color.BLACK, mono = true))
                 canvas.drawText(
                     if (item.rentalDepreciationUsd > 0.0) formatUsd(item.rentalDepreciationUsd) else "-",
                     MARGIN + 395f,
@@ -887,7 +900,7 @@ object DepartmentPdfGenerator {
                     paint(7.8f, if (item.rentalDepreciationUsd > 0.0) accentColor else colorSlate, mono = true)
                 )
                 canvas.drawText(
-                    formatUsd(item.lineTotalWithDepreciationUsd()),
+                    formatUsd(clientLineTotalUsd),
                     PORTRAIT_W - MARGIN - 58f,
                     y + 13f,
                     paint(8f, Color.BLACK, bold = true, mono = true)
@@ -895,7 +908,13 @@ object DepartmentPdfGenerator {
                 canvas.drawLine(MARGIN, y + 18f, PORTRAIT_W - MARGIN, y + 18f, borderPaint)
                 y += 19f
             }
-            val materialSubtotal = quoteItems.sumOf { it.lineTotalUsd() }
+            val marginFactor = if (opportunity.pricingMode == "AUTO_MARGIN" && opportunity.marginPercent > 0.0) {
+                1.0 + (opportunity.marginPercent / 100.0)
+            } else 1.0
+            val materialSubtotal = quoteItems.sumOf { item ->
+                val u = if (item.saleUnitUsd > 0.0) item.saleUnitUsd else item.unitCostUsd * marginFactor
+                u * item.quantity
+            }
             val depreciationTotal = quoteItems.sumOf { it.rentalDepreciationUsd }
             y += 6f
             canvas.drawText(

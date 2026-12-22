@@ -61,6 +61,7 @@ interface Props {
   snapshot: ErpSnapshot;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
   onOpenImport?: (entity: ImportEntityType) => void;
+  embedded?: boolean;
 }
 
 interface EppCartLine {
@@ -71,7 +72,17 @@ interface EppCartLine {
   quantity: number;
 }
 
-export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, onOpenImport }) => {
+interface WorkerHeldEppItem {
+  itemCode: string;
+  itemDescription: string;
+  size: string;
+  delivered: number;
+  returned: number;
+  heldQty: number;
+  lastDate: string;
+}
+
+export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, onOpenImport, embedded = false }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
@@ -87,6 +98,7 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
   const [busy, setBusy] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [dossierWorker, setDossierWorker] = useState<Worker | null>(null);
+  const [expandedWorkerIds, setExpandedWorkerIds] = useState<Record<string, boolean>>({});
 
   // Worker CRUD modal (owned strictly by Personal & EPP module, 1:1 APK)
   const [workerModal, setWorkerModal] = useState(false);
@@ -209,6 +221,50 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
     return map;
   }, [companyEpp]);
 
+  // Exact per-worker held EPP balances (1:1 APK — shows what was given to each operator & enables direct return)
+  const workerHeldItemsMap = useMemo(() => {
+    const byWorker = new Map<string, Map<string, WorkerHeldEppItem>>();
+    for (const r of companyEpp) {
+      const wKeys = [r.workerId, (r.workerCedula || '').toUpperCase()].filter(Boolean);
+      const itemKey = `${(r.itemCode || 'EPP').trim().toUpperCase()}__${r.itemDescription.trim().toUpperCase()}__${(r.size || 'UNICA').trim().toUpperCase()}`;
+      for (const wk of wKeys) {
+        let itemMap = byWorker.get(wk);
+        if (!itemMap) {
+          itemMap = new Map<string, WorkerHeldEppItem>();
+          byWorker.set(wk, itemMap);
+        }
+        const prev = itemMap.get(itemKey) || {
+          itemCode: (r.itemCode || 'EPP').trim().toUpperCase(),
+          itemDescription: r.itemDescription.trim(),
+          size: (r.size || 'UNICA').trim().toUpperCase(),
+          delivered: 0,
+          returned: 0,
+          heldQty: 0,
+          lastDate: r.recordDate || '',
+        };
+        if (r.recordType === 'ENTREGA') prev.delivered += r.quantity;
+        else prev.returned += r.quantity;
+        prev.heldQty = Math.max(0, prev.delivered - prev.returned);
+        if ((r.recordDate || '') > prev.lastDate) prev.lastDate = r.recordDate || '';
+        itemMap.set(itemKey, prev);
+      }
+    }
+    const result = new Map<string, WorkerHeldEppItem[]>();
+    for (const [wk, itemMap] of byWorker.entries()) {
+      result.set(
+        wk,
+        Array.from(itemMap.values())
+          .filter((x) => x.heldQty > 0)
+          .sort((a, b) => b.heldQty - a.heldQty)
+      );
+    }
+    return result;
+  }, [companyEpp]);
+
+  const getHeldItemsForWorker = (w: Worker): WorkerHeldEppItem[] => {
+    return workerHeldItemsMap.get(w.id) || workerHeldItemsMap.get(w.cedula.toUpperCase()) || [];
+  };
+
   const years = useMemo(
     () => Array.from(new Set(companyEpp.map((e) => (e.recordDate || '').slice(0, 4)).filter((y) => y.length === 4))).sort().reverse(),
     [companyEpp]
@@ -274,17 +330,28 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
     onNotify(`${w.fullName} marcado como ${next}.`);
   };
 
-  const openEppForm = (type: 'ENTREGA' | 'RETORNO', prefillWorker?: Worker) => {
+  const openEppForm = (
+    type: 'ENTREGA' | 'RETORNO',
+    prefillWorker?: Worker,
+    prefillHeldItem?: WorkerHeldEppItem
+  ) => {
     const activeList = scopedWorkers.filter((w) => w.status === 'ACTIVO');
     const chosen = prefillWorker || activeList[0];
     setEpType(type);
     setEpWorkerId(chosen?.id || '');
-    setEpCondition('NUEVO');
-    setEpProductId('');
-    setEpCode('EPP');
-    setEpDesc('');
-    setEpSize(chosen?.bootSize || chosen?.shirtSize || 'UNICA');
-    setEpQty('1');
+    setEpCondition(type === 'RETORNO' ? 'USADO' : 'NUEVO');
+    const matchedProd = prefillHeldItem
+      ? allCompanyProducts.find(
+          (p) =>
+            p.sku.toUpperCase() === prefillHeldItem.itemCode.toUpperCase() ||
+            p.description.toUpperCase() === prefillHeldItem.itemDescription.toUpperCase()
+        )
+      : null;
+    setEpProductId(matchedProd?.id || '');
+    setEpCode(prefillHeldItem?.itemCode || 'EPP');
+    setEpDesc(prefillHeldItem?.itemDescription || '');
+    setEpSize(prefillHeldItem?.size || chosen?.bootSize || chosen?.shirtSize || 'UNICA');
+    setEpQty(String(prefillHeldItem ? prefillHeldItem.heldQty : 1));
     setEpReason(type === 'ENTREGA' ? 'DOTACIÓN REGLAMENTARIA LOPCYMAT' : 'RETORNO POR RECAMBIO / EGRESO');
     setEpNotes('');
     setEpCart([]);
@@ -381,53 +448,81 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
 
   return (
     <div className="space-y-4">
-      <SectionHeader
-        title="Personal, Uniformes y EPP (LOPCYMAT)"
-        subtitle={`Directorio maestro de trabajadores, tallas, dotaciones por estructura y actas firmadas para ${company?.name || ''}`}
-        actions={
-          <div data-tour-id="epp_actions_bar" className="flex flex-wrap items-center gap-2">
+      {!embedded ? (
+        <SectionHeader
+          title="Personal, Uniformes y EPP (LOPCYMAT)"
+          subtitle={`Directorio maestro de trabajadores, tallas, dotaciones por estructura y actas firmadas para ${company?.name || ''}`}
+          actions={
+            <div data-tour-id="epp_actions_bar" className="flex flex-wrap items-center gap-2">
+              {onOpenImport && (
+                <button
+                  type="button"
+                  onClick={() => onOpenImport('WORKERS')}
+                  className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" /> Importar Personal / Tallas
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setExportOpen(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold hover:border-kalpe-primary"
+              >
+                <Download className="h-3.5 w-3.5" /> Exportar Multiset (4 Hojas)
+              </button>
+              {tab === 'workers' && (
+                <button
+                  type="button"
+                  onClick={() => openWorkerForm()}
+                  className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+                >
+                  <UserPlus className="h-3.5 w-3.5" /> Nuevo Trabajador
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openEppForm('RETORNO')}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-amber/50 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-amber"
+              >
+                + Retorno EPP
+              </button>
+              <button
+                type="button"
+                onClick={() => openEppForm('ENTREGA')}
+                className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
+              >
+                <Plus className="h-3.5 w-3.5" /> Entregar EPP
+              </button>
+            </div>
+          }
+        />
+      ) : (
+        <div data-tour-id="epp_actions_bar" className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-3 text-xs">
+          <div>
+            <div className="font-extrabold">Control de Personal Activo, Uniformes y EPP Asignado</div>
+            <div className="text-[11px] text-kalpe-inkMuted">Despliega cualquier operario para ver los artículos EPP en su poder y registrar retornos directos.</div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             {onOpenImport && (
-              <button
-                type="button"
-                onClick={() => onOpenImport('WORKERS')}
-                className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" /> Importar Personal / Tallas
+              <button type="button" onClick={() => onOpenImport('WORKERS')} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-1.5 font-bold">
+                <FileSpreadsheet className="h-3.5 w-3.5" /> Importar Personal
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setExportOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold hover:border-kalpe-primary"
-            >
-              <Download className="h-3.5 w-3.5" /> Exportar Multiset (4 Hojas)
+            <button type="button" onClick={() => setExportOpen(true)} className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-3 py-1.5 font-bold">
+              <Download className="h-3.5 w-3.5" /> Exportar 4 Hojas
             </button>
-            {tab === 'workers' && (
-              <button
-                type="button"
-                onClick={() => openWorkerForm()}
-                className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
-              >
-                <UserPlus className="h-3.5 w-3.5" /> Nuevo Trabajador
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => openEppForm('RETORNO')}
-              className="flex items-center gap-1.5 rounded-xl border border-kalpe-amber/50 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-amber"
-            >
+            <button type="button" onClick={() => openWorkerForm()} className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-1.5 font-bold text-kalpe-primary">
+              <UserPlus className="h-3.5 w-3.5" /> Nuevo Trabajador
+            </button>
+            <button type="button" onClick={() => openEppForm('RETORNO')} className="flex items-center gap-1.5 rounded-xl border border-kalpe-amber/50 bg-kalpe-surface px-3 py-1.5 font-bold text-kalpe-amber">
               + Retorno EPP
             </button>
-            <button
-              type="button"
-              onClick={() => openEppForm('ENTREGA')}
-              className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
-            >
+            <button type="button" onClick={() => openEppForm('ENTREGA')} className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3 py-1.5 font-bold text-kalpe-primaryInk">
               <Plus className="h-3.5 w-3.5" /> Entregar EPP
             </button>
           </div>
-        }
-      />
+        </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label="Personal Activo" value={String(scopedWorkers.filter((w) => w.status === 'ACTIVO').length)} tone="emerald" helper={`${scopedWorkers.filter((w) => w.isLoanedIn).length} en préstamo entrante`} onClick={() => setTab('workers')} />
@@ -539,75 +634,150 @@ export const EppModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify,
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-kalpe-border">
-                  {filteredWorkers.map((w) => (
-                    <tr key={w.id} className="hover:bg-kalpe-surfaceAlt/40">
-                      <td className="px-4 py-2.5">
-                        <div className="font-bold">{w.fullName}</div>
-                        <div className="font-mono text-[10px] text-kalpe-inkMuted">{w.cedula}</div>
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <div>{w.workCenter || '—'} · <span className="text-kalpe-inkMuted">{w.role}</span></div>
-                        {w.workDaysPattern && (
-                          <div className="text-[10px] text-kalpe-inkMuted">{w.workDaysPattern} ({w.workStartTime || '08:00'}-{w.workEndTime || '17:00'})</div>
-                        )}
-                        {w.isLoanedIn && <div className="text-[10px] text-kalpe-primary">Préstamo desde {w.loanOriginCompany}</div>}
-                      </td>
-                      <td className="px-4 py-2.5 font-mono text-[11px]">
-                        {w.shirtSize || '—'} / {w.pantsSize || '—'} / {w.bootSize || '—'}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <StatusBadge label={w.isLoanedIn ? 'PRÉSTAMO' : w.status} tone={w.isLoanedIn ? 'primary' : w.status === 'ACTIVO' ? 'emerald' : 'neutral'} />
-                          {(() => {
-                            const lastDate = workerLastDeliveryMap.get(w.id) || workerLastDeliveryMap.get(w.cedula.toUpperCase());
-                            if (!lastDate) return <StatusBadge label="Sin EPP" tone="amber" />;
-                            const days = Math.floor((Date.now() - new Date(lastDate).getTime()) / 86400000);
-                            if (Number.isFinite(days) && days > 180) return <StatusBadge label={`Renovar (${days}d)`} tone="crimson" />;
-                            return <StatusBadge label={`EPP ${lastDate}`} tone="emerald" />;
-                          })()}
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <div className="flex justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEppForm('ENTREGA', w)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-kalpe-primary px-2 py-1 text-[11px] font-bold text-kalpe-primaryInk"
-                          >
-                            <HardHat className="h-3 w-3" /> Entregar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEppForm('RETORNO', w)}
-                            className="rounded-lg border border-kalpe-border px-2 py-1 text-[11px] font-bold"
-                          >
-                            Retorno
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDossierWorker(w)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-kalpe-teal/50 px-2 py-1 text-[11px] font-bold text-kalpe-teal"
-                            title="Ver Expediente Individual EPP"
-                          >
-                            <FileText className="h-3 w-3" /> Expediente
-                          </button>
-                          <button type="button" onClick={() => openWorkerForm(w)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar trabajador">
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          {!w.isLoanedIn && (
+                  {filteredWorkers.map((w) => {
+                    const heldItems = getHeldItemsForWorker(w);
+                    const totalHeldQty = heldItems.reduce((acc, x) => acc + x.heldQty, 0);
+                    const isExpanded = Boolean(expandedWorkerIds[w.id]);
+                    return (
+                      <React.Fragment key={w.id}>
+                        <tr className="hover:bg-kalpe-surfaceAlt/40">
+                          <td className="px-4 py-2.5">
                             <button
                               type="button"
-                              onClick={() => void toggleWorkerStatus(w)}
-                              className="rounded-lg border border-kalpe-border p-1.5"
-                              title={w.status === 'ACTIVO' ? 'Retirar trabajador' : 'Reingresar trabajador'}
+                              onClick={() => setExpandedWorkerIds((prev) => ({ ...prev, [w.id]: !prev[w.id] }))}
+                              className="flex items-center gap-1.5 text-left"
                             >
-                              {w.status === 'ACTIVO' ? <UserMinus className="h-3.5 w-3.5 text-kalpe-crimson" /> : <UserCheck className="h-3.5 w-3.5 text-kalpe-emerald" />}
+                              {isExpanded ? <ChevronUp className="h-3.5 w-3.5 text-kalpe-primary" /> : <ChevronDown className="h-3.5 w-3.5 text-kalpe-inkMuted" />}
+                              <div>
+                                <div className="font-bold">{w.fullName}</div>
+                                <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                                  {w.cedula} · {heldItems.length > 0 ? <strong className="text-kalpe-primary">{formatQty(totalHeldQty)} prenda(s)/EPP en posesión</strong> : 'Sin EPP en poder'}
+                                </div>
+                              </div>
                             </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <div>{w.workCenter || '—'} · <span className="text-kalpe-inkMuted">{w.role}</span></div>
+                            {w.workDaysPattern && (
+                              <div className="text-[10px] text-kalpe-inkMuted">{w.workDaysPattern} ({w.workStartTime || '08:00'}-{w.workEndTime || '17:00'})</div>
+                            )}
+                            {w.isLoanedIn && <div className="text-[10px] text-kalpe-primary">Préstamo desde {w.loanOriginCompany}</div>}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[11px]">
+                            {w.shirtSize || '—'} / {w.pantsSize || '—'} / {w.bootSize || '—'}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <StatusBadge label={w.isLoanedIn ? 'PRÉSTAMO' : w.status} tone={w.isLoanedIn ? 'primary' : w.status === 'ACTIVO' ? 'emerald' : 'neutral'} />
+                              {(() => {
+                                const lastDate = workerLastDeliveryMap.get(w.id) || workerLastDeliveryMap.get(w.cedula.toUpperCase());
+                                if (!lastDate) return <StatusBadge label="Sin EPP" tone="amber" />;
+                                const days = Math.floor((Date.now() - new Date(lastDate).getTime()) / 86400000);
+                                if (Number.isFinite(days) && days > 180) return <StatusBadge label={`Renovar (${days}d)`} tone="crimson" />;
+                                return <StatusBadge label={`EPP ${lastDate}`} tone="emerald" />;
+                              })()}
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedWorkerIds((prev) => ({ ...prev, [w.id]: !prev[w.id] }))}
+                                className="rounded-lg border border-kalpe-primary/50 px-2 py-1 text-[11px] font-bold text-kalpe-primary"
+                                title="Ver artículos entregados a este operario"
+                              >
+                                Dotación ({heldItems.length})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEppForm('ENTREGA', w)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-kalpe-primary px-2 py-1 text-[11px] font-bold text-kalpe-primaryInk"
+                              >
+                                <HardHat className="h-3 w-3" /> Entregar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEppForm('RETORNO', w)}
+                                className="rounded-lg border border-kalpe-amber/60 px-2 py-1 text-[11px] font-bold text-kalpe-amber"
+                              >
+                                Retorno
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDossierWorker(w)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-kalpe-teal/50 px-2 py-1 text-[11px] font-bold text-kalpe-teal"
+                                title="Ver Expediente Individual EPP"
+                              >
+                                <FileText className="h-3 w-3" /> Expediente
+                              </button>
+                              <button type="button" onClick={() => openWorkerForm(w)} className="rounded-lg border border-kalpe-border p-1.5" title="Editar trabajador">
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              {!w.isLoanedIn && (
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleWorkerStatus(w)}
+                                  className="rounded-lg border border-kalpe-border p-1.5"
+                                  title={w.status === 'ACTIVO' ? 'Retirar trabajador' : 'Reingresar trabajador'}
+                                >
+                                  {w.status === 'ACTIVO' ? <UserMinus className="h-3.5 w-3.5 text-kalpe-crimson" /> : <UserCheck className="h-3.5 w-3.5 text-kalpe-emerald" />}
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                        {isExpanded && (
+                          <tr className="bg-kalpe-surfaceAlt/35">
+                            <td colSpan={5} className="px-6 py-3">
+                              <div className="space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="text-[11px] font-extrabold text-kalpe-primary">
+                                    Artículos EPP y Uniformes actualmente asignados a {w.fullName}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEppForm('ENTREGA', w)}
+                                    className="rounded-lg border border-kalpe-primary/40 bg-kalpe-surface px-2.5 py-1 text-[10px] font-bold text-kalpe-primary"
+                                  >
+                                    + Entregar otro ítem
+                                  </button>
+                                </div>
+                                {heldItems.length === 0 ? (
+                                  <div className="text-[11px] text-kalpe-inkMuted">
+                                    Este trabajador no posee artículos pendientes de retorno en este momento.
+                                  </div>
+                                ) : (
+                                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                    {heldItems.map((it) => (
+                                      <div
+                                        key={`${it.itemCode}_${it.itemDescription}_${it.size}`}
+                                        className="flex items-center justify-between gap-2 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2"
+                                      >
+                                        <div className="min-w-0">
+                                          <div className="truncate font-bold">{it.itemDescription}</div>
+                                          <div className="font-mono text-[10px] text-kalpe-inkMuted">
+                                            {it.itemCode} · Talla {it.size} · En poder: <strong className="text-kalpe-emerald">{formatQty(it.heldQty)}</strong> (Entr: {formatQty(it.delivered)} / Ret: {formatQty(it.returned)})
+                                          </div>
+                                          {it.lastDate && <div className="text-[10px] text-kalpe-inkMuted">Últ. mov: {it.lastDate}</div>}
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => openEppForm('RETORNO', w, it)}
+                                          className="shrink-0 rounded-lg bg-kalpe-amber px-2.5 py-1.5 text-[10px] font-bold text-white hover:opacity-90"
+                                        >
+                                          Retornar
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

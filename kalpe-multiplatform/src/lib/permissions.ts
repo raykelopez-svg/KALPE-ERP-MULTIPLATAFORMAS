@@ -147,16 +147,19 @@ export interface RoleCapabilities {
   canDeleteSpecialInventory: boolean;
   // Notes & Operations
   canVoidNotes: boolean;
+  canDeleteDeliveryNotes: boolean;
   canDeleteSpecialServices: boolean;
   canWriteOperations: boolean;
   canUpdateOperations: boolean;
   canDeleteOperations: boolean;
   canWriteAttendance: boolean;
   canWriteCleaning: boolean;
+  canAssignLeaders: boolean;
   // Purchases & Quotes
   canApprovePurchases: boolean;
   canDeletePurchaseRequest: (status: string) => boolean;
   canManageQuotes: boolean;
+  canManageSalesQuoteRequests: boolean;
   // Finance & Invoices
   canPayInvoices: boolean;
   canDeleteVendorInvoices: boolean;
@@ -164,10 +167,12 @@ export interface RoleCapabilities {
   canUpdateAccounting: boolean;
   canDeleteAccounting: boolean;
   canManageFixedAssets: boolean;
+  canManageVehicles: boolean;
   canManageClientInvoices: boolean;
   canDeleteClientInvoices: boolean;
-  // HR & Payroll
+  // HR, Payroll & LOPCYMAT SSL
   canManagePayroll: boolean;
+  canManageSsl: boolean;
   canCreateCandidates: boolean;
   canManageCandidates: boolean;
   canDeleteWorkers: boolean;
@@ -201,41 +206,52 @@ export function getRoleCapabilities(
   const isOwner = Boolean(ws && userUid && ws.ownerUid === userUid);
   const custom = getCustomRoleDef(ws, roleCode);
 
-  const hasRole = (allowed: string[]) => allowed.includes(roleCode);
+  const hasRole = (allowed: string[]) => isOwner || allowed.includes(roleCode);
   const hasModule = (allowed: string[], moduleKey: string) =>
-    allowed.includes(roleCode) || Boolean(custom?.allowedModules?.includes(moduleKey));
+    isOwner || allowed.includes(roleCode) || Boolean(custom?.allowedModules?.includes(moduleKey));
   const hasAction = (allowed: string[], actionKey: keyof CustomRoleDefinition) =>
-    allowed.includes(roleCode) || Boolean(custom && custom[actionKey] === true);
+    isOwner || allowed.includes(roleCode) || Boolean(custom && custom[actionKey] === true);
+
+  const customLabelUpper = (custom?.label || '').toUpperCase();
+  const isOpsLeadershipCustom =
+    Boolean(custom?.allowedModules?.includes('OPERATIONS')) &&
+    (customLabelUpper.includes('GERENT') || customLabelUpper.includes('JEFE') || customLabelUpper.includes('LOGIST'));
 
   return {
     roleCode,
     isOwner,
-    isGerencia: roleCode === 'GERENCIA',
+    isGerencia: isOwner || roleCode === 'GERENCIA',
     isAdminOrGerencia: hasRole(['GERENCIA', 'ADMINISTRACION']),
     canListMemberCredentials: isOwner || roleCode === 'GERENCIA',
     canListMarketConnections: hasRole(['GERENCIA', 'ADMINISTRACION', 'COMPRAS']),
     canManageCompanies: hasRole(['GERENCIA', 'ADMINISTRACION']),
-    canDeleteCompanies: roleCode === 'GERENCIA',
+    canDeleteCompanies: isOwner || roleCode === 'GERENCIA',
     canDeleteProducts: hasRole(['GERENCIA', 'ADMINISTRACION']),
     canDeleteSuppliers: hasModule(['GERENCIA', 'ADMINISTRACION'], 'CATALOGS'),
     canDeleteClients: hasModule(['GERENCIA', 'ADMINISTRACION'], 'CATALOGS'),
     canWriteSpecialInventory: hasModule(['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'OPERACIONES'], 'CATALOGS'),
     canDeleteSpecialInventory: hasModule(['GERENCIA', 'ADMINISTRACION'], 'CATALOGS'),
     canVoidNotes: hasAction(['GERENCIA', 'ADMINISTRACION'], 'canVoidNotes'),
+    canDeleteDeliveryNotes: isOwner || hasAction(['GERENCIA'], 'canVoidNotes'),
     canDeleteSpecialServices: hasModule(['GERENCIA', 'ADMINISTRACION'], 'NOTES'),
     canWriteOperations: hasModule(['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'MANTENIMIENTO', 'RRHH'], 'OPERATIONS'),
     canUpdateOperations: hasModule(['GERENCIA', 'ADMINISTRACION', 'OPERACIONES'], 'OPERATIONS'),
     canDeleteOperations: hasModule(['GERENCIA', 'ADMINISTRACION', 'OPERACIONES'], 'OPERATIONS'),
     canWriteAttendance: hasModule(['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'RRHH'], 'OPERATIONS'),
     canWriteCleaning: hasModule(['GERENCIA', 'ADMINISTRACION', 'OPERACIONES'], 'OPERATIONS'),
-    canApprovePurchases: hasAction(['GERENCIA'], 'canApprovePurchases'),
+    canAssignLeaders: isOwner || hasRole(['GERENCIA', 'ADMINISTRACION']) || isOpsLeadershipCustom,
+    canApprovePurchases: isOwner || hasAction(['GERENCIA'], 'canApprovePurchases'),
     canDeletePurchaseRequest: (status: string) =>
+      isOwner ||
       hasAction(['GERENCIA'], 'canApprovePurchases') ||
       (roleCode === 'ADMINISTRACION' && status === 'PENDIENTE'),
     canManageQuotes:
       hasModule(['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'OPERACIONES', 'VENTAS'], 'PURCHASES') ||
       hasAction(['GERENCIA', 'COMPRAS'], 'canManageQuotes'),
-    canPayInvoices: hasAction(['GERENCIA', 'ADMINISTRACION'], 'canPayInvoices'),
+    canManageSalesQuoteRequests:
+      hasModule(['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'VENTAS'], 'SALES') ||
+      hasModule(['GERENCIA', 'ADMINISTRACION', 'COMPRAS'], 'PURCHASES'),
+    canPayInvoices: isOwner || hasAction(['GERENCIA', 'ADMINISTRACION'], 'canPayInvoices'),
     canDeleteVendorInvoices: hasRole(['GERENCIA', 'ADMINISTRACION']),
     canCreateAccounting:
       hasModule(['GERENCIA', 'ADMINISTRACION', 'VENTAS', 'RRHH'], 'FINANCE') ||
@@ -245,9 +261,13 @@ export function getRoleCapabilities(
       hasAction(['GERENCIA', 'ADMINISTRACION'], 'canPayInvoices'),
     canDeleteAccounting: hasModule(['GERENCIA', 'ADMINISTRACION'], 'FINANCE'),
     canManageFixedAssets: hasModule(['GERENCIA', 'ADMINISTRACION'], 'FINANCE'),
+    canManageVehicles:
+      hasModule(['GERENCIA', 'ADMINISTRACION', 'TRANSPORTE', 'OPERACIONES'], 'TRANSPORT') ||
+      hasModule(['GERENCIA', 'ADMINISTRACION'], 'FINANCE'),
     canManageClientInvoices: hasModule(['GERENCIA', 'ADMINISTRACION', 'VENTAS'], 'FINANCE'),
     canDeleteClientInvoices: hasModule(['GERENCIA', 'ADMINISTRACION'], 'FINANCE'),
     canManagePayroll: hasModule(['GERENCIA', 'ADMINISTRACION', 'RRHH'], 'HR_PAYROLL'),
+    canManageSsl: hasModule(['GERENCIA', 'ADMINISTRACION', 'RRHH', 'OPERACIONES'], 'HR_PAYROLL'),
     canCreateCandidates: hasModule(['GERENCIA', 'ADMINISTRACION', 'RRHH', 'VENTAS'], 'HR_PAYROLL'),
     canManageCandidates: hasModule(['GERENCIA', 'ADMINISTRACION', 'RRHH'], 'HR_PAYROLL'),
     canDeleteWorkers: hasRole(['GERENCIA', 'ADMINISTRACION']),

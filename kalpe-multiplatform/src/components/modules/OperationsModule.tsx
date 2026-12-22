@@ -14,8 +14,10 @@ import {
   Plus,
   Printer,
   Route,
+  Sparkles,
   Trash2,
   UserCheck,
+  Users,
   Wand2,
 } from 'lucide-react';
 import type {
@@ -23,14 +25,18 @@ import type {
   ErpRole,
   ErpSnapshot,
   OperationSupervision,
+  ServiceCleaningPlan,
   WorkerAttendanceEntry,
 } from '../../lib/types';
 import {
   clearCleaningSchedulesForMonth,
   createGenericWorkspaceRecord,
   deleteGenericWorkspaceRecord,
+  deleteServiceCleaningPlan,
   generateLeaderMonthlyCleaningBatch,
   recordWorkerAttendance,
+  saveServiceCleaningPlan,
+  updateClientSite,
   updateGenericWorkspaceRecord,
 } from '../../lib/erpService';
 import {
@@ -38,6 +44,7 @@ import {
   getCompanyScopedWorkers,
   normalizeSearch,
   nowTimeHm,
+  openExternalLink,
   printCleaningScheduleDocument,
   printOperationsScheduleDocument,
   todayIso,
@@ -98,10 +105,15 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
 
-  const [tab, setTab] = useState<'supervision' | 'attendance' | 'cleaning'>('supervision');
+  const roleCaps = useMemo(() => getRoleCapabilities(snapshot.workspace, user.uid, role), [snapshot.workspace, user.uid, role]);
+  const isOpsManager = roleCaps.canAssignLeaders;
+  const isScopedLeader = !isOpsManager;
+
+  const [tab, setTab] = useState<'supervision' | 'attendance' | 'cleaning' | 'service_plan'>('supervision');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('TODOS');
   const [dateFilter, setDateFilter] = useState('');
+  const [servicePlanClientFilter, setServicePlanClientFilter] = useState('TODOS');
   const [busy, setBusy] = useState(false);
 
   // Visual Calendar State (Cleaning tab 1:1 APK)
@@ -111,6 +123,7 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
   const [clearMonthOpen, setClearMonthOpen] = useState(false);
   const [batchModal, setBatchModal] = useState(false);
   const [dailyRouteModal, setDailyRouteModal] = useState(false);
+  const [assignLeadersModal, setAssignLeadersModal] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
   // Modals
@@ -120,7 +133,24 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
   const [editAtt, setEditAtt] = useState<WorkerAttendanceEntry | null>(null);
   const [clnModal, setClnModal] = useState(false);
   const [editCln, setEditCln] = useState<CleaningScheduleItem | null>(null);
+  const [spModal, setSpModal] = useState(false);
+  const [editSp, setEditSp] = useState<ServiceCleaningPlan | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ col: string; id: string; label: string } | null>(null);
+
+  // Service Cleaning Plan form (Cronograma de Limpieza por Servicio)
+  const [spClientId, setSpClientId] = useState('');
+  const [spClientName, setSpClientName] = useState('');
+  const [spArea, setSpArea] = useState('');
+  const [spTask, setSpTask] = useState('');
+  const [spChecklist, setSpChecklist] = useState('');
+  const [spFreq, setSpFreq] = useState<ServiceCleaningPlan['frequency']>('DIARIA');
+  const [spDays, setSpDays] = useState('LUN-VIE');
+  const [spShift, setSpShift] = useState('DIURNO');
+  const [spWorkers, setSpWorkers] = useState('');
+  const [spSupplies, setSpSupplies] = useState('');
+  const [spStatus, setSpStatus] = useState<ServiceCleaningPlan['status']>('PENDIENTE');
+  const [spVerifiedDate, setSpVerifiedDate] = useState('');
+  const [spNotes, setSpNotes] = useState('');
 
   // Supervision form
   const [suLeader, setSuLeader] = useState('');
@@ -193,14 +223,69 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
   const [bgShiftStart, setBgShiftStart] = useState('07:00');
   const [bgShiftEnd, setBgShiftEnd] = useState('16:00');
 
-  const clients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
+  const allCompanyClients = useMemo(() => snapshot.clients.filter((c) => c.companyId === cid), [snapshot.clients, cid]);
+  const workspaceUsers = useMemo(() => {
+    const ws = snapshot.workspace;
+    if (!ws) return [];
+    return (ws.memberUids || []).map((uid) => ({
+      uid,
+      name: ws.memberNames?.[uid] || (uid === ws.ownerUid ? ws.ownerName || 'Propietario' : uid.slice(0, 8)),
+      role: ws.memberRoles?.[uid] || (uid === ws.ownerUid ? 'GERENCIA' : 'LECTURA'),
+      title: ws.memberCustomTitles?.[uid] || '',
+    }));
+  }, [snapshot.workspace]);
+
+  const clients = useMemo(() => {
+    if (!isScopedLeader) return allCompanyClients;
+    const myNormName = normalizeSearch(user.displayName || snapshot.workspace?.memberNames?.[user.uid] || '');
+    return allCompanyClients.filter(
+      (c) =>
+        (c.assignedLeaderUid && c.assignedLeaderUid === user.uid) ||
+        (myNormName && c.assignedLeaderName && normalizeSearch(c.assignedLeaderName) === myNormName)
+    );
+  }, [allCompanyClients, isScopedLeader, user.uid, user.displayName, snapshot.workspace?.memberNames]);
+
+  const allowedClientIds = useMemo(() => new Set(clients.map((c) => c.id)), [clients]);
+  const allowedClientNames = useMemo(() => new Set(clients.map((c) => normalizeSearch(c.name))), [clients]);
+
+  const matchesScopedService = (clientId?: string, clientName?: string, assignedLeaderUid?: string): boolean => {
+    if (!isScopedLeader) return true;
+    if (assignedLeaderUid && assignedLeaderUid === user.uid) return true;
+    if (clientId && allowedClientIds.has(clientId)) return true;
+    if (clientName && allowedClientNames.has(normalizeSearch(clientName))) return true;
+    return false;
+  };
+
   const scopedWorkers = useMemo(
     () => getCompanyScopedWorkers(snapshot.workers, snapshot.workerLoans, cid).filter((w) => w.status === 'ACTIVO'),
     [snapshot.workers, snapshot.workerLoans, cid]
   );
-  const supervisions = useMemo(() => snapshot.supervisions.filter((s) => s.companyId === cid), [snapshot.supervisions, cid]);
-  const attendance = useMemo(() => snapshot.workerAttendance.filter((a) => a.companyId === cid), [snapshot.workerAttendance, cid]);
-  const schedules = useMemo(() => snapshot.cleaningSchedules.filter((s) => s.companyId === cid), [snapshot.cleaningSchedules, cid]);
+  const supervisions = useMemo(
+    () => snapshot.supervisions.filter((s) => s.companyId === cid && matchesScopedService(s.clientId, s.clientName, s.assignedLeaderUid)),
+    [snapshot.supervisions, cid, isScopedLeader, allowedClientIds, allowedClientNames, user.uid]
+  );
+  const attendance = useMemo(
+    () => snapshot.workerAttendance.filter((a) => a.companyId === cid && matchesScopedService(a.clientId, a.clientName, a.assignedLeaderUid)),
+    [snapshot.workerAttendance, cid, isScopedLeader, allowedClientIds, allowedClientNames, user.uid]
+  );
+  const schedules = useMemo(
+    () => snapshot.cleaningSchedules.filter((s) => s.companyId === cid && matchesScopedService(s.clientId, s.clientName, s.assignedLeaderUid)),
+    [snapshot.cleaningSchedules, cid, isScopedLeader, allowedClientIds, allowedClientNames, user.uid]
+  );
+  const servicePlans = useMemo(
+    () => snapshot.serviceCleaningPlans.filter((p) => p.companyId === cid && matchesScopedService(p.clientId, p.clientName, p.assignedLeaderUid)),
+    [snapshot.serviceCleaningPlans, cid, isScopedLeader, allowedClientIds, allowedClientNames, user.uid]
+  );
+
+  const filteredServicePlans = useMemo(() => {
+    const q = normalizeSearch(search);
+    return servicePlans.filter(
+      (p) =>
+        (statusFilter === 'TODOS' || p.status === statusFilter) &&
+        (servicePlanClientFilter === 'TODOS' || p.clientId === servicePlanClientFilter || normalizeSearch(p.clientName) === normalizeSearch(servicePlanClientFilter)) &&
+        (!q || normalizeSearch(`${p.clientName} ${p.areaName} ${p.taskTitle} ${p.assignedWorkerNames} ${p.requiredSupplies}`).includes(q))
+    );
+  }, [servicePlans, search, statusFilter, servicePlanClientFilter]);
 
   const filteredSup = useMemo(() => {
     const q = normalizeSearch(search);
@@ -365,6 +450,93 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
     setClnModal(true);
   };
 
+  const openServicePlanForm = (p?: ServiceCleaningPlan) => {
+    const firstC = clients[0];
+    setEditSp(p || null);
+    setSpClientId(p?.clientId || firstC?.id || '');
+    setSpClientName(p?.clientName || firstC?.name || '');
+    setSpArea(p?.areaName || '');
+    setSpTask(p?.taskTitle || '');
+    setSpChecklist(p?.checklistItems || '');
+    setSpFreq(p?.frequency || 'DIARIA');
+    setSpDays(p?.daysOfWeek || 'LUN-VIE');
+    setSpShift(p?.shift || 'DIURNO');
+    setSpWorkers(p?.assignedWorkerNames || '');
+    setSpSupplies(p?.requiredSupplies || '');
+    setSpStatus(p?.status || 'PENDIENTE');
+    setSpVerifiedDate(p?.lastVerifiedDate || '');
+    setSpNotes(p?.notes || '');
+    setSpModal(true);
+  };
+
+  const saveServicePlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wsId || !cid) return;
+    if (!spClientName.trim() || !spArea.trim() || !spTask.trim()) {
+      onNotify('Completa servicio, área y tarea de limpieza.', 'error');
+      return;
+    }
+    const matchedClient = allCompanyClients.find((c) => c.id === spClientId || normalizeSearch(c.name) === normalizeSearch(spClientName));
+    setBusy(true);
+    try {
+      await saveServiceCleaningPlan(db, wsId, user, {
+        ...(editSp ? { id: editSp.id } : {}),
+        companyId: cid,
+        clientId: matchedClient?.id || spClientId,
+        clientName: spClientName.trim(),
+        assignedLeaderUid: matchedClient?.assignedLeaderUid || (isScopedLeader ? user.uid : ''),
+        assignedLeaderName: matchedClient?.assignedLeaderName || user.displayName || '',
+        areaName: spArea.trim(),
+        taskTitle: spTask.trim(),
+        checklistItems: spChecklist.trim(),
+        frequency: spFreq,
+        daysOfWeek: spDays.trim() || 'LUN-VIE',
+        shift: spShift.trim() || 'DIURNO',
+        assignedWorkerNames: spWorkers.trim(),
+        requiredSupplies: spSupplies.trim(),
+        status: spStatus,
+        lastVerifiedDate: spStatus === 'CUMPLIDO' ? (spVerifiedDate || todayIso()) : spVerifiedDate,
+        notes: spNotes.trim(),
+      });
+      onNotify('Cronograma de limpieza por servicio guardado.');
+      setSpModal(false);
+    } catch (err) {
+      onNotify(formatFirestoreError(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const printServiceCleaningPlanPdf = () => {
+    const title = `CRONOGRAMA DE LIMPIEZA Y MANTENIMIENTO POR SERVICIO`;
+    const rowsHtml = filteredServicePlans
+      .map(
+        (p) => `<tr>
+          <td><strong>${p.clientName}</strong></td>
+          <td>${p.areaName}</td>
+          <td>${p.taskTitle}${p.checklistItems ? `<br/><small style="color:#555">${p.checklistItems}</small>` : ''}</td>
+          <td>${p.frequency} · ${p.daysOfWeek} (${p.shift})</td>
+          <td>${p.assignedWorkerNames || '—'}</td>
+          <td>${p.requiredSupplies || '—'}</td>
+          <td><strong>${p.status}</strong>${p.lastVerifiedDate ? `<br/><small>${p.lastVerifiedDate}</small>` : ''}</td>
+        </tr>`
+      )
+      .join('');
+    const win = window.open('', '_blank', 'width=1024,height=760');
+    if (!win) return;
+    win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>${title}</title>
+      <style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;font-size:12px}
+      h1{font-size:18px;margin:0 0 4px} .sub{color:#475569;margin-bottom:16px}
+      table{width:100%;border-collapse:collapse} th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top}
+      th{background:#0f172a;color:#fff;font-size:11px;text-transform:uppercase}</style></head>
+      <body><h1>${company?.name || 'Kálpe ERP'}</h1>
+      <div class="sub">${title} · Emitido ${todayIso()} · ${filteredServicePlans.length} tareas</div>
+      <table><thead><tr><th>Servicio / Cliente</th><th>Área / Zona</th><th>Tarea & Checklist</th><th>Frecuencia / Turno</th><th>Operarios</th><th>Insumos</th><th>Cumplimiento</th></tr></thead>
+      <tbody>${rowsHtml || '<tr><td colspan="7">Sin tareas registradas</td></tr>'}</tbody></table>
+      <script>window.onload=()=>window.print()</script></body></html>`);
+    win.document.close();
+  };
+
   const openBatchModal = () => {
     setBgYearMonth(calendarMonth);
     setBgLeaderName(clients.find((c) => c.assignedLeaderName)?.assignedLeaderName || user.displayName || 'Líder de Operaciones');
@@ -376,11 +548,13 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
     e.preventDefault();
     if (!wsId || !cid) return;
     setBusy(true);
+    const matchedSupClient = allCompanyClients.find((c) => c.id === suClientId || normalizeSearch(c.name) === normalizeSearch(suClient));
     const payload = {
       companyId: cid,
       leaderName: suLeader.trim(),
+      assignedLeaderUid: matchedSupClient?.assignedLeaderUid || (isScopedLeader ? user.uid : ''),
       leaderPhone: suPhone.trim(),
-      clientId: suClientId,
+      clientId: suClientId || matchedSupClient?.id || '',
       clientName: suClient.trim(),
       reportDate: suDate || todayIso(),
       shift: suShift.trim() || 'DIURNO',
@@ -397,7 +571,7 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
       onNotify('Supervisión de operaciones guardada.');
       setSupModal(false);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error guardando supervisión', 'error');
+      onNotify(formatFirestoreError(err), 'error');
     } finally {
       setBusy(false);
     }
@@ -407,6 +581,7 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
     e.preventDefault();
     if (!wsId || !cid) return;
     setBusy(true);
+    const matchedAttClient = allCompanyClients.find((c) => c.id === atClientId || normalizeSearch(c.name) === normalizeSearch(atClientName));
     const payload = {
       companyId: cid,
       workerId: atWorkerId,
@@ -414,9 +589,10 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
       workerName: atWorkerName.trim().toUpperCase(),
       workerCompanyName: atWorkerCompany.trim() || company?.name || '',
       isBackup: atIsBackup,
-      clientId: atClientId,
+      clientId: atClientId || matchedAttClient?.id || '',
       clientName: atClientName.trim(),
       leaderName: atLeaderName.trim(),
+      assignedLeaderUid: matchedAttClient?.assignedLeaderUid || (isScopedLeader ? user.uid : ''),
       attendanceDate: atDate || todayIso(),
       checkInTime: atCheckIn.trim(),
       checkOutTime: atCheckOut.trim(),
@@ -429,7 +605,7 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
       onNotify('Asistencia registrada.');
       setAttModal(false);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error registrando asistencia', 'error');
+      onNotify(formatFirestoreError(err), 'error');
     } finally {
       setBusy(false);
     }
@@ -440,11 +616,13 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
     if (!wsId || !cid) return;
     setBusy(true);
     const dayNames = WEEKDAYS.filter((d) => clWeekdays.includes(d.id)).map((d) => d.label).join('-');
+    const matchedClnClient = allCompanyClients.find((c) => c.id === clClientId || normalizeSearch(c.name) === normalizeSearch(clClient));
     const payload = {
       companyId: cid,
-      clientId: clClientId,
+      clientId: clClientId || matchedClnClient?.id || '',
       clientName: clClient.trim(),
       leaderName: clLeader.trim(),
+      assignedLeaderUid: matchedClnClient?.assignedLeaderUid || (isScopedLeader ? user.uid : ''),
       areaName: clArea.trim(),
       taskDescription: clTask.trim(),
       activityType: clActivityType,
@@ -470,10 +648,10 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
     try {
       if (editCln) await updateGenericWorkspaceRecord(db, wsId, 'cleaning_schedules', editCln.id, payload);
       else await createGenericWorkspaceRecord(db, wsId, 'cleaning_schedules', 'cln', { ...payload, userId: user.uid });
-      onNotify('Cronograma de limpieza y visita guardado.');
+      onNotify('Cronograma de visitas guardado.');
       setClnModal(false);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error guardando cronograma', 'error');
+      onNotify(formatFirestoreError(err), 'error');
     } finally {
       setBusy(false);
     }
@@ -523,14 +701,23 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
         subtitle={`Supervisión de líderes, pase de asistencia (incluye préstamos interempresa) y cronogramas de ${company?.name || ''}`}
         actions={
           <>
-            {(tab === 'supervision' || tab === 'cleaning') && (
+            {isOpsManager && (
               <button
                 type="button"
-                onClick={() =>
-                  tab === 'supervision'
-                    ? printOperationsScheduleDocument(filteredSup, company, snapshot.noteTemplates)
-                    : printCleaningScheduleDocument(filteredCln, formatYearMonthLabel(calendarMonth), company, snapshot.noteTemplates)
-                }
+                onClick={() => setAssignLeadersModal(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-primary-soft/20 px-3 py-2 text-xs font-bold text-kalpe-primary"
+              >
+                <Users className="h-3.5 w-3.5" /> Asignar Servicios a Líderes
+              </button>
+            )}
+            {(tab === 'supervision' || tab === 'cleaning' || tab === 'service_plan') && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (tab === 'supervision') printOperationsScheduleDocument(filteredSup, company, snapshot.noteTemplates);
+                  else if (tab === 'cleaning') printCleaningScheduleDocument(filteredCln, formatYearMonthLabel(calendarMonth), company, snapshot.noteTemplates);
+                  else printServiceCleaningPlanPdf();
+                }}
                 className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
               >
                 <Printer className="h-3.5 w-3.5" /> PDF Cronograma
@@ -550,7 +737,7 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
                   onClick={openBatchModal}
                   className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
                 >
-                  <Wand2 className="h-3.5 w-3.5" /> Generar Cronograma Mensual
+                  <Wand2 className="h-3.5 w-3.5" /> Generar Cronograma Visitas
                 </button>
               </>
             )}
@@ -567,21 +754,55 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
               onClick={() => {
                 if (tab === 'supervision') openSupForm();
                 else if (tab === 'attendance') openAttForm();
-                else openClnForm();
+                else if (tab === 'cleaning') openClnForm();
+                else openServicePlanForm();
               }}
               className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
             >
-              <Plus className="h-3.5 w-3.5" /> {tab === 'supervision' ? 'Nueva Supervisión' : tab === 'attendance' ? 'Marcar Asistencia' : 'Nueva Actividad'}
+              <Plus className="h-3.5 w-3.5" />{' '}
+              {tab === 'supervision'
+                ? 'Nueva Inspección'
+                : tab === 'attendance'
+                  ? 'Marcar Entrada/Salida'
+                  : tab === 'cleaning'
+                    ? 'Nueva Visita'
+                    : 'Nueva Tarea Limpieza'}
             </button>
           </>
         }
       />
 
+      {isScopedLeader && (
+        <div className="rounded-2xl border border-kalpe-primary/40 bg-kalpe-primary-soft/15 px-4 py-3 text-xs">
+          <div className="font-bold text-kalpe-primary">
+            Vista de Líder de Operaciones — Filtrado estricto ({clients.length} servicio(s) asignado(s))
+          </div>
+          {clients.length > 0 ? (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {clients.map((c) => (
+                <span key={c.id} className="rounded-full border border-kalpe-primary/30 bg-kalpe-surface px-2.5 py-0.5 text-[11px] font-semibold">
+                  {c.name}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-1 text-kalpe-inkMuted">
+              Aún no tienes servicios asignados. Solicita a Gerencia General, Gerente de Operaciones/Logística o Jefe de Operaciones que asigne tus sedes.
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile label="Asistencia Supervisión" value={`${avgAttendance}%`} tone={avgAttendance >= 90 ? 'emerald' : 'amber'} />
         <StatTile label="Registros Asistencia" value={String(attendance.length)} helper={`${attendance.filter((a) => a.isBackup).length} con backup`} />
-        <StatTile label="Supervisiones Líderes" value={String(supervisions.length)} tone="primary" />
-        <StatTile label="Cronogramas Activos" value={String(schedules.length)} helper={`${schedules.filter((c) => c.coverageStatus !== 'ASIGNADO').length} novedades cobertura`} />
+        <StatTile label="Cronograma Visitas" value={String(schedules.length)} tone="primary" helper={`${supervisions.length} inspecciones`} />
+        <StatTile
+          label="Limpieza por Servicio"
+          value={String(servicePlans.length)}
+          tone="emerald"
+          helper={`${servicePlans.filter((p) => p.status === 'CUMPLIDO').length} cumplidas`}
+        />
       </div>
 
       <div data-tour-id="ops_tabs_bar">
@@ -593,9 +814,10 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
             setStatusFilter('TODOS');
           }}
           tabs={[
-            { id: 'supervision', label: 'Supervisión de Líderes', count: supervisions.length, icon: <ClipboardCheck className="h-3.5 w-3.5" /> },
-            { id: 'attendance', label: 'Entradas / Salidas (Asistencia)', count: attendance.length, icon: <UserCheck className="h-3.5 w-3.5" /> },
-            { id: 'cleaning', label: 'Cronograma de Limpieza', count: schedules.length, icon: <CalendarClock className="h-3.5 w-3.5" /> },
+            { id: 'supervision', label: 'Inspecciones / Supervisión', count: supervisions.length, icon: <ClipboardCheck className="h-3.5 w-3.5" /> },
+            { id: 'attendance', label: 'Entradas / Salidas', count: attendance.length, icon: <UserCheck className="h-3.5 w-3.5" /> },
+            { id: 'cleaning', label: 'Cronograma de Visitas', count: schedules.length, icon: <CalendarClock className="h-3.5 w-3.5" /> },
+            { id: 'service_plan', label: 'Limpieza por Servicio', count: servicePlans.length, icon: <Sparkles className="h-3.5 w-3.5" /> },
           ]}
         />
       </div>
@@ -603,20 +825,43 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
       <SearchFilterBar
         search={search}
         onSearchChange={setSearch}
-        placeholder="Buscar cliente, líder, trabajador, área, novedad..."
-        resultCount={tab === 'supervision' ? filteredSup.length : tab === 'attendance' ? filteredAtt.length : filteredCln.length}
+        placeholder="Buscar cliente, líder, trabajador, área, tarea..."
+        resultCount={
+          tab === 'supervision'
+            ? filteredSup.length
+            : tab === 'attendance'
+              ? filteredAtt.length
+              : tab === 'cleaning'
+                ? filteredCln.length
+                : filteredServicePlans.length
+        }
       >
-        <input
-          type="date"
-          value={dateFilter}
-          onChange={(e) => setDateFilter(e.target.value)}
-          className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs"
-          title="Filtrar por fecha"
-        />
-        {dateFilter && (
-          <button type="button" onClick={() => setDateFilter('')} className="rounded-xl border border-kalpe-border px-2.5 py-2 text-xs">
-            Todas las fechas
-          </button>
+        {tab === 'service_plan' ? (
+          <select
+            value={servicePlanClientFilter}
+            onChange={(e) => setServicePlanClientFilter(e.target.value)}
+            className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs"
+          >
+            <option value="TODOS">Todos los servicios</option>
+            {clients.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+        ) : (
+          <>
+            <input
+              type="date"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value)}
+              className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs"
+              title="Filtrar por fecha"
+            />
+            {dateFilter && (
+              <button type="button" onClick={() => setDateFilter('')} className="rounded-xl border border-kalpe-border px-2.5 py-2 text-xs">
+                Todas las fechas
+              </button>
+            )}
+          </>
         )}
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
           <option value="TODOS">Estado: Todos</option>
@@ -641,6 +886,14 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
               <option value="PENDIENTE">Pendiente</option>
               <option value="EN_PROCESO">En proceso</option>
               <option value="EJECUTADO">Ejecutado</option>
+            </>
+          )}
+          {tab === 'service_plan' && (
+            <>
+              <option value="PENDIENTE">Pendiente</option>
+              <option value="EN_PROCESO">En proceso</option>
+              <option value="CUMPLIDO">Cumplido</option>
+              <option value="OBSERVACION">Observación</option>
             </>
           )}
         </select>
@@ -884,15 +1137,14 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
                     </div>
                     <div className="flex items-center gap-1.5">
                       {mapHref && (
-                        <a
-                          href={mapHref}
-                          target="_blank"
-                          rel="noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => openExternalLink(mapHref)}
                           className="inline-flex items-center gap-1 rounded-lg border border-kalpe-border px-2 py-1.5 text-[11px] font-bold text-kalpe-teal hover:border-kalpe-teal"
                           title="Abrir sede en Google Maps"
                         >
                           <MapPin className="h-3.5 w-3.5" /> Mapa
-                        </a>
+                        </button>
                       )}
                       {c.status !== 'EJECUTADO' && (
                         <button
@@ -910,7 +1162,7 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
                         </button>
                       )}
                       <button type="button" onClick={() => openClnForm(c)} className="rounded-lg border border-kalpe-border p-2"><Edit3 className="h-3.5 w-3.5" /></button>
-                      {getRoleCapabilities(snapshot.workspace, user.uid, role).canDeleteOperations && (
+                      {roleCaps.canDeleteOperations && (
                         <button type="button" onClick={() => setDeleteTarget({ col: 'cleaning_schedules', id: c.id, label: c.areaName })} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
                       )}
                     </div>
@@ -920,6 +1172,69 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
             </div>
           )}
         </div>
+      )}
+
+      {/* 4. CRONOGRAMA DE LIMPIEZA Y MANTENIMIENTO POR SERVICIO */}
+      {tab === 'service_plan' && (
+        filteredServicePlans.length === 0 ? (
+          <EmptyState
+            title="Sin cronograma de limpieza por servicio"
+            subtitle="Define las rutinas diarias, semanales y profundas que deben cumplir los trabajadores de limpieza y mantenimiento en cada sede."
+          />
+        ) : (
+          <div className="space-y-2.5">
+            {filteredServicePlans.map((p) => (
+              <div key={p.id} className="flex flex-col justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs sm:flex-row sm:items-center">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge label={p.frequency} tone="primary" />
+                    <StatusBadge label={p.status} tone={p.status === 'CUMPLIDO' ? 'emerald' : p.status === 'OBSERVACION' ? 'crimson' : 'amber'} />
+                    <span className="rounded bg-kalpe-surfaceAlt px-2 py-0.5 text-[10px] font-semibold">{p.daysOfWeek} · Turno {p.shift}</span>
+                    {p.lastVerifiedDate && <span className="font-mono text-[10px] text-kalpe-emerald">Verificado: {p.lastVerifiedDate}</span>}
+                  </div>
+                  <div className="text-sm font-bold">{p.clientName} — {p.areaName}</div>
+                  <div className="font-semibold text-kalpe-ink">{p.taskTitle}</div>
+                  {p.checklistItems && <div className="text-[11px] text-kalpe-inkMuted">Checklist: {p.checklistItems}</div>}
+                  <div className="text-[11px] text-kalpe-inkMuted">
+                    Operarios: <strong className="text-kalpe-ink">{p.assignedWorkerNames || 'Por asignar'}</strong>
+                    {p.requiredSupplies ? ` · Insumos: ${p.requiredSupplies}` : ''}
+                    {p.assignedLeaderName ? ` · Líder: ${p.assignedLeaderName}` : ''}
+                  </div>
+                  {p.notes && <div className="text-[11px] text-kalpe-amber">Obs: {p.notes}</div>}
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  {p.status !== 'CUMPLIDO' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void saveServiceCleaningPlan(db, wsId, user, {
+                          ...p,
+                          status: 'CUMPLIDO',
+                          lastVerifiedDate: todayIso(),
+                        })
+                          .then(() => onNotify(`Tarea "${p.taskTitle}" marcada como CUMPLIDA.`))
+                          .catch((err) => onNotify(formatFirestoreError(err), 'error'))
+                      }
+                      className="rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"
+                    >
+                      Cumplido
+                    </button>
+                  )}
+                  <button type="button" onClick={() => openServicePlanForm(p)} className="rounded-lg border border-kalpe-border p-2"><Edit3 className="h-3.5 w-3.5" /></button>
+                  {roleCaps.canDeleteOperations && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget({ col: 'service_cleaning_plans', id: p.id, label: `${p.clientName} — ${p.taskTitle}` })}
+                      className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
       )}
 
       {/* Batch Monthly Cleaning Generator Modal */}
@@ -1360,7 +1675,9 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
         onConfirm={() => {
           if (!deleteTarget) return;
           setBusy(true);
-          void deleteGenericWorkspaceRecord(db, wsId, deleteTarget.col, deleteTarget.id)
+          void (deleteTarget.col === 'service_cleaning_plans'
+            ? deleteServiceCleaningPlan(db, wsId, deleteTarget.id)
+            : deleteGenericWorkspaceRecord(db, wsId, deleteTarget.col, deleteTarget.id))
             .then(() => {
               onNotify('Registro eliminado.');
               setDeleteTarget(null);
@@ -1369,6 +1686,153 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
             .finally(() => setBusy(false));
         }}
       />
+
+      {/* Assign Services to Operations Leaders Modal (Gerencia / Ops Managers) */}
+      <ModalDialog open={assignLeadersModal} title="Asignar Servicios a Líderes de Operaciones" size="lg" onClose={() => setAssignLeadersModal(false)}>
+        <div className="space-y-3 text-xs">
+          <p className="text-kalpe-inkMuted">
+            Cada Líder de Operaciones verá <strong>estrictamente sus servicios asignados</strong> en Inspecciones, Entradas/Salidas, Cronograma de Visitas y Cronograma de Limpieza por Servicio.
+          </p>
+          {allCompanyClients.length === 0 ? (
+            <EmptyState title="Sin sedes registradas" subtitle="Crea clientes/sedes en Catálogos para asignarles un líder." />
+          ) : (
+            <div className="max-h-[60vh] space-y-2 overflow-y-auto pr-1">
+              {allCompanyClients.map((cl) => (
+                <div key={cl.id} className="flex flex-col justify-between gap-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3 sm:flex-row sm:items-center">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-bold">{cl.name}</div>
+                    <div className="truncate text-[11px] text-kalpe-inkMuted">{cl.address || 'Sin dirección'} · Líder actual: {cl.assignedLeaderName || 'Sin asignar'}</div>
+                  </div>
+                  <select
+                    value={cl.assignedLeaderUid || ''}
+                    onChange={async (e) => {
+                      const uid = e.target.value;
+                      const picked = workspaceUsers.find((u) => u.uid === uid);
+                      try {
+                        await updateClientSite(db, wsId, cl.id, {
+                          assignedLeaderUid: uid,
+                          assignedLeaderName: picked ? picked.name : cl.assignedLeaderName || '',
+                        });
+                        onNotify(`Servicio "${cl.name}" asignado a ${picked ? picked.name : 'Sin usuario líder'}.`);
+                      } catch (err) {
+                        onNotify(formatFirestoreError(err), 'error');
+                      }
+                    }}
+                    className="w-full rounded-xl border border-kalpe-border bg-kalpe-surface px-2.5 py-2 text-xs sm:w-64"
+                  >
+                    <option value="">— Sin usuario líder asignado —</option>
+                    {workspaceUsers.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.name} ({u.title || u.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </ModalDialog>
+
+      {/* Service Cleaning Plan Modal */}
+      <ModalDialog open={spModal} title={editSp ? 'Editar Tarea de Limpieza por Servicio' : 'Nueva Tarea de Limpieza por Servicio'} size="lg" onClose={() => setSpModal(false)}>
+        <form onSubmit={saveServicePlan} className="space-y-3 text-xs">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Servicio / Cliente *">
+              <select
+                required
+                value={spClientId}
+                onChange={(e) => {
+                  setSpClientId(e.target.value);
+                  const found = clients.find((c) => c.id === e.target.value);
+                  if (found) setSpClientName(found.name);
+                }}
+                className={inputCls}
+              >
+                <option value="">-- Seleccionar sede --</option>
+                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Área / Zona del Servicio *">
+              <input required value={spArea} onChange={(e) => setSpArea(e.target.value)} placeholder="Ej: Baños Piso 1, Comedor, Recepción, Planta" className={inputCls} />
+            </Field>
+          </div>
+          <Field label="Tarea de Limpieza / Mantenimiento *">
+            <input required value={spTask} onChange={(e) => setSpTask(e.target.value)} placeholder="Ej: Lavado, desinfección profunda y reposición de insumos sanitarios" className={inputCls} />
+          </Field>
+          <Field label="Checklist de Verificación (pasos obligatorios)">
+            <textarea rows={2} value={spChecklist} onChange={(e) => setSpChecklist(e.target.value)} placeholder="Ej: Barrer, fregar con amonio cuaternario, limpiar vidrios, retirar basura..." className={inputCls} />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field label="Frecuencia">
+              <select value={spFreq} onChange={(e) => setSpFreq(e.target.value as ServiceCleaningPlan['frequency'])} className={inputCls}>
+                <option value="DIARIA">Diaria</option>
+                <option value="INTERDIARIA">Interdiaria</option>
+                <option value="SEMANAL">Semanal</option>
+                <option value="QUINCENAL">Quincenal</option>
+                <option value="MENSUAL">Mensual</option>
+                <option value="PROFUNDA">Limpieza Profunda</option>
+              </select>
+            </Field>
+            <Field label="Días">
+              <input value={spDays} onChange={(e) => setSpDays(e.target.value)} placeholder="LUN-VIE" className={inputCls} />
+            </Field>
+            <Field label="Turno">
+              <select value={spShift} onChange={(e) => setSpShift(e.target.value)} className={inputCls}>
+                <option value="DIURNO">Diurno</option>
+                <option value="VESPERTINO">Vespertino</option>
+                <option value="NOCTURNO">Nocturno</option>
+                <option value="MIXTO">Mixto</option>
+              </select>
+            </Field>
+            <Field label="Estado">
+              <select value={spStatus} onChange={(e) => setSpStatus(e.target.value as ServiceCleaningPlan['status'])} className={inputCls}>
+                <option value="PENDIENTE">Pendiente</option>
+                <option value="EN_PROCESO">En proceso</option>
+                <option value="CUMPLIDO">Cumplido</option>
+                <option value="OBSERVACION">Observación</option>
+              </select>
+            </Field>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Operarios de Limpieza Asignados">
+              <input value={spWorkers} onChange={(e) => setSpWorkers(e.target.value)} placeholder="Nombres de los trabajadores asignados" className={inputCls} />
+            </Field>
+            <Field label="Insumos / Equipos Requeridos">
+              <input value={spSupplies} onChange={(e) => setSpSupplies(e.target.value)} placeholder="Ej: Desinfectante, mopa microfibra, guantes nitrilo" className={inputCls} />
+            </Field>
+          </div>
+          {scopedWorkers.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {scopedWorkers.slice(0, 12).map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => {
+                    const arr = spWorkers.split(',').map((s) => s.trim()).filter(Boolean);
+                    if (!arr.includes(w.fullName)) setSpWorkers([...arr, w.fullName].join(', '));
+                  }}
+                  className="rounded-full border border-kalpe-border px-2 py-0.5 text-[10px] hover:border-kalpe-primary"
+                >
+                  + {w.fullName}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Fecha de Verificación">
+              <input type="date" value={spVerifiedDate} onChange={(e) => setSpVerifiedDate(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Notas / Observaciones">
+              <input value={spNotes} onChange={(e) => setSpNotes(e.target.value)} className={inputCls} />
+            </Field>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setSpModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 font-semibold">Cancelar</button>
+            <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 font-bold text-kalpe-primaryInk">Guardar Tarea</button>
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* Daily Route Map Modal */}
       <ModalDialog open={dailyRouteModal} title={`Ruta Diaria de Visitas — ${selectedCalDay}`} size="xl" onClose={() => setDailyRouteModal(false)}>
@@ -1379,18 +1843,21 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
               <div className="text-[11px] text-kalpe-inkMuted">Cambia el día en el calendario para inspeccionar la ruta de otra fecha.</div>
             </div>
             {dailyRoutePoints.length > 0 && (
-              <a
-                href={buildGoogleMapsDirectionsUrl(
-                  company?.latitude || 0,
-                  company?.longitude || 0,
-                  dailyRoutePoints.map((pt) => ({ lat: pt.lat, lng: pt.lng, address: pt.label }))
-                )}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() =>
+                  openExternalLink(
+                    buildGoogleMapsDirectionsUrl(
+                      company?.latitude || 0,
+                      company?.longitude || 0,
+                      dailyRoutePoints.map((pt) => ({ lat: pt.lat, lng: pt.lng, address: pt.label }))
+                    )
+                  )
+                }
                 className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 font-bold text-kalpe-primaryInk"
               >
                 <ExternalLink className="h-3.5 w-3.5" /> Abrir Ruta en Google Maps
-              </a>
+              </button>
             )}
           </div>
           {dailyRoutePoints.length > 0 ? (
@@ -1410,7 +1877,15 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
       <UniversalExportModal
         open={exportOpen}
         onClose={() => setExportOpen(false)}
-        title={tab === 'supervision' ? 'Supervisión de Líderes' : tab === 'attendance' ? 'Control de Asistencia' : 'Cronograma de Operaciones'}
+        title={
+          tab === 'supervision'
+            ? 'Supervisión de Líderes'
+            : tab === 'attendance'
+              ? 'Control de Asistencia'
+              : tab === 'cleaning'
+                ? 'Cronograma de Visitas de Líderes'
+                : 'Cronograma de Limpieza por Servicio'
+        }
         subtitle={`Empresa: ${company?.name || ''}`}
         fileBaseName={`operaciones_${tab}_${company?.shortName || 'kalpe'}`}
         company={company}
@@ -1419,19 +1894,24 @@ export const OperationsModule: React.FC<Props> = ({ db, user, role, snapshot, on
             ? ['Fecha', 'Cliente', 'Líder', 'Turno', 'Presentes', 'Asignados', 'Estado', 'Incidencias']
             : tab === 'attendance'
               ? ['Fecha', 'Cédula', 'Trabajador', 'Sede', 'Entrada', 'Salida', 'Backup', 'Estado']
-              : ['Fecha', 'Cliente', 'Área', 'Actividad', 'Frecuencia', 'Días', 'Líder', 'Operarios', 'Estado']
+              : tab === 'cleaning'
+                ? ['Fecha', 'Cliente', 'Área', 'Actividad', 'Frecuencia', 'Días', 'Líder', 'Operarios', 'Estado']
+                : ['Servicio', 'Área', 'Tarea', 'Frecuencia', 'Días', 'Turno', 'Operarios', 'Insumos', 'Estado']
         }
         rows={
           tab === 'supervision'
             ? filteredSup.map((s) => [s.reportDate, s.clientName, s.leaderName, s.shift, s.presentOperators, s.assignedOperators, s.serviceStatus, s.incidents])
             : tab === 'attendance'
               ? filteredAtt.map((a) => [a.attendanceDate, a.workerCedula, a.workerName, a.clientName, a.checkInTime, a.checkOutTime, a.isBackup ? 'SI' : 'NO', a.status])
-              : filteredCln.map((c) => [c.scheduledVisitDate || '', c.clientName, c.areaName, c.taskDescription, c.frequency, c.dayOfWeek, c.leaderName, c.assignedOperatorNames || '', c.status])
+              : tab === 'cleaning'
+                ? filteredCln.map((c) => [c.scheduledVisitDate || '', c.clientName, c.areaName, c.taskDescription, c.frequency, c.dayOfWeek, c.leaderName, c.assignedOperatorNames || '', c.status])
+                : filteredServicePlans.map((p) => [p.clientName, p.areaName || p.areaZone || '', p.taskTitle, p.frequency, p.daysOfWeek || '', p.shift, p.assignedWorkerNames || p.assignedOperators || '', p.requiredSupplies || '', p.status])
         }
         multiSheets={[
           { name: 'Supervision', headers: ['Fecha', 'Cliente', 'Líder', 'Turno', 'Presentes', 'Asignados', 'Estado', 'Incidencias'], rows: filteredSup.map((s) => [s.reportDate, s.clientName, s.leaderName, s.shift, s.presentOperators, s.assignedOperators, s.serviceStatus, s.incidents]) },
           { name: 'Asistencia', headers: ['Fecha', 'Cédula', 'Trabajador', 'Sede', 'Entrada', 'Salida', 'Backup', 'Estado'], rows: filteredAtt.map((a) => [a.attendanceDate, a.workerCedula, a.workerName, a.clientName, a.checkInTime, a.checkOutTime, a.isBackup ? 'SI' : 'NO', a.status]) },
-          { name: 'Cronograma', headers: ['Fecha', 'Cliente', 'Área', 'Actividad', 'Frecuencia', 'Días', 'Líder', 'Operarios', 'Estado'], rows: filteredCln.map((c) => [c.scheduledVisitDate || '', c.clientName, c.areaName, c.taskDescription, c.frequency, c.dayOfWeek, c.leaderName, c.assignedOperatorNames || '', c.status]) },
+          { name: 'VisitasLideres', headers: ['Fecha', 'Cliente', 'Área', 'Actividad', 'Frecuencia', 'Días', 'Líder', 'Operarios', 'Estado'], rows: filteredCln.map((c) => [c.scheduledVisitDate || '', c.clientName, c.areaName, c.taskDescription, c.frequency, c.dayOfWeek, c.leaderName, c.assignedOperatorNames || '', c.status]) },
+          { name: 'LimpiezaServicios', headers: ['Servicio', 'Área', 'Tarea', 'Frecuencia', 'Días', 'Turno', 'Operarios', 'Insumos', 'Estado'], rows: filteredServicePlans.map((p) => [p.clientName, p.areaName || p.areaZone || '', p.taskTitle, p.frequency, p.daysOfWeek || '', p.shift, p.assignedWorkerNames || p.assignedOperators || '', p.requiredSupplies || '', p.status]) },
         ]}
       />
     </div>

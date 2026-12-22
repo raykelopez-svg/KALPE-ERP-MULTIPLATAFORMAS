@@ -68,6 +68,7 @@ data class WorkerAttendanceEntry(
     val companyId: String = "",
     val clientId: String = "",
     val clientName: String = "",
+    val assignedLeaderUid: String = "",
     val leaderWorkerId: String = "",
     val leaderName: String = "",
     val workerId: String = "",
@@ -154,6 +155,7 @@ data class CleaningScheduleItem(
     val companyId: String = "",
     val clientId: String = "",
     val clientName: String = "",
+    val assignedLeaderUid: String = "",
     val leaderName: String = "",
     val areaName: String = "",
     val taskDescription: String = "",
@@ -628,3 +630,206 @@ data class AttachedAiDocument(
     val extractedText: String? = null,
     val sizeBytes: Long = 0L
 )
+
+// --- SERVICE CLEANING PLANS (CRONOGRAMA DE LIMPIEZA POR SERVICIO) ---
+
+@Keep
+@IgnoreExtraProperties
+data class ServiceCleaningPlan(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val companyId: String = "",
+    val clientId: String = "",
+    val clientName: String = "",
+    val assignedLeaderUid: String = "",
+    val leaderName: String = "",
+    val areaZone: String = "",
+    val areaName: String = "",
+    val taskTitle: String = "",
+    val taskChecklist: String = "",
+    val checklistItems: String = "",
+    val frequency: String = "DIARIA",
+    val daysOfWeek: String = "Lun-Vie",
+    val shift: String = "MAÑANA",
+    val assignedOperators: String = "",
+    val assignedWorkerNames: String = "",
+    val requiredSupplies: String = "",
+    val status: String = "PENDIENTE",
+    val lastVerifiedDate: String = "",
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun effectiveArea(): String = areaZone.ifBlank { areaName }
+    fun effectiveChecklist(): String = taskChecklist.ifBlank { checklistItems }
+    fun effectiveOperators(): String = assignedOperators.ifBlank { assignedWorkerNames }
+}
+
+// --- LOPCYMAT / INPSASEL SSL RECORDS ---
+
+@Keep
+@IgnoreExtraProperties
+data class SslRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val companyId: String = "",
+    val category: String = "RIESGO_NOTIFICACION",
+    val recordType: String = "",
+    val recordCode: String = "",
+    val title: String = "",
+    val workerId: String = "",
+    val workerName: String = "",
+    val workerCedula: String = "",
+    val workCenter: String = "",
+    val clientName: String = "",
+    val eventDate: String = "",
+    val recordDate: String = "",
+    val expiryDate: String = "",
+    val dueDate: String = "",
+    val severity: String = "NA",
+    val status: String = "VIGENTE",
+    val inpsasel60MinDone: Boolean = false,
+    val inpsasel60MinNotified: Boolean = false,
+    val inpsasel24HrDone: Boolean = false,
+    val inpsasel24hDeclared: Boolean = false,
+    val inpsaselRefCode: String = "",
+    val inpsaselCode: String = "",
+    val medicalResult: String = "",
+    val medicalFitness: String = "",
+    val responsibleName: String = "",
+    val details: String = "",
+    val findings: String = "",
+    val correctiveActions: String = "",
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun effectiveCategory(): String = category.ifBlank { recordType.ifBlank { "RIESGO_NOTIFICACION" } }
+    fun effectiveDate(): String = eventDate.ifBlank { recordDate }
+    fun effectiveExpiry(): String = expiryDate.ifBlank { dueDate }
+    fun effectiveWorkCenter(): String = workCenter.ifBlank { clientName }
+    fun effectiveInpsasel60(): Boolean = inpsasel60MinDone || inpsasel60MinNotified
+    fun effectiveInpsasel24(): Boolean = inpsasel24HrDone || inpsasel24hDeclared
+    fun effectiveInpsaselCode(): String = inpsaselRefCode.ifBlank { inpsaselCode }
+    fun effectiveMedical(): String = medicalResult.ifBlank { medicalFitness }
+    fun effectiveDetails(): String = details.ifBlank { findings }
+}
+
+// --- SALES -> PURCHASES QUOTATION REQUESTS (UNCODED ITEMS) ---
+
+@Keep
+@IgnoreExtraProperties
+data class SalesQuoteSupplierOffer(
+    val supplierId: String = "",
+    val supplierName: String = "",
+    val unitCostUsd: Double = 0.0,
+    val includesIva: Boolean = false,
+    val deliveryDays: Int = 0,
+    val notes: String = ""
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "supplierId" to supplierId.trim().take(128),
+        "supplierName" to supplierName.trim().take(120),
+        "unitCostUsd" to unitCostUsd.coerceAtLeast(0.0),
+        "includesIva" to includesIva,
+        "deliveryDays" to deliveryDays.coerceIn(0, 365),
+        "notes" to notes.trim().take(240)
+    )
+
+    companion object {
+        fun fromRawMap(raw: Map<*, *>): SalesQuoteSupplierOffer = SalesQuoteSupplierOffer(
+            supplierId = (raw["supplierId"] as? String).orEmpty(),
+            supplierName = (raw["supplierName"] as? String).orEmpty(),
+            unitCostUsd = (raw["unitCostUsd"] as? Number)?.toDouble() ?: 0.0,
+            includesIva = (raw["includesIva"] as? Boolean) ?: false,
+            deliveryDays = (raw["deliveryDays"] as? Number)?.toInt() ?: 0,
+            notes = (raw["notes"] as? String).orEmpty()
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SalesQuoteRequestItem(
+    val tempId: String = "",
+    val sku: String = "SIN_CODIFICAR",
+    val description: String = "",
+    val specs: String = "",
+    val uom: String = "UND",
+    val quantity: Double = 1.0,
+    val uncataloged: Boolean = true,
+    val offers: List<SalesQuoteSupplierOffer> = emptyList(),
+    val selectedSupplierId: String = "",
+    val selectedSupplierName: String = "",
+    val selectedUnitCostUsd: Double = 0.0
+) {
+    fun toMap(): Map<String, Any> {
+        val offerMaps = offers.map { it.toMap() }
+        return mapOf(
+            "tempId" to tempId.ifBlank { "itm_${System.currentTimeMillis()}" }.take(80),
+            "id" to tempId.ifBlank { "itm_${System.currentTimeMillis()}" }.take(80),
+            "sku" to sku.ifBlank { "SIN_CODIFICAR" }.take(40),
+            "description" to description.trim().take(200),
+            "specs" to specs.trim().take(300),
+            "uom" to uom.trim().ifBlank { "UND" }.take(30),
+            "quantity" to quantity.coerceAtLeast(0.01),
+            "uncataloged" to uncataloged,
+            "offers" to offerMaps,
+            "supplierOffers" to offerMaps,
+            "selectedSupplierId" to selectedSupplierId.trim().take(128),
+            "selectedSupplierName" to selectedSupplierName.trim().take(120),
+            "selectedUnitCostUsd" to selectedUnitCostUsd.coerceAtLeast(0.0)
+        )
+    }
+
+    companion object {
+        fun fromRawMap(raw: Map<*, *>, idx: Int = 0): SalesQuoteRequestItem {
+            val rawOffers = (raw["offers"] as? List<*>)?.takeIf { it.isNotEmpty() }
+                ?: (raw["supplierOffers"] as? List<*>)
+                ?: emptyList<Any?>()
+            return SalesQuoteRequestItem(
+                tempId = (raw["tempId"] as? String)?.ifBlank { null }
+                    ?: (raw["id"] as? String)?.ifBlank { null }
+                    ?: "itm_$idx",
+                sku = (raw["sku"] as? String).orEmpty().ifBlank { "SIN_CODIFICAR" },
+                description = (raw["description"] as? String).orEmpty(),
+                specs = (raw["specs"] as? String).orEmpty(),
+                uom = (raw["uom"] as? String).orEmpty().ifBlank { "UND" },
+                quantity = (raw["quantity"] as? Number)?.toDouble() ?: 1.0,
+                uncataloged = (raw["uncataloged"] as? Boolean) ?: true,
+                offers = rawOffers.mapNotNull { (it as? Map<*, *>)?.let(SalesQuoteSupplierOffer::fromRawMap) },
+                selectedSupplierId = (raw["selectedSupplierId"] as? String).orEmpty(),
+                selectedSupplierName = (raw["selectedSupplierName"] as? String).orEmpty(),
+                selectedUnitCostUsd = (raw["selectedUnitCostUsd"] as? Number)?.toDouble() ?: 0.0
+            )
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SalesQuoteRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val companyId: String = "",
+    val requestCode: String = "",
+    val salesOpportunityId: String = "",
+    val linkedProposalId: String = "",
+    val salesProposalCode: String = "",
+    val linkedProposalCode: String = "",
+    val clientName: String = "",
+    val requestedByName: String = "",
+    val requestDate: String = "",
+    val status: String = "PENDIENTE_COMPRAS",
+    val items: List<Map<String, Any>> = emptyList(),
+    val notes: String = "",
+    val purchasesNotes: String = "",
+    val respondedByName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun effectiveProposalId(): String = salesOpportunityId.ifBlank { linkedProposalId }
+    fun effectiveProposalCode(): String = salesProposalCode.ifBlank { linkedProposalCode }
+    fun parsedItems(): List<SalesQuoteRequestItem> = items.mapIndexed { idx, m -> SalesQuoteRequestItem.fromRawMap(m, idx) }
+}
+

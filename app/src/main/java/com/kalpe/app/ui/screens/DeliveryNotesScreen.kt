@@ -169,6 +169,8 @@ fun DeliveryNotesScreen(
         returnDestinations: Map<String, Pair<String, String>>
     ) -> Unit,
     onVoidDeliveryNote: (DeliveryNote, String, Map<String, Product>, Map<String, SpecialServiceInventoryItem>) -> Unit,
+    canDeleteDeliveryNotes: Boolean = false,
+    onDeleteDeliveryNoteGerencia: (DeliveryNote, String, Map<String, Product>, Map<String, SpecialServiceInventoryItem>) -> Unit = { _, _, _, _ -> },
     onSaveSpecialService: (
         existingId: String?,
         company: Company,
@@ -230,6 +232,7 @@ fun DeliveryNotesScreen(
     var notePreset by remember { mutableStateOf<NoteDraftPreset?>(null) }
     var previewNote by remember { mutableStateOf<DeliveryNote?>(null) }
     var voidTarget by remember { mutableStateOf<DeliveryNote?>(null) }
+    var deleteTarget by remember { mutableStateOf<DeliveryNote?>(null) }
 
     var showSpecialServiceDialog by remember { mutableStateOf(false) }
     var editingSpecialService by remember { mutableStateOf<SpecialService?>(null) }
@@ -499,7 +502,9 @@ fun DeliveryNotesScreen(
                                     } else {
                                         voidTarget = note
                                     }
-                                }
+                                },
+                                canDeleteGerencia = canDeleteDeliveryNotes,
+                                onDeleteGerencia = { deleteTarget = note }
                             )
                         }
                         if (hasMoreHistory || isLoadingMoreHistory) {
@@ -590,6 +595,54 @@ fun DeliveryNotesScreen(
         )
     }
 
+    if (deleteTarget != null) {
+        val target = deleteTarget!!
+        var deleteReason by remember(target.id) { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Eliminar Nota (Gerencia)", fontWeight = FontWeight.Bold, color = CrimsonDanger) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Vas a eliminar permanentemente ${target.controlNumber} (${target.clientName}). " +
+                            if (!target.voided()) "Como está EMITIDA, el inventario y Kardex se reversarán automáticamente y se registrará en Auditoría."
+                            else "Esta nota ya estaba ANULADA; se eliminará del listado y quedará respaldada en Auditoría.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = deleteReason,
+                        onValueChange = { deleteReason = it },
+                        label = { Text("Motivo obligatorio (mín. 3 caracteres)") },
+                        singleLine = false,
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("delete_delivery_note_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteDeliveryNoteGerencia(
+                            target,
+                            deleteReason.trim(),
+                            snapshot.allProducts.associateBy { it.id },
+                            snapshot.specialServiceInventory.associateBy { it.id }
+                        )
+                        deleteTarget = null
+                    },
+                    enabled = deleteReason.trim().length >= 3,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = CrimsonDanger),
+                    modifier = Modifier.testTag("confirm_delete_delivery_note_button")
+                ) {
+                    Text("Eliminar Definitivamente")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
     if (showSpecialServiceDialog && company != null) {
         SpecialServiceEditorDialog(
             company = company,
@@ -620,7 +673,9 @@ private fun DeliveryNoteCard(
     note: DeliveryNote,
     onPreview: () -> Unit,
     onCreateReturnFromNote: () -> Unit,
-    onVoid: () -> Unit
+    onVoid: () -> Unit,
+    canDeleteGerencia: Boolean = false,
+    onDeleteGerencia: () -> Unit = {}
 ) {
     val parsed = note.parsedItems()
     val isReturn = note.isReturnNote()
@@ -781,6 +836,18 @@ private fun DeliveryNoteCard(
                                 imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.Block,
                                 contentDescription = if (locked) "Bloqueada por viaje de transporte activo" else "Anular nota",
                                 tint = if (locked) kalpeColors.warning else kalpeColors.danger
+                            )
+                        }
+                    }
+                    if (canDeleteGerencia) {
+                        IconButton(
+                            onClick = onDeleteGerencia,
+                            modifier = Modifier.testTag("delete_delivery_note_${note.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Eliminar nota (Gerencia)",
+                                tint = CrimsonDanger
                             )
                         }
                     }

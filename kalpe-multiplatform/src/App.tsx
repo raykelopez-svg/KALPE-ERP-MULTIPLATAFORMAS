@@ -37,9 +37,12 @@ import type {
   ReceptionLog,
   RecruitmentCandidate,
   SalesOpportunity,
+  SalesQuoteRequest,
+  ServiceCleaningPlan,
   SharedWorkspace,
   SpecialService,
   SpecialServiceInventoryItem,
+  SslRecord,
   Supplier,
   SupplierPriceEntry,
   TransportTrip,
@@ -72,7 +75,6 @@ import { KardexModule } from './components/modules/KardexModule';
 import { MarketModule } from './components/modules/MarketModule';
 import { FinanceModule } from './components/modules/FinanceModule';
 import { OperationsModule } from './components/modules/OperationsModule';
-import { EppModule } from './components/modules/EppModule';
 import { TransportModule } from './components/modules/TransportModule';
 import { MachineryModule } from './components/modules/MachineryModule';
 import { HrModule } from './components/modules/HrModule';
@@ -115,6 +117,9 @@ const EMPTY_SNAPSHOT: ErpSnapshot = {
   supervisions: [],
   workerAttendance: [],
   cleaningSchedules: [],
+  serviceCleaningPlans: [],
+  sslRecords: [],
+  salesQuoteRequests: [],
   specialServices: [],
   specialServiceInventory: [],
   salesOpportunities: [],
@@ -356,6 +361,9 @@ export function App() {
     bindCol<OperationSupervision>('operation_supervisions', 'supervisions');
     bindCol<WorkerAttendanceEntry>('worker_attendance', 'workerAttendance', true);
     bindCol<CleaningScheduleItem>('cleaning_schedules', 'cleaningSchedules', true);
+    bindCol<ServiceCleaningPlan>('service_cleaning_plans', 'serviceCleaningPlans', true);
+    bindCol<SslRecord>('ssl_records', 'sslRecords', true);
+    bindCol<SalesQuoteRequest>('sales_quote_requests', 'salesQuoteRequests', true);
     bindCol<SpecialService>('special_services', 'specialServices');
     bindCol<SpecialServiceInventoryItem>('special_service_inventory', 'specialServiceInventory', true);
     bindCol<SalesOpportunity>('sales_opportunities', 'salesOpportunities');
@@ -811,9 +819,9 @@ export function App() {
         )}
         {activeModule === 'finance' && <FinanceModule {...commonProps} />}
         {activeModule === 'operations' && <OperationsModule {...commonProps} />}
-        {activeModule === 'epp' && <EppModule {...commonProps} onOpenImport={openImport} />}
+        {activeModule === 'epp' && <HrModule {...commonProps} onOpenImport={openImport} initialTab="epp" />}
         {activeModule === 'machinery' && <MachineryModule {...commonProps} onOpenImport={openImport} />}
-        {activeModule === 'hr' && <HrModule {...commonProps} onOpenImport={openImport} />}
+        {activeModule === 'hr' && <HrModule {...commonProps} onOpenImport={openImport} initialTab="payroll" />}
         {activeModule === 'reception' && (
           <ReceptionModule {...commonProps} onOpenQrScanner={() => setQrOpen(true)} />
         )}

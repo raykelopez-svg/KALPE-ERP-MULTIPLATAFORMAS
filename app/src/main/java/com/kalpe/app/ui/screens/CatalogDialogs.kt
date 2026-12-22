@@ -104,6 +104,7 @@ data class ClientStructureInput(
     val longitude: Double,
     val assignedLeaderWorkerId: String,
     val assignedLeaderName: String,
+    val assignedLeaderUid: String = "",
     val operatorCount: Int,
     val utilityCount: Int,
     val vacationerCount: Int,
@@ -646,6 +647,7 @@ internal fun ClientEditorDialog(
     existing: ClientSite?,
     products: List<Product>,
     workers: List<Worker> = emptyList(),
+    workspaceMembers: List<com.kalpe.app.data.model.WorkspaceMember> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (ClientStructureInput) -> Unit
 ) {
@@ -686,7 +688,9 @@ internal fun ClientEditorDialog(
         )
     }
     var leaderNameManual by remember { mutableStateOf(existing?.assignedLeaderName ?: "") }
+    var assignedLeaderUid by remember { mutableStateOf(existing?.assignedLeaderUid ?: "") }
     var showLeaderPicker by remember { mutableStateOf(false) }
+    var showLeaderAccountPicker by remember { mutableStateOf(false) }
     var leaderSearch by remember { mutableStateOf("") }
 
     var operatorCountText by remember { mutableStateOf((existing?.operatorCount ?: 0).takeIf { it > 0 }?.toString() ?: "") }
@@ -921,6 +925,56 @@ internal fun ClientEditorDialog(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (workspaceMembers.isNotEmpty()) {
+                                val boundMember = workspaceMembers.firstOrNull { it.uid == assignedLeaderUid }
+                                OutlinedButton(
+                                    onClick = { showLeaderAccountPicker = !showLeaderAccountPicker },
+                                    modifier = Modifier.fillMaxWidth().testTag("client_leader_uid_dropdown")
+                                ) {
+                                    Text(
+                                        text = boundMember?.let { "Usuario ERP: ${it.displayName.ifBlank { it.email }}" }
+                                            ?: "Vincular Cuenta ERP del Líder (acceso estricto)...",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null)
+                                }
+                                if (showLeaderAccountPicker) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().heightIn(max = 130.dp).verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Surface(
+                                            onClick = { assignedLeaderUid = ""; showLeaderAccountPicker = false },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Sin cuenta ERP vinculada", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                                        }
+                                        workspaceMembers.forEach { member ->
+                                            Surface(
+                                                onClick = {
+                                                    assignedLeaderUid = member.uid
+                                                    if (leaderNameManual.isBlank() && member.displayName.isNotBlank()) {
+                                                        leaderNameManual = member.displayName
+                                                    }
+                                                    showLeaderAccountPicker = false
+                                                },
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (assignedLeaderUid == member.uid) CyanContainer else MaterialTheme.colorScheme.surface,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(modifier = Modifier.padding(8.dp)) {
+                                                    Text(member.displayName.ifBlank { member.email }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                                    Text("${member.roleCode} • ${member.email}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
                                             }
                                         }
                                     }
@@ -1209,6 +1263,7 @@ internal fun ClientEditorDialog(
                             longitude = resolvedGeo.longitude,
                             assignedLeaderWorkerId = selectedLeader?.id.orEmpty(),
                             assignedLeaderName = selectedLeader?.fullName ?: leaderNameManual.trim(),
+                            assignedLeaderUid = assignedLeaderUid.trim(),
                             operatorCount = operatorCountText.toIntOrNull() ?: 0,
                             utilityCount = utilityCountText.toIntOrNull() ?: 0,
                             vacationerCount = vacationerCountText.toIntOrNull() ?: 0,

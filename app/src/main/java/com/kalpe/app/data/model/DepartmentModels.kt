@@ -245,6 +245,7 @@ data class OperationSupervision(
     val leaderPhone: String = "",
     val clientId: String = "",
     val clientName: String = "",
+    val assignedLeaderUid: String = "",
     val reportDate: String = "",
     val shift: String = "Diurno",
     val assignedOperators: Int = 0,
@@ -312,7 +313,10 @@ data class SalesOpportunity(
     val marginPercent: Double = 30.0,
     val pricingMode: String = "AUTO_MARGIN",
     val linkedQuoteTitle: String = "",
+    val selectedSupplierId: String = "",
     val selectedSupplierName: String = "",
+    val linkedQuoteRequestId: String = "",
+    val linkedQuoteRequestCode: String = "",
     val clientId: String = "",
     val clientRif: String = "",
     val clientLegalName: String = "",
@@ -457,10 +461,28 @@ data class CompanyFixedAsset(
     val acquisitionCostUsd: Double = 0.0,
     val status: String = FixedAssetStatus.OPERATIVO.code,
     val notes: String = "",
+    val vehiclePlate: String = "",
+    val vehicleType: String = "",
+    val vehicleBrand: String = "",
+    val vehicleModel: String = "",
+    val vehicleYear: Int = 0,
+    val vehicleColor: String = "",
+    val defaultDriverName: String = "",
+    val currentOdometerKm: Double = 0.0,
+    val insuranceExpiryDate: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun statusEnum(): FixedAssetStatus = FixedAssetStatus.fromCode(status)
     fun costBs(bcvRate: Double): Double = acquisitionCostUsd * bcvRate.coerceAtLeast(1.0)
+    fun isVehicle(): Boolean =
+        vehiclePlate.isNotBlank() ||
+            category.contains("vehic", ignoreCase = true) ||
+            category.contains("vehíc", ignoreCase = true) ||
+            category.contains("flota", ignoreCase = true)
+    fun vehicleDisplayTitle(): String = listOf(vehicleBrand, vehicleModel, if (vehicleYear > 0) vehicleYear.toString() else "")
+        .filter { it.isNotBlank() }
+        .joinToString(" ")
+        .ifBlank { name }
 }
 

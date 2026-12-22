@@ -150,39 +150,39 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     group: 'Compras, Administración y Contabilidad',
     description: 'Cuentas por Pagar, Facturación Clientes, SENIAT, Contabilidad y Mobiliario',
   },
-  // Departamento 3: Operaciones, EPP y Flota (3 módulos)
+  // Departamento 3: Operaciones y Flota
   {
     id: 'operations',
     label: 'Operaciones, Asistencia y Limpieza',
     shortLabel: 'Operaciones',
     icon: ClipboardCheck,
-    group: 'Operaciones, EPP y Flota',
-    description: 'Líderes contratados, entradas y salidas, y cronograma de limpieza',
-  },
-  {
-    id: 'epp',
-    label: 'Equipos de Protección Personal y Uniformes',
-    shortLabel: 'EPP',
-    icon: HardHat,
-    group: 'Operaciones, EPP y Flota',
-    description: 'Actas LOPCYMAT, filtros anuales y mensuales, y personal',
+    group: 'Operaciones y Flota',
+    description: 'Líderes asignados, inspecciones, entradas/salidas y cronogramas de visitas y limpieza',
   },
   {
     id: 'machinery',
     label: 'Maquinarias y Cronograma',
     shortLabel: 'Maquinaria',
     icon: Wrench,
-    group: 'Operaciones, EPP y Flota',
+    group: 'Operaciones y Flota',
     description: 'Flota completa, técnicos editables, calendario, traslados y retiros',
   },
-  // Departamento 4: Talento Humano, Recepción y Comercial (3 módulos)
+  // Departamento 4: Talento Humano, Nómina, EPP y LOPCYMAT
   {
     id: 'hr',
-    label: 'Nómina y Selección',
-    shortLabel: 'Nómina',
+    label: 'Nómina, EPP y LOPCYMAT',
+    shortLabel: 'Nómina / SSL',
     icon: Users,
-    group: 'Talento Humano, Recepción y Comercial',
-    description: 'Nómina por cliente y archivo de entrevistas',
+    group: 'Talento Humano, Nómina y Comercial',
+    description: 'Nómina por sede, Selección, EPP/Uniformes y Seguridad y Salud Laboral (INPSASEL)',
+  },
+  {
+    id: 'epp',
+    label: 'EPP y Uniformes (Acceso Directo)',
+    shortLabel: 'EPP',
+    icon: HardHat,
+    group: 'Talento Humano, Nómina y Comercial',
+    description: 'Control directo de prendas entregadas, retornos y actas LOPCYMAT',
   },
   {
     id: 'reception',

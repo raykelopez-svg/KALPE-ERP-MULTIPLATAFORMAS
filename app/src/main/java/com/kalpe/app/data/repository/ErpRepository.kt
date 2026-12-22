@@ -791,6 +791,7 @@ class ErpRepository private constructor(
         longitude: Double = 0.0,
         assignedLeaderWorkerId: String = "",
         assignedLeaderName: String = "",
+        assignedLeaderUid: String = "",
         operatorCount: Int = 0,
         utilityCount: Int = 0,
         vacationerCount: Int = 0,
@@ -852,6 +853,7 @@ class ErpRepository private constructor(
                 "dotationSummary" to dotationSummary.trim().take(300),
                 "assignedLeaderWorkerId" to assignedLeaderWorkerId.trim().take(128),
                 "assignedLeaderName" to assignedLeaderName.trim().take(120),
+                "assignedLeaderUid" to assignedLeaderUid.trim().take(128),
                 "operatorCount" to operatorCount.coerceIn(0, 5000),
                 "utilityCount" to utilityCount.coerceIn(0, 5000),
                 "vacationerCount" to vacationerCount.coerceIn(0, 5000),
@@ -1440,6 +1442,141 @@ class ErpRepository private constructor(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateClientAssignedLeader(
+        clientId: String,
+        leaderUid: String,
+        leaderName: String,
+        leaderWorkerId: String = ""
+    ): Result<Unit> {
+        var path = "users/unknown/clients/$clientId"
+        return try {
+            val uid = requireUserId()
+            val ref = userRoot(uid).collection("clients").document(clientId)
+            path = ref.path
+            val updateMap = mutableMapOf<String, Any>(
+                "assignedLeaderUid" to leaderUid.trim().take(128),
+                "assignedLeaderName" to leaderName.trim().take(120),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (leaderWorkerId.isNotBlank()) {
+                updateMap["assignedLeaderWorkerId"] = leaderWorkerId.trim().take(128)
+            }
+            ref.update(updateMap).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteDeliveryNoteGerencia(
+        note: DeliveryNote,
+        reason: String,
+        productsById: Map<String, Product>,
+        actorName: String,
+        actorRole: String,
+        specialInventoryById: Map<String, SpecialServiceInventoryItem> = emptyMap()
+    ): Result<Unit> {
+        var path = "users/unknown/delivery_notes/${note.id}"
+        return try {
+            val uid = requireUserId()
+            val cleanReason = reason.trim().take(240)
+            require(cleanReason.length >= 3) { "Indica un motivo de eliminación (mín. 3 caracteres)." }
+
+            val root = userRoot(uid)
+            val noteRef = root.collection("delivery_notes").document(note.id)
+            path = noteRef.path
+            val ts = FieldValue.serverTimestamp()
+            val isReturn = note.isReturnNote()
+
+            val batch = db.batch()
+
+            // Reverse inventory only if note was still EMITIDA (not already ANULADA)
+            if (!note.voided()) {
+                note.parsedItems().forEach { item ->
+                    if (item.isFromSpecialPool()) {
+                        val sItem = specialInventoryById[item.productId]
+                        if (sItem != null) {
+                            val adjustedAvail = if (isReturn) {
+                                (sItem.availableQuantity - item.quantity).coerceAtLeast(0.0)
+                            } else {
+                                (sItem.availableQuantity + item.quantity).coerceAtMost(sItem.totalQuantity)
+                            }
+                            val nextStatus = if (adjustedAvail > 0.0) SpecialInventoryStatus.DISPONIBLE.code else SpecialInventoryStatus.EN_SERVICIO.code
+                            batch.update(
+                                root.collection("special_service_inventory").document(sItem.id),
+                                mapOf(
+                                    "availableQuantity" to adjustedAvail,
+                                    "conditionStatus" to nextStatus,
+                                    "updatedAt" to ts
+                                )
+                            )
+                        }
+                    } else {
+                        val prod = productsById[item.productId]
+                        if (prod != null) {
+                            val adjustedStock = if (isReturn) {
+                                (prod.currentStock - item.quantity).coerceAtLeast(0.0)
+                            } else {
+                                prod.currentStock + item.quantity
+                            }
+                            batch.update(
+                                root.collection("products").document(prod.id),
+                                mapOf("currentStock" to adjustedStock, "updatedAt" to ts)
+                            )
+                            val movRef = root.collection("kardex").document()
+                            batch.set(movRef, mapOf(
+                                "userId" to uid,
+                                "companyId" to note.companyId,
+                                "productId" to prod.id,
+                                "productSku" to prod.sku,
+                                "productName" to prod.description,
+                                "movementType" to if (isReturn) MovementType.AJUSTE_NEGATIVO.code else MovementType.REVERSO_ANULACION.code,
+                                "documentRef" to "DEL-${note.controlNumber}",
+                                "quantity" to item.quantity,
+                                "unitCostUsd" to item.unitCostUsd,
+                                "resultingStock" to adjustedStock,
+                                "notes" to "Reverso por eliminación Gerencia (${note.controlNumber}): $cleanReason".take(240),
+                                "actorName" to actorName.ifBlank { "Gerencia" }.take(100),
+                                "createdAt" to ts
+                            ))
+                        }
+                    }
+                }
+            }
+
+            // Delete the delivery note document
+            batch.delete(noteRef)
+
+            // Write mandatory audit trail
+            val auditRef = root.collection("audit_logs").document()
+            batch.set(auditRef, mapOf(
+                "userId" to uid,
+                "companyId" to note.companyId,
+                "actorUid" to uid,
+                "actorEmail" to (auth.currentUser?.email ?: ""),
+                "actorName" to actorName.ifBlank { "Gerencia" }.take(100),
+                "actorRole" to actorRole.ifBlank { "GERENCIA" }.take(40),
+                "module" to "NOTAS_ENTREGA",
+                "action" to "ELIMINAR_NOTA_GERENCIA",
+                "entityId" to note.id,
+                "entityLabel" to note.controlNumber.take(120),
+                "details" to "Nota ${note.controlNumber} (${note.clientName}, estado previo: ${note.status}, USD ${String.format(Locale.US, "%.2f", note.totalUsd)}) eliminada por Gerencia. Motivo: $cleanReason".take(450),
+                "createdAt" to ts
+            ))
+
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

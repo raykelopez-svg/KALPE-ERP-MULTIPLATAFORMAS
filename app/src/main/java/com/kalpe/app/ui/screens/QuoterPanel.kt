@@ -911,18 +911,14 @@ fun QuoterPanel(
 
     if (showSendToSalesDialog && draftLines.isNotEmpty()) {
         var targetClient by remember { mutableStateOf("") }
-        var marginText by remember { mutableStateOf("30") }
-        val parsedMargin = marginText.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 500.0) ?: 30.0
         val baseCostUsd = draftLines.sumOf { it.unitBasePriceUsd * it.realQuantity }
-        val projectedSaleUsd = baseCostUsd * (1.0 + parsedMargin / 100.0)
-        val projectedProfitUsd = projectedSaleUsd - baseCostUsd
         AlertDialog(
             onDismissRequest = { showSendToSalesDialog = false },
-            title = { Text("Enviar Cotización a Ventas") },
+            title = { Text("Enviar Costos Cotizados a Ventas") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Creará una propuesta en Ventas con ${draftLines.size} ítem(s) vinculados al costo real de Compras para calcular tu margen comercial.",
+                        "Enviará ${draftLines.size} ítem(s) con sus costos reales y proveedor de referencia al módulo de Ventas. El margen y precio final al cliente se definen exclusivamente en Ventas sin alterar los precios de Compras.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
@@ -934,39 +930,22 @@ fun QuoterPanel(
                             .fillMaxWidth()
                             .testTag("send_to_sales_client_input")
                     )
-                    OutlinedTextField(
-                        value = marginText,
-                        onValueChange = { marginText = it },
-                        label = { Text("Margen de Ganancia Inicial (%)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("15", "25", "35", "50").forEach { pct ->
-                            FilterChip(
-                                selected = marginText == pct,
-                                onClick = { marginText = pct },
-                                label = { Text("$pct%") }
-                            )
-                        }
-                    }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = kalpeColors.successContainer.copy(alpha = 0.55f),
+                        color = kalpeColors.slateContainer.copy(alpha = 0.55f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Costo Base Compras: ${formatUsd(baseCostUsd)}", style = MaterialTheme.typography.labelSmall)
                             Text(
-                                "Precio Venta Sugerido: ${formatUsd(projectedSaleUsd)} (${formatBs(projectedSaleUsd, bcv)})",
+                                "Costo Base Referencial Compras: ${formatUsd(baseCostUsd)} (${formatBs(baseCostUsd, bcv)})",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = kalpeColors.success
+                                color = kalpeColors.navy
                             )
                             Text(
-                                "Ganancia Proyectada: +${formatUsd(projectedProfitUsd)} (${String.format(Locale.US, "%.1f", parsedMargin)}%)",
+                                "Solo costos de proveedor (sin precio de venta).",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = kalpeColors.success
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -975,12 +954,12 @@ fun QuoterPanel(
             confirmButton = {
                 Button(
                     onClick = {
-                        onSendToSales(targetClient.trim(), parsedMargin, batchTitle.ifBlank { batchMode.label })
+                        onSendToSales(targetClient.trim(), 0.0, batchTitle.ifBlank { batchMode.label })
                         showSendToSalesDialog = false
                     },
                     enabled = targetClient.trim().length >= 2,
                     modifier = Modifier.testTag("confirm_send_to_sales_button")
-                ) { Text("Enviar a Ventas") }
+                ) { Text("Enviar Costos a Ventas") }
             },
             dismissButton = { TextButton(onClick = { showSendToSalesDialog = false }) { Text("Cancelar") } }
         )

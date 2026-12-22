@@ -7,10 +7,12 @@ import {
   CheckCircle2,
   Download,
   Edit3,
+  HardHat,
   Layers,
   PackageCheck,
   Plus,
   Printer,
+  ShieldCheck,
   Trash2,
   UserPlus,
   Wallet,
@@ -54,6 +56,8 @@ import {
   inputCls,
 } from '../UiPrimitives';
 import { UniversalExportModal } from '../tools/UniversalExportModal';
+import { EppModule } from './EppModule';
+import { SslLopcymatTab } from './SslLopcymatTab';
 
 interface Props {
   db: Firestore;
@@ -62,6 +66,7 @@ interface Props {
   snapshot: ErpSnapshot;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
   onOpenImport?: (entity: ImportEntityType) => void;
+  initialTab?: 'payroll' | 'recruitment' | 'epp' | 'ssl';
 }
 
 const CANDIDATE_STAGES: RecruitmentCandidate['stage'][] = [
@@ -76,14 +81,16 @@ const CANDIDATE_STAGES: RecruitmentCandidate['stage'][] = [
   'DESCARTADO',
 ];
 
-export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }) => {
+export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify, onOpenImport, initialTab }) => {
   const company = snapshot.activeCompany;
   const cid = company?.id || '';
   const wsId = snapshot.workspace?.id || '';
   const bcvRate = snapshot.settings?.bcvRate || 45;
 
-  // 1:1 APK Parity: RRHH owns ONLY 2 tabs (Nómina y Selección). Personal belongs strictly to EPPModule.
-  const [tab, setTab] = useState<'payroll' | 'recruitment'>('payroll');
+  const [tab, setTab] = useState<'payroll' | 'recruitment' | 'epp' | 'ssl'>(initialTab || 'payroll');
+  React.useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
   const [search, setSearch] = useState('');
   const [subFilter, setSubFilter] = useState('TODOS');
   const [candArchiveMode, setCandArchiveMode] = useState<'ACTIVE' | 'ARCHIVE'>('ACTIVE');
@@ -562,47 +569,54 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
     }
   };
 
+  const companyEppCount = useMemo(() => snapshot.eppRecords.filter((e) => e.companyId === cid).length, [snapshot.eppRecords, cid]);
+  const companySslCount = useMemo(() => snapshot.sslRecords.filter((s) => s.companyId === cid).length, [snapshot.sslRecords, cid]);
+
   return (
     <div className="space-y-4">
       <SectionHeader
-        title="RRHH, Nómina y Selección"
-        subtitle={`Gestión de nómina integral por sede, prestaciones, liquidaciones y reclutamiento de ${company?.name || ''}`}
+        title="Nómina, Selección, EPP y Seguridad Laboral (LOPCYMAT)"
+        subtitle={`Nómina integral por sede, reclutamiento, control de EPP/uniformes y departamento SSL (INPSASEL) de ${company?.name || ''}`}
         actions={
-          <>
-            {tab === 'payroll' && (
+          (tab === 'payroll' || tab === 'recruitment') ? (
+            <>
+              {tab === 'payroll' && (
+                <button
+                  type="button"
+                  onClick={() => setBatchPayModal(true)}
+                  className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+                >
+                  <Layers className="h-3.5 w-3.5" /> Nómina en Lote
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setBatchPayModal(true)}
-                className="flex items-center gap-1.5 rounded-xl border border-kalpe-primary/60 bg-kalpe-surface px-3 py-2 text-xs font-bold text-kalpe-primary"
+                onClick={() => setExportOpen(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
               >
-                <Layers className="h-3.5 w-3.5" /> Nómina en Lote
+                <Download className="h-3.5 w-3.5" /> Exportar
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setExportOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surface px-3 py-2 text-xs font-bold"
-            >
-              <Download className="h-3.5 w-3.5" /> Exportar
-            </button>
-            <button
-              type="button"
-              data-tour-id="hr_add_fab"
-              onClick={() => (tab === 'payroll' ? openPayForm() : openCandForm())}
-              className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
-            >
-              <Plus className="h-3.5 w-3.5" /> {tab === 'payroll' ? 'Nuevo Recibo' : 'Nuevo Candidato'}
-            </button>
-          </>
+              <button
+                type="button"
+                data-tour-id="hr_add_fab"
+                onClick={() => (tab === 'payroll' ? openPayForm() : openCandForm())}
+                className="flex items-center gap-1.5 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
+              >
+                <Plus className="h-3.5 w-3.5" /> {tab === 'payroll' ? 'Nuevo Recibo' : 'Nuevo Candidato'}
+              </button>
+            </>
+          ) : undefined
         }
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile label="Nómina Activa" value={formatUsd(totalPayrollUsd)} helper={`${companyPayroll.filter((p) => p.status !== 'ANULADA').length} recibos · ${formatBs(totalPayrollUsd, bcvRate)}`} tone="primary" onClick={() => setTab('payroll')} />
-        <StatTile label="Nómina Pagada" value={formatUsd(paidPayrollUsd)} helper={formatBs(paidPayrollUsd, bcvRate)} tone="emerald" onClick={() => setTab('payroll')} />
-        <StatTile label="En Selección" value={String(companyCands.length)} helper={`${readyToHireCount} seleccionados listos`} onClick={() => setTab('recruitment')} />
-        <StatTile label="Contratados" value={String(hiredCount)} helper="Incorporados a Personal y EPP" onClick={() => setTab('recruitment')} />
-      </div>
+      {(tab === 'payroll' || tab === 'recruitment') && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <StatTile label="Nómina Activa" value={formatUsd(totalPayrollUsd)} helper={`${companyPayroll.filter((p) => p.status !== 'ANULADA').length} recibos · ${formatBs(totalPayrollUsd, bcvRate)}`} tone="primary" onClick={() => setTab('payroll')} />
+          <StatTile label="Nómina Pagada" value={formatUsd(paidPayrollUsd)} helper={formatBs(paidPayrollUsd, bcvRate)} tone="emerald" onClick={() => setTab('payroll')} />
+          <StatTile label="En Selección" value={String(companyCands.length)} helper={`${readyToHireCount} seleccionados listos`} onClick={() => setTab('recruitment')} />
+          <StatTile label="EPP y LOPCYMAT" value={`${companyEppCount} / ${companySslCount}`} helper={`${hiredCount} contratados · Click para SSL`} onClick={() => setTab('ssl')} />
+        </div>
+      )}
 
       <div data-tour-id="hr_tabs_bar">
         <TabPills
@@ -615,47 +629,74 @@ export const HrModule: React.FC<Props> = ({ db, user, role, snapshot, onNotify }
           tabs={[
             { id: 'payroll', label: 'Nómina y Liquidaciones', count: companyPayroll.length, icon: <Wallet className="h-3.5 w-3.5" /> },
             { id: 'recruitment', label: 'Selección y Reclutamiento', count: companyCands.length, icon: <UserPlus className="h-3.5 w-3.5" /> },
+            { id: 'epp', label: 'EPP y Uniformes', count: companyEppCount, icon: <HardHat className="h-3.5 w-3.5" /> },
+            { id: 'ssl', label: 'Seguridad y Salud Laboral (LOPCYMAT)', count: companySslCount, icon: <ShieldCheck className="h-3.5 w-3.5" /> },
           ]}
         />
       </div>
 
-      <SearchFilterBar
-        search={search}
-        onSearchChange={setSearch}
-        placeholder={tab === 'payroll' ? 'Buscar trabajador, cédula, sede, periodo...' : 'Buscar candidato, cédula, cargo, sede...'}
-        resultCount={tab === 'payroll' ? filteredPayroll.length : filteredCands.length}
-      >
-        {tab === 'payroll' ? (
-          <select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-            <option value="TODOS">Estado: Todos</option>
-            <option value="BORRADOR">Borrador</option>
-            <option value="APROBADA">Aprobada</option>
-            <option value="PAGADA">Pagada</option>
-            <option value="ANULADA">Anulada</option>
-          </select>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => { setCandArchiveMode('ACTIVE'); setSubFilter('TODOS'); }}
-              className={`rounded-xl px-2.5 py-2 text-xs font-bold ${candArchiveMode === 'ACTIVE' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted'}`}
-            >
-              En Proceso ({activeCandCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => { setCandArchiveMode('ARCHIVE'); setSubFilter('TODOS'); }}
-              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold ${candArchiveMode === 'ARCHIVE' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted'}`}
-            >
-              <Archive className="h-3.5 w-3.5" /> Archivo / Descartados ({archivedCandCount})
-            </button>
+      {tab === 'epp' && (
+        <EppModule
+          db={db}
+          user={user}
+          role={role}
+          snapshot={snapshot}
+          onNotify={onNotify}
+          onOpenImport={onOpenImport}
+          embedded
+        />
+      )}
+
+      {tab === 'ssl' && (
+        <SslLopcymatTab
+          db={db}
+          user={user}
+          role={role}
+          snapshot={snapshot}
+          onNotify={onNotify}
+          onOpenEppDelivery={() => setTab('epp')}
+        />
+      )}
+
+      {(tab === 'payroll' || tab === 'recruitment') && (
+        <SearchFilterBar
+          search={search}
+          onSearchChange={setSearch}
+          placeholder={tab === 'payroll' ? 'Buscar trabajador, cédula, sede, periodo...' : 'Buscar candidato, cédula, cargo, sede...'}
+          resultCount={tab === 'payroll' ? filteredPayroll.length : filteredCands.length}
+        >
+          {tab === 'payroll' ? (
             <select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
-              <option value="TODOS">Todas las etapas</option>
-              {CANDIDATE_STAGES.map((st) => <option key={st} value={st}>{st}</option>)}
+              <option value="TODOS">Estado: Todos</option>
+              <option value="BORRADOR">Borrador</option>
+              <option value="APROBADA">Aprobada</option>
+              <option value="PAGADA">Pagada</option>
+              <option value="ANULADA">Anulada</option>
             </select>
-          </div>
-        )}
-      </SearchFilterBar>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => { setCandArchiveMode('ACTIVE'); setSubFilter('TODOS'); }}
+                className={`rounded-xl px-2.5 py-2 text-xs font-bold ${candArchiveMode === 'ACTIVE' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted'}`}
+              >
+                En Proceso ({activeCandCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => { setCandArchiveMode('ARCHIVE'); setSubFilter('TODOS'); }}
+                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold ${candArchiveMode === 'ARCHIVE' ? 'bg-kalpe-primary text-kalpe-primaryInk' : 'border border-kalpe-border bg-kalpe-surfaceAlt text-kalpe-inkMuted'}`}
+              >
+                <Archive className="h-3.5 w-3.5" /> Archivo / Descartados ({archivedCandCount})
+              </button>
+              <select value={subFilter} onChange={(e) => setSubFilter(e.target.value)} className="rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt px-2.5 py-2 text-xs">
+                <option value="TODOS">Todas las etapas</option>
+                {CANDIDATE_STAGES.map((st) => <option key={st} value={st}>{st}</option>)}
+              </select>
+            </div>
+          )}
+        </SearchFilterBar>
+      )}
 
       {tab === 'payroll' && (
         filteredPayroll.length === 0 ? (

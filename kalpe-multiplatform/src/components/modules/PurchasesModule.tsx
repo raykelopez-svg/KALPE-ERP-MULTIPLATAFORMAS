@@ -35,6 +35,9 @@ import type {
   PurchaseRequest,
   QuoteDraftDocument,
   QuoteDraftItemPayload,
+  SalesQuoteRequest,
+  SalesQuoteRequestItem,
+  SalesQuoteSupplierOffer,
 } from '../../lib/types';
 import {
   createGenericWorkspaceRecord,
@@ -44,8 +47,10 @@ import {
   decidePurchaseRequest,
   deletePurchaseRequest,
   deleteQuoteDraft,
+  deleteSalesQuoteRequest,
   receivePurchaseRequest,
   saveQuoteDraft,
+  saveSalesQuoteRequest,
   sendPurchaseRequestToMarket,
   updatePurchaseRequestGerencia,
   updatePurchaseRequestPaymentRefund,
@@ -98,11 +103,19 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const wsId = snapshot.workspace?.id || '';
   const bcvRate = snapshot.settings?.bcvRate || 45;
 
-  const [tab, setTab] = useState<'requests' | 'quote_drafts'>('requests');
+  const roleCaps = useMemo(() => getRoleCapabilities(snapshot.workspace, user.uid, role), [snapshot.workspace, user.uid, role]);
+
+  const [tab, setTab] = useState<'requests' | 'quote_drafts' | 'sales_requests'>('requests');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('TODOS');
   const [urgencyFilter, setUrgencyFilter] = useState('TODOS');
   const [busy, setBusy] = useState(false);
+
+  // Sales Quote Request response modal (Purchases quotes uncoded items for Sales)
+  const [activeSalesReq, setActiveSalesReq] = useState<SalesQuoteRequest | null>(null);
+  const [srItems, setSrItems] = useState<SalesQuoteRequestItem[]>([]);
+  const [srPurchasesNotes, setSrPurchasesNotes] = useState('');
+  const [deleteSalesReqTarget, setDeleteSalesReqTarget] = useState<SalesQuoteRequest | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [detailReq, setDetailReq] = useState<PurchaseRequest | null>(null);
@@ -168,6 +181,10 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const companyProducts = useMemo(() => snapshot.products.filter((p) => p.companyId === cid), [snapshot.products, cid]);
   const companyRequests = useMemo(() => snapshot.purchaseRequests.filter((r) => r.companyId === cid), [snapshot.purchaseRequests, cid]);
   const companyDrafts = useMemo(() => snapshot.quoteDrafts.filter((d) => d.companyId === cid), [snapshot.quoteDrafts, cid]);
+  const companySalesQuoteReqs = useMemo(
+    () => (snapshot.salesQuoteRequests || []).filter((q) => q.companyId === cid),
+    [snapshot.salesQuoteRequests, cid]
+  );
 
   // All quotable SKUs: Active company catalog + cross-company group catalog + price-list-only SKUs
   const allQuotableProducts = useMemo(() => {
@@ -507,25 +524,29 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     if (!wsId || !cid || draft.items.length === 0) return;
     setBusy(true);
     try {
-      const margin = 30;
       const quotedItems = draft.items.map((it) => ({
         sku: it.sku,
         description: it.description,
         uom: it.uom,
         quantity: it.quantity,
         unitCostUsd: it.unitBasePriceUsd,
-        saleUnitUsd: Number((it.unitBasePriceUsd * (1 + margin / 100)).toFixed(2)),
+        saleUnitUsd: it.unitBasePriceUsd,
+        marginPercent: 0,
+        manualOverride: false,
+        selectedSupplierId: it.selectedSupplierId || '',
+        selectedSupplierName: it.selectedSupplierName || 'Por definir',
       }));
-      const estimatedAmountUsd = Number(
-        quotedItems.reduce((s, i) => s + i.quantity * i.saleUnitUsd, 0).toFixed(2)
+      const baseCostTotal = Number(
+        quotedItems.reduce((s, i) => s + i.quantity * i.unitCostUsd, 0).toFixed(2)
       );
+      const primarySupplier = draft.items.find((i) => i.selectedSupplierId);
       const proposalCode = `VENT-${draft.quoteCode}`;
       await createGenericWorkspaceRecord(db, wsId, 'sales_opportunities', 'opp', {
         userId: user.uid,
         companyId: cid,
         proposalCode,
         clientId: '',
-        clientName: 'Cliente por asignar (Desde Cotizador)',
+        clientName: 'Cliente por asignar (Ref. Compras)',
         clientRif: '',
         clientLegalName: '',
         clientAddress: '',
@@ -537,20 +558,97 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         contactPhone: '',
         opportunityType: 'VENTA_PRODUCTOS',
         stage: 'COTIZADO',
-        estimatedAmountUsd,
+        estimatedAmountUsd: baseCostTotal,
         monthlyRecurringUsd: 0,
         probabilityPercent: 60,
         expectedCloseDate: todayIso(),
-        scopeDescription: `Propuesta generada desde Compras (${draft.quoteCode}): ${draft.title}`,
+        scopeDescription: `Referencia de costos desde Compras (${draft.quoteCode}): ${draft.title}`,
         costBaseUsd: draft.subtotalUsd,
-        marginPercent: margin,
-        pricingMode: 'AUTO_MARGIN',
+        marginPercent: 0,
+        pricingMode: 'MANUAL_VENTAS',
+        selectedSupplierId: primarySupplier?.selectedSupplierId || '',
+        selectedSupplierName: primarySupplier?.selectedSupplierName || '',
         quotedItems,
-        notes: draft.observation || `Origen: ${draft.quoteCode}`,
+        notes: draft.observation || `Origen Compras: ${draft.quoteCode} (Ventas define margen/precio final)`,
       });
-      onNotify(`Propuesta ${proposalCode} enviada al módulo de Ventas (margen sugerido 30%).`);
+      onNotify(`Referencia de costos ${proposalCode} enviada a Ventas (sin alterar precios de compra).`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error enviando a Ventas', 'error');
+      onNotify(formatFirestoreError(err, 'Error enviando a Ventas'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openSalesReqModal = (req: SalesQuoteRequest) => {
+    setActiveSalesReq(req);
+    setSrItems((req.items || []).map((it) => ({ ...it, offers: [...(it.offers || [])] })));
+    setSrPurchasesNotes(req.purchasesNotes || '');
+  };
+
+  const addOfferToSalesReqItem = (idx: number) => {
+    const firstSup = snapshot.suppliers[0];
+    setSrItems((prev) =>
+      prev.map((it, i) =>
+        i === idx
+          ? {
+              ...it,
+              offers: [
+                ...(it.offers || []),
+                {
+                  supplierId: firstSup?.id || '',
+                  supplierName: firstSup?.name || '',
+                  unitCostUsd: 0,
+                  includesIva: false,
+                  deliveryDays: 2,
+                  notes: '',
+                },
+              ],
+            }
+          : it
+      )
+    );
+  };
+
+  const updateOfferInSalesReqItem = (itemIdx: number, offerIdx: number, patch: Partial<SalesQuoteSupplierOffer>) => {
+    setSrItems((prev) =>
+      prev.map((it, i) =>
+        i === itemIdx
+          ? {
+              ...it,
+              offers: (it.offers || []).map((of, oi) => (oi === offerIdx ? { ...of, ...patch } : of)),
+            }
+          : it
+      )
+    );
+  };
+
+  const removeOfferInSalesReqItem = (itemIdx: number, offerIdx: number) => {
+    setSrItems((prev) =>
+      prev.map((it, i) =>
+        i === itemIdx ? { ...it, offers: (it.offers || []).filter((_, oi) => oi !== offerIdx) } : it
+      )
+    );
+  };
+
+  const submitSalesQuoteResponse = async (nextStatus: 'EN_COTIZACION' | 'COTIZADO_PARA_VENTAS') => {
+    if (!activeSalesReq || !wsId || !cid) return;
+    setBusy(true);
+    try {
+      await saveSalesQuoteRequest(db, wsId, user, cid, {
+        ...activeSalesReq,
+        status: nextStatus,
+        items: srItems,
+        purchasesNotes: srPurchasesNotes,
+        respondedByName: user.displayName || user.email || 'Compras',
+      });
+      onNotify(
+        nextStatus === 'COTIZADO_PARA_VENTAS'
+          ? `Cotización ${activeSalesReq.requestCode} devuelta a Ventas con precios de proveedores.`
+          : `Avance de ${activeSalesReq.requestCode} guardado.`
+      );
+      setActiveSalesReq(null);
+    } catch (err) {
+      onNotify(formatFirestoreError(err, 'Error guardando respuesta a Ventas'), 'error');
     } finally {
       setBusy(false);
     }
@@ -754,7 +852,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       await decidePurchaseRequest(db, wsId, user, role, req, decision, decision === 'APROBADA' ? 'Aprobada desde escritorio' : 'Rechazada por Gerencia');
       onNotify(`OC ${req.requestCode} marcada como ${decision}.`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error actualizando OC', 'error');
+      onNotify(formatFirestoreError(err, 'Error actualizando OC'), 'error');
     } finally {
       setBusy(false);
     }
@@ -839,6 +937,11 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
           tabs={[
             { id: 'requests', label: 'Órdenes de Compra (OC)', count: companyRequests.length },
             { id: 'quote_drafts', label: 'Cotizador y Borradores', count: companyDrafts.length },
+            {
+              id: 'sales_requests',
+              label: 'Solicitudes de Ventas',
+              count: companySalesQuoteReqs.filter((q) => q.status === 'PENDIENTE_COMPRAS' || q.status === 'EN_COTIZACION').length || companySalesQuoteReqs.length,
+            },
           ]}
         />
         <span className="inline-flex items-center gap-1.5 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/60 px-3 py-1.5 text-[11px] text-kalpe-inkMuted">
@@ -939,7 +1042,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     </button>
                   )}
                   <button type="button" onClick={() => printPurchaseOrderDocument(r, company, bcvRate, snapshot.noteTemplates)} className="rounded-lg border border-kalpe-border p-2" title="Imprimir OC"><Printer className="h-3.5 w-3.5" /></button>
-                  {r.status === 'PENDIENTE' && (
+                  {r.status === 'PENDIENTE' && roleCaps.canApprovePurchases && (
                     <>
                       <button type="button" disabled={busy} onClick={() => void handleDecide(r, 'APROBADA')} className="flex items-center gap-1 rounded-lg bg-kalpe-emerald px-2.5 py-1.5 text-[11px] font-bold text-white"><CheckCircle2 className="h-3.5 w-3.5" /> Aprobar</button>
                       <button type="button" disabled={busy} onClick={() => void handleDecide(r, 'RECHAZADA')} className="flex items-center gap-1 rounded-lg bg-kalpe-crimson px-2.5 py-1.5 text-[11px] font-bold text-white"><XCircle className="h-3.5 w-3.5" /> Rechazar</button>
@@ -948,7 +1051,9 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   {r.status === 'APROBADA' && (
                     <button type="button" disabled={busy} onClick={() => void handleReceive(r)} className="flex items-center gap-1 rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk"><PackageCheck className="h-3.5 w-3.5" /> Recibir Stock</button>
                   )}
-                  <button type="button" onClick={() => setDeleteTarget(r)} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
+                  {roleCaps.canDeletePurchaseRequest(r.status) && (
+                    <button type="button" onClick={() => setDeleteTarget(r)} className="rounded-lg border border-kalpe-crimson/40 p-2 text-kalpe-crimson" title="Eliminar"><Trash2 className="h-3.5 w-3.5" /></button>
+                  )}
                 </div>
               </div>
             );})}
@@ -1063,6 +1168,83 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 </div>
               </div>
             ))}
+          </div>
+        )
+      )}
+
+      {/* TAB 3: SOLICITUDES DE COTIZACION DESDE VENTAS (ITEMS NO CODIFICADOS) */}
+      {tab === 'sales_requests' && (
+        companySalesQuoteReqs.length === 0 ? (
+          <EmptyState
+            title="Sin solicitudes de cotización desde Ventas"
+            subtitle="Cuando Ventas agregue ítems no codificados a una propuesta y solicite cotización, aparecerán aquí para buscar proveedores y devolver precios de compra (sin alterar el catálogo maestro ni sugerir precios de venta)."
+          />
+        ) : (
+          <div className="space-y-2.5">
+            {companySalesQuoteReqs
+              .filter((sq) => {
+                const q = normalizeSearch(search);
+                return !q || normalizeSearch(`${sq.requestCode} ${sq.clientName} ${sq.salesProposalCode || ''} ${sq.requestedByName}`).includes(q);
+              })
+              .map((sq) => (
+                <div key={sq.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+                  <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-kalpe-primary">{sq.requestCode}</span>
+                        <StatusBadge
+                          label={sq.status.replace(/_/g, ' ')}
+                          tone={
+                            sq.status === 'COTIZADO_PARA_VENTAS' || sq.status === 'APLICADO_EN_VENTAS'
+                              ? 'emerald'
+                              : sq.status === 'CANCELADA'
+                              ? 'crimson'
+                              : 'amber'
+                          }
+                        />
+                        {sq.salesProposalCode && <StatusBadge label={`Propuesta ${sq.salesProposalCode}`} tone="primary" />}
+                      </div>
+                      <div className="text-sm font-bold">{sq.clientName}</div>
+                      <div className="text-[11px] text-kalpe-inkMuted">
+                        Solicitado por: <strong>{sq.requestedByName}</strong> · {(sq.items || []).length} ítem(s) por cotizar (sin codificar en almacén)
+                      </div>
+                      {sq.notes && <div className="text-[11px] text-kalpe-inkMuted">Nota Ventas: {sq.notes}</div>}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openSalesReqModal(sq)}
+                        className="flex items-center gap-1 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk"
+                      >
+                        <Tag className="h-3.5 w-3.5" /> Cotizar Proveedores
+                      </button>
+                      {roleCaps.isAdminOrGerencia && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteSalesReqTarget(sq)}
+                          className="rounded-xl border border-kalpe-crimson/40 p-2 text-kalpe-crimson"
+                          title="Eliminar solicitud"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {(sq.items || []).map((it, idx) => (
+                      <div key={it.tempId || idx} className="rounded-xl border border-kalpe-border/70 bg-kalpe-surfaceAlt/40 p-2.5">
+                        <div className="font-bold">{it.description} <span className="font-mono text-kalpe-primary">({formatQty(it.quantity)} {it.uom})</span></div>
+                        {it.specs && <div className="text-[11px] text-kalpe-inkMuted">Espec.: {it.specs}</div>}
+                        <div className="mt-1 text-[10px] font-semibold text-kalpe-emerald">
+                          {(it.offers || []).length > 0
+                            ? `${it.offers.length} oferta(s) de proveedor registradas — Mejor costo: ${formatUsd(Math.min(...it.offers.map((o) => o.unitCostUsd || 0)))}`
+                            : 'Pendiente de cotizar con proveedores'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
           </div>
         )
       )}
@@ -1638,7 +1820,154 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
               onNotify('Cotización eliminada.');
               setDeleteDraftTarget(null);
             })
-            .catch((err) => onNotify(err.message, 'error'))
+            .catch((err) => onNotify(formatFirestoreError(err), 'error'))
+            .finally(() => setBusy(false));
+        }}
+      />
+
+      <ModalDialog
+        open={Boolean(activeSalesReq)}
+        title={`Cotizar Solicitud de Ventas — ${activeSalesReq?.requestCode || ''}`}
+        subtitle={`Cliente: ${activeSalesReq?.clientName || ''} · Registra únicamente costos de compra por proveedor (sin codificar en almacén ni sugerir precio de venta)`}
+        size="xl"
+        onClose={() => setActiveSalesReq(null)}
+      >
+        {activeSalesReq && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl border border-kalpe-primary/30 bg-kalpe-primary-soft/20 p-3 text-[11px]">
+              <strong>Regla de Compras ↔ Ventas:</strong> Aquí ingresas las opciones de proveedores y su costo real de compra. Ventas recibirá estas cotizaciones para elegir proveedor y fijar su propio margen/precio comercial interno sin alterar el maestro de precios.
+            </div>
+            <div className="space-y-3">
+              {srItems.map((it, idx) => (
+                <div key={it.tempId || idx} className="space-y-2 rounded-xl border border-kalpe-border bg-kalpe-surfaceAlt/40 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-bold">{it.description}</div>
+                      <div className="text-[11px] text-kalpe-inkMuted">
+                        Cantidad: <strong>{formatQty(it.quantity)} {it.uom}</strong> · Especificaciones: {it.specs || 'Sin especificaciones adicionales'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => addOfferToSalesReqItem(idx)}
+                      className="flex items-center gap-1 rounded-lg border border-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primary hover:bg-kalpe-primary/10"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Agregar Oferta Proveedor
+                    </button>
+                  </div>
+                  {(it.offers || []).length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-kalpe-border p-2.5 text-center text-[11px] text-kalpe-inkMuted">
+                      Sin ofertas aún. Pulsa «Agregar Oferta Proveedor» para cargar cotizaciones comparativas.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {it.offers.map((of, oi) => (
+                        <div key={oi} className="grid gap-2 rounded-lg border border-kalpe-border bg-kalpe-surface p-2.5 sm:grid-cols-12 sm:items-center">
+                          <div className="sm:col-span-4">
+                            <select
+                              value={of.supplierId}
+                              onChange={(e) => {
+                                const sup = snapshot.suppliers.find((s) => s.id === e.target.value);
+                                updateOfferInSalesReqItem(idx, oi, {
+                                  supplierId: e.target.value,
+                                  supplierName: sup ? sup.name : of.supplierName,
+                                });
+                              }}
+                              className={inputCls}
+                            >
+                              <option value="">-- Proveedor externo / manual --</option>
+                              {snapshot.suppliers.map((s) => (
+                                <option key={s.id} value={s.id}>{s.name}</option>
+                              ))}
+                            </select>
+                            {!of.supplierId && (
+                              <input
+                                value={of.supplierName}
+                                onChange={(e) => updateOfferInSalesReqItem(idx, oi, { supplierName: e.target.value })}
+                                placeholder="Nombre proveedor manual..."
+                                className={`${inputCls} mt-1`}
+                              />
+                            )}
+                          </div>
+                          <div className="sm:col-span-2">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={of.unitCostUsd}
+                              onChange={(e) => updateOfferInSalesReqItem(idx, oi, { unitCostUsd: parseFloat(e.target.value) || 0 })}
+                              placeholder="Costo USD"
+                              className={`${inputCls} font-mono text-right`}
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="flex items-center gap-1.5 text-[11px]">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(of.includesIva)}
+                                onChange={(e) => updateOfferInSalesReqItem(idx, oi, { includesIva: e.target.checked })}
+                              />
+                              Incl. IVA
+                            </label>
+                          </div>
+                          <div className="sm:col-span-3">
+                            <input
+                              value={of.notes || ''}
+                              onChange={(e) => updateOfferInSalesReqItem(idx, oi, { notes: e.target.value })}
+                              placeholder="Entrega / garantía / nota"
+                              className={inputCls}
+                            />
+                          </div>
+                          <div className="flex justify-end sm:col-span-1">
+                            <button type="button" onClick={() => removeOfferInSalesReqItem(idx, oi)} className="rounded-lg p-1.5 text-kalpe-crimson hover:bg-kalpe-crimson/10">
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+            <Field label="Observaciones de Compras para Ventas">
+              <textarea
+                rows={2}
+                value={srPurchasesNotes}
+                onChange={(e) => setSrPurchasesNotes(e.target.value)}
+                placeholder="Condiciones de entrega, validez de precios, disponibilidad en proveedores..."
+                className={inputCls}
+              />
+            </Field>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setActiveSalesReq(null)} className="rounded-xl border border-kalpe-border px-4 py-2 font-semibold">Cancelar</button>
+              <button type="button" disabled={busy} onClick={() => void submitSalesQuoteResponse('EN_COTIZACION')} className="rounded-xl border border-kalpe-primary px-4 py-2 font-bold text-kalpe-primary">
+                Guardar Avance
+              </button>
+              <button type="button" disabled={busy} onClick={() => void submitSalesQuoteResponse('COTIZADO_PARA_VENTAS')} className="rounded-xl bg-kalpe-emerald px-4 py-2 font-bold text-white">
+                Devolver Cotización a Ventas
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalDialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteSalesReqTarget)}
+        title={`Eliminar ${deleteSalesReqTarget?.requestCode || ''}`}
+        message="Esta acción eliminará la solicitud de cotización de Ventas."
+        danger
+        busy={busy}
+        onCancel={() => setDeleteSalesReqTarget(null)}
+        onConfirm={() => {
+          if (!deleteSalesReqTarget) return;
+          setBusy(true);
+          void deleteSalesQuoteRequest(db, wsId, deleteSalesReqTarget.id)
+            .then(() => {
+              onNotify('Solicitud eliminada.');
+              setDeleteSalesReqTarget(null);
+            })
+            .catch((err) => onNotify(formatFirestoreError(err), 'error'))
             .finally(() => setBusy(false));
         }}
       />

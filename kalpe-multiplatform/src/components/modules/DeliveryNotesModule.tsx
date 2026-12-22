@@ -27,6 +27,7 @@ import type {
 import {
   closeSpecialServiceWithReconciliation,
   createGenericWorkspaceRecord,
+  deleteDeliveryNoteGerencia,
   deleteGenericWorkspaceRecord,
   issueDeliveryNote,
   logAudit,
@@ -45,7 +46,7 @@ import {
   printDeliveryNoteDocument,
   todayIso,
 } from '../../lib/formatters';
-import { formatFirestoreError } from '../../lib/permissions';
+import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
   ConfirmDialog,
   EmptyState,
@@ -82,11 +83,15 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
   const [scopeFilter, setScopeFilter] = useState<string>('TODOS');
   const [dispatchFilter, setDispatchFilter] = useState<string>('TODOS');
 
+  const roleCaps = useMemo(() => getRoleCapabilities(snapshot.workspace, user.uid, role), [snapshot.workspace, user.uid, role]);
+
   const [createOpen, setCreateOpen] = useState(false);
   const [detailNote, setDetailNote] = useState<DeliveryNote | null>(null);
   const [editNote, setEditNote] = useState<DeliveryNote | null>(null);
   const [voidTarget, setVoidTarget] = useState<DeliveryNote | null>(null);
   const [voidReason, setVoidReason] = useState('');
+  const [deleteNoteTarget, setDeleteNoteTarget] = useState<DeliveryNote | null>(null);
+  const [deleteNoteReason, setDeleteNoteReason] = useState('');
   const [qrNote, setQrNote] = useState<DeliveryNote | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -367,7 +372,36 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
       setVoidTarget(null);
       setVoidReason('');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error anulando nota', 'error');
+      onNotify(formatFirestoreError(err, 'Error anulando nota'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmDeleteNoteGerencia = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteNoteTarget || !wsId) return;
+    setBusy(true);
+    try {
+      const wasIssued = deleteNoteTarget.status === 'EMITIDA';
+      await deleteDeliveryNoteGerencia(
+        db,
+        wsId,
+        user,
+        role,
+        deleteNoteTarget,
+        companyProducts,
+        deleteNoteReason || 'Eliminada por Gerencia'
+      );
+      onNotify(
+        wasIssued
+          ? `Nota ${deleteNoteTarget.controlNumber} eliminada y stock revertido en Kardex (respaldo en Auditoría).`
+          : `Nota ${deleteNoteTarget.controlNumber} eliminada permanentemente (respaldo en Auditoría).`
+      );
+      setDeleteNoteTarget(null);
+      setDeleteNoteReason('');
+    } catch (err) {
+      onNotify(formatFirestoreError(err, 'Error eliminando nota'), 'error');
     } finally {
       setBusy(false);
     }
@@ -656,8 +690,18 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
                         <button type="button" onClick={() => openEditDispatch(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="Estado despacho"><Edit3 className="h-3.5 w-3.5" /></button>
                         <button type="button" onClick={() => setQrNote(n)} className="rounded-lg border border-kalpe-border p-1.5 hover:border-kalpe-primary" title="QR"><QrCode className="h-3.5 w-3.5" /></button>
                         <button type="button" onClick={() => openPdfSignaturePreview(n)} className="rounded-lg border border-kalpe-border px-2 py-1.5 text-[11px] font-bold hover:border-kalpe-primary" title="Imprimir PDF con Firmas"><Printer className="inline h-3.5 w-3.5" /></button>
-                        {n.status === 'EMITIDA' && (
-                          <button type="button" onClick={() => { setVoidTarget(n); setVoidReason(''); }} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson hover:bg-kalpe-crimson-soft" title="Anular y revertir stock"><Ban className="h-3.5 w-3.5" /></button>
+                        {n.status === 'EMITIDA' && roleCaps.canVoidNotes && (
+                          <button type="button" onClick={() => { setVoidTarget(n); setVoidReason(''); }} className="rounded-lg border border-kalpe-amber/50 p-1.5 text-kalpe-amber hover:bg-kalpe-amber-soft" title="Anular y revertir stock"><Ban className="h-3.5 w-3.5" /></button>
+                        )}
+                        {roleCaps.canDeleteDeliveryNotes && (
+                          <button
+                            type="button"
+                            onClick={() => { setDeleteNoteTarget(n); setDeleteNoteReason(''); }}
+                            className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson hover:bg-kalpe-crimson-soft"
+                            title="Eliminar nota (Gerencia)"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         )}
                       </div>
                     </td>
@@ -1272,6 +1316,45 @@ export const DeliveryNotesModule: React.FC<Props> = ({ db, user, role, snapshot,
               </button>
             </div>
           </div>
+        )}
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(deleteNoteTarget)}
+        title={`Eliminar Nota ${deleteNoteTarget?.controlNumber || ''} (Gerencia)`}
+        subtitle="Acción exclusiva de Gerencia / Administrador del Proyecto"
+        size="sm"
+        onClose={() => setDeleteNoteTarget(null)}
+      >
+        {deleteNoteTarget && (
+          <form onSubmit={confirmDeleteNoteGerencia} className="space-y-3 text-xs">
+            <div className="rounded-xl border border-kalpe-crimson/40 bg-kalpe-crimson-soft/40 p-3 text-kalpe-crimson">
+              {deleteNoteTarget.status === 'EMITIDA' ? (
+                <span>
+                  Esta nota está <strong>EMITIDA</strong>. Al eliminarla, el sistema revertirá automáticamente el inventario en <strong>Kardex</strong> y guardará un respaldo restaurable en Auditoría.
+                </span>
+              ) : (
+                <span>
+                  Esta nota está <strong>ANULADA</strong>. Se eliminará del listado y quedará un respaldo restaurable en Auditoría.
+                </span>
+              )}
+            </div>
+            <Field label="Motivo de eliminación *">
+              <input
+                required
+                value={deleteNoteReason}
+                onChange={(e) => setDeleteNoteReason(e.target.value)}
+                placeholder="Ej: Nota duplicada / prueba / corrección de correlativo"
+                className={inputCls}
+              />
+            </Field>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDeleteNoteTarget(null)} className="rounded-xl border border-kalpe-border px-4 py-2 font-semibold">Cancelar</button>
+              <button type="submit" disabled={busy} className="rounded-xl bg-kalpe-crimson px-4 py-2 font-bold text-white">
+                {busy ? 'Eliminando...' : 'Eliminar Definitivamente'}
+              </button>
+            </div>
+          </form>
         )}
       </ModalDialog>
 

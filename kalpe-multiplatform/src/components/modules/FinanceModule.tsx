@@ -128,10 +128,20 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
   const [editLed, setEditLed] = useState<AccountingEntry | null>(null);
   const [delLed, setDelLed] = useState<AccountingEntry | null>(null);
 
-  // Asset modal
+  // Asset modal & Vehicle fields
   const [assetModal, setAssetModal] = useState(false);
+  const [assetCategoryFilter, setAssetCategoryFilter] = useState<'TODOS' | 'VEHICULOS' | 'MOBILIARIO'>('TODOS');
   const [editAsset, setEditAsset] = useState<CompanyFixedAsset | null>(null);
   const [delAsset, setDelAsset] = useState<CompanyFixedAsset | null>(null);
+  const [aPlate, setAPlate] = useState('');
+  const [aVehType, setAVehType] = useState('CAMIONETA');
+  const [aVehBrand, setAVehBrand] = useState('');
+  const [aVehModel, setAVehModel] = useState('');
+  const [aVehYear, setAVehYear] = useState('');
+  const [aVehColor, setAVehColor] = useState('');
+  const [aDriver, setADriver] = useState('');
+  const [aOdoKm, setAOdoKm] = useState('');
+  const [aInsuranceExp, setAInsuranceExp] = useState('');
 
   // Forms: AP
   const [apSupId, setApSupId] = useState('');
@@ -532,17 +542,29 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
     }
   };
 
-  const openAssetForm = (a?: CompanyFixedAsset) => {
+  const isVehicleAsset = (a: { category?: string; vehiclePlate?: string }) =>
+    (a.category || '').toUpperCase().includes('VEHIC') || Boolean((a.vehiclePlate || '').trim());
+
+  const openAssetForm = (a?: CompanyFixedAsset, presetCategory?: string) => {
     setEditAsset(a || null);
-    setACode(a?.assetCode || '');
+    setACode(a?.assetCode || (presetCategory === 'VEHICULO' ? `VEH-${String(assetList.filter(isVehicleAsset).length + 1).padStart(3, '0')}` : ''));
     setAName(a?.name || '');
-    setACat(a?.category || 'OFICINA');
-    setALoc(a?.locationArea || '');
+    setACat(a?.category || presetCategory || 'OFICINA');
+    setALoc(a?.locationArea || (presetCategory === 'VEHICULO' ? 'Flota Corporativa' : ''));
     setAResp(a?.assignedResponsible || '');
     setASerial(a?.brandModelSerial || '');
     setACost(String(a?.acquisitionCostUsd ?? 0));
     setAStatus(a?.status || 'OPERATIVO');
     setANotes(a?.notes || '');
+    setAPlate(a?.vehiclePlate || '');
+    setAVehType(a?.vehicleType || 'CAMIONETA');
+    setAVehBrand(a?.vehicleBrand || '');
+    setAVehModel(a?.vehicleModel || '');
+    setAVehYear(a?.vehicleYear ? String(a.vehicleYear) : '');
+    setAVehColor(a?.vehicleColor || '');
+    setADriver(a?.defaultDriverName || '');
+    setAOdoKm(a?.currentOdometerKm ? String(a.currentOdometerKm) : '');
+    setAInsuranceExp(a?.insuranceExpiryDate || '');
     setAssetModal(true);
   };
 
@@ -551,25 +573,38 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
     if (!wsId || !cid) return;
     setBusy(true);
     try {
-      const payload = {
+      const catUpper = aCat.trim().toUpperCase() || 'OFICINA';
+      const isVeh = catUpper.includes('VEHIC') || Boolean(aPlate.trim());
+      const payload: Record<string, unknown> = {
         userId: user.uid,
         companyId: cid,
         assetCode: aCode.trim().toUpperCase(),
         name: aName.trim(),
-        category: aCat.trim().toUpperCase(),
+        category: catUpper,
         locationArea: aLoc.trim(),
-        assignedResponsible: aResp.trim(),
-        brandModelSerial: aSerial.trim(),
+        assignedResponsible: aResp.trim() || aDriver.trim(),
+        brandModelSerial: aSerial.trim() || (isVeh ? `${aVehBrand} ${aVehModel} ${aVehYear}`.trim() : ''),
         acquisitionCostUsd: Math.max(0, parseFloat(aCost) || 0),
         status: aStatus,
         notes: aNotes.trim(),
       };
+      if (isVeh) {
+        payload.vehiclePlate = aPlate.trim().toUpperCase().slice(0, 24);
+        payload.vehicleType = aVehType.trim().slice(0, 40);
+        payload.vehicleBrand = aVehBrand.trim().slice(0, 60);
+        payload.vehicleModel = aVehModel.trim().slice(0, 60);
+        if (aVehYear.trim()) payload.vehicleYear = Math.max(1950, Math.min(2100, parseInt(aVehYear, 10) || 2024));
+        payload.vehicleColor = aVehColor.trim().slice(0, 40);
+        payload.defaultDriverName = aDriver.trim().slice(0, 120);
+        if (aOdoKm.trim()) payload.currentOdometerKm = Math.max(0, parseFloat(aOdoKm) || 0);
+        payload.insuranceExpiryDate = aInsuranceExp.trim().slice(0, 30);
+      }
       if (editAsset) await updateGenericWorkspaceRecord(db, wsId, 'company_fixed_assets', editAsset.id, payload);
       else await createGenericWorkspaceRecord(db, wsId, 'company_fixed_assets', 'ast', payload);
-      onNotify('Activo fijo guardado.');
+      onNotify(isVeh ? 'Vehículo de empresa guardado (disponible en Transporte).' : 'Activo fijo guardado.');
       setAssetModal(false);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error guardando activo', 'error');
+      onNotify(formatFirestoreError(err, 'Error guardando activo'), 'error');
     } finally {
       setBusy(false);
     }
@@ -996,29 +1031,98 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         )
       )}
 
-      {/* 5. ASSETS */}
+      {/* 5. ASSETS & COMPANY VEHICLES */}
       {tab === 'assets' && (
-        filteredAssets.length === 0 ? <EmptyState title="Sin activos fijos registrados" subtitle="Registra mobiliario, computadoras y equipos administrativos." /> : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredAssets.map((a) => (
-              <div key={a.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
-                <div className="flex items-start justify-between gap-2">
-                  <div><div className="font-mono text-[11px] font-bold text-kalpe-primary">{a.assetCode}</div><div className="text-sm font-bold">{a.name}</div></div>
-                  <StatusBadge label={a.status} tone={a.status === 'OPERATIVO' ? 'emerald' : a.status === 'DESINCORPORADO' ? 'crimson' : 'amber'} />
-                </div>
-                <div className="mt-2 space-y-0.5 text-[11px] text-kalpe-inkMuted">
-                  <div>{a.category} · {a.locationArea || '—'}</div>
-                  <div>Responsable: {a.assignedResponsible || '—'}</div>
-                  <div className="font-mono font-bold text-kalpe-ink">{formatUsd(a.acquisitionCostUsd)}</div>
-                </div>
-                <div className="mt-3 flex justify-end gap-1.5">
-                  <button type="button" onClick={() => openAssetForm(a)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
-                  <button type="button" onClick={() => setDelAsset(a)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
-                </div>
-              </div>
-            ))}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-kalpe-border bg-kalpe-surfaceAlt/50 p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {([
+                { id: 'TODOS', label: `Todos (${filteredAssets.length})` },
+                { id: 'VEHICULOS', label: `Vehículos de Empresa (${filteredAssets.filter(isVehicleAsset).length})` },
+                { id: 'MOBILIARIO', label: `Mobiliario y Equipos (${filteredAssets.filter((a) => !isVehicleAsset(a)).length})` },
+              ] as const).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setAssetCategoryFilter(f.id)}
+                  className={`rounded-xl px-3 py-1.5 text-[11px] font-bold transition ${
+                    assetCategoryFilter === f.id
+                      ? 'bg-kalpe-primary text-kalpe-primaryInk'
+                      : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:text-kalpe-ink'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => openAssetForm(undefined, 'VEHICULO')}
+              className="rounded-xl bg-kalpe-emerald px-3 py-1.5 text-[11px] font-bold text-white"
+            >
+              + Registrar Vehículo de Empresa
+            </button>
           </div>
-        )
+          {(() => {
+            const visibleAssets = filteredAssets.filter((a) =>
+              assetCategoryFilter === 'VEHICULOS'
+                ? isVehicleAsset(a)
+                : assetCategoryFilter === 'MOBILIARIO'
+                ? !isVehicleAsset(a)
+                : true
+            );
+            return visibleAssets.length === 0 ? (
+              <EmptyState
+                title={assetCategoryFilter === 'VEHICULOS' ? 'Sin vehículos registrados para esta empresa' : 'Sin activos fijos registrados'}
+                subtitle={assetCategoryFilter === 'VEHICULOS' ? 'Registra los vehículos de la empresa aquí para seleccionarlos automáticamente en Transporte.' : 'Registra mobiliario, computadoras, equipos administrativos y vehículos.'}
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {visibleAssets.map((a) => {
+                  const veh = isVehicleAsset(a);
+                  return (
+                    <div key={a.id} className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-4 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[11px] font-bold text-kalpe-primary">{a.assetCode}</span>
+                            {veh && a.vehiclePlate && (
+                              <span className="rounded bg-kalpe-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-kalpe-primary">
+                                {a.vehiclePlate}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-sm font-bold">{a.name}</div>
+                        </div>
+                        <StatusBadge label={a.status} tone={a.status === 'OPERATIVO' ? 'emerald' : a.status === 'DESINCORPORADO' ? 'crimson' : 'amber'} />
+                      </div>
+                      <div className="mt-2 space-y-0.5 text-[11px] text-kalpe-inkMuted">
+                        <div>{a.category} · {a.locationArea || '—'}</div>
+                        {veh && (a.vehicleBrand || a.vehicleModel || a.vehicleType) && (
+                          <div className="text-kalpe-ink">
+                            {[a.vehicleType, a.vehicleBrand, a.vehicleModel, a.vehicleYear, a.vehicleColor].filter(Boolean).join(' · ')}
+                          </div>
+                        )}
+                        <div>{veh ? 'Conductor habitual' : 'Responsable'}: {a.defaultDriverName || a.assignedResponsible || '—'}</div>
+                        {veh && (a.currentOdometerKm || a.insuranceExpiryDate) && (
+                          <div className="text-[10px]">
+                            {a.currentOdometerKm ? `Odómetro: ${a.currentOdometerKm} km` : ''}{' '}
+                            {a.insuranceExpiryDate ? `· Seguro/RCV: ${a.insuranceExpiryDate}` : ''}
+                          </div>
+                        )}
+                        <div className="font-mono font-bold text-kalpe-ink">{formatUsd(a.acquisitionCostUsd)}</div>
+                      </div>
+                      <div className="mt-3 flex justify-end gap-1.5">
+                        <button type="button" onClick={() => openAssetForm(a)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => setDelAsset(a)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
       )}
 
       {/* Modals (AP Create/Edit with Line Items, Pay, Refund, Void AP) */}
@@ -1334,18 +1438,54 @@ export const FinanceModule: React.FC<Props> = ({ db, user, role, snapshot, onNot
         </form>
       </ModalDialog>
 
-      <ModalDialog open={assetModal} title={editAsset ? 'Editar Activo Fijo' : 'Nuevo Activo Fijo'} size="md" onClose={() => setAssetModal(false)}>
-        <form onSubmit={submitAsset} className="space-y-3">
+      <ModalDialog open={assetModal} title={editAsset ? 'Editar Activo Fijo / Vehículo' : 'Nuevo Activo Fijo / Vehículo de Empresa'} size="lg" onClose={() => setAssetModal(false)}>
+        <form onSubmit={submitAsset} className="space-y-3 text-xs">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Código *"><input required value={aCode} onChange={(e) => setACode(e.target.value)} className={inputCls} /></Field>
-            <Field label="Categoría"><input value={aCat} onChange={(e) => setACat(e.target.value)} className={inputCls} /></Field>
+            <Field label="Código *"><input required value={aCode} onChange={(e) => setACode(e.target.value)} placeholder="VEH-001 / MOB-001" className={inputCls} /></Field>
+            <Field label="Categoría *">
+              <select value={aCat} onChange={(e) => setACat(e.target.value)} className={inputCls}>
+                <option value="VEHICULO">VEHICULO (Flota de Empresa → Transporte)</option>
+                <option value="OFICINA">OFICINA</option>
+                <option value="MOBILIARIO">MOBILIARIO</option>
+                <option value="COMPUTACION">COMPUTACION</option>
+                <option value="EQUIPO DE CAMPO">EQUIPO DE CAMPO</option>
+                <option value="OTRO">OTRO</option>
+              </select>
+            </Field>
           </div>
-          <Field label="Nombre del bien *"><input required value={aName} onChange={(e) => setAName(e.target.value)} className={inputCls} /></Field>
+          <Field label="Nombre / Descripción del bien o vehículo *"><input required value={aName} onChange={(e) => setAName(e.target.value)} placeholder={aCat.toUpperCase().includes('VEHIC') ? 'Ej: Camioneta Hilux 4x4 Blanca' : 'Ej: Escritorio Ejecutivo'} className={inputCls} /></Field>
+
+          {aCat.toUpperCase().includes('VEHIC') && (
+            <div className="space-y-2.5 rounded-xl border border-kalpe-primary/40 bg-kalpe-primary-soft/15 p-3">
+              <div className="font-bold text-kalpe-primary">Ficha de Vehículo de Empresa (visible automáticamente en Transporte)</div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field label="Placa *"><input required value={aPlate} onChange={(e) => setAPlate(e.target.value)} placeholder="AB123CD" className={`${inputCls} font-mono uppercase`} /></Field>
+                <Field label="Tipo de Vehículo">
+                  <select value={aVehType} onChange={(e) => setAVehType(e.target.value)} className={inputCls}>
+                    <option value="CAMIONETA">Camioneta / Pick-up</option>
+                    <option value="CAMION">Camión / 350 / NPR</option>
+                    <option value="VAN">Van / Panel</option>
+                    <option value="SEDAN">Sedán / Automóvil</option>
+                    <option value="MOTO">Motocicleta</option>
+                    <option value="OTRO">Otro</option>
+                  </select>
+                </Field>
+                <Field label="Año"><input type="number" min="1950" max="2035" value={aVehYear} onChange={(e) => setAVehYear(e.target.value)} placeholder="2023" className={inputCls} /></Field>
+                <Field label="Marca"><input value={aVehBrand} onChange={(e) => setAVehBrand(e.target.value)} placeholder="Toyota / Ford / Chevrolet" className={inputCls} /></Field>
+                <Field label="Modelo"><input value={aVehModel} onChange={(e) => setAVehModel(e.target.value)} placeholder="Hilux / N300 / NPR" className={inputCls} /></Field>
+                <Field label="Color"><input value={aVehColor} onChange={(e) => setAVehColor(e.target.value)} placeholder="Blanco / Plata" className={inputCls} /></Field>
+                <Field label="Conductor Habitual"><input value={aDriver} onChange={(e) => setADriver(e.target.value)} placeholder="Nombre del chofer" className={inputCls} /></Field>
+                <Field label="Odómetro Actual (km)"><input type="number" min="0" value={aOdoKm} onChange={(e) => setAOdoKm(e.target.value)} placeholder="0" className={inputCls} /></Field>
+                <Field label="Vencimiento Seguro / RCV"><input type="date" value={aInsuranceExp} onChange={(e) => setAInsuranceExp(e.target.value)} className={inputCls} /></Field>
+              </div>
+            </div>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Ubicación"><input value={aLoc} onChange={(e) => setALoc(e.target.value)} className={inputCls} /></Field>
+            <Field label="Ubicación / Sede"><input value={aLoc} onChange={(e) => setALoc(e.target.value)} className={inputCls} /></Field>
             <Field label="Responsable"><input value={aResp} onChange={(e) => setAResp(e.target.value)} className={inputCls} /></Field>
-            <Field label="Marca / Serial"><input value={aSerial} onChange={(e) => setASerial(e.target.value)} className={inputCls} /></Field>
-            <Field label="Costo USD"><input type="number" step="0.01" value={aCost} onChange={(e) => setACost(e.target.value)} className={inputCls} /></Field>
+            <Field label="Marca / Serial / Chasis"><input value={aSerial} onChange={(e) => setASerial(e.target.value)} className={inputCls} /></Field>
+            <Field label="Costo Adquisición USD"><input type="number" step="0.01" value={aCost} onChange={(e) => setACost(e.target.value)} className={inputCls} /></Field>
           </div>
           <Field label="Estado">
             <select value={aStatus} onChange={(e) => setAStatus(e.target.value as CompanyFixedAsset['status'])} className={inputCls}><option value="OPERATIVO">Operativo</option><option value="EN_MANTENIMIENTO">En mantenimiento</option><option value="EN_RESGUARDO">En resguardo</option><option value="DESINCORPORADO">Desincorporado</option></select>

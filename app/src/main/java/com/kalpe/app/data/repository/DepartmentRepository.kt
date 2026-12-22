@@ -17,7 +17,10 @@ import com.kalpe.app.data.model.PayrollStatus
 import com.kalpe.app.data.model.RecruitmentCandidate
 import com.kalpe.app.data.model.SalesOpportunity
 import com.kalpe.app.data.model.SalesOpportunityType
+import com.kalpe.app.data.model.SalesQuoteRequest
+import com.kalpe.app.data.model.SalesQuoteRequestItem
 import com.kalpe.app.data.model.SalesStage
+import com.kalpe.app.data.model.SslRecord
 import com.kalpe.app.data.model.SupervisionStatus
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -103,6 +106,12 @@ class DepartmentRepository private constructor(
 
     fun observeCompanyFixedAssets(): Flow<List<CompanyFixedAsset>> =
         observeCollection("company_fixed_assets", CompanyFixedAsset::class.java)
+
+    fun observeSslRecords(): Flow<List<SslRecord>> =
+        observeCollection("ssl_records", SslRecord::class.java)
+
+    fun observeSalesQuoteRequests(): Flow<List<SalesQuoteRequest>> =
+        observeCollection("sales_quote_requests", SalesQuoteRequest::class.java)
 
     // --- 1. NOMINA Y SELECCION (RRHH) ---
 
@@ -412,7 +421,8 @@ class DepartmentRepository private constructor(
         serviceStatus: SupervisionStatus,
         checklistSummary: String,
         incidents: String,
-        actionsTaken: String
+        actionsTaken: String,
+        assignedLeaderUid: String = ""
     ): Result<Unit> {
         var path = "operation_supervisions"
         return try {
@@ -424,6 +434,7 @@ class DepartmentRepository private constructor(
             val ts = FieldValue.serverTimestamp()
             val payload = mutableMapOf<String, Any>(
                 "companyId" to companyId,
+                "assignedLeaderUid" to assignedLeaderUid.trim().take(128),
                 "leaderName" to leaderName.trim().take(100),
                 "leaderPhone" to leaderPhone.trim().take(40),
                 "clientId" to clientId.take(128),
@@ -497,7 +508,10 @@ class DepartmentRepository private constructor(
         clientMapsUrl: String = "",
         corporateEmails: List<String> = emptyList(),
         contacts: List<com.kalpe.app.data.model.DirectoryContact> = emptyList(),
-        paymentTerms: String = ""
+        paymentTerms: String = "",
+        selectedSupplierId: String = "",
+        linkedQuoteRequestId: String = "",
+        linkedQuoteRequestCode: String = ""
     ): Result<Unit> {
         var path = "sales_opportunities"
         return try {
@@ -542,7 +556,10 @@ class DepartmentRepository private constructor(
                 "marginPercent" to marginPercent.coerceIn(-100.0, 10000.0),
                 "pricingMode" to cleanPricingMode,
                 "linkedQuoteTitle" to linkedQuoteTitle.trim().take(120),
+                "selectedSupplierId" to selectedSupplierId.trim().take(128),
                 "selectedSupplierName" to selectedSupplierName.trim().take(100),
+                "linkedQuoteRequestId" to linkedQuoteRequestId.trim().take(128),
+                "linkedQuoteRequestCode" to linkedQuoteRequestCode.trim().take(60),
                 "clientId" to clientId.trim().take(128),
                 "clientRif" to clientRif.trim().uppercase().take(30),
                 "clientLegalName" to clientLegalName.trim().take(160),
@@ -656,7 +673,16 @@ class DepartmentRepository private constructor(
         acquisitionDate: String,
         acquisitionCostUsd: Double,
         status: FixedAssetStatus,
-        notes: String
+        notes: String,
+        vehiclePlate: String = "",
+        vehicleType: String = "",
+        vehicleBrand: String = "",
+        vehicleModel: String = "",
+        vehicleYear: String = "",
+        vehicleColor: String = "",
+        defaultDriverName: String = "",
+        currentOdometerKm: Double = 0.0,
+        insuranceExpiryDate: String = ""
     ): Result<Unit> {
         var path = "company_fixed_assets"
         return try {
@@ -666,11 +692,17 @@ class DepartmentRepository private constructor(
             val cleanCategory = category.trim().ifBlank { "Mobiliario de Oficina" }.take(80)
             require(cleanCategory.length >= 2) { "Indica una categoría válida." }
             val cleanLocation = locationArea.trim().ifBlank { "Oficina Principal" }.take(120)
-            val prefix = if (cleanCategory.contains("equipo", ignoreCase = true) ||
-                cleanCategory.contains("comput", ignoreCase = true) ||
-                cleanCategory.contains("tecnolog", ignoreCase = true) ||
-                cleanCategory.contains("herram", ignoreCase = true)
-            ) "EQP" else "MOB"
+            val isVeh = cleanCategory.contains("veh", ignoreCase = true) ||
+                cleanCategory.contains("flota", ignoreCase = true) ||
+                vehiclePlate.isNotBlank()
+            val prefix = when {
+                isVeh -> "VEH"
+                cleanCategory.contains("equipo", ignoreCase = true) ||
+                    cleanCategory.contains("comput", ignoreCase = true) ||
+                    cleanCategory.contains("tecnolog", ignoreCase = true) ||
+                    cleanCategory.contains("herram", ignoreCase = true) -> "EQP"
+                else -> "MOB"
+            }
             val cleanCode = assetCode.trim()
                 .ifBlank { "$prefix-${(System.currentTimeMillis() % 10000).toString().padStart(3, '0')}" }
                 .uppercase(java.util.Locale.ROOT)
@@ -689,6 +721,15 @@ class DepartmentRepository private constructor(
                 "acquisitionCostUsd" to acquisitionCostUsd.coerceIn(0.0, 100_000_000.0),
                 "status" to status.code,
                 "notes" to notes.trim().take(300),
+                "vehiclePlate" to vehiclePlate.trim().uppercase(Locale.ROOT).take(30),
+                "vehicleType" to vehicleType.trim().take(60),
+                "vehicleBrand" to vehicleBrand.trim().take(60),
+                "vehicleModel" to vehicleModel.trim().take(60),
+                "vehicleYear" to vehicleYear.trim().take(12),
+                "vehicleColor" to vehicleColor.trim().take(40),
+                "defaultDriverName" to defaultDriverName.trim().take(120),
+                "currentOdometerKm" to currentOdometerKm.coerceIn(0.0, 10_000_000.0),
+                "insuranceExpiryDate" to insuranceExpiryDate.trim().take(30),
                 "updatedAt" to ts
             )
             if (existingId.isNullOrBlank()) {
@@ -713,6 +754,164 @@ class DepartmentRepository private constructor(
 
     suspend fun deleteCompanyFixedAsset(assetId: String): Result<Unit> =
         deleteDoc("company_fixed_assets", assetId)
+
+    // --- 6. SEGURIDAD Y SALUD LABORAL (LOPCYMAT / INPSASEL) ---
+
+    suspend fun saveSslRecord(
+        existingId: String?,
+        companyId: String,
+        category: String,
+        recordCode: String,
+        title: String,
+        workerId: String = "",
+        workerName: String = "",
+        workerCedula: String = "",
+        workCenter: String = "",
+        eventDate: String = "",
+        expiryDate: String = "",
+        severity: String = "NA",
+        status: String = "VIGENTE",
+        inpsasel60MinDone: Boolean = false,
+        inpsasel24HrDone: Boolean = false,
+        inpsaselRefCode: String = "",
+        medicalResult: String = "",
+        responsibleName: String = "",
+        details: String = "",
+        correctiveActions: String = "",
+        notes: String = ""
+    ): Result<Unit> {
+        var path = "ssl_records"
+        return try {
+            val uid = requireUserId()
+            require(companyId.isNotBlank()) { "Empresa requerida." }
+            require(title.trim().length >= 2) { "Indica el título del registro LOPCYMAT." }
+            val col = root(uid).collection("ssl_records")
+            val ts = FieldValue.serverTimestamp()
+            val cleanCat = category.trim().ifBlank { "RIESGO_NOTIFICACION" }.take(60)
+            val cleanCode = recordCode.trim().ifBlank { "SSL-${System.currentTimeMillis() % 10000}" }.uppercase(Locale.ROOT).take(40)
+            val cleanDate = eventDate.trim().take(30)
+            val cleanExpiry = expiryDate.trim().take(30)
+            val payload = mutableMapOf<String, Any>(
+                "companyId" to companyId,
+                "category" to cleanCat,
+                "recordType" to cleanCat,
+                "recordCode" to cleanCode,
+                "title" to title.trim().take(180),
+                "workerId" to workerId.trim().take(128),
+                "workerName" to workerName.trim().take(120),
+                "workerCedula" to workerCedula.trim().take(30),
+                "workCenter" to workCenter.trim().take(140),
+                "clientName" to workCenter.trim().take(140),
+                "eventDate" to cleanDate,
+                "recordDate" to cleanDate,
+                "expiryDate" to cleanExpiry,
+                "dueDate" to cleanExpiry,
+                "severity" to severity.trim().ifBlank { "NA" }.take(30),
+                "status" to status.trim().ifBlank { "VIGENTE" }.take(40),
+                "inpsasel60MinDone" to inpsasel60MinDone,
+                "inpsasel60MinNotified" to inpsasel60MinDone,
+                "inpsasel24HrDone" to inpsasel24HrDone,
+                "inpsasel24hDeclared" to inpsasel24HrDone,
+                "inpsaselRefCode" to inpsaselRefCode.trim().take(60),
+                "inpsaselCode" to inpsaselRefCode.trim().take(60),
+                "medicalResult" to medicalResult.trim().take(60),
+                "medicalFitness" to medicalResult.trim().take(60),
+                "responsibleName" to responsibleName.trim().take(120),
+                "details" to details.trim().take(600),
+                "findings" to details.trim().take(600),
+                "correctiveActions" to correctiveActions.trim().take(600),
+                "notes" to notes.trim().take(400),
+                "updatedAt" to ts
+            )
+            if (existingId.isNullOrBlank()) {
+                val ref = col.document()
+                path = ref.path
+                payload["userId"] = uid
+                payload["createdAt"] = ts
+                ref.set(payload).await()
+            } else {
+                val ref = col.document(existingId)
+                path = ref.path
+                ref.update(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existingId == null) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSslRecord(recordId: String): Result<Unit> =
+        deleteDoc("ssl_records", recordId)
+
+    // --- 7. SOLICITUDES DE COTIZACION VENTAS -> COMPRAS (ITEMS SIN CODIFICAR) ---
+
+    suspend fun saveSalesQuoteRequest(
+        existingId: String?,
+        companyId: String,
+        requestCode: String,
+        salesOpportunityId: String,
+        salesProposalCode: String,
+        clientName: String,
+        requestedByName: String,
+        requestDate: String,
+        status: String,
+        items: List<SalesQuoteRequestItem>,
+        notes: String = "",
+        purchasesNotes: String = "",
+        respondedByName: String = ""
+    ): Result<String> {
+        var path = "sales_quote_requests"
+        return try {
+            val uid = requireUserId()
+            require(companyId.isNotBlank()) { "Empresa requerida." }
+            require(items.isNotEmpty()) { "Agrega al menos un ítem para solicitar cotización a Compras." }
+            val col = root(uid).collection("sales_quote_requests")
+            val ts = FieldValue.serverTimestamp()
+            val cleanCode = requestCode.trim().ifBlank { "SCV-${System.currentTimeMillis() % 10000}" }.uppercase(Locale.ROOT).take(40)
+            val payload = mutableMapOf<String, Any>(
+                "companyId" to companyId,
+                "requestCode" to cleanCode,
+                "salesOpportunityId" to salesOpportunityId.trim().take(128),
+                "linkedProposalId" to salesOpportunityId.trim().take(128),
+                "salesProposalCode" to salesProposalCode.trim().take(60),
+                "linkedProposalCode" to salesProposalCode.trim().take(60),
+                "clientName" to clientName.trim().take(140),
+                "requestedByName" to requestedByName.trim().ifBlank { "Ventas" }.take(120),
+                "requestDate" to requestDate.trim().take(30),
+                "status" to status.trim().ifBlank { "PENDIENTE_COMPRAS" }.take(40),
+                "items" to items.take(80).map { it.toMap() },
+                "notes" to notes.trim().take(500),
+                "purchasesNotes" to purchasesNotes.trim().take(500),
+                "respondedByName" to respondedByName.trim().take(120),
+                "updatedAt" to ts
+            )
+            val docId = if (existingId.isNullOrBlank()) {
+                val ref = col.document()
+                path = ref.path
+                payload["userId"] = uid
+                payload["createdAt"] = ts
+                ref.set(payload).await()
+                ref.id
+            } else {
+                val ref = col.document(existingId)
+                path = ref.path
+                ref.update(payload).await()
+                existingId
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (existingId == null) OperationType.CREATE else OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSalesQuoteRequest(requestId: String): Result<Unit> =
+        deleteDoc("sales_quote_requests", requestId)
 
     private suspend fun deleteDoc(collection: String, docId: String): Result<Unit> {
         var path = "$collection/$docId"

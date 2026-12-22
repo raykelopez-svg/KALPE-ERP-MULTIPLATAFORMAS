@@ -49,6 +49,8 @@ import {
   nowTimeHm,
   printTransportSheetDocument,
   resolveGoogleMapsCoordsFromText,
+  resolveGoogleMapsLinkAsync,
+  showNativeNotification,
   todayIso,
 } from '../../lib/formatters';
 import { getRoleCapabilities } from '../../lib/permissions';
@@ -178,8 +180,11 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [showDriverPicker, setShowDriverPicker] = useState(false);
   const [showAllWorkersInPicker, setShowAllWorkersInPicker] = useState(false);
   const [driverSearch, setDriverSearch] = useState('');
+  const [vehicleMode, setVehicleMode] = useState<'FLEET' | 'MANUAL'>('FLEET');
+  const [selectedVehicleAssetId, setSelectedVehicleAssetId] = useState('');
   const [vehicleName, setVehicleName] = useState('');
   const [vehiclePlate, setVehiclePlate] = useState('');
+  const [resolvingCustomLink, setResolvingCustomLink] = useState(false);
   const [originName, setOriginName] = useState('Mi Ubicación GPS Actual');
   const [originAddress, setOriginAddress] = useState('');
   const [originLat, setOriginLat] = useState(0);
@@ -215,6 +220,16 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const companyWorkers = useMemo(
     () => snapshot.workers.filter((w) => w.companyId === cid && w.status === 'ACTIVO'),
     [snapshot.workers, cid]
+  );
+  const companyVehicles = useMemo(
+    () =>
+      snapshot.fixedAssets.filter(
+        (a) =>
+          a.companyId === cid &&
+          a.status !== 'DESINCORPORADO' &&
+          ((a.category || '').toUpperCase().includes('VEHIC') || Boolean((a.vehiclePlate || '').trim()))
+      ),
+    [snapshot.fixedAssets, cid]
   );
 
   const companiesById = useMemo(
@@ -452,6 +467,8 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     setDriverWorkerId('');
     setShowDriverPicker(false);
     setDriverSearch('');
+    setVehicleMode(companyVehicles.length > 0 ? 'FLEET' : 'MANUAL');
+    setSelectedVehicleAssetId('');
     setVehicleName('');
     setVehiclePlate('');
     setTripDate(todayIso());
@@ -535,7 +552,27 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     setCreateOpen(true);
   };
 
-  const appendStopToDraft = (
+  const handleResolveCustomMapsUrl = async (rawUrl: string) => {
+    const clean = rawUrl.trim();
+    if (!clean) return;
+    setResolvingCustomLink(true);
+    try {
+      const resolved = await resolveGoogleMapsLinkAsync(clean);
+      if (resolved && resolved.lat !== null && resolved.lng !== null) {
+        setCustomLat(resolved.lat);
+        setCustomLng(resolved.lng);
+        if (resolved.finalUrl) setCustomMapsUrl(resolved.finalUrl);
+        onNotify(`Coordenadas extraídas del enlace (${resolved.lat.toFixed(5)}, ${resolved.lng.toFixed(5)}).`);
+      } else {
+        if (resolved?.finalUrl) setCustomMapsUrl(resolved.finalUrl);
+        onNotify('Enlace guardado. Google Maps lo abrirá directamente, o puedes fijar el Pin en el mapa.', 'success');
+      }
+    } finally {
+      setResolvingCustomLink(false);
+    }
+  };
+
+  const appendStopToDraft = async (
     type: DestinationSourceMode,
     name: string,
     address: string,
@@ -547,9 +584,25 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       onNotify('Escribe al menos 2 caracteres para el nombre del destino.', 'error');
       return;
     }
-    const parsedFromUrl = !hasRealCoords(lat, lng) && mapsUrl ? resolveGoogleMapsCoordsFromText(mapsUrl) : null;
-    const effLat = hasRealCoords(lat, lng) ? lat : parsedFromUrl?.lat || 0;
-    const effLng = hasRealCoords(lat, lng) ? lng : parsedFromUrl?.lng || 0;
+    let effLat = hasRealCoords(lat, lng) ? lat : 0;
+    let effLng = hasRealCoords(lat, lng) ? lng : 0;
+    let effMapsUrl = mapsUrl.trim();
+    if (!hasRealCoords(effLat, effLng) && effMapsUrl) {
+      const syncParsed = resolveGoogleMapsCoordsFromText(effMapsUrl);
+      if (syncParsed) {
+        effLat = syncParsed.lat;
+        effLng = syncParsed.lng;
+      } else if (/maps\.app\.goo\.gl|goo\.gl\/maps/i.test(effMapsUrl)) {
+        const asyncRes = await resolveGoogleMapsLinkAsync(effMapsUrl);
+        if (asyncRes && asyncRes.lat !== null && asyncRes.lng !== null) {
+          effLat = asyncRes.lat;
+          effLng = asyncRes.lng;
+          effMapsUrl = asyncRes.finalUrl || effMapsUrl;
+        } else if (asyncRes?.finalUrl) {
+          effMapsUrl = asyncRes.finalUrl;
+        }
+      }
+    }
 
     const noteEntry = outboundNotes.find((x) => x.note.id === selectedNoteIdForStop && !x.lockedByCode);
     const alreadyUsed = noteEntry ? stopsDraft.some((s) => s.linkedDeliveryNoteId === noteEntry.note.id) : false;
@@ -564,7 +617,7 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         destinationType: type,
         destinationName: name.trim(),
         address: address.trim(),
-        mapsUrl: mapsUrl.trim(),
+        mapsUrl: effMapsUrl,
         latitude: effLat,
         longitude: effLng,
         linkedDeliveryNoteId: linkedNoteId,
@@ -879,7 +932,7 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
         const parsed = s.mapsUrl ? resolveGoogleMapsCoordsFromText(s.mapsUrl) : null;
         const lat = hasRealCoords(s.latitude, s.longitude) ? s.latitude : parsed?.lat || 0;
         const lng = hasRealCoords(s.latitude, s.longitude) ? s.longitude : parsed?.lng || 0;
-        return { lat, lng, address: s.address || s.destinationName, name: s.destinationName };
+        return { lat, lng, address: s.address || '', name: s.destinationName, mapsUrl: s.mapsUrl || '' };
       })
     );
   };
@@ -893,11 +946,11 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
       const stamp = `${todayIso()} ${nowTimeHm()}`;
       await updateTransportTripDriverLocation(db, wsId, trip.id, pos.lat, pos.lng, addr, stamp);
       setSelectedTripId(trip.id);
-      onNotify(
-        isApprox
-          ? `Ubicación aproximada registrada para ${trip.tripCode}: ${addr}`
-          : `Ubicación GPS actualizada para ${trip.tripCode}: ${addr}`
-      );
+      const gpsMsg = isApprox
+        ? `Ubicación aproximada registrada para ${trip.tripCode}: ${addr}`
+        : `Ubicación GPS actualizada para ${trip.tripCode}: ${addr}`;
+      onNotify(gpsMsg);
+      void showNativeNotification('Transporte Kálpe ERP', gpsMsg);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'No se pudo obtener la señal GPS actual.', 'error');
     } finally {
@@ -1640,7 +1693,79 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                 </div>
               </Field>
               <Field label="Vehículo *">
-                <input required minLength={2} value={vehicleName} onChange={(e) => setVehicleName(e.target.value)} placeholder="Ej: NPR / Van / Moto" className={inputCls} />
+                <div className="space-y-1.5">
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setVehicleMode('FLEET')}
+                      className={`flex-1 rounded-lg px-2 py-1 text-[10px] font-bold ${
+                        vehicleMode === 'FLEET'
+                          ? 'bg-kalpe-primary text-kalpe-primaryInk'
+                          : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted'
+                      }`}
+                    >
+                      Lista Flota ({companyVehicles.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVehicleMode('MANUAL');
+                        setSelectedVehicleAssetId('');
+                      }}
+                      className={`flex-1 rounded-lg px-2 py-1 text-[10px] font-bold ${
+                        vehicleMode === 'MANUAL'
+                          ? 'bg-kalpe-primary text-kalpe-primaryInk'
+                          : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted'
+                      }`}
+                    >
+                      Ingreso Manual
+                    </button>
+                  </div>
+                  {vehicleMode === 'FLEET' ? (
+                    <select
+                      value={selectedVehicleAssetId}
+                      onChange={(e) => {
+                        const vid = e.target.value;
+                        setSelectedVehicleAssetId(vid);
+                        const v = companyVehicles.find((x) => x.id === vid);
+                        if (v) {
+                          const display = [v.name, v.vehicleBrand, v.vehicleModel].filter(Boolean).join(' · ');
+                          setVehicleName(display.slice(0, 100));
+                          setVehiclePlate((v.vehiclePlate || '').toUpperCase());
+                          if (!driverName.trim() && v.defaultDriverName) setDriverName(v.defaultDriverName);
+                          if (!odoStart.trim() && v.currentOdometerKm) setOdoStart(String(v.currentOdometerKm));
+                        }
+                      }}
+                      className={inputCls}
+                    >
+                      <option value="">
+                        {companyVehicles.length === 0
+                          ? '-- Sin vehículos en Mobiliario/Activos (cambia a Manual) --'
+                          : '-- Seleccionar vehículo de la empresa --'}
+                      </option>
+                      {companyVehicles.map((v) => {
+                        const plateNorm = (v.vehiclePlate || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                        const busyLabel = plateNorm ? busyLocks.plates.get(plateNorm) : '';
+                        return (
+                          <option key={v.id} value={v.id} disabled={Boolean(busyLabel)}>
+                            {v.name} {v.vehiclePlate ? `[${v.vehiclePlate}]` : ''}
+                            {v.vehicleBrand ? ` · ${v.vehicleBrand} ${v.vehicleModel || ''}` : ''}
+                            {busyLabel ? ` (OCUPADO: ${busyLabel})` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  ) : (
+                    <input
+                      required
+                      minLength={2}
+                      value={vehicleName}
+                      onChange={(e) => setVehicleName(e.target.value)}
+                      placeholder="Ej: NPR / Van / Hilux / Moto"
+                      className={inputCls}
+                    />
+                  )}
+                </div>
               </Field>
               <Field label="Placa">
                 <input value={vehiclePlate} onChange={(e) => setVehiclePlate(e.target.value.toUpperCase())} placeholder="Ej: A12BC3D" className={inputCls} />
@@ -2037,21 +2162,37 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   </div>
                   <div className="flex flex-wrap items-end gap-2">
                     <div className="min-w-[200px] flex-1">
-                      <Field label="Enlace Google Maps o Coordenadas (opcional)">
-                        <input
-                          value={customMapsUrl}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setCustomMapsUrl(val);
-                            const parsed = resolveGoogleMapsCoordsFromText(val);
-                            if (parsed) {
-                              setCustomLat(parsed.lat);
-                              setCustomLng(parsed.lng);
-                            }
-                          }}
-                          placeholder="https://maps.google.com/... o 10.4806,-66.9036"
-                          className={inputCls}
-                        />
+                      <Field label="Enlace Google Maps (corto o completo) o Coordenadas">
+                        <div className="flex gap-1.5">
+                          <input
+                            value={customMapsUrl}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setCustomMapsUrl(val);
+                              const parsed = resolveGoogleMapsCoordsFromText(val);
+                              if (parsed) {
+                                setCustomLat(parsed.lat);
+                                setCustomLng(parsed.lng);
+                              }
+                            }}
+                            onPaste={(e) => {
+                              const pasted = e.clipboardData.getData('text');
+                              if (/maps\.app\.goo\.gl|goo\.gl\/maps/i.test(pasted)) {
+                                setTimeout(() => void handleResolveCustomMapsUrl(pasted), 60);
+                              }
+                            }}
+                            placeholder="https://maps.app.goo.gl/... o 10.4806,-66.9036"
+                            className={inputCls}
+                          />
+                          <button
+                            type="button"
+                            disabled={resolvingCustomLink || !customMapsUrl.trim()}
+                            onClick={() => void handleResolveCustomMapsUrl(customMapsUrl)}
+                            className="shrink-0 rounded-xl border border-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primary disabled:opacity-50"
+                          >
+                            {resolvingCustomLink ? '...' : 'Resolver Link'}
+                          </button>
+                        </div>
                       </Field>
                     </div>
                     <button
@@ -2068,8 +2209,8 @@ export const TransportModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                     </button>
                     <button
                       type="button"
-                      disabled={customName.trim().length < 2}
-                      onClick={() => appendStopToDraft('OTRO', customName, customAddr, customMapsUrl, customLat, customLng)}
+                      disabled={customName.trim().length < 2 || resolvingCustomLink}
+                      onClick={() => void appendStopToDraft('OTRO', customName, customAddr, customMapsUrl, customLat, customLng)}
                       className="inline-flex items-center gap-1 rounded-xl bg-kalpe-primary px-3.5 py-2 text-xs font-bold text-kalpe-primaryInk disabled:opacity-50"
                     >
                       <Plus className="h-3.5 w-3.5" /> Agregar Parada a la Ruta

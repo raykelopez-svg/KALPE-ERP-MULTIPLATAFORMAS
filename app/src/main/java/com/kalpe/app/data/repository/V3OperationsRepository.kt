@@ -14,6 +14,7 @@ import com.kalpe.app.data.model.NoteTemplateType
 import com.kalpe.app.data.model.ReceptionLogEntry
 import com.kalpe.app.data.model.ReceptionLogType
 import com.kalpe.app.data.model.ReceptionStatus
+import com.kalpe.app.data.model.ServiceCleaningPlan
 import com.kalpe.app.data.model.TransportTrip
 import com.kalpe.app.data.model.TransportTripStatus
 import com.kalpe.app.data.model.WorkerAttendanceEntry
@@ -111,6 +112,9 @@ class V3OperationsRepository private constructor(
     fun observeMachineryTechnicians(): Flow<List<MachineryTechnician>> =
         observeCollection("machinery_technicians", MachineryTechnician::class.java)
 
+    fun observeServiceCleaningPlans(): Flow<List<ServiceCleaningPlan>> =
+        observeCollection("service_cleaning_plans", ServiceCleaningPlan::class.java)
+
     // --- 1. WORKER ATTENDANCE ---
 
     suspend fun saveWorkerAttendance(
@@ -128,7 +132,8 @@ class V3OperationsRepository private constructor(
         checkInTime: String,
         checkOutTime: String,
         status: AttendanceStatus,
-        notes: String
+        notes: String,
+        assignedLeaderUid: String = ""
     ): Result<Unit> = runFirestoreWrite("worker_attendance", existingId) { uid, col, ts ->
         require(companyId.isNotBlank()) { "Empresa requerida." }
         require(workerName.trim().length >= 2) { "Selecciona o indica el operario." }
@@ -142,6 +147,7 @@ class V3OperationsRepository private constructor(
             "isBackup" to isBackup,
             "clientId" to clientId.take(128),
             "clientName" to clientName.trim().take(120),
+            "assignedLeaderUid" to assignedLeaderUid.trim().take(128),
             "leaderName" to leaderName.trim().take(120),
             "attendanceDate" to attendanceDate.trim().ifBlank { "2026-01-01" }.take(30),
             "checkInTime" to checkInTime.trim().take(20),
@@ -183,7 +189,8 @@ class V3OperationsRepository private constructor(
         weeklyFrequencyCount: Int = 1,
         monthlyFrequencyCount: Int = 4,
         scheduledTimeRange: String = "",
-        estimatedTransitMinutes: Int = 0
+        estimatedTransitMinutes: Int = 0,
+        assignedLeaderUid: String = ""
     ): Result<Unit> = runFirestoreWrite("cleaning_schedules", existingId) { uid, col, ts ->
         require(companyId.isNotBlank()) { "Empresa requerida." }
         require(clientName.trim().length >= 2) { "Selecciona el cliente / estructura." }
@@ -193,6 +200,7 @@ class V3OperationsRepository private constructor(
             "companyId" to companyId,
             "clientId" to clientId.take(128),
             "clientName" to clientName.trim().take(120),
+            "assignedLeaderUid" to assignedLeaderUid.trim().take(128),
             "leaderName" to leaderName.trim().take(120),
             "areaName" to areaZone.trim().take(120),
             "taskDescription" to taskDescription.trim().take(240),
@@ -221,6 +229,62 @@ class V3OperationsRepository private constructor(
     }
 
     suspend fun deleteCleaningSchedule(id: String): Result<Unit> = deleteDoc("cleaning_schedules", id)
+
+    // --- 2B. SERVICE CLEANING PLANS (CRONOGRAMA DE LIMPIEZA POR SERVICIO) ---
+
+    suspend fun saveServiceCleaningPlan(
+        existingId: String?,
+        companyId: String,
+        clientId: String,
+        clientName: String,
+        assignedLeaderUid: String,
+        leaderName: String,
+        areaZone: String,
+        taskTitle: String,
+        taskChecklist: String,
+        frequency: String,
+        daysOfWeek: String,
+        shift: String,
+        assignedOperators: String,
+        requiredSupplies: String,
+        status: String,
+        lastVerifiedDate: String = "",
+        notes: String = ""
+    ): Result<Unit> = runFirestoreWrite("service_cleaning_plans", existingId) { uid, col, ts ->
+        require(companyId.isNotBlank()) { "Empresa requerida." }
+        require(clientName.trim().length >= 2) { "Selecciona el servicio / cliente." }
+        require(areaZone.trim().length >= 2) { "Indica el área o zona de limpieza." }
+        require(taskTitle.trim().length >= 2) { "Indica el título de la tarea de limpieza." }
+        val cleanArea = areaZone.trim().take(120)
+        val cleanChecklist = taskChecklist.trim().take(600)
+        val cleanOps = assignedOperators.trim().take(240)
+        val payload = mutableMapOf<String, Any>(
+            "companyId" to companyId,
+            "clientId" to clientId.trim().take(128),
+            "clientName" to clientName.trim().take(140),
+            "assignedLeaderUid" to assignedLeaderUid.trim().take(128),
+            "leaderName" to leaderName.trim().take(120),
+            "areaZone" to cleanArea,
+            "areaName" to cleanArea,
+            "taskTitle" to taskTitle.trim().take(180),
+            "taskChecklist" to cleanChecklist,
+            "checklistItems" to cleanChecklist,
+            "frequency" to frequency.trim().ifBlank { "DIARIA" }.take(40),
+            "daysOfWeek" to daysOfWeek.trim().ifBlank { "Lun-Vie" }.take(80),
+            "shift" to shift.trim().ifBlank { "MAÑANA" }.take(40),
+            "assignedOperators" to cleanOps,
+            "assignedWorkerNames" to cleanOps,
+            "requiredSupplies" to requiredSupplies.trim().take(300),
+            "status" to status.trim().ifBlank { "PENDIENTE" }.take(40),
+            "lastVerifiedDate" to lastVerifiedDate.trim().take(30),
+            "notes" to notes.trim().take(400),
+            "updatedAt" to ts
+        )
+        upsert(col, existingId, uid, ts, payload)
+    }
+
+    suspend fun deleteServiceCleaningPlan(id: String): Result<Unit> =
+        deleteDoc("service_cleaning_plans", id)
 
     suspend fun deleteCleaningSchedulesForMonth(
         companyId: String,

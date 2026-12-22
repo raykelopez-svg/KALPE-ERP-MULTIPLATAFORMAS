@@ -1,6 +1,7 @@
-const { app, BrowserWindow, Menu, shell, ipcMain, session } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain, session, Notification } = require('electron');
 const path = require('path');
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const crypto = require('crypto');
 
@@ -233,7 +234,9 @@ async function createWindow() {
       url.startsWith('https://') ||
       url.startsWith('http://') ||
       url.startsWith('mailto:') ||
-      url.startsWith('tel:')
+      url.startsWith('tel:') ||
+      url.startsWith('sms:') ||
+      url.startsWith('ms-settings:')
     ) {
       void shell.openExternal(url);
     }
@@ -248,17 +251,190 @@ async function createWindow() {
   buildAppMenu();
 }
 
+function extractCoordsFromMapsUrl(rawUrl) {
+  const text = String(rawUrl || '').trim();
+  if (!text) return null;
+  const patterns = [
+    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+    /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+    /[?&](?:q|ll|destination|origin|center)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+    /\/search\/(-?\d+(?:\.\d+)?),\+?(-?\d+(?:\.\d+)?)/,
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m) {
+      const lat = Number(m[1]);
+      const lng = Number(m[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+      }
+    }
+  }
+  return null;
+}
+
+function followUrlRedirects(initialUrl, maxHops = 6) {
+  return new Promise((resolve) => {
+    let current = String(initialUrl || '').trim();
+    let hops = 0;
+
+    const step = (targetUrl) => {
+      if (!targetUrl || hops >= maxHops) {
+        resolve({ finalUrl: current, bodySnippet: '' });
+        return;
+      }
+      let parsed;
+      try {
+        parsed = new URL(targetUrl);
+      } catch {
+        resolve({ finalUrl: current, bodySnippet: '' });
+        return;
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        resolve({ finalUrl: current, bodySnippet: '' });
+        return;
+      }
+      const mod = parsed.protocol === 'https:' ? https : http;
+      const req = mod.request(
+        parsed,
+        {
+          method: 'GET',
+          timeout: 7000,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',
+            'Accept-Language': 'es-VE,es;q=0.9',
+          },
+        },
+        (res) => {
+          const status = res.statusCode || 0;
+          const loc = res.headers.location;
+          if (status >= 300 && status < 400 && loc) {
+            res.resume();
+            hops += 1;
+            current = new URL(loc, parsed).toString();
+            step(current);
+            return;
+          }
+          let snippet = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            if (snippet.length < 32768) snippet += chunk;
+          });
+          res.on('end', () => resolve({ finalUrl: current, bodySnippet: snippet }));
+        }
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        resolve({ finalUrl: current, bodySnippet: '' });
+      });
+      req.on('error', () => resolve({ finalUrl: current, bodySnippet: '' }));
+      req.end();
+    };
+
+    step(current);
+  });
+}
+
+function fetchJsonNode(urlStr, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    try {
+      const parsed = new URL(urlStr);
+      const mod = parsed.protocol === 'https:' ? https : http;
+      const req = mod.get(
+        parsed,
+        { timeout: timeoutMs, headers: { 'User-Agent': 'KalpeERP-Desktop/1.0' } },
+        (res) => {
+          if ((res.statusCode || 0) < 200 || (res.statusCode || 0) >= 300) {
+            res.resume();
+            resolve(null);
+            return;
+          }
+          let raw = '';
+          res.setEncoding('utf8');
+          res.on('data', (c) => {
+            if (raw.length < 16384) raw += c;
+          });
+          res.on('end', () => {
+            try {
+              resolve(JSON.parse(raw));
+            } catch {
+              resolve(null);
+            }
+          });
+        }
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        resolve(null);
+      });
+      req.on('error', () => resolve(null));
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 ipcMain.handle('kalpe:openExternal', (_evt, url) => {
   if (
     typeof url === 'string' &&
     (url.startsWith('https://') ||
       url.startsWith('http://') ||
       url.startsWith('mailto:') ||
-      url.startsWith('tel:'))
+      url.startsWith('tel:') ||
+      url.startsWith('sms:') ||
+      url.startsWith('ms-settings:'))
   ) {
     return shell.openExternal(url);
   }
   return undefined;
+});
+
+ipcMain.handle('kalpe:resolveMapsLink', async (_evt, rawUrl) => {
+  const input = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!input) return { ok: false, finalUrl: '', lat: null, lng: null };
+  const direct = extractCoordsFromMapsUrl(input);
+  if (direct) {
+    return { ok: true, finalUrl: input, lat: direct.lat, lng: direct.lng };
+  }
+  const { finalUrl, bodySnippet } = await followUrlRedirects(input, 6);
+  const fromFinal = extractCoordsFromMapsUrl(finalUrl) || extractCoordsFromMapsUrl(bodySnippet);
+  return {
+    ok: Boolean(fromFinal || finalUrl),
+    finalUrl: finalUrl || input,
+    lat: fromFinal ? fromFinal.lat : null,
+    lng: fromFinal ? fromFinal.lng : null,
+  };
+});
+
+ipcMain.handle('kalpe:showNotification', (_evt, payload) => {
+  try {
+    if (!Notification.isSupported()) return false;
+    const title = typeof payload?.title === 'string' && payload.title.trim() ? payload.title.trim() : 'Kalpe ERP';
+    const body = typeof payload?.body === 'string' ? payload.body.trim() : '';
+    const icon = fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined;
+    const notif = new Notification({ title, body, icon });
+    notif.on('click', () => focusMainWindow());
+    notif.show();
+    return true;
+  } catch {
+    return false;
+  }
+});
+
+ipcMain.handle('kalpe:getApproxLocation', async () => {
+  const endpoints = [
+    { url: 'https://ipwho.is/', parse: (d) => ({ lat: Number(d.latitude), lng: Number(d.longitude), city: [d.city, d.region, d.country].filter(Boolean).join(', ') }) },
+    { url: 'https://ipapi.co/json/', parse: (d) => ({ lat: Number(d.latitude), lng: Number(d.longitude), city: [d.city, d.region, d.country_name].filter(Boolean).join(', ') }) },
+  ];
+  for (const ep of endpoints) {
+    const data = await fetchJsonNode(ep.url, 5000);
+    if (!data) continue;
+    const p = ep.parse(data);
+    if (Number.isFinite(p.lat) && Number.isFinite(p.lng) && (p.lat !== 0 || p.lng !== 0)) {
+      return { lat: Number(p.lat.toFixed(6)), lng: Number(p.lng.toFixed(6)), city: p.city || '' };
+    }
+  }
+  return null;
 });
 
 ipcMain.handle('kalpe:print', () => {

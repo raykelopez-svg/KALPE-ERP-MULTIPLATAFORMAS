@@ -13,6 +13,9 @@ import {
   History,
   ImagePlus,
   MapPin,
+  MessageCircle,
+  MessageSquare,
+  Phone,
   Plus,
   Printer,
   QrCode,
@@ -64,6 +67,7 @@ import {
   belongsToCompanyInviteCode,
   buildInventoryPreviewSheets,
   classifyProductRubro,
+  dialPhoneNumber,
   encodeImageFileToLogoBase64,
   exportInventoryXlsx,
   exportRowsToCsv,
@@ -73,6 +77,9 @@ import {
   INVENTORY_EXPORT_GROUPS,
   type InventoryExportGroup,
   normalizeSearch,
+  openExternalLink,
+  openWhatsAppChat,
+  sendSmsMessage,
 } from '../../lib/formatters';
 import { formatFirestoreError, getRoleCapabilities } from '../../lib/permissions';
 import {
@@ -102,15 +109,94 @@ interface Props {
 }
 
 const DEFAULT_STOCK_CATEGORIES = [
+  'Productos y Materiales',
+  'Uniformes Nuevos',
+  'Uniformes Usados',
+  'EPP',
+  'Oficina',
   'PRODUCTO QUIMICO',
   'MATERIAL DE LIMPIEZA',
-  'UNIFORMES',
-  'EPP',
   'MAQUINARIA',
-  'PAPELERIA',
   'FERRETERIA',
   'GENERAL',
 ];
+
+type StockUnifiedBucket =
+  | 'TODOS'
+  | 'MATERIALES'
+  | 'UNIFORMES_UN24'
+  | 'UNIFORMES_UM24'
+  | 'EPP'
+  | 'OFICINA'
+  | 'MAQUINARIA';
+
+function classifyStockUnifiedCategory(p: Product): Exclude<StockUnifiedBucket, 'TODOS'> {
+  const cat = (p.category || '').trim().toLowerCase();
+  const sku = (p.sku || '').trim().toLowerCase();
+  const specs = (p.specs || '').trim().toLowerCase();
+  const desc = (p.description || '').trim().toLowerCase();
+  const tag = `${cat} ${sku} ${specs}`;
+
+  if (
+    cat.includes('um24') ||
+    cat.includes('unifu') ||
+    sku.startsWith('um24') ||
+    sku.startsWith('unifu') ||
+    specs.includes('um24') ||
+    specs.includes('unifu') ||
+    (cat.includes('uniforme') && cat.includes('usad'))
+  ) {
+    return 'UNIFORMES_UM24';
+  }
+  if (
+    cat.includes('un24') ||
+    cat.includes('unifn') ||
+    sku.startsWith('un24') ||
+    sku.startsWith('unifn') ||
+    specs.includes('un24') ||
+    specs.includes('unifn') ||
+    (cat.includes('uniforme') && !cat.includes('usad'))
+  ) {
+    return 'UNIFORMES_UN24';
+  }
+  if (cat.includes('epp') || sku.startsWith('epp-') || cat.includes('protecc') || cat.includes('seguridad')) {
+    return 'EPP';
+  }
+  if (cat.includes('oficina') || cat.includes('papeler') || sku.startsWith('ofi-')) {
+    return 'OFICINA';
+  }
+  if (cat.includes('maquin') || sku.startsWith('maq-')) {
+    return 'MAQUINARIA';
+  }
+  const cleaningTokens = [
+    'quim', 'quím', 'cloro', 'desinf', 'deterg', 'limpi', 'jabon', 'jabón',
+    'mopa', 'escoba', 'bolsa', 'cera', 'coleto', 'esponja', 'microfibra',
+    'trapo', 'papel higien', 'papel toalla', 'servilleta', 'toalla',
+    'desengras', 'ambientador', 'hipoclor', 'suaviz', 'haragan', 'haragán',
+    'tobo', 'cepillo', 'pala', 'recogedor', 'dispensador', 'atomizador',
+    'galon', 'galón', 'acido', 'ácido', 'lavaplat', 'shampoo',
+  ];
+  if (cleaningTokens.some((tok) => desc.includes(tok) || cat.includes(tok))) {
+    return 'MATERIALES';
+  }
+  if (cat && !cat.includes('general') && !cat.includes('sin cat')) {
+    return 'MATERIALES';
+  }
+  if (
+    ['bota de seguridad', 'botas de seguridad', 'casco', 'arnes', 'arnés', 'lente de seguridad', 'chaleco reflect', 'mascarilla', 'tapaboca', 'guante de nitrilo', 'guante carnaza'].some(
+      (tok) => tag.includes(tok) || desc.includes(tok)
+    )
+  ) {
+    return 'EPP';
+  }
+  if (['uniforme', 'chemise', 'braga industrial', 'pantalon jean', 'pantalón jean'].some((tok) => desc.includes(tok))) {
+    return desc.includes('usad') || desc.includes('recuper') ? 'UNIFORMES_UM24' : 'UNIFORMES_UN24';
+  }
+  if (['resma', 'boligrafo', 'bolígrafo', 'carpeta', 'toner', 'tóner', 'grapadora', 'hoja carta', 'hoja oficio'].some((tok) => desc.includes(tok))) {
+    return 'OFICINA';
+  }
+  return 'MATERIALES';
+}
 
 export const CatalogsModule: React.FC<Props> = ({
   db,
@@ -246,6 +332,7 @@ export const CatalogsModule: React.FC<Props> = ({
   const [clContact, setClContact] = useState('');
   const [clPhone, setClPhone] = useState('');
   const [clLeader, setClLeader] = useState('');
+  const [clLeaderUid, setClLeaderUid] = useState('');
   const [clOps, setClOps] = useState('0');
   const [clUtil, setClUtil] = useState('0');
   const [clVac, setClVac] = useState('0');
@@ -341,11 +428,50 @@ export const CatalogsModule: React.FC<Props> = ({
     const q = normalizeSearch(search);
     return companyProducts.filter((p) => {
       if (lowOnly && p.currentStock > p.minStock) return false;
-      if (rubroFilter !== 'TODOS' && classifyProductRubro(p).key !== rubroFilter) return false;
+      if (rubroFilter !== 'TODOS') {
+        if (rubroFilter.startsWith('CAT:')) {
+          const targetCat = rubroFilter.slice(4);
+          if ((p.category || '').trim().toUpperCase() !== targetCat.toUpperCase()) return false;
+        } else if (classifyStockUnifiedCategory(p) !== rubroFilter) {
+          return false;
+        }
+      }
       if (!q) return true;
       return normalizeSearch(`${p.sku} ${p.description} ${p.category} ${p.specs}`).includes(q);
     });
   }, [companyProducts, search, rubroFilter, lowOnly]);
+
+  const inventoryStats = useMemo(() => {
+    const counts: Record<StockUnifiedBucket, number> = {
+      TODOS: companyProducts.length,
+      MATERIALES: 0,
+      UNIFORMES_UN24: 0,
+      UNIFORMES_UM24: 0,
+      EPP: 0,
+      OFICINA: 0,
+      MAQUINARIA: 0,
+    };
+    let lowCount = 0;
+    let totalValueUsd = 0;
+    for (const p of companyProducts) {
+      counts[classifyStockUnifiedCategory(p)] += 1;
+      if (p.currentStock <= p.minStock) lowCount += 1;
+      totalValueUsd += p.currentStock * p.averageCostUsd;
+    }
+    const filteredValueUsd = filteredProducts.reduce((acc, p) => acc + p.currentStock * p.averageCostUsd, 0);
+    return { counts, lowCount, totalValueUsd, filteredValueUsd };
+  }, [companyProducts, filteredProducts]);
+
+  const workspaceLeaderUsers = useMemo(() => {
+    const ws = snapshot.workspace;
+    if (!ws) return [];
+    return (ws.memberUids || []).map((uid) => ({
+      uid,
+      name: ws.memberNames?.[uid] || (uid === ws.ownerUid ? ws.ownerName || 'Propietario' : uid.slice(0, 8)),
+      role: ws.memberRoles?.[uid] || (uid === ws.ownerUid ? 'GERENCIA' : 'LECTURA'),
+      title: ws.memberCustomTitles?.[uid] || '',
+    }));
+  }, [snapshot.workspace]);
 
   const filteredReturnable = useMemo(() => {
     const q = normalizeSearch(search);
@@ -834,6 +960,7 @@ export const CatalogsModule: React.FC<Props> = ({
     setClContact(cl?.contactName || '');
     setClPhone(cl?.contactPhone || '');
     setClLeader(cl?.assignedLeaderName || '');
+    setClLeaderUid(cl?.assignedLeaderUid || '');
     setClOps(String(cl?.operatorCount ?? 0));
     setClUtil(String(cl?.utilityCount ?? 0));
     setClVac(String(cl?.vacationerCount ?? 0));
@@ -935,6 +1062,7 @@ export const CatalogsModule: React.FC<Props> = ({
         ...(typeof clLng === 'number' ? { longitude: clLng } : {}),
         contactName: clContact || cleanContacts[0]?.name || '',
         contactPhone: clPhone || cleanContacts[0]?.phone || '',
+        assignedLeaderUid: clLeaderUid,
         assignedLeaderName: clLeader,
         operatorCount: parseInt(clOps, 10) || 0,
         utilityCount: parseInt(clUtil, 10) || 0,
@@ -1267,41 +1395,71 @@ export const CatalogsModule: React.FC<Props> = ({
       )}
 
       {tab === 'inventory' && (
-        <div className="flex flex-wrap gap-1.5">
-          {[
-            { id: 'TODOS', label: 'Todos', low: false },
-            { id: 'PRODUCTOS_LIMPIEZA', label: 'Limpieza Quím.', low: false },
-            { id: 'MATERIALES_LIMPIEZA', label: 'Materiales Limp.', low: false },
-            { id: 'UNIFORMES_EPP', label: 'Uniformes y EPP', low: false },
-            { id: 'MAQUINARIA', label: 'Maquinaria', low: false },
-            { id: 'BAJO_MINIMO', label: 'Bajo Mínimo', low: true },
-          ].map((chip) => {
-            const active = chip.low ? lowOnly : !lowOnly && rubroFilter === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => {
-                  if (chip.low) {
-                    setLowOnly(true);
-                    setRubroFilter('TODOS');
-                  } else {
-                    setLowOnly(false);
-                    setRubroFilter(chip.id);
-                  }
-                }}
-                className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
-                  active
-                    ? chip.low
-                      ? 'bg-kalpe-crimson text-white'
-                      : 'bg-kalpe-primary text-kalpe-primaryInk'
-                    : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:text-kalpe-ink'
-                }`}
-              >
-                {chip.label}
-              </button>
-            );
-          })}
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-3.5">
+              <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Artículos en Inventario</div>
+              <div className="mt-1 font-mono text-2xl font-extrabold text-kalpe-primary">{filteredProducts.length}</div>
+              <div className="text-[11px] text-kalpe-inkMuted">de {inventoryStats.counts.TODOS} SKUs totales</div>
+            </div>
+            <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-3.5">
+              <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Stock Bajo Mínimo</div>
+              <div className={`mt-1 font-mono text-2xl font-extrabold ${inventoryStats.lowCount > 0 ? 'text-kalpe-crimson' : 'text-kalpe-emerald'}`}>
+                {inventoryStats.lowCount}
+              </div>
+              <div className="text-[11px] text-kalpe-inkMuted">Artículos requieren reposición</div>
+            </div>
+            <div className="rounded-2xl border border-kalpe-border bg-kalpe-surface p-3.5">
+              <div className="text-[10px] font-bold uppercase text-kalpe-inkMuted">Valor Inventario (Vista)</div>
+              <div className="mt-1 font-mono text-2xl font-extrabold text-kalpe-emerald">{formatUsd(inventoryStats.filteredValueUsd)}</div>
+              <div className="text-[11px] text-kalpe-inkMuted">Total almacén: {formatUsd(inventoryStats.totalValueUsd)}</div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'TODOS', label: 'Todos', count: inventoryStats.counts.TODOS, low: false },
+              { id: 'MATERIALES', label: 'Productos y Materiales', count: inventoryStats.counts.MATERIALES, low: false },
+              { id: 'UNIFORMES_UN24', label: 'Uniformes Nuevos', count: inventoryStats.counts.UNIFORMES_UN24, low: false },
+              { id: 'UNIFORMES_UM24', label: 'Uniformes Usados', count: inventoryStats.counts.UNIFORMES_UM24, low: false },
+              { id: 'EPP', label: 'EPP', count: inventoryStats.counts.EPP, low: false },
+              { id: 'OFICINA', label: 'Oficina', count: inventoryStats.counts.OFICINA, low: false },
+              { id: 'MAQUINARIA', label: 'Maquinaria', count: inventoryStats.counts.MAQUINARIA, low: false },
+              ...(snapshot.settings?.customStockCategories || []).map((c) => ({
+                id: `CAT:${c}`,
+                label: c,
+                count: companyProducts.filter((p) => (p.category || '').trim().toUpperCase() === c.toUpperCase()).length,
+                low: false,
+              })),
+              { id: 'BAJO_MINIMO', label: 'Bajo Mínimo', count: inventoryStats.lowCount, low: true },
+            ].map((chip) => {
+              const active = chip.low ? lowOnly : !lowOnly && rubroFilter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => {
+                    if (chip.low) {
+                      setLowOnly(true);
+                      setRubroFilter('TODOS');
+                    } else {
+                      setLowOnly(false);
+                      setRubroFilter(chip.id);
+                    }
+                  }}
+                  className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+                    active
+                      ? chip.low
+                        ? 'bg-kalpe-crimson text-white'
+                        : 'bg-kalpe-primary text-kalpe-primaryInk'
+                      : 'border border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:text-kalpe-ink'
+                  }`}
+                >
+                  {chip.label} ({chip.count})
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -1471,8 +1629,15 @@ export const CatalogsModule: React.FC<Props> = ({
                       </button>
                     </div>
                     <div className="flex items-center gap-1">
+                      {(s.phone || s.whatsapp) && (
+                        <>
+                          <button type="button" onClick={() => dialPhoneNumber(s.phone || s.whatsapp || '')} className="rounded-lg border border-kalpe-border p-1.5 text-kalpe-primary" title="Llamar"><Phone className="h-3.5 w-3.5" /></button>
+                          <button type="button" onClick={() => sendSmsMessage(s.phone || s.whatsapp || '')} className="rounded-lg border border-kalpe-border p-1.5 text-kalpe-teal" title="Enviar SMS"><MessageSquare className="h-3.5 w-3.5" /></button>
+                          <button type="button" onClick={() => openWhatsAppChat(s.whatsapp || s.phone || '', `Hola ${s.name}, le escribimos desde ${company?.shortName || 'Kálpe ERP'}.`)} className="rounded-lg border border-kalpe-emerald/40 p-1.5 text-kalpe-emerald" title="WhatsApp"><MessageCircle className="h-3.5 w-3.5" /></button>
+                        </>
+                      )}
                       {s.mapsUrl && (
-                        <a href={s.mapsUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-kalpe-border p-1.5" title="Abrir Maps"><ExternalLink className="h-3.5 w-3.5" /></a>
+                        <button type="button" onClick={() => openExternalLink(s.mapsUrl || '')} className="rounded-lg border border-kalpe-border p-1.5" title="Abrir Maps"><ExternalLink className="h-3.5 w-3.5" /></button>
                       )}
                       <button type="button" onClick={() => openSupplierForm(s)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
                       <button type="button" onClick={() => setDelSup(s)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
@@ -1508,8 +1673,15 @@ export const CatalogsModule: React.FC<Props> = ({
                   {c.eppProfileNotes && <div className="truncate text-kalpe-primary">EPP: {c.eppProfileNotes}</div>}
                 </div>
                 <div className="mt-3 flex items-center justify-end gap-1.5">
+                  {c.contactPhone && (
+                    <>
+                      <button type="button" onClick={() => dialPhoneNumber(c.contactPhone)} className="rounded-lg border border-kalpe-border p-1.5 text-kalpe-primary" title="Llamar"><Phone className="h-3.5 w-3.5" /></button>
+                      <button type="button" onClick={() => sendSmsMessage(c.contactPhone)} className="rounded-lg border border-kalpe-border p-1.5 text-kalpe-teal" title="Enviar SMS"><MessageSquare className="h-3.5 w-3.5" /></button>
+                      <button type="button" onClick={() => openWhatsAppChat(c.contactPhone, `Hola ${c.contactName || c.name}, le escribimos desde ${company?.shortName || 'Kálpe ERP'}.`)} className="rounded-lg border border-kalpe-emerald/40 p-1.5 text-kalpe-emerald" title="WhatsApp"><MessageCircle className="h-3.5 w-3.5" /></button>
+                    </>
+                  )}
                   {c.mapsUrl && (
-                    <a href={c.mapsUrl} target="_blank" rel="noreferrer" className="rounded-lg border border-kalpe-border p-1.5" title="Abrir Maps"><ExternalLink className="h-3.5 w-3.5" /></a>
+                    <button type="button" onClick={() => openExternalLink(c.mapsUrl || '')} className="rounded-lg border border-kalpe-border p-1.5" title="Abrir Maps"><ExternalLink className="h-3.5 w-3.5" /></button>
                   )}
                   <button type="button" onClick={() => openClientForm(c)} className="rounded-lg border border-kalpe-border p-1.5"><Edit3 className="h-3.5 w-3.5" /></button>
                   <button type="button" onClick={() => setDelCli(c)} className="rounded-lg border border-kalpe-crimson/40 p-1.5 text-kalpe-crimson"><Trash2 className="h-3.5 w-3.5" /></button>
@@ -1937,6 +2109,10 @@ export const CatalogsModule: React.FC<Props> = ({
                           type="button"
                           onClick={() => {
                             setClLeader(w.fullName);
+                            const matchedUser = workspaceLeaderUsers.find(
+                              (u) => normalizeSearch(u.name) === normalizeSearch(w.fullName)
+                            );
+                            if (matchedUser) setClLeaderUid(matchedUser.uid);
                             setClLeaderPickerOpen(false);
                           }}
                           className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-kalpe-primary-soft/40"
@@ -1949,6 +2125,25 @@ export const CatalogsModule: React.FC<Props> = ({
                 </div>
               )}
             </div>
+            <Field label="Usuario Líder de Operaciones (Acceso Estricto)">
+              <select
+                value={clLeaderUid}
+                onChange={(e) => {
+                  const uid = e.target.value;
+                  setClLeaderUid(uid);
+                  const found = workspaceLeaderUsers.find((u) => u.uid === uid);
+                  if (found && !clLeader.trim()) setClLeader(found.name);
+                }}
+                className={inputCls}
+              >
+                <option value="">— Sin usuario líder vinculado —</option>
+                {workspaceLeaderUsers.map((u) => (
+                  <option key={u.uid} value={u.uid}>
+                    {u.name} ({u.title || u.role})
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label="Operarios"><input type="number" value={clOps} onChange={(e) => setClOps(e.target.value)} className={inputCls} /></Field>
             <Field label="Utileros"><input type="number" value={clUtil} onChange={(e) => setClUtil(e.target.value)} className={inputCls} /></Field>
             <Field label="Vacacioneros"><input type="number" value={clVac} onChange={(e) => setClVac(e.target.value)} className={inputCls} /></Field>

@@ -54,6 +54,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -1223,6 +1224,7 @@ fun TransportMapsScreen(
             suppliers = snapshot.suppliers,
             specialServices = snapshot.specialServices,
             deliveryNotes = snapshot.deliveryNotes,
+            companyVehicles = snapshot.companyFixedAssets.filter { it.isVehicle() },
             isFetchingGps = isFetchingGps,
             onRequestCurrentGps = ::requestCurrentGps,
             onNotify = onNotify,
@@ -1928,6 +1930,7 @@ private fun TransportTripDialog(
     suppliers: List<Supplier>,
     specialServices: List<SpecialService>,
     deliveryNotes: List<DeliveryNote>,
+    companyVehicles: List<com.kalpe.app.data.model.CompanyFixedAsset> = emptyList(),
     isFetchingGps: Boolean,
     onRequestCurrentGps: ((DeviceLocationResult.Success) -> Unit) -> Unit,
     onNotify: (String) -> Unit,
@@ -2012,6 +2015,7 @@ private fun TransportTripDialog(
     var driverSearch by remember { mutableStateOf("") }
     var vehicleName by remember { mutableStateOf(existing?.vehicleName ?: "") }
     var vehiclePlate by remember { mutableStateOf(existing?.vehiclePlate ?: "") }
+    var vehicleInputMode by remember { mutableStateOf(if (companyVehicles.isNotEmpty() && existing == null) "LISTA" else "MANUAL") }
     var isGeocodingDraft by remember { mutableStateOf(false) }
 
     var originName by remember { mutableStateOf(existing?.originName ?: company.warehouseName.ifBlank { "Almacén Principal" }) }
@@ -2082,21 +2086,42 @@ private fun TransportTripDialog(
         val isLockedElsewhere = noteObj != null && noteObj.hasActiveDispatch() && noteObj.transportTripId != existing?.id
         val safeNoteId = if (isLockedElsewhere) "" else noteObj?.id.orEmpty()
         val safeNoteCode = if (isLockedElsewhere) "" else noteObj?.controlNumber.orEmpty()
+        val cleanUrl = url.trim()
+        val immediatePt = GeoDistanceHelper.resolveCoordinates(lat, lng, cleanUrl, addr, name)
+        val newStopId = "stop_${System.currentTimeMillis()}_${stopsList.size + 1}"
         stopsList.add(
             TransportRouteStop(
-                stopId = "stop_${System.currentTimeMillis()}_${stopsList.size + 1}",
+                stopId = newStopId,
                 order = stopsList.size + 1,
                 destinationType = type,
                 destinationName = name.trim(),
                 address = addr.trim(),
-                mapsUrl = url.trim(),
-                latitude = lat,
-                longitude = lng,
+                mapsUrl = cleanUrl,
+                latitude = immediatePt.latitude,
+                longitude = immediatePt.longitude,
                 linkedDeliveryNoteId = safeNoteId,
                 linkedDeliveryNoteCode = safeNoteCode,
                 status = TransportStopStatus.PENDIENTE.code
             )
         )
+        // If user pasted a short Google Maps link (e.g. maps.app.goo.gl) without embedded coords, resolve in background
+        if (!immediatePt.hasValidCoords() && cleanUrl.startsWith("http", ignoreCase = true)) {
+            scope.launch {
+                val resolved = GeoGeocoderService.resolveMapsLinkOrText(cleanUrl, name.trim())
+                if (resolved.hasValidCoords()) {
+                    val idx = stopsList.indexOfFirst { it.stopId == newStopId }
+                    if (idx >= 0) {
+                        val curr = stopsList[idx]
+                        stopsList[idx] = curr.copy(
+                            latitude = resolved.latitude,
+                            longitude = resolved.longitude,
+                            mapsUrl = resolved.expandedUrl.ifBlank { curr.mapsUrl },
+                            address = curr.address.ifBlank { resolved.suggestedAddress }
+                        )
+                    }
+                }
+            }
+        }
         selectedNoteIdForStop = ""
         customName = ""
         customAddr = ""
@@ -2268,6 +2293,76 @@ private fun TransportTripDialog(
                     }
                 }
 
+                // Fleet Vehicle selector (Lista de Flota desde Mobiliario/Activos vs Manual)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = vehicleInputMode == "LISTA",
+                        onClick = { vehicleInputMode = "LISTA" },
+                        label = { Text("Flota Empresa (${companyVehicles.size})") },
+                        modifier = Modifier.testTag("transport_vehicle_mode_list")
+                    )
+                    FilterChip(
+                        selected = vehicleInputMode == "MANUAL",
+                        onClick = { vehicleInputMode = "MANUAL" },
+                        label = { Text("Manual") },
+                        modifier = Modifier.testTag("transport_vehicle_mode_manual")
+                    )
+                }
+                if (vehicleInputMode == "LISTA") {
+                    if (companyVehicles.isEmpty()) {
+                        Text(
+                            "Aún no hay vehículos registrados en Mobiliario/Activos Fijos (categoría «Vehículos de Empresa»). Usa Manual o regístralos en Administración.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 130.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            companyVehicles.forEach { veh ->
+                                val selectedVeh = vehiclePlate.equals(veh.vehiclePlate, ignoreCase = true) && veh.vehiclePlate.isNotBlank()
+                                Surface(
+                                    onClick = {
+                                        vehicleName = veh.vehicleDisplayTitle()
+                                        vehiclePlate = veh.vehiclePlate.uppercase(Locale.ROOT)
+                                        if (driverName.isBlank() && veh.defaultDriverName.isNotBlank()) {
+                                            driverName = veh.defaultDriverName
+                                        }
+                                        if (odoStart.isBlank() && veh.currentOdometerKm > 0.0) {
+                                            odoStart = veh.currentOdometerKm.toInt().toString()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selectedVeh) kalpeColors.navyContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, if (selectedVeh) NavyPrimary else MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(
+                                            "${veh.vehicleDisplayTitle()} • ${veh.vehiclePlate.ifBlank { veh.assetCode }}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            listOfNotNull(
+                                                veh.vehicleType.ifBlank { null },
+                                                veh.defaultDriverName.takeIf { it.isNotBlank() }?.let { "Chofer: $it" },
+                                                veh.currentOdometerKm.takeIf { it > 0.0 }?.let { "${it.toInt()} km" }
+                                            ).joinToString(" • ").ifBlank { veh.statusEnum().label },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = vehicleName, onValueChange = { vehicleName = it }, label = { Text("Vehículo *") }, singleLine = true, modifier = Modifier.weight(1.2f))
                     OutlinedTextField(value = vehiclePlate, onValueChange = { vehiclePlate = it.uppercase() }, label = { Text("Placa") }, singleLine = true, modifier = Modifier.weight(0.9f))
