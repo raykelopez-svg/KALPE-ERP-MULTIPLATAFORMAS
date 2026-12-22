@@ -37,6 +37,7 @@ class GlobalErrorBoundary extends React.Component<{ children: React.ReactNode },
   handleResetAndReload = () => {
     try {
       localStorage.removeItem('kalpe_selected_ws');
+      localStorage.removeItem('kalpe_firebase_web_config_v1');
     } catch {
       // ignore
     }

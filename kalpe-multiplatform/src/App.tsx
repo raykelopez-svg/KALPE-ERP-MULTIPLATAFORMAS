@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { collection, doc, onSnapshot, query, where, type Unsubscribe } from 'firebase/firestore';
+import {
+  collection,
+  disableNetwork,
+  doc,
+  enableNetwork,
+  onSnapshot,
+  query,
+  where,
+  type Unsubscribe,
+} from 'firebase/firestore';
 import { getKalpeFirebase, isCurrentUserSuperAdmin, signOutKalpe } from './lib/firebase';
 import { fetchOfficialBcvRate } from './lib/cloudFunctionsService';
 import type {
@@ -66,6 +75,11 @@ import { ImportCenterModal } from './components/tools/ImportCenterModal';
 import { LegalPrivacyModal } from './components/tools/LegalPrivacyModal';
 import { SuperAdminModal } from './components/tools/SuperAdminModal';
 import { ModuleErrorBoundary } from './components/tools/ModuleErrorBoundary';
+import {
+  MANUAL_SIGNAL_SAVER_KEY,
+  PermissionsSignalModal,
+  STARTUP_PERMS_STORAGE_KEY,
+} from './components/tools/PermissionsSignalModal';
 import { DashboardModule } from './components/modules/DashboardModule';
 import { DeliveryNotesModule } from './components/modules/DeliveryNotesModule';
 import { PurchasesModule } from './components/modules/PurchasesModule';
@@ -162,6 +176,17 @@ export function App() {
   const [legalOpen, setLegalOpen] = useState(false);
   const [superAdminOpen, setSuperAdminOpen] = useState(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [manualSignalSaver, setManualSignalSaver] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(MANUAL_SIGNAL_SAVER_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [slowConnection, setSlowConnection] = useState(false);
+  const [connectionLabel, setConnectionLabel] = useState('Red estable');
+  const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
+  const [firstLaunchPermsPrompt, setFirstLaunchPermsPrompt] = useState(false);
 
   const lastLocalCompanySwitchRef = useRef<string | null>(null);
   const prevKnownCompanyIdRef = useRef<string | null>(null);
@@ -188,16 +213,97 @@ export function App() {
     setImportOpen(true);
   }, []);
 
+  const handleToggleManualSignalSaver = useCallback(
+    (enabled: boolean) => {
+      setManualSignalSaver(enabled);
+      try {
+        localStorage.setItem(MANUAL_SIGNAL_SAVER_KEY, enabled ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      notify(
+        enabled
+          ? 'Modo Ahorro de Señal activado. Los cambios se guardarán en caché local hasta reconectar.'
+          : 'Modo en línea restaurado. Sincronizando cambios pendientes...'
+      );
+    },
+    [notify]
+  );
+
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
+    const updateConnectionInfo = () => {
+      const navConn = (
+        navigator as Navigator & {
+          connection?: {
+            effectiveType?: string;
+            saveData?: boolean;
+            addEventListener?: (t: string, cb: () => void) => void;
+            removeEventListener?: (t: string, cb: () => void) => void;
+          };
+        }
+      ).connection;
+      if (!navigator.onLine) {
+        setIsOnline(false);
+        setSlowConnection(false);
+        setConnectionLabel('Sin señal');
+        return;
+      }
+      setIsOnline(true);
+      const eff = String(navConn?.effectiveType || '').toLowerCase();
+      const saveData = Boolean(navConn?.saveData);
+      const isSlow = saveData || eff === 'slow-2g' || eff === '2g';
+      setSlowConnection(isSlow);
+      setConnectionLabel(
+        saveData
+          ? 'Ahorro de datos'
+          : eff
+            ? eff.toUpperCase()
+            : 'Red estable'
+      );
+    };
+
+    updateConnectionInfo();
+    window.addEventListener('online', updateConnectionInfo);
+    window.addEventListener('offline', updateConnectionInfo);
+    const navConn = (
+      navigator as Navigator & {
+        connection?: {
+          addEventListener?: (t: string, cb: () => void) => void;
+          removeEventListener?: (t: string, cb: () => void) => void;
+        };
+      }
+    ).connection;
+    navConn?.addEventListener?.('change', updateConnectionInfo);
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', updateConnectionInfo);
+      window.removeEventListener('offline', updateConnectionInfo);
+      navConn?.removeEventListener?.('change', updateConnectionInfo);
     };
   }, []);
+
+  // Real Firestore network suspension when offline or in Signal-Saver mode (stops retry churn & saves data/battery)
+  useEffect(() => {
+    if (!fb) return;
+    const shouldStayOnline = isOnline && !manualSignalSaver;
+    if (shouldStayOnline) {
+      void enableNetwork(fb.db).catch(() => {});
+    } else {
+      void disableNetwork(fb.db).catch(() => {});
+    }
+  }, [fb, isOnline, manualSignalSaver]);
+
+  // Prompt device permissions & signal center once on first startup after entering a project
+  useEffect(() => {
+    if (!user || !selectedWorkspaceId) return;
+    try {
+      if (!localStorage.getItem(STARTUP_PERMS_STORAGE_KEY)) {
+        setFirstLaunchPermsPrompt(true);
+        setPermissionsModalOpen(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, [user, selectedWorkspaceId]);
 
   useEffect(() => {
     if (!toast) return;
@@ -775,6 +881,14 @@ export function App() {
         isOnline={isOnline}
         syncFromCache={syncFromCache}
         hasPendingWrites={hasPendingWrites}
+        manualSignalSaver={manualSignalSaver}
+        slowConnection={slowConnection}
+        connectionLabel={connectionLabel}
+        onToggleManualSignalSaver={handleToggleManualSignalSaver}
+        onOpenPermissionsSignal={() => {
+          setFirstLaunchPermsPrompt(false);
+          setPermissionsModalOpen(true);
+        }}
         onToggleTheme={() => setDarkMode((d) => !d)}
         onSelectModule={setActiveModule}
         onConfirmSwitchCompany={handleSwitchCompany}
@@ -865,6 +979,26 @@ export function App() {
         open={superAdminOpen}
         onClose={() => setSuperAdminOpen(false)}
         onNotify={notify}
+      />
+
+      <PermissionsSignalModal
+        open={permissionsModalOpen}
+        isFirstLaunchPrompt={firstLaunchPermsPrompt}
+        isOnline={isOnline}
+        syncFromCache={syncFromCache}
+        hasPendingWrites={hasPendingWrites}
+        manualSignalSaver={manualSignalSaver}
+        slowConnection={slowConnection}
+        connectionLabel={connectionLabel}
+        bcvRate={resolvedSnapshot.settings?.bcvRate || 45}
+        bcvLastSyncDate={resolvedSnapshot.settings?.bcvLastSyncDate}
+        onToggleManualSignalSaver={handleToggleManualSignalSaver}
+        onSyncBcvRate={handleSyncBcv}
+        onNotify={notify}
+        onClose={() => {
+          setPermissionsModalOpen(false);
+          setFirstLaunchPermsPrompt(false);
+        }}
       />
 
       {toast && (

@@ -112,14 +112,17 @@ import com.kalpe.app.data.model.Product
 import com.kalpe.app.ui.components.CompanyLogoBadge
 import com.kalpe.app.ui.components.DailyAlertsCenterSheet
 import com.kalpe.app.ui.components.InteractiveTutorialOverlay
+import com.kalpe.app.ui.components.KalpeDevicePreferences
 import com.kalpe.app.ui.components.QrLabelDialog
 import com.kalpe.app.ui.components.QrScannerDialog
+import com.kalpe.app.ui.components.StartupPermissionsAndSignalDialog
 import com.kalpe.app.ui.components.formatBs
 import com.kalpe.app.ui.components.formatQty
 import com.kalpe.app.ui.components.formatUsd
 import com.kalpe.app.viewmodel.ErpAlertSeverity
 import com.kalpe.app.viewmodel.ErpAlertsEngine
 import com.kalpe.app.viewmodel.NetworkSyncStatus
+import com.kalpe.app.viewmodel.NetworkTransportProfile
 import com.kalpe.app.viewmodel.WorkspaceConnectivityMonitor
 import com.kalpe.app.ui.screens.CatalogsScreen
 import com.kalpe.app.ui.screens.CompanyCreateDialog
@@ -274,6 +277,31 @@ fun ErpAppShell(
     val networkStatus by remember(context) {
         WorkspaceConnectivityMonitor.observeStatus(context)
     }.collectAsStateWithLifecycle(initialValue = NetworkSyncStatus.ONLINE)
+    val transportProfile by remember(context) {
+        WorkspaceConnectivityMonitor.observeTransportProfile(context)
+    }.collectAsStateWithLifecycle(initialValue = NetworkTransportProfile.WIFI)
+    var manualSignalSaver by remember {
+        mutableStateOf(KalpeDevicePreferences.isManualSignalSaverEnabled(context))
+    }
+    var showPermissionsSignalDialog by remember { mutableStateOf(false) }
+    var isFirstLaunchPermsPrompt by remember { mutableStateOf(false) }
+
+    // Automatically suspend Firestore background retry loops when offline or in Signal-Saver Mode
+    LaunchedEffect(networkStatus, manualSignalSaver) {
+        val shouldUseNetwork = networkStatus == NetworkSyncStatus.ONLINE && !manualSignalSaver
+        viewModel.setFirestoreNetworkOnline(shouldUseNetwork)
+    }
+
+    // Prompt essential runtime permissions once when first entering the ERP workspace
+    LaunchedEffect(projectSelectedInSession) {
+        if (projectSelectedInSession &&
+            !KalpeDevicePreferences.wasStartupPermissionsPrompted(context) &&
+            KalpeDevicePreferences.missingRuntimePermissions(context).isNotEmpty()
+        ) {
+            isFirstLaunchPermsPrompt = true
+            showPermissionsSignalDialog = true
+        }
+    }
 
     var showStandaloneVendorPortal by remember { mutableStateOf(false) }
     var showInErpVendorPortal by remember { mutableStateOf(false) }
@@ -595,6 +623,15 @@ fun ErpAppShell(
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Permisos y Ahorro de Señal") },
+                                    leadingIcon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null) },
+                                    onClick = {
+                                        companyMenuExpanded = false
+                                        isFirstLaunchPermsPrompt = false
+                                        showPermissionsSignalDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Privacidad, Legal y Cuenta") },
                                     leadingIcon = { Icon(Icons.Rounded.PrivacyTip, contentDescription = null) },
                                     onClick = {
@@ -804,7 +841,7 @@ fun ErpAppShell(
                 }
 
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    if (networkStatus == NetworkSyncStatus.OFFLINE) {
+                    if (networkStatus == NetworkSyncStatus.OFFLINE || manualSignalSaver) {
                         Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer,
                             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -815,23 +852,43 @@ fun ErpAppShell(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CloudOff,
-                                    contentDescription = "Sin conexión",
+                                    contentDescription = "Sin conexión o ahorro de señal",
                                     tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Modo sin conexión: los cambios se guardarán localmente y se sincronizarán al recuperar red.",
+                                    text = if (networkStatus == NetworkSyncStatus.OFFLINE) {
+                                        "Sin señal (Ahorro activo): cambios guardados localmente; se subirán al volver la red."
+                                    } else {
+                                        "Ahorro de señal activo: red pausada para cuidar batería/datos. Toca Reconectar para sincronizar."
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                TextButton(
+                                    onClick = {
+                                        if (manualSignalSaver) {
+                                            manualSignalSaver = false
+                                            KalpeDevicePreferences.setManualSignalSaverEnabled(context, false)
+                                            viewModel.notifyMessage("Reconectando y sincronizando cambios pendientes...")
+                                        } else {
+                                            isFirstLaunchPermsPrompt = false
+                                            showPermissionsSignalDialog = true
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("offline_banner_action_button")
+                                ) {
+                                    Text(if (manualSignalSaver) "Reconectar" else "Estado")
+                                }
                             }
                         }
                     }
@@ -1725,6 +1782,35 @@ fun ErpAppShell(
     }
 
     // Visual Grouped Departments Hub ModalBottomSheet
+    if (showPermissionsSignalDialog) {
+        StartupPermissionsAndSignalDialog(
+            isFirstLaunchPrompt = isFirstLaunchPermsPrompt,
+            networkStatus = networkStatus,
+            transportProfile = transportProfile,
+            manualSignalSaver = manualSignalSaver,
+            bcvLastSyncDate = snapshot?.settings?.bcvLastSyncDate.orEmpty(),
+            bcvRate = snapshot?.settings?.bcvRate ?: 45.0,
+            onToggleManualSignalSaver = { enabled ->
+                manualSignalSaver = enabled
+                KalpeDevicePreferences.setManualSignalSaverEnabled(context, enabled)
+                viewModel.notifyMessage(
+                    if (enabled) {
+                        "Modo Ahorro de Señal activado. Tus cambios se guardarán localmente."
+                    } else {
+                        "Modo en línea restaurado. Sincronizando cambios pendientes..."
+                    }
+                )
+            },
+            onSyncBcvNow = {
+                viewModel.refreshBcvRateFromApi()
+            },
+            onDismiss = {
+                showPermissionsSignalDialog = false
+                isFirstLaunchPermsPrompt = false
+            }
+        )
+    }
+
     if (showDepartmentsSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(

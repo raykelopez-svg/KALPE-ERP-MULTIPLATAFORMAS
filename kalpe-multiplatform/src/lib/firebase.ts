@@ -74,10 +74,25 @@ export const DEFAULT_PROJECT_METADATA = {
     DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY,
 };
 
+function sanitizeApiKey(candidate?: string | null): string {
+  const raw = String(candidate || '').trim();
+  if (!raw) return '';
+  const match = raw.match(/AIza[0-9A-Za-z_-]{25,60}/);
+  return match ? match[0] : '';
+}
+
 function sanitizeWebAppId(candidate?: string | null): string {
-  const clean = (candidate || '').trim();
-  if (!clean || clean.includes(':android:') || clean.includes(':ios:')) return '';
-  return clean;
+  const raw = String(candidate || '').trim();
+  if (!raw || raw.includes(':android:') || raw.includes(':ios:')) return '';
+  const match = raw.match(/1:\d+:web:[0-9a-fA-F]+/);
+  return match ? match[0] : '';
+}
+
+function sanitizePlainValue(candidate?: string | null): string {
+  return String(candidate || '')
+    .trim()
+    .replace(/^['"`]+|['"`,;]+$/g, '')
+    .trim();
 }
 
 export function loadFirebaseConfig(): KalpeFirebaseConfig {
@@ -91,6 +106,11 @@ export function loadFirebaseConfig(): KalpeFirebaseConfig {
     // Ignore storage read issues
   }
 
+  const resolvedApiKey =
+    sanitizeApiKey(import.meta.env.VITE_FIREBASE_API_KEY) ||
+    sanitizeApiKey(saved.apiKey) ||
+    sanitizeApiKey(autoCfg?.apiKey);
+
   const resolvedAppId =
     sanitizeWebAppId(import.meta.env.VITE_FIREBASE_APP_ID) ||
     sanitizeWebAppId(saved.appId) ||
@@ -98,18 +118,18 @@ export function loadFirebaseConfig(): KalpeFirebaseConfig {
     DEFAULT_PROJECT_METADATA.appId;
 
   return {
-    apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || saved.apiKey || autoCfg?.apiKey || '').trim(),
-    authDomain: (saved.authDomain || DEFAULT_PROJECT_METADATA.authDomain).trim(),
-    projectId: (saved.projectId || DEFAULT_PROJECT_METADATA.projectId).trim(),
-    storageBucket: (saved.storageBucket || DEFAULT_PROJECT_METADATA.storageBucket).trim(),
-    messagingSenderId: (
+    apiKey: resolvedApiKey,
+    authDomain: sanitizePlainValue(saved.authDomain || DEFAULT_PROJECT_METADATA.authDomain),
+    projectId: sanitizePlainValue(saved.projectId || DEFAULT_PROJECT_METADATA.projectId),
+    storageBucket: sanitizePlainValue(saved.storageBucket || DEFAULT_PROJECT_METADATA.storageBucket),
+    messagingSenderId: sanitizePlainValue(
       saved.messagingSenderId || DEFAULT_PROJECT_METADATA.messagingSenderId
-    ).trim(),
+    ),
     appId: resolvedAppId,
-    databaseId: (saved.databaseId || DEFAULT_PROJECT_METADATA.databaseId).trim(),
-    recaptchaSiteKey: (
+    databaseId: sanitizePlainValue(saved.databaseId || DEFAULT_PROJECT_METADATA.databaseId),
+    recaptchaSiteKey: sanitizePlainValue(
       saved.recaptchaSiteKey || DEFAULT_PROJECT_METADATA.recaptchaSiteKey
-    ).trim(),
+    ),
   };
 }
 
@@ -117,16 +137,32 @@ export function saveRuntimeFirebaseConfig(config: Partial<KalpeFirebaseConfig>):
   const merged = {
     ...loadFirebaseConfig(),
     ...config,
+    apiKey: sanitizeApiKey(config.apiKey) || loadFirebaseConfig().apiKey,
+    appId: sanitizeWebAppId(config.appId) || loadFirebaseConfig().appId,
   };
   localStorage.setItem(RUNTIME_CONFIG_KEY, JSON.stringify(merged));
+  cachedApp = null;
+  cachedAuth = null;
+  cachedDb = null;
+  cachedFunctions = null;
+  cachedStorage = null;
+  cachedAppCheck = null;
+  appCheckAttempted = false;
 }
 
 export function clearRuntimeFirebaseConfig(): void {
   localStorage.removeItem(RUNTIME_CONFIG_KEY);
+  cachedApp = null;
+  cachedAuth = null;
+  cachedDb = null;
+  cachedFunctions = null;
+  cachedStorage = null;
+  cachedAppCheck = null;
+  appCheckAttempted = false;
 }
 
 export function isFirebaseConfigured(cfg = loadFirebaseConfig()): boolean {
-  return Boolean(cfg.apiKey && cfg.projectId && cfg.databaseId);
+  return Boolean(sanitizeApiKey(cfg.apiKey) && cfg.projectId && cfg.databaseId);
 }
 
 let cachedApp: FirebaseApp | null = null;
@@ -151,94 +187,104 @@ export function getKalpeFirebase(): {
     return null;
   }
 
-  if (!cachedApp) {
-    const firebaseOptions: Record<string, string> = {
-      apiKey: config.apiKey,
-      authDomain: config.authDomain,
-      projectId: config.projectId,
-      storageBucket: config.storageBucket,
-      messagingSenderId: config.messagingSenderId,
-    };
-    if (config.appId && !config.appId.includes(':android:')) {
-      firebaseOptions.appId = config.appId;
-    }
-    cachedApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseOptions);
-  }
-
-  // Initialize Firebase App Check (reCAPTCHA Enterprise) aligned with Android APK
-  if (!appCheckAttempted && typeof window !== 'undefined') {
-    appCheckAttempted = true;
-    try {
-      const debugToken = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN;
-      const isLocalDesktop =
-        window.location.hostname === 'localhost' ||
-        window.location.hostname === '127.0.0.1' ||
-        Boolean(window.kalpeDesktop);
-      if (debugToken) {
-        (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
-          debugToken === 'true' ? true : debugToken;
+  try {
+    if (!cachedApp) {
+      const firebaseOptions: Record<string, string> = {
+        apiKey: config.apiKey,
+        authDomain: config.authDomain,
+        projectId: config.projectId,
+        storageBucket: config.storageBucket,
+        messagingSenderId: config.messagingSenderId,
+      };
+      if (config.appId && !config.appId.includes(':android:')) {
+        firebaseOptions.appId = config.appId;
       }
-      // Only activate reCAPTCHA Enterprise on web/HTTPS hosts or when debug token is explicit
-      const siteKey = config.recaptchaSiteKey?.trim();
-      if (siteKey && (!isLocalDesktop || Boolean(debugToken))) {
-        cachedAppCheck = initializeAppCheck(cachedApp, {
-          provider: new ReCaptchaEnterpriseProvider(siteKey),
-          isTokenAutoRefreshEnabled: true,
-        });
-      }
-    } catch {
-      // Non-fatal: allow fallback when offline or in restricted desktop WebView
-      cachedAppCheck = null;
+      cachedApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseOptions);
     }
-  }
 
-  if (!cachedAuth) {
-    cachedAuth = getAuth(cachedApp);
-    void setPersistence(cachedAuth, browserLocalPersistence).catch(() => {});
-  }
+    // Initialize Firebase App Check (reCAPTCHA Enterprise) aligned with Android APK
+    if (!appCheckAttempted && typeof window !== 'undefined') {
+      appCheckAttempted = true;
+      try {
+        const debugToken = import.meta.env.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN;
+        const isLocalDesktop =
+          window.location.hostname === 'localhost' ||
+          window.location.hostname === '127.0.0.1' ||
+          Boolean(window.kalpeDesktop);
+        if (debugToken) {
+          (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
+            debugToken === 'true' ? true : debugToken;
+        }
+        // Only activate reCAPTCHA Enterprise on web/HTTPS hosts or when debug token is explicit
+        const siteKey = config.recaptchaSiteKey?.trim();
+        if (siteKey && (!isLocalDesktop || Boolean(debugToken))) {
+          cachedAppCheck = initializeAppCheck(cachedApp, {
+            provider: new ReCaptchaEnterpriseProvider(siteKey),
+            isTokenAutoRefreshEnabled: true,
+          });
+        }
+      } catch {
+        // Non-fatal: allow fallback when offline or in restricted desktop WebView
+        cachedAppCheck = null;
+      }
+    }
 
-  if (!cachedDb) {
-    try {
-      cachedDb = initializeFirestore(
-        cachedApp,
-        {
-          ignoreUndefinedProperties: true,
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
-          }),
-        },
-        config.databaseId
-      );
-    } catch {
+    if (!cachedAuth) {
+      cachedAuth = getAuth(cachedApp);
+      void setPersistence(cachedAuth, browserLocalPersistence).catch(() => {});
+    }
+
+    if (!cachedDb) {
       try {
         cachedDb = initializeFirestore(
           cachedApp,
-          { ignoreUndefinedProperties: true },
+          {
+            ignoreUndefinedProperties: true,
+            localCache: persistentLocalCache({
+              tabManager: persistentMultipleTabManager(),
+            }),
+          },
           config.databaseId
         );
       } catch {
-        cachedDb = getFirestore(cachedApp, config.databaseId);
+        try {
+          cachedDb = initializeFirestore(
+            cachedApp,
+            { ignoreUndefinedProperties: true },
+            config.databaseId
+          );
+        } catch {
+          cachedDb = getFirestore(cachedApp, config.databaseId);
+        }
       }
     }
-  }
 
-  if (!cachedFunctions) {
-    cachedFunctions = getFunctions(cachedApp, KALPE_FUNCTIONS_REGION);
-  }
+    if (!cachedFunctions) {
+      cachedFunctions = getFunctions(cachedApp, KALPE_FUNCTIONS_REGION);
+    }
 
-  if (!cachedStorage) {
-    cachedStorage = getStorage(cachedApp);
-  }
+    if (!cachedStorage) {
+      cachedStorage = getStorage(cachedApp);
+    }
 
-  return {
-    app: cachedApp,
-    auth: cachedAuth,
-    db: cachedDb,
-    functions: cachedFunctions,
-    storage: cachedStorage,
-    appCheck: cachedAppCheck,
-    config,
-  };
+    return {
+      app: cachedApp,
+      auth: cachedAuth,
+      db: cachedDb,
+      functions: cachedFunctions,
+      storage: cachedStorage,
+      appCheck: cachedAppCheck,
+      config,
+    };
+  } catch (err) {
+    console.error('[Kalpe Firebase] Initialization failed:', err);
+    cachedApp = null;
+    cachedAuth = null;
+    cachedDb = null;
+    cachedFunctions = null;
+    cachedStorage = null;
+    return null;
+  }
 }
 
 export async function isCurrentUserSuperAdmin(): Promise<boolean> {

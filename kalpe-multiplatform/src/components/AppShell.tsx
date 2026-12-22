@@ -233,6 +233,11 @@ interface AppShellProps {
   isOnline: boolean;
   syncFromCache: boolean;
   hasPendingWrites: boolean;
+  manualSignalSaver?: boolean;
+  slowConnection?: boolean;
+  connectionLabel?: string;
+  onToggleManualSignalSaver?: (enabled: boolean) => void;
+  onOpenPermissionsSignal?: () => void;
   onToggleTheme: () => void;
   onSelectModule: (id: ErpModuleId) => void;
   onConfirmSwitchCompany: (company: Company) => Promise<void>;
@@ -257,6 +262,11 @@ export const AppShell: React.FC<AppShellProps> = ({
   isOnline,
   syncFromCache,
   hasPendingWrites,
+  manualSignalSaver = false,
+  slowConnection = false,
+  connectionLabel = 'Red estable',
+  onToggleManualSignalSaver,
+  onOpenPermissionsSignal,
   onToggleTheme,
   onSelectModule,
   onConfirmSwitchCompany,
@@ -509,6 +519,18 @@ export const AppShell: React.FC<AppShellProps> = ({
                       >
                         <FolderKanban className="h-3.5 w-3.5" /> Cambiar / Crear Proyecto
                       </button>
+                      {onOpenPermissionsSignal && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCompanyDropdownOpen(false);
+                            onOpenPermissionsSignal();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-kalpe-inkMuted hover:bg-kalpe-surfaceAlt hover:text-kalpe-ink"
+                        >
+                          <Wifi className="h-3.5 w-3.5 text-kalpe-primary" /> Permisos y Ahorro de Señal
+                        </button>
+                      )}
                       {onOpenLegal && (
                         <button
                           type="button"
@@ -565,40 +587,50 @@ export const AppShell: React.FC<AppShellProps> = ({
               <span className="hidden md:inline">Importar</span>
             </button>
 
-            {/* Live Sync Indicator */}
-            <div
+            {/* Live Sync, Signal Saver & Permissions Trigger */}
+            <button
+              type="button"
+              onClick={onOpenPermissionsSignal}
               title={
-                !isOnline || syncFromCache
-                  ? 'Trabajando con caché local. Los cambios se sincronizarán al recuperar conexión.'
-                  : hasPendingWrites
-                    ? 'Sincronizando cambios en tiempo real...'
-                    : 'Conectado y sincronizado con todos los dispositivos'
+                manualSignalSaver
+                  ? 'Modo Ahorro de Señal activo. Haz clic para reconectar o revisar permisos.'
+                  : !isOnline || syncFromCache
+                    ? 'Trabajando sin conexión (ahorro de señal automático). Haz clic para ver estado.'
+                    : slowConnection
+                      ? `Conexión lenta (${connectionLabel}). Haz clic para activar Ahorro de Señal o revisar permisos.`
+                      : hasPendingWrites
+                        ? 'Sincronizando cambios en tiempo real...'
+                        : 'En línea · Haz clic para revisar permisos y ahorro de señal'
               }
-              className={`hidden items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold xl:flex ${
-                !isOnline || syncFromCache
+              className={`flex h-10 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition hover:opacity-90 ${
+                !isOnline || syncFromCache || manualSignalSaver || slowConnection
                   ? 'border-kalpe-amber/40 bg-kalpe-amber/10 text-kalpe-amber'
                   : hasPendingWrites
                     ? 'border-kalpe-primary/40 bg-kalpe-primary-soft text-kalpe-primary'
                     : 'border-kalpe-emerald/40 bg-kalpe-emerald-soft text-kalpe-emerald'
               }`}
             >
-              {!isOnline || syncFromCache ? (
+              {!isOnline || syncFromCache || manualSignalSaver ? (
                 <>
                   <WifiOff className="h-3.5 w-3.5" />
-                  <span>Sin conexión</span>
+                  <span className="hidden xl:inline">
+                    {manualSignalSaver ? 'Ahorro señal' : 'Sin conexión'}
+                  </span>
                 </>
               ) : hasPendingWrites ? (
                 <>
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                  <span>Sincronizando</span>
+                  <span className="hidden xl:inline">Sincronizando</span>
                 </>
               ) : (
                 <>
                   <Wifi className="h-3.5 w-3.5" />
-                  <span>En línea</span>
+                  <span className="hidden xl:inline">
+                    {slowConnection ? `Lenta (${connectionLabel})` : 'En línea'}
+                  </span>
                 </>
               )}
-            </div>
+            </button>
 
             <button
               type="button"
@@ -659,6 +691,51 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
           </div>
         </header>
+
+        {/* Offline / Signal-Saver / Slow-Network Banner */}
+        {(!isOnline || manualSignalSaver || slowConnection) && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-kalpe-amber/30 bg-kalpe-amber/10 px-4 py-2 text-xs text-kalpe-amber">
+            <div className="flex items-center gap-2 font-semibold">
+              <WifiOff className="h-4 w-4 shrink-0" />
+              <span>
+                {!isOnline
+                  ? 'Sin conexión — Ahorro de señal activo: los cambios se guardan localmente y se sincronizarán al recuperar red.'
+                  : manualSignalSaver
+                    ? 'Modo Ahorro de Señal activo: sincronización pausada para cuidar señal/datos.'
+                    : `Señal lenta detectada (${connectionLabel}). Puedes activar Ahorro de Señal para trabajar sin cortes.`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {manualSignalSaver && onToggleManualSignalSaver && (
+                <button
+                  type="button"
+                  onClick={() => onToggleManualSignalSaver(false)}
+                  className="rounded-lg bg-kalpe-emerald px-2.5 py-1 text-[11px] font-bold text-white"
+                >
+                  Reconectar ahora
+                </button>
+              )}
+              {!manualSignalSaver && slowConnection && onToggleManualSignalSaver && (
+                <button
+                  type="button"
+                  onClick={() => onToggleManualSignalSaver(true)}
+                  className="rounded-lg bg-kalpe-amber px-2.5 py-1 text-[11px] font-bold text-slate-950"
+                >
+                  Activar ahorro
+                </button>
+              )}
+              {onOpenPermissionsSignal && (
+                <button
+                  type="button"
+                  onClick={onOpenPermissionsSignal}
+                  className="rounded-lg border border-kalpe-amber/40 px-2.5 py-1 text-[11px] font-bold"
+                >
+                  Estado y permisos
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Workspace Scroll Content */}
         <main className="flex-1 overflow-y-auto p-4 pb-24 sm:p-6 lg:pb-8">{children}</main>

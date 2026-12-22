@@ -6916,6 +6916,12 @@ class ErpViewModel(
         val quoteDrafts: List<QuoteDraftDocument> = emptyList()
     )
 
+    fun setFirestoreNetworkOnline(online: Boolean) {
+        viewModelScope.launch {
+            erpRepository.setFirestoreNetworkEnabled(online)
+        }
+    }
+
     private data class Phase5Bundle(
         val vendorInvoices: List<VendorInvoice>,
         val auditLogs: List<AuditLogEntry>,

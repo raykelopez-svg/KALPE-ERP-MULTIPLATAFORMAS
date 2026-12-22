@@ -3271,4 +3271,19 @@ class ErpRepository private constructor(
             Result.failure(e)
         }
     }
+
+    suspend fun setFirestoreNetworkEnabled(enabled: Boolean): Result<Unit> {
+        return try {
+            if (enabled) {
+                db.enableNetwork().await()
+            } else {
+                db.disableNetwork().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }
