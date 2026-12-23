@@ -917,7 +917,10 @@ fun ErpAppShell(
                         ) {
                             Spacer(Modifier.height(8.dp))
                             ErpDestination.entries
-                                .filter { it in allowedDestinations }
+                                .filter { dest ->
+                                    dest in allowedDestinations &&
+                                        !(dest == ErpDestination.EPP && ErpDestination.HR_PAYROLL in allowedDestinations)
+                                }
                                 .forEach { dest ->
                                     NavigationRailItem(
                                         selected = destination == dest,
@@ -1240,8 +1243,12 @@ fun ErpAppShell(
                                         marketVendorLatestListingMillis = vendorLatestListingMillis,
                                         marketIsBusy = marketIsBusy,
                                         onOpenMarketExplorer = {
-                                            showInErpVendorPortal = false
-                                            viewModel.selectDestination(ErpDestination.MARKET)
+                                            if (ErpDestination.MARKET in allowedDestinations) {
+                                                showInErpVendorPortal = false
+                                                viewModel.selectDestination(ErpDestination.MARKET)
+                                            } else {
+                                                viewModel.notifyMessage("Tu rol no tiene acceso a Kálpe Market B2B.")
+                                            }
                                         },
                                         onPublishProductToMarket = { prod, priceUsd, incIva, mode, avail, validUntil ->
                                             val vendor = marketViewModel.vendorLinkedToWorkspace(activeWorkspaceId)
@@ -2284,8 +2291,16 @@ fun ErpAppShell(
                             fontWeight = FontWeight.Bold,
                             color = kalpeColors.navy
                         )
+                        val visibleDeptCount = remember(allowedDestinations) {
+                            DEPARTMENT_GROUPS.sumOf { group ->
+                                group.items.count { (dest, _, _) ->
+                                    dest in allowedDestinations &&
+                                        !(dest == ErpDestination.EPP && ErpDestination.HR_PAYROLL in allowedDestinations)
+                                }
+                            }
+                        }
                         Text(
-                            text = "Rol activo: $activeRoleLabel • ${allowedDestinations.size} módulos habilitados",
+                            text = "Rol activo: $activeRoleLabel • $visibleDeptCount módulos habilitados",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2293,7 +2308,10 @@ fun ErpAppShell(
                 }
 
                 DEPARTMENT_GROUPS.forEach { group ->
-                    val visibleItems = group.items.filter { it.first in allowedDestinations }
+                    val visibleItems = group.items.filter { (dest, _, _) ->
+                        dest in allowedDestinations &&
+                            !(dest == ErpDestination.EPP && ErpDestination.HR_PAYROLL in allowedDestinations)
+                    }
                     if (visibleItems.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(

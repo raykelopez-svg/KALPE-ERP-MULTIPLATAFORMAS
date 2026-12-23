@@ -6,13 +6,23 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ApplicationProvider
 import com.google.firebase.FirebaseApp
+import com.kalpe.app.data.model.Company
+import com.kalpe.app.data.model.ErpUserRole
+import com.kalpe.app.data.model.Product
+import com.kalpe.app.data.model.PurchaseRequest
+import com.kalpe.app.data.model.PurchaseStatus
+import com.kalpe.app.data.model.QuoteBatchMode
 import com.kalpe.app.data.model.SharedWorkspace
+import com.kalpe.app.data.model.WorkspaceSettings
 import com.kalpe.app.data.notifications.FcmTokenManager
 import com.kalpe.app.data.notifications.KalpeNotificationChannels
 import com.kalpe.app.data.util.DeviceLocationHelper
@@ -20,8 +30,12 @@ import com.kalpe.app.data.util.DeviceLocationResult
 import com.kalpe.app.ui.screens.AuthScreen
 import com.kalpe.app.ui.screens.LegalPrivacyScreen
 import com.kalpe.app.ui.screens.ProjectSelectorScreen
+import com.kalpe.app.ui.screens.PurchaseApprovalsScreen
+import com.kalpe.app.ui.screens.TeamAuditScreen
 import com.kalpe.app.ui.theme.KalpeTheme
+import com.kalpe.app.viewmodel.ErpWorkspaceSnapshot
 import com.kalpe.app.viewmodel.ProjectsLoadState
+import com.kalpe.app.viewmodel.QuoteAiState
 import com.kalpe.app.viewmodel.WorkspaceConnectivityMonitor
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -202,5 +216,294 @@ class KalpeRobolectricCujTest {
 
         FcmTokenManager.sanitizeMessagingAutoInit(app)
         assertFalse(sdkPrefs.getBoolean("auto_init", true))
+    }
+
+    private fun testSnapshot(
+        company: Company = Company(id = "comp_1", name = "Kalpe Test C.A.", shortName = "Kalpe"),
+        products: List<Product> = emptyList(),
+        purchaseRequests: List<PurchaseRequest> = emptyList()
+    ): ErpWorkspaceSnapshot = ErpWorkspaceSnapshot(
+        settings = WorkspaceSettings(bcvRate = 50.0, activeCompanyId = company.id),
+        companies = listOf(company),
+        activeCompany = company,
+        products = products,
+        allProducts = products,
+        suppliers = emptyList(),
+        clients = emptyList(),
+        allClients = emptyList(),
+        kardex = emptyList(),
+        deliveryNotes = emptyList(),
+        purchaseRequests = purchaseRequests,
+        supplierPrices = emptyList(),
+        clientDotations = emptyList(),
+        allClientDotations = emptyList(),
+        workers = emptyList(),
+        eppRecords = emptyList(),
+        machineryAssets = emptyList(),
+        machineryMovements = emptyList(),
+        maintenanceTasks = emptyList(),
+        vendorInvoices = emptyList(),
+        auditLogs = emptyList()
+    )
+
+    @Test
+    fun `purchaseApprovalsScreen renders uncataloged items once suppresses duplicate justification and expands over four items`() {
+        val lowStockProduct = Product(
+            id = "prod_low",
+            companyId = "comp_1",
+            sku = "SKU-LOW",
+            description = "Papel Industrial",
+            minStock = 10.0,
+            currentStock = 2.0
+        )
+        val rawItems = listOf(
+            mapOf("productId" to "", "sku" to "RFQ-01", "description" to "Taladro Percutor RFQ-01", "uom" to "UND", "quantity" to 2.0, "unitCostUsd" to 120.0),
+            mapOf("productId" to "prod_low", "sku" to "SKU-LOW", "description" to "Papel Industrial", "uom" to "UND", "quantity" to 5.0, "unitCostUsd" to 10.0),
+            mapOf("productId" to "", "sku" to "SKU-03", "description" to "Guantes Nitrilo", "uom" to "PAR", "quantity" to 10.0, "unitCostUsd" to 4.0),
+            mapOf("productId" to "", "sku" to "SKU-04", "description" to "Casco Industrial", "uom" to "UND", "quantity" to 3.0, "unitCostUsd" to 15.0),
+            mapOf("productId" to "", "sku" to "SKU-05", "description" to "Botas Seguridad 42", "uom" to "PAR", "quantity" to 1.0, "unitCostUsd" to 45.0)
+        )
+        val request = PurchaseRequest(
+            id = "pr_dup_test",
+            companyId = "comp_1",
+            requestCode = "OC-0001",
+            title = "Reposición automática stock crítico",
+            justification = "Reposición automática stock crítico",
+            status = PurchaseStatus.PENDIENTE.code,
+            items = rawItems,
+            subtotalUsd = 420.0,
+            totalUsd = 420.0
+        )
+        val snapshot = testSnapshot(
+            products = listOf(lowStockProduct),
+            purchaseRequests = listOf(request)
+        )
+
+        composeRule.setContent {
+            KalpeTheme {
+                PurchaseApprovalsScreen(
+                    snapshot = snapshot,
+                    selectedSubTab = 0,
+                    onSelectSubTab = {},
+                    analyzingRequestId = null,
+                    quoteDraftLines = emptyList(),
+                    corridorPlans = emptyList(),
+                    quoteAiState = QuoteAiState.Idle,
+                    quoteBatchMode = QuoteBatchMode.PUNTUAL,
+                    quoteBatchTitle = "",
+                    quoteRespectMinOrder = false,
+                    quoteProximityWeight = 0.0,
+                    requesterName = "Propietario",
+                    onSetQuoteBatchMode = {},
+                    onSetQuoteBatchTitle = {},
+                    onSetQuoteRespectMinOrder = {},
+                    onSetQuoteProximityWeight = {},
+                    onCreateRequest = { _, _, _, _, _, _ -> },
+                    onAutoGenerateCritical = {},
+                    onAnalyzeWithAi = {},
+                    onDecideRequest = { _, _, _ -> },
+                    onReceiveRequest = { _, _ -> },
+                    onAddQuoteProductsBatch = { _, _ -> },
+                    onImportQuoteBatchUri = { _, _ -> },
+                    onLoadLowStock = {},
+                    onUpdateQuoteQty = { _, _ -> },
+                    onAssignQuoteSupplier = { _, _, _, _, _ -> },
+                    onAutoAssignLowest = {},
+                    onRemoveQuoteLine = {},
+                    onClearQuoteDraft = {},
+                    onOptimizeQuoteWithAi = {},
+                    onGenerateQuoteOrders = { _, _, _ -> },
+                    onNotify = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Pending critical request switches banner button label to "Ya solicitada"
+        composeRule.onNodeWithText("Ya solicitada").assertIsDisplayed()
+
+        // Duplicate title & justification is suppressed (appears once)
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("Reposición automática stock crítico").fetchSemanticsNodes().size
+        )
+
+        // SKU already contained in description is not appended twice; uncataloged block is removed
+        assertEquals(
+            1,
+            composeRule.onAllNodesWithText("Taladro Percutor RFQ-01").fetchSemanticsNodes().size
+        )
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("Ítems de Ventas/RFQ aún fuera de catálogo", substring = true).fetchSemanticsNodes().size
+        )
+        composeRule.onNodeWithTag("catalog_rfq_item_pr_dup_test_RFQ-01").assertExists()
+
+        // More than 4 items starts collapsed and expands on tap
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("Botas Seguridad 42", substring = true).fetchSemanticsNodes().size
+        )
+        composeRule.onNodeWithText("+ Ver 1 ítems adicionales", substring = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Mostrar menos").assertExists()
+        composeRule.onNodeWithText("Botas Seguridad 42 (SKU-05)").assertExists()
+    }
+
+    @Test
+    fun `teamAuditScreen shows owner preview badge when previewing non gerencia role`() {
+        val workspace = SharedWorkspace(
+            id = "ws_owner_1",
+            ownerUid = "owner_uid",
+            name = "Proyecto Propietario",
+            ownerName = "Propietario",
+            memberUids = listOf("owner_uid")
+        )
+        composeRule.setContent {
+            KalpeTheme {
+                TeamAuditScreen(
+                    snapshot = testSnapshot(),
+                    currentUserId = "owner_uid",
+                    activeRoleCode = ErpUserRole.ALMACEN.code,
+                    activeRoleLabel = ErpUserRole.ALMACEN.label,
+                    activeWorkspace = workspace,
+                    activeWorkspaceInviteCodes = emptyList(),
+                    onSelectRoleCode = {},
+                    onCreateCustomInviteCode = { _, _, _, _, _, _, _, _ -> },
+                    onUpdateInviteCode = { _, _, _, _, _, _ -> },
+                    onToggleInviteCodeActive = { _, _ -> },
+                    onDeleteInviteCode = {},
+                    onUpdateMemberRole = { _, _, _ -> },
+                    onRemoveMember = { _, _ -> },
+                    onBlockMember = { _, _, _ -> },
+                    onUnblockUser = { _, _, _ -> },
+                    onUpdateRolePermissions = { _, _, _ -> },
+                    onOpenQrScanner = {},
+                    onNotify = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("PROPIETARIO • Vista: ${ErpUserRole.ALMACEN.label}").assertIsDisplayed()
+    }
+
+    @Test
+    fun `teamAuditScreen shows plain owner badge when active role is gerencia`() {
+        val workspace = SharedWorkspace(
+            id = "ws_owner_2",
+            ownerUid = "owner_uid",
+            name = "Proyecto Propietario",
+            ownerName = "Propietario",
+            memberUids = listOf("owner_uid")
+        )
+        composeRule.setContent {
+            KalpeTheme {
+                TeamAuditScreen(
+                    snapshot = testSnapshot(),
+                    currentUserId = "owner_uid",
+                    activeRoleCode = ErpUserRole.GERENCIA.code,
+                    activeRoleLabel = ErpUserRole.GERENCIA.label,
+                    activeWorkspace = workspace,
+                    activeWorkspaceInviteCodes = emptyList(),
+                    onSelectRoleCode = {},
+                    onCreateCustomInviteCode = { _, _, _, _, _, _, _, _ -> },
+                    onUpdateInviteCode = { _, _, _, _, _, _ -> },
+                    onToggleInviteCodeActive = { _, _ -> },
+                    onDeleteInviteCode = {},
+                    onUpdateMemberRole = { _, _, _ -> },
+                    onRemoveMember = { _, _ -> },
+                    onBlockMember = { _, _, _ -> },
+                    onUnblockUser = { _, _, _ -> },
+                    onUpdateRolePermissions = { _, _, _ -> },
+                    onOpenQrScanner = {},
+                    onNotify = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("PROPIETARIO").assertIsDisplayed()
+    }
+
+    @Test
+    fun `allowedModuleCodesForRoleCode fails closed for unknown or deleted custom roles`() {
+        val workspace = SharedWorkspace(
+            id = "ws_sec_1",
+            ownerUid = "owner_uid",
+            name = "Proyecto Seguro",
+            memberUids = listOf("owner_uid", "member_1"),
+            memberRoles = mapOf("member_1" to "CUSTOM_ROL_ELIMINADO")
+        )
+        assertEquals(
+            setOf(com.kalpe.app.data.model.ErpModuleKey.DASHBOARD.code),
+            workspace.allowedModuleCodesForRoleCode("CUSTOM_ROL_ELIMINADO")
+        )
+        assertEquals(
+            setOf(com.kalpe.app.data.model.ErpModuleKey.DASHBOARD.code),
+            workspace.allowedModuleCodesForUser("member_1")
+        )
+    }
+
+    @Test
+    fun `teamAuditScreen hides disabled industry modules in roles tab and hides invite code from non owners`() {
+        val company = Company(
+            id = "comp_srv",
+            name = "Servicios Demo C.A.",
+            shortName = "Servicios",
+            industryProfile = "SERVICIOS_MANTENIMIENTO",
+            enabledModules = listOf("CORE_ERP", "SERVICIOS_EPP", "MAQUINARIA", "KALPE_MARKET")
+        )
+        val workspace = SharedWorkspace(
+            id = "ws_non_owner",
+            ownerUid = "owner_uid",
+            name = "Proyecto Demo",
+            ownerName = "Propietario",
+            memberUids = listOf("owner_uid", "admin_uid"),
+            memberRoles = mapOf("admin_uid" to ErpUserRole.ADMINISTRACION.code)
+        )
+        composeRule.setContent {
+            KalpeTheme {
+                TeamAuditScreen(
+                    snapshot = testSnapshot(company = company),
+                    currentUserId = "admin_uid",
+                    activeRoleCode = ErpUserRole.ADMINISTRACION.code,
+                    activeRoleLabel = ErpUserRole.ADMINISTRACION.label,
+                    activeWorkspace = workspace,
+                    activeWorkspaceInviteCodes = emptyList(),
+                    onSelectRoleCode = {},
+                    onCreateCustomInviteCode = { _, _, _, _, _, _, _, _ -> },
+                    onUpdateInviteCode = { _, _, _, _, _, _ -> },
+                    onToggleInviteCodeActive = { _, _ -> },
+                    onDeleteInviteCode = {},
+                    onUpdateMemberRole = { _, _, _ -> },
+                    onRemoveMember = { _, _ -> },
+                    onBlockMember = { _, _, _ -> },
+                    onUnblockUser = { _, _, _ -> },
+                    onUpdateRolePermissions = { _, _, _ -> },
+                    onOpenQrScanner = {},
+                    onNotify = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Non-owner must not see the company access code card
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("Código de Acceso — Servicios", substring = true).fetchSemanticsNodes().size
+        )
+
+        // Open Roles y Áreas tab: disabled industry modules must not appear in the matrix
+        composeRule.onNodeWithTag("team_tab_roles").performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("POS Mostrador HoReCa / Bimoneda", substring = true).fetchSemanticsNodes().size
+        )
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("Manufactura BOM y Calidad QA", substring = true).fetchSemanticsNodes().size
+        )
     }
 }

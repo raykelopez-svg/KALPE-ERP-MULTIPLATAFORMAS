@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kalpe.app.data.industrial.IndustryProfileResolver
 import com.kalpe.app.data.model.AccessRequestStatus
 import com.kalpe.app.data.model.AuditLogEntry
 import com.kalpe.app.data.model.Company
@@ -139,6 +140,14 @@ fun TeamAuditScreen(
     val activeCompanyId = activeCompany?.id.orEmpty()
     val activeCompanyLabel = activeCompany?.shortName?.ifBlank { activeCompany.name } ?: activeWorkspace?.name ?: "EMPRESA"
     val companyShort = activeCompanyLabel
+    val enabledProfileModules = remember(activeCompany, activeWorkspace) {
+        IndustryProfileResolver.resolveEnabledModules(activeCompany, activeWorkspace)
+    }
+    val visibleProfileModules = remember(enabledProfileModules) {
+        ErpModuleKey.entries.filter { mod ->
+            IndustryProfileResolver.isDestinationAllowedByIndustryProfile(mod.code, enabledProfileModules)
+        }
+    }
     val roleOptions = remember(activeWorkspace) {
         activeWorkspace?.allRoleOptions() ?: ErpUserRole.entries.map {
             RoleOption(it.code, it.label, it.description, isCustom = false)
@@ -356,8 +365,8 @@ fun TeamAuditScreen(
                         }
                     }
 
-                    // Strictly ONLY the Active Company's Unique Irrepeatable Access Code + QR + Scoped History
-                    if (activeWorkspace != null && activeCompany != null) {
+                    // Strictly ONLY the Active Company's Unique Irrepeatable Access Code + QR + Scoped History (Owner only)
+                    if (isOwner && activeWorkspace != null && activeCompany != null) {
                         val codesForActiveCompany = activeWorkspaceInviteCodes.filter { it.companyId == activeCompany.id }
                         val activeCompanyCode = codesForActiveCompany.firstOrNull { it.active }
                         item(key = "active_company_code_header") {
@@ -650,16 +659,19 @@ fun TeamAuditScreen(
 
                                 val currentAllowed = remember(activeWorkspace, activeSelectedRole.code) {
                                     activeWorkspace?.allowedModuleCodesForRoleCode(activeSelectedRole.code)
-                                        ?: ErpUserRole.fromCode(activeSelectedRole.code).defaultModuleCodes().toSet()
+                                        ?: ErpUserRole.entries
+                                            .firstOrNull { it.code.equals(activeSelectedRole.code, ignoreCase = true) }
+                                            ?.defaultModuleCodes()?.toSet()
+                                        ?: setOf(ErpModuleKey.DASHBOARD.code)
                                 }
 
                                 Text(
-                                    text = "Módulos visibles",
+                                    text = "Módulos visibles (${visibleProfileModules.size})",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    ErpModuleKey.entries.forEach { mod ->
+                                    visibleProfileModules.forEach { mod ->
                                         val isEnabled = mod == ErpModuleKey.DASHBOARD || mod.code in currentAllowed
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
@@ -870,6 +882,7 @@ fun TeamAuditScreen(
     if (showCustomRoleDialog && activeWorkspace != null) {
         CustomRoleConstructorDialog(
             existing = editingCustomRole,
+            availableModules = visibleProfileModules,
             onDismiss = {
                 showCustomRoleDialog = false
                 editingCustomRole = null

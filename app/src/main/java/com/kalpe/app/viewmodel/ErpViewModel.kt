@@ -629,7 +629,9 @@ class ErpViewModel(
     ): Boolean {
         val cleanWsId = wsId?.trim()?.takeIf { it.isNotBlank() } ?: return true
         val ws = workspaces.firstOrNull { it.id == cleanWsId }
-            ?: return ErpUserRole.fromCode(roleCode).hasAction(action)
+            ?: return ErpUserRole.entries
+                .firstOrNull { it.code.equals(roleCode.trim(), ignoreCase = true) }
+                ?.hasAction(action) ?: false
         val isOwnerUser = ws.isOwner(currentUserId)
         val effectiveCode = if (isOwnerUser) ErpUserRole.GERENCIA.code else ws.roleCodeForUser(currentUserId)
         return isOwnerUser ||
@@ -644,7 +646,7 @@ class ErpViewModel(
         if (ws == null) return code == ErpUserRole.GERENCIA.code
         val isOwnerUser = ws.isOwner(currentUserId)
         val memberRole = ws.roleCodeForUser(currentUserId).uppercase(Locale.ROOT)
-        return isOwnerUser || memberRole == ErpUserRole.GERENCIA.code || code == ErpUserRole.GERENCIA.code
+        return isOwnerUser || memberRole == ErpUserRole.GERENCIA.code
     }
 
     fun hasActionPermission(action: ErpActionPermission): Boolean =
@@ -689,9 +691,7 @@ class ErpViewModel(
             ?: return@combine code.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
         val isOwnerUser = ws.isOwner(currentUserId)
         val memberRole = ws.roleCodeForUser(currentUserId)
-        isOwnerUser ||
-            memberRole.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
-            code.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
+        isOwnerUser || memberRole.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
     }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
 
     val canManageQuotes: StateFlow<Boolean> = combine(
@@ -713,24 +713,35 @@ class ErpViewModel(
         .toSafeStateFlow(bgScope, emptyList()) { /* Non-fatal */ }
 
     val allowedDestinations: StateFlow<Set<ErpDestination>> = combine(
-        activeSharedWorkspace,
+        myWorkspaces,
+        activeWorkspaceId,
         activeRoleCode,
         companiesFlow,
         settingsFlow
-    ) { ws, roleCode, companies, settings ->
+    ) { workspaces, wsId, roleCode, companies, settings ->
+        val cleanWsId = wsId?.trim()?.takeIf { it.isNotBlank() }
+        val ws = cleanWsId?.let { id -> workspaces.firstOrNull { it.id == id } }
         val activeCompany = companies.firstOrNull { it.id == settings?.activeCompanyId }
             ?: companies.firstOrNull()
         val enabledModules = com.kalpe.app.data.industrial.IndustryProfileResolver
             .resolveEnabledModules(activeCompany, ws)
-        val codes = if (ws != null) {
-            if (ws.isOwner(currentUserId) && roleCode == ErpUserRole.GERENCIA.code) {
-                ErpDestination.entries.map { it.moduleKey.code }.toSet()
-            } else {
-                val effectiveCode = if (ws.isOwner(currentUserId)) roleCode else ws.roleCodeForUser(currentUserId)
-                ws.allowedModuleCodesForRoleCode(effectiveCode)
+        val codes = when {
+            ws != null -> {
+                if (ws.isOwner(currentUserId) && roleCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)) {
+                    ErpDestination.entries.map { it.moduleKey.code }.toSet()
+                } else {
+                    val effectiveCode = if (ws.isOwner(currentUserId)) roleCode else ws.roleCodeForUser(currentUserId)
+                    ws.allowedModuleCodesForRoleCode(effectiveCode)
+                }
             }
-        } else {
-            ErpUserRole.fromCode(roleCode).defaultModuleCodes().toSet()
+            cleanWsId == null -> ErpUserRole.entries
+                .firstOrNull { it.code.equals(roleCode.trim(), ignoreCase = true) }
+                ?.defaultModuleCodes()?.toSet()
+                ?: setOf(ErpModuleKey.DASHBOARD.code)
+            else -> ErpUserRole.entries
+                .firstOrNull { it.code.equals(roleCode.trim(), ignoreCase = true) }
+                ?.defaultModuleCodes()?.toSet()
+                ?: setOf(ErpModuleKey.DASHBOARD.code)
         }
         ErpDestination.entries.filter { dest ->
             val roleAllowed = dest == ErpDestination.DASHBOARD || dest.moduleKey.code in codes

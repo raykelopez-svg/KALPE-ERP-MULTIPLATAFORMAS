@@ -1730,7 +1730,8 @@ data class SharedWorkspace(
         if (!configured.isNullOrEmpty()) {
             return (configured + ErpModuleKey.DASHBOARD.code).toSet()
         }
-        return ErpUserRole.fromCode(clean).defaultModuleCodes().toSet()
+        val builtIn = ErpUserRole.entries.firstOrNull { it.code.equals(clean, ignoreCase = true) }
+        return builtIn?.defaultModuleCodes()?.toSet() ?: setOf(ErpModuleKey.DASHBOARD.code)
     }
 
     fun allowedModuleCodesForRole(role: ErpUserRole): Set<String> =

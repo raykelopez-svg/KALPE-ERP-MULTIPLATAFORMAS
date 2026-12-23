@@ -438,6 +438,7 @@ internal fun CompanyUniqueCodeDialog(
 @Composable
 internal fun CustomRoleConstructorDialog(
     existing: CustomRoleDefinition?,
+    availableModules: List<ErpModuleKey> = ErpModuleKey.entries,
     onDismiss: () -> Unit,
     onSave: (CustomRoleDefinition) -> Unit
 ) {
@@ -496,7 +497,7 @@ internal fun CustomRoleConstructorDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ErpModuleKey.entries.forEach { mod ->
+                    availableModules.forEach { mod ->
                         val checked = mod == ErpModuleKey.DASHBOARD || mod.code in selectedModules
                         Row(
                             modifier = Modifier.fillMaxWidth(),
