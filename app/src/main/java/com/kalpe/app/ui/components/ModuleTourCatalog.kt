@@ -692,6 +692,27 @@ object ModuleTourCatalog {
                 actionLabel = "Registrar Movimiento",
                 targetKey = "ret_new_movement_btn"
             )
+        ),
+        ModuleTourGuide(
+            destination = ErpDestination.POS_HORECA,
+            moduleTitle = "POS Mostrador HoReCa",
+            purposeSummary = "Caja rápida bimoneda USD/Bs, mesas/KDS, descuento automático de recetas BOM y Cierre Z.",
+            steps = listOf(
+                ModuleTourAreaStep(
+                    areaBadge = "Mostrador • Caja Rápida",
+                    title = "Cobra en USD, Bs. y Pagos Mixtos",
+                    whatItIsFor = "Abre tu turno de caja, escanea productos, aplica modificadores gastronómicos y emite tu comprobante térmico no fiscal.",
+                    targetKey = "pos_product_search",
+                    placementHint = TourPlacementHint.SEARCH_BAR,
+                    actionHint = "Incluye cálculo automático de vuelto USD/Bs/Mixto y descuento FEFO o BOM."
+                )
+            ),
+            mission = ModuleTourMission(
+                title = "Misión: Realiza un cobro rápido",
+                goal = "Abre turno de caja, agrega un producto y ejecuta un cobro bimoneda.",
+                actionLabel = "Cobrar",
+                targetKey = "pos_open_checkout_button"
+            )
         )
     )
 
@@ -744,6 +765,9 @@ object ModuleTourCatalog {
             ErpUserRole.CALIDAD -> listOf(
                 ErpDestination.DASHBOARD, ErpDestination.MANUFACTURING, ErpDestination.WAREHOUSES_BATCHES,
                 ErpDestination.CATALOGS, ErpDestination.KARDEX
+            )
+            ErpUserRole.CAJERO, ErpUserRole.MESERO -> listOf(
+                ErpDestination.DASHBOARD, ErpDestination.POS_HORECA
             )
         }
         val coreOrdered = coreDestinations.mapNotNull { dest -> allAllowed.firstOrNull { it.destination == dest } }

@@ -644,6 +644,11 @@ export async function createCompany(
     pdfMachineryIntro?: string;
     industryProfile?: string;
     enabledModules?: string[];
+    posBusinessSubtype?: string;
+    posEnableTablesAndKds?: boolean;
+    posAutoDeductBom?: boolean;
+    posAllowNegativeStockOverride?: boolean;
+    posThermalPaperWidthMm?: number;
   }
 ): Promise<string> {
   const id = makeSafeId('cmp');
@@ -673,6 +678,17 @@ export async function createCompany(
       ...(input.industryProfile ? { industryProfile: input.industryProfile.trim().toUpperCase().slice(0, 40) } : {}),
       ...(Array.isArray(input.enabledModules) && input.enabledModules.length > 0
         ? { enabledModules: input.enabledModules.map((m) => m.trim()).filter(Boolean).slice(0, 20) }
+        : {}),
+      ...(typeof input.posBusinessSubtype === 'string'
+        ? { posBusinessSubtype: input.posBusinessSubtype.trim().toUpperCase().slice(0, 40) }
+        : {}),
+      ...(typeof input.posEnableTablesAndKds === 'boolean' ? { posEnableTablesAndKds: input.posEnableTablesAndKds } : {}),
+      ...(typeof input.posAutoDeductBom === 'boolean' ? { posAutoDeductBom: input.posAutoDeductBom } : {}),
+      ...(typeof input.posAllowNegativeStockOverride === 'boolean'
+        ? { posAllowNegativeStockOverride: input.posAllowNegativeStockOverride }
+        : {}),
+      ...(typeof input.posThermalPaperWidthMm === 'number'
+        ? { posThermalPaperWidthMm: input.posThermalPaperWidthMm === 58 ? 58 : 80 }
         : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -714,6 +730,12 @@ export async function updateCompany(
   }
   if (Array.isArray(clean.enabledModules)) {
     clean.enabledModules = clean.enabledModules.map((m) => String(m).trim()).filter(Boolean).slice(0, 20);
+  }
+  if (typeof clean.posBusinessSubtype === 'string') {
+    clean.posBusinessSubtype = clean.posBusinessSubtype.trim().toUpperCase().slice(0, 40);
+  }
+  if ('posThermalPaperWidthMm' in clean && typeof clean.posThermalPaperWidthMm === 'number') {
+    clean.posThermalPaperWidthMm = clean.posThermalPaperWidthMm === 58 ? 58 : 80;
   }
   if (typeof patch.withholdingPercent === 'number') {
     clean.withholdingAgent = patch.withholdingPercent > 0;

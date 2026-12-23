@@ -1,5 +1,7 @@
 rules_version = '2';
 
+// Nota de arquitectura: wsDoc() y isMarketVendorOwner() apuntan a la base nombrada
+// `ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777` (no usar `(default)`).
 service firebase.storage {
   match /b/{bucket}/o {
     function isSignedIn() {
@@ -10,10 +12,26 @@ service firebase.storage {
       return firestore.get(/databases/ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777/documents/workspaces/$(workspaceId)).data;
     }
 
+    function isBlockedInWorkspace(ws) {
+      return (request.auth.uid in ws.get('blockedUids', [])) ||
+        ('email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() in ws.get('blockedEmails', []));
+    }
+
     function isActiveWorkspaceMember(workspaceId) {
+      let ws = wsDoc(workspaceId);
       return isSignedIn() &&
-        (request.auth.uid in wsDoc(workspaceId).memberUids) &&
-        !(request.auth.uid in wsDoc(workspaceId).get('blockedUids', []));
+        (request.auth.uid in ws.memberUids) &&
+        !isBlockedInWorkspace(ws);
+    }
+
+    function isWorkspaceAdminOrOwner(workspaceId) {
+      let ws = wsDoc(workspaceId);
+      return isSignedIn() &&
+        (request.auth.uid in ws.memberUids) &&
+        !isBlockedInWorkspace(ws) &&
+        (ws.ownerUid == request.auth.uid || ws.memberRoles[request.auth.uid] in ['GERENCIA', 'ADMINISTRACION']);
     }
 
     function isMarketVendorOwner(vendorId) {
@@ -27,8 +45,8 @@ service firebase.storage {
       allow write: if isActiveWorkspaceMember(workspaceId) &&
         request.resource != null &&
         request.resource.size <= 5 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/.*|application/pdf');
-      allow delete: if isActiveWorkspaceMember(workspaceId);
+        request.resource.contentType.matches('image/(jpeg|png|webp)|application/pdf');
+      allow delete: if isWorkspaceAdminOrOwner(workspaceId);
     }
 
     // Personal workspace private files
@@ -38,7 +56,7 @@ service firebase.storage {
         request.auth.uid == userId &&
         request.resource != null &&
         request.resource.size <= 5 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/.*|application/pdf');
+        request.resource.contentType.matches('image/(jpeg|png|webp)|application/pdf');
     }
 
     // Kálpe Market vendor public listing images & brand logos
@@ -47,7 +65,7 @@ service firebase.storage {
       allow write: if isMarketVendorOwner(vendorId) &&
         request.resource != null &&
         request.resource.size <= 3 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/.*');
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
       allow delete: if isMarketVendorOwner(vendorId);
     }
 

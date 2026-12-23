@@ -194,7 +194,7 @@ object DemoSampleDataLoader {
                 "updatedAt" to ts
             )
             val cleanProfile = industryProfile?.trim()?.takeIf {
-                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "MULTIGIRO")
+                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "COMERCIO_HORECA", "MULTIGIRO")
             }
             if (cleanProfile != null) compMap["industryProfile"] = cleanProfile
             val cleanMods = enabledModules?.map { it.trim() }?.filter { it.isNotBlank() }?.take(20)

@@ -45,17 +45,33 @@ set /p OPCION="Escribe 1, 2, 3 o 4 y pulsa Enter: "
 if "%OPCION%"=="4" (
     cd /d "%~dp0"
     call gradlew.bat :app:assembleDebug
+    if %errorlevel% neq 0 (
+        echo [ERROR] Fallo la compilacion del APK. Verifica JDK 21 y Android SDK.
+        pause
+        exit /b 1
+    )
     echo.
     echo APK generado en: app\build\outputs\apk\debug\app-debug.apk
     pause
     exit /b 0
 )
 
+where npm >nul 2>nul
+if %errorlevel% neq 0 (
+    echo [ERROR] No se detecto npm en el PATH de Windows.
+    pause
+    exit /b 1
+)
+
 echo.
 echo [1/2] Instalando dependencias de Kalpe Multiplataforma...
-call npm install
+if exist "package-lock.json" (
+    call npm ci || call npm install
+) else (
+    call npm install
+)
 if %errorlevel% neq 0 (
-    echo [ERROR] Fallo npm install. Verifica tu conexion a Internet.
+    echo [ERROR] Fallo la instalacion de dependencias. Verifica tu conexion a Internet.
     pause
     exit /b 1
 )
@@ -63,6 +79,9 @@ if %errorlevel% neq 0 (
 if "%OPCION%"=="2" (
     echo [2/2] Abriendo Kalpe ERP en escritorio...
     call npm run electron:start
+    if %errorlevel% neq 0 (
+        echo [ERROR] No se pudo iniciar Kalpe ERP en escritorio.
+    )
     pause
     exit /b 0
 )
@@ -70,6 +89,11 @@ if "%OPCION%"=="2" (
 if "%OPCION%"=="3" (
     echo [2/2] Iniciando servidor Web/PWA local en tu red...
     call npm run build
+    if %errorlevel% neq 0 (
+        echo [ERROR] Fallo la compilacion Web/PWA.
+        pause
+        exit /b 1
+    )
     call npm run preview
     pause
     exit /b 0

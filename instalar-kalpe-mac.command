@@ -46,9 +46,19 @@ if [ "$OPCION" = "5" ]; then
   exit 0
 fi
 
+if ! command -v npm >/dev/null 2>&1; then
+  echo "[ERROR] No se detectó npm en esta Mac."
+  read -r -p "Pulsa Enter para salir..."
+  exit 1
+fi
+
 echo ""
 echo "[1/2] Instalando dependencias de Kálpe Multiplataforma..."
-npm install
+if [ -f "package-lock.json" ]; then
+  npm ci || npm install
+else
+  npm install
+fi
 
 if [ "$OPCION" = "2" ]; then
   echo "[2/2] Abriendo Kálpe ERP en escritorio..."

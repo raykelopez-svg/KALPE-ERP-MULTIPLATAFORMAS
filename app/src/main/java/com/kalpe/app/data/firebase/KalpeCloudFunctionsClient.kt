@@ -2,9 +2,21 @@ package com.kalpe.app.data.firebase
 
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.auth.auth
 import com.google.firebase.functions.functions
+import com.kalpe.app.data.notifications.FcmTokenManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 private const val CLOUD_FN_TAG = "KalpeCloudFn"
 private const val CLOUD_FN_REGION = "us-central1"
@@ -46,7 +58,105 @@ data class PlatformOverviewResult(
  */
 object KalpeCloudFunctionsClient {
 
+    private val baseOkHttpClient by lazy { OkHttpClient() }
+
     private fun functions() = Firebase.functions(CLOUD_FN_REGION)
+
+    private fun toJsonValue(value: Any?): Any? = when (value) {
+        null -> JSONObject.NULL
+        is Map<*, *> -> JSONObject().apply {
+            value.forEach { (k, v) ->
+                if (k != null) put(k.toString(), toJsonValue(v))
+            }
+        }
+        is Iterable<*> -> JSONArray().apply {
+            value.forEach { put(toJsonValue(it)) }
+        }
+        is Array<*> -> JSONArray().apply {
+            value.forEach { put(toJsonValue(it)) }
+        }
+        else -> value
+    }
+
+    private fun fromJsonValue(value: Any?): Any? = when (value) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> buildMap<String, Any?> {
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, fromJsonValue(value.opt(key)))
+            }
+        }
+        is JSONArray -> buildList<Any?> {
+            for (i in 0 until value.length()) {
+                add(fromJsonValue(value.opt(i)))
+            }
+        }
+        else -> value
+    }
+
+    suspend fun callRawCallable(
+        functionName: String,
+        payload: Map<String, Any?> = emptyMap(),
+        timeoutSeconds: Long = 60L
+    ): Map<String, Any?> = withContext(Dispatchers.IO) {
+        val app = FirebaseApp.getInstance()
+        if (!FcmTokenManager.shouldBypassFirebaseInstanceId(app.applicationContext)) {
+            val result = functions()
+                .getHttpsCallable(functionName)
+                .withTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                .call(payload)
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            return@withContext (result.getData() as? Map<String, Any?>).orEmpty()
+        }
+
+        val projectId = app.options.projectId?.takeIf { it.isNotBlank() }
+            ?: error("Firebase projectId no configurado.")
+        val url = "https://${CLOUD_FN_REGION}-${projectId}.cloudfunctions.net/${functionName}"
+        val bodyJson = JSONObject().apply {
+            put("data", toJsonValue(payload) ?: JSONObject())
+        }.toString()
+
+        val idToken = runCatching {
+            Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
+        }.getOrNull()
+        val appCheckToken = runCatching {
+            FirebaseAppCheck.getInstance().getAppCheckToken(false).await().token
+        }.getOrNull()
+
+        val requestBuilder = Request.Builder()
+            .url(url)
+            .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        if (!idToken.isNullOrBlank()) {
+            requestBuilder.header("Authorization", "Bearer $idToken")
+        }
+        if (!appCheckToken.isNullOrBlank()) {
+            requestBuilder.header("X-Firebase-AppCheck", appCheckToken)
+        }
+
+        val callClient = baseOkHttpClient.newBuilder()
+            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .writeTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .build()
+
+        callClient.newCall(requestBuilder.build()).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            val parsed = runCatching { JSONObject(rawBody) }.getOrNull()
+            val errorObj = parsed?.optJSONObject("error")
+            if (errorObj != null || !response.isSuccessful) {
+                val status = errorObj?.optString("status").orEmpty().ifBlank { "HTTP_${response.code}" }
+                val message = errorObj?.optString("message").orEmpty().ifBlank {
+                    response.message.ifBlank { "Cloud Function error ($status)" }
+                }
+                throw IllegalStateException("$status: $message")
+            }
+            val resultRaw = parsed?.opt("result") ?: parsed?.opt("data")
+            @Suppress("UNCHECKED_CAST")
+            (fromJsonValue(resultRaw) as? Map<String, Any?>).orEmpty()
+        }
+    }
 
     suspend fun isCurrentUserSuperAdmin(forceRefresh: Boolean = false): Boolean {
         val user = Firebase.auth.currentUser ?: return false
@@ -60,12 +170,7 @@ object KalpeCloudFunctionsClient {
     }
 
     suspend fun getPlatformOverview(): Result<PlatformOverviewResult> = runCatching {
-        val result = functions()
-            .getHttpsCallable("adminGetPlatformOverview")
-            .call()
-            .await()
-        @Suppress("UNCHECKED_CAST")
-        val map = result.getData() as? Map<String, Any?> ?: emptyMap()
+        val map = callRawCallable("adminGetPlatformOverview")
 
         @Suppress("UNCHECKED_CAST")
         val rawVendors = (map["vendors"] as? List<Map<String, Any?>>).orEmpty()
@@ -112,18 +217,14 @@ object KalpeCloudFunctionsClient {
         status: String,
         reason: String
     ): Result<Int> = runCatching {
-        val result = functions()
-            .getHttpsCallable("adminVerifyVendor")
-            .call(
-                mapOf(
-                    "vendorId" to vendorId,
-                    "status" to status,
-                    "reason" to reason
-                )
+        val map = callRawCallable(
+            "adminVerifyVendor",
+            mapOf(
+                "vendorId" to vendorId,
+                "status" to status,
+                "reason" to reason
             )
-            .await()
-        @Suppress("UNCHECKED_CAST")
-        val map = result.getData() as? Map<String, Any?> ?: emptyMap()
+        )
         (map["trustScore"] as? Number)?.toInt() ?: 500
     }
 
@@ -133,17 +234,15 @@ object KalpeCloudFunctionsClient {
         planTier: String,
         notes: String = ""
     ): Result<Unit> = runCatching {
-        functions()
-            .getHttpsCallable("adminSetWorkspacePlan")
-            .call(
-                mapOf(
-                    "targetId" to targetId,
-                    "targetType" to targetType,
-                    "planTier" to planTier,
-                    "notes" to notes
-                )
+        callRawCallable(
+            "adminSetWorkspacePlan",
+            mapOf(
+                "targetId" to targetId,
+                "targetType" to targetType,
+                "planTier" to planTier,
+                "notes" to notes
             )
-            .await()
+        )
         Unit
     }
 
@@ -152,29 +251,23 @@ object KalpeCloudFunctionsClient {
         docType: String,
         prefix: String = ""
     ): Result<String> = runCatching {
-        val result = functions()
-            .getHttpsCallable("getNextAtomicCorrelative")
-            .call(
-                mapOf(
-                    "workspaceId" to workspaceId.orEmpty(),
-                    "docType" to docType,
-                    "prefix" to prefix
-                )
+        val map = callRawCallable(
+            "getNextAtomicCorrelative",
+            mapOf(
+                "workspaceId" to workspaceId.orEmpty(),
+                "docType" to docType,
+                "prefix" to prefix
             )
-            .await()
-        @Suppress("UNCHECKED_CAST")
-        val map = result.getData() as? Map<String, Any?> ?: emptyMap()
+        )
         map["code"]?.toString()?.takeIf { it.isNotBlank() }
             ?: error("Correlativo vacío devuelto por servidor")
     }
 
     suspend fun deleteUserAccountData(confirmation: String = "ELIMINAR"): Result<Int> = runCatching {
-        val result = functions()
-            .getHttpsCallable("deleteUserAccountData")
-            .call(mapOf("confirmation" to confirmation))
-            .await()
-        @Suppress("UNCHECKED_CAST")
-        val map = result.getData() as? Map<String, Any?> ?: emptyMap()
+        val map = callRawCallable(
+            "deleteUserAccountData",
+            mapOf("confirmation" to confirmation)
+        )
         (map["purgedDocs"] as? Number)?.toInt() ?: 0
     }
 }

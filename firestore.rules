@@ -39,7 +39,7 @@ function isValidPrivatePin(d) { return d.ownerUid == request.auth.uid && isStr(d
 function isValidFcmToken(d, uid) { return d.userId == uid && isStr(d.token, 20, 512) && d.platform in ['ANDROID', 'IOS', 'WEB'] && optStr(d, 'deviceModel', 100) && d.active is bool && hasTs(d); }
 function isValidRole(role) {
 return role is string && (
-  role in ['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'ALMACEN', 'MANTENIMIENTO', 'OPERACIONES', 'VENTAS', 'RRHH', 'TRANSPORTE', 'PRODUCCION', 'CALIDAD'] ||
+  role in ['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'ALMACEN', 'MANTENIMIENTO', 'OPERACIONES', 'VENTAS', 'RRHH', 'TRANSPORTE', 'PRODUCCION', 'CALIDAD', 'CAJERO', 'MESERO'] ||
   (role.size() >= 9 && role.size() <= 48 && role.matches('^CUSTOM_[A-Z0-9_]+$'))
 );
 }
@@ -75,6 +75,9 @@ workspaceData(workspaceId).ownerUid == request.auth.uid;
 }
 function memberRoleOf(workspaceId) {
 return workspaceData(workspaceId).memberRoles[request.auth.uid];
+}
+function notPosOnly(workspaceId) {
+return !(workspaceData(workspaceId).get('memberRoles', {}).get(request.auth.uid, '') in ['CAJERO', 'MESERO']);
 }
 function hasWorkspaceRole(workspaceId, allowedRoles) {
 return isWorkspaceMember(workspaceId) &&
@@ -131,7 +134,7 @@ optStr(data,'description',240) &&
 optBool(data,'hasSecurityPin') &&
 (!('planTier' in data) || data.planTier in ['FREE', 'PRO', 'ENTERPRISE']) &&
 (!('planLimits' in data) || data.planLimits is map) &&
-(!('industryProfile' in data) || data.industryProfile in ['SERVICIOS_MANTENIMIENTO', 'MANUFACTURA_QUIMICA', 'ALIMENTOS_BEBIDAS', 'DISTRIBUIDORA_DSD', 'MULTIGIRO']) &&
+(!('industryProfile' in data) || data.industryProfile in ['SERVICIOS_MANTENIMIENTO', 'MANUFACTURA_QUIMICA', 'ALIMENTOS_BEBIDAS', 'DISTRIBUIDORA_DSD', 'MULTIGIRO', 'COMERCIO_HORECA']) &&
 optList(data,'enabledModules',20) &&
 isStr(data.lastJoinCode,0,40) &&
 data.active is bool &&
@@ -141,6 +144,8 @@ function isValidInviteCodeDoc(data, code) {
 return data.code == code &&
 isValidId(data.workspaceId) &&
 isStr(data.workspaceName,2,100) &&
+optStr(data,'companyId',128) &&
+optStr(data,'companyName',120) &&
 isStr(data.ownerUid,1,128) &&
 isValidRole(data.assignedRole) &&
 isStr(data.label,0,120) &&
@@ -191,8 +196,13 @@ optStr(data,'pdfHeaderNote',300) &&
 optStr(data,'pdfFooterNote',300) &&
 optStr(data,'pdfDeliveryIntro',600) &&
 optStr(data,'pdfMachineryIntro',600) &&
-(!('industryProfile' in data) || data.industryProfile in ['SERVICIOS_MANTENIMIENTO', 'MANUFACTURA_QUIMICA', 'ALIMENTOS_BEBIDAS', 'DISTRIBUIDORA_DSD', 'MULTIGIRO']) &&
+(!('industryProfile' in data) || data.industryProfile in ['SERVICIOS_MANTENIMIENTO', 'MANUFACTURA_QUIMICA', 'ALIMENTOS_BEBIDAS', 'DISTRIBUIDORA_DSD', 'MULTIGIRO', 'COMERCIO_HORECA']) &&
 optList(data,'enabledModules',20) &&
+(!('posBusinessSubtype' in data) || data.posBusinessSubtype in ['', 'LICORERIA_BODEGON', 'CAFETERIA_RESTAURANTE', 'PANADERIA_PASTELERIA', 'COMERCIO_RAPIDO']) &&
+optBool(data,'posEnableTablesAndKds') &&
+optBool(data,'posAutoDeductBom') &&
+optBool(data,'posAllowNegativeStockOverride') &&
+(!('posThermalPaperWidthMm' in data) || data.posThermalPaperWidthMm in [58, 80]) &&
 hasTs(data);
 }
 function isValidProduct(data, userId) {
@@ -299,7 +309,7 @@ isValidId(data.productId) &&
 isStr(data.productSku,1,40) &&
 isStr(data.productName,1,160) &&
 isStr(data.movementType,0,30) &&
-data.movementType in ['ENTRADA_COMPRA', 'SALIDA_ENTREGA', 'AJUSTE_POSITIVO', 'AJUSTE_NEGATIVO', 'RETORNO', 'REVERSO_ANULACION', 'SALIDA_PRODUCCION', 'ENTRADA_PRODUCCION', 'TRASLADO_SALIDA', 'TRASLADO_ENTRADA', 'DESPACHO_RUTA', 'RETORNO_RUTA', 'MERMA_CUARENTENA'] &&
+data.movementType in ['ENTRADA_COMPRA', 'SALIDA_ENTREGA', 'AJUSTE_POSITIVO', 'AJUSTE_NEGATIVO', 'RETORNO', 'REVERSO_ANULACION', 'SALIDA_PRODUCCION', 'ENTRADA_PRODUCCION', 'TRASLADO_SALIDA', 'TRASLADO_ENTRADA', 'DESPACHO_RUTA', 'RETORNO_RUTA', 'MERMA_CUARENTENA', 'SALIDA_POS', 'SALIDA_RECETA_POS', 'REVERSO_POS'] &&
 isStr(data.documentRef,1,60) &&
 isPosNumber(data.quantity) && data.quantity <= 10000000 &&
 isNonNegNumber(data.unitCostUsd) && data.unitCostUsd <= 10000000 &&
@@ -1141,14 +1151,14 @@ allow list: if isOwner(userId);
 allow create: if isOwner(userId) &&
 isValidId(companyId) &&
 incoming().keys().hasAll(['userId', 'name', 'shortName', 'rif', 'fiscalAddress', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'nextNeNumber', 'nextOcNumber', 'createdAt', 'updatedAt']) &&
-incoming().keys().hasOnly(['userId', 'name', 'shortName', 'rif', 'fiscalAddress', 'mapsUrl', 'latitude', 'longitude', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'nextNeNumber', 'nextOcNumber', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'industryProfile', 'enabledModules', 'createdAt', 'updatedAt']) &&
+incoming().keys().hasOnly(['userId', 'name', 'shortName', 'rif', 'fiscalAddress', 'mapsUrl', 'latitude', 'longitude', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'nextNeNumber', 'nextOcNumber', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'industryProfile', 'enabledModules', 'posBusinessSubtype', 'posEnableTablesAndKds', 'posAutoDeductBom', 'posAllowNegativeStockOverride', 'posThermalPaperWidthMm', 'createdAt', 'updatedAt']) &&
 isValidCompany(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(companyId) &&
 isValidCompany(incoming(), userId) &&
 isLegacySafeUpdate(existing(), incoming()) &&
 (
-incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'rif', 'fiscalAddress', 'mapsUrl', 'latitude', 'longitude', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'industryProfile', 'enabledModules', 'updatedAt']) ||
+incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'rif', 'fiscalAddress', 'mapsUrl', 'latitude', 'longitude', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'industryProfile', 'enabledModules', 'posBusinessSubtype', 'posEnableTablesAndKds', 'posAutoDeductBom', 'posAllowNegativeStockOverride', 'posThermalPaperWidthMm', 'updatedAt']) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['nextNeNumber', 'updatedAt']) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['nextOcNumber', 'updatedAt'])
 );
@@ -1646,7 +1656,7 @@ allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
 allow create: if isSignedIn() &&
 isValidInviteCodeId(code) &&
 incoming().keys().hasAll(['code', 'workspaceId', 'workspaceName', 'ownerUid', 'assignedRole', 'label', 'active', 'maxUses', 'usedCount', 'createdAt', 'updatedAt']) &&
-incoming().keys().hasOnly(['code', 'workspaceId', 'workspaceName', 'ownerUid', 'assignedRole', 'label', 'areaPosition', 'active', 'maxUses', 'usedCount', 'createdAt', 'updatedAt']) &&
+incoming().keys().hasOnly(['code', 'workspaceId', 'workspaceName', 'companyId', 'companyName', 'ownerUid', 'assignedRole', 'label', 'areaPosition', 'active', 'maxUses', 'usedCount', 'createdAt', 'updatedAt']) &&
 incoming().ownerUid == request.auth.uid &&
 incoming().usedCount == 0 &&
 isWorkspaceOwner(incoming().workspaceId) &&
@@ -1660,7 +1670,7 @@ incoming().ownerUid == existing().ownerUid &&
 incoming().createdAt == existing().createdAt &&
 (
 (existing().ownerUid == request.auth.uid &&
-incoming().diff(existing()).affectedKeys().hasOnly(['active', 'label', 'areaPosition', 'maxUses', 'assignedRole', 'workspaceName', 'usedCount', 'updatedAt'])) ||
+incoming().diff(existing()).affectedKeys().hasOnly(['active', 'label', 'areaPosition', 'maxUses', 'assignedRole', 'workspaceName', 'companyId', 'companyName', 'usedCount', 'updatedAt'])) ||
 (existing().active == true &&
 existing().usedCount < existing().maxUses &&
 incoming().usedCount == existing().usedCount + 1 &&
@@ -1672,7 +1682,7 @@ allow delete: if isSignedIn() && isValidInviteCodeId(code) && existing().ownerUi
 }
 match /workspaces/{workspaceId} {
 allow get: if isSignedIn() && isValidId(workspaceId) && (request.auth.uid in existing().memberUids) && !isBlockedInWorkspaceData(existing());
-allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids) && !isBlockedInWorkspaceData(resource.data);
 allow create: if isSignedIn() &&
 isValidId(workspaceId) &&
 incoming().keys().hasAll(['ownerUid', 'name', 'ownerName', 'memberUids', 'memberRoles', 'memberNames', 'memberEmails', 'lastJoinCode', 'active', 'createdAt', 'updatedAt']) &&
@@ -1735,7 +1745,7 @@ allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &
 isValidId(companyId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'name', 'shortName', 'rif', 'fiscalAddress', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'nextNeNumber', 'nextOcNumber', 'createdAt', 'updatedAt']) &&
-incoming().keys().hasOnly(['userId', 'name', 'shortName', 'rif', 'fiscalAddress', 'mapsUrl', 'latitude', 'longitude', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'nextNeNumber', 'nextOcNumber', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'industryProfile', 'enabledModules', 'createdAt', 'updatedAt']) &&
+incoming().keys().hasOnly(['userId', 'name', 'shortName', 'rif', 'fiscalAddress', 'mapsUrl', 'latitude', 'longitude', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'nextNeNumber', 'nextOcNumber', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'industryProfile', 'enabledModules', 'posBusinessSubtype', 'posEnableTablesAndKds', 'posAutoDeductBom', 'posAllowNegativeStockOverride', 'posThermalPaperWidthMm', 'createdAt', 'updatedAt']) &&
 isValidCompany(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(companyId) &&
@@ -1743,43 +1753,55 @@ isValidCompany(incoming(), '') &&
 isLegacySafeUpdate(existing(), incoming()) &&
 (
 (hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) &&
-incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'rif', 'fiscalAddress', 'mapsUrl', 'latitude', 'longitude', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'industryProfile', 'enabledModules', 'updatedAt'])) ||
+incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'rif', 'fiscalAddress', 'mapsUrl', 'latitude', 'longitude', 'withholdingAgent', 'withholdingPercent', 'warehouseName', 'prefixOc', 'prefixNe', 'customLogoBase64', 'pdfHeaderNote', 'pdfFooterNote', 'pdfDeliveryIntro', 'pdfMachineryIntro', 'industryProfile', 'enabledModules', 'posBusinessSubtype', 'posEnableTablesAndKds', 'posAutoDeductBom', 'posAllowNegativeStockOverride', 'posThermalPaperWidthMm', 'updatedAt'])) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['nextNeNumber', 'updatedAt']) ||
 incoming().diff(existing()).affectedKeys().hasOnly(['nextOcNumber', 'updatedAt'])
 );
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA']) && isValidId(companyId);
 }
+function isValidProductUpdate(workspaceId, ex, inc) {
+let ws = workspaceData(workspaceId);
+let role = ws.memberRoles[request.auth.uid];
+let ch = inc.diff(ex).affectedKeys();
+return isSignedIn() &&
+exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+isAllowedWorkspaceDoc(ws) &&
+isValidProduct(inc, '') &&
+inc.companyId == ex.companyId &&
+isLegacySafeUpdate(ex, inc) &&
+(
+((role in ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'COMPRAS', 'PRODUCCION'] || isCustomRoleWithModule(ws, role, 'CATALOGS')) &&
+ch.hasOnly(['sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'itemClass', 'baseUom', 'purchaseUom', 'purchaseToBaseFactor', 'salesUom', 'salesToBaseFactor', 'unitWeightKg', 'requiresBatchControl', 'requiresColdChain', 'msdsUrl', 'hazardClass', 'sanitaryRegNo', 'updatedAt'])) ||
+((role in ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'COMPRAS', 'PRODUCCION', 'CALIDAD'] || isCustomRoleWithModule(ws, role, 'INVENTORY')) &&
+ch.hasOnly(['currentStock', 'averageCostUsd', 'updatedAt'])) ||
+((role in ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'COMPRAS', 'PRODUCCION', 'CALIDAD', 'VENTAS', 'TRANSPORTE', 'CAJERO'] || isCustomRoleWithModule(ws, role, 'INVENTORY')) &&
+ch.hasOnly(['currentStock', 'updatedAt']))
+);
+}
 match /products/{productId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(productId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if isWorkspaceMember(workspaceId) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'COMPRAS', 'PRODUCCION'], 'CATALOGS') &&
 isValidId(productId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'createdAt', 'updatedAt']) &&
 incoming().keys().hasOnly(['userId', 'companyId', 'sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'itemClass', 'baseUom', 'purchaseUom', 'purchaseToBaseFactor', 'salesUom', 'salesToBaseFactor', 'unitWeightKg', 'requiresBatchControl', 'requiresColdChain', 'msdsUrl', 'hazardClass', 'sanitaryRegNo', 'createdAt', 'updatedAt']) &&
 isValidProduct(incoming(), '');
-allow update: if isWorkspaceMember(workspaceId) &&
-isValidId(productId) &&
-isValidProduct(incoming(), '') &&
-incoming().companyId == existing().companyId &&
-isLegacySafeUpdate(existing(), incoming()) &&
-(
-incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'itemClass', 'baseUom', 'purchaseUom', 'purchaseToBaseFactor', 'salesUom', 'salesToBaseFactor', 'unitWeightKg', 'requiresBatchControl', 'requiresColdChain', 'msdsUrl', 'hazardClass', 'sanitaryRegNo', 'updatedAt']) ||
-incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedAt']) ||
-incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'averageCostUsd', 'updatedAt'])
-);
+allow update: if isValidId(productId) && isValidProductUpdate(workspaceId, existing(), incoming());
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION']) && isValidId(productId);
 }
 match /suppliers/{supplierId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(supplierId);
 allow list: if isWorkspaceMember(workspaceId);
 allow create: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(supplierId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'createdAt', 'updatedAt']) &&
 incoming().keys().hasOnly(['userId', 'name', 'rif', 'paymentTerms', 'pricesIncludeIva', 'minOrderUsd', 'logisticsMode', 'fixedFreightUsd', 'corridor', 'distanceKm', 'travelMinutes', 'phone', 'emails', 'address', 'mapsUrl', 'latitude', 'longitude', 'contactName', 'whatsapp', 'category', 'bankDetails', 'notes', 'contacts', 'createdAt', 'updatedAt']) &&
 isValidSupplier(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(supplierId) &&
 isValidSupplier(incoming(), '') &&
 isLegacySafeUpdate(existing(), incoming()) &&
@@ -1795,11 +1817,19 @@ incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'name', 'address', 'contactName', 'contactPhone', 'dotationSummary', 'createdAt', 'updatedAt']) &&
 incoming().keys().hasOnly(['userId', 'companyId', 'name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderUid', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'visitDurationMinutes', 'rif', 'legalName', 'fiscalAddress', 'corporateEmails', 'contacts', 'paymentTerms', 'commercialNotes', 'salesChannel', 'priceListId', 'routeZone', 'visitDays', 'assignedSellerName', 'creditLimitUsd', 'creditDays', 'currentBalanceUsd', 'creditBlocked', 'createdAt', 'updatedAt']) &&
 isValidClientSite(incoming(), '');
-allow update: if isWorkspaceMember(workspaceId) &&
-isValidId(clientId) &&
-isValidClientSite(incoming(), '') &&
-incoming().companyId == existing().companyId &&
+allow update: if isValidId(clientId) &&
+hasWorkspaceRole(workspaceId, ['CAJERO']) &&
 isLegacySafeUpdate(existing(), incoming()) &&
+incoming().companyId == existing().companyId &&
+incoming().diff(existing()).affectedKeys().hasOnly(['currentBalanceUsd', 'updatedAt']) &&
+optNonNeg(incoming(), 'currentBalanceUsd', 10000000) &&
+isValidTimestamp(incoming().updatedAt);
+allow update: if isValidId(clientId) &&
+isWorkspaceMember(workspaceId) &&
+!(memberRoleOf(workspaceId) in ['CAJERO', 'MESERO']) &&
+isLegacySafeUpdate(existing(), incoming()) &&
+incoming().companyId == existing().companyId &&
+isValidClientSite(incoming(), '') &&
 incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'mapsUrl', 'latitude', 'longitude', 'active', 'contactName', 'contactPhone', 'dotationSummary', 'assignedLeaderUid', 'assignedLeaderWorkerId', 'assignedLeaderName', 'operatorCount', 'utilityCount', 'vacationerCount', 'uniformType', 'eppFrequency', 'eppProfileNotes', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'visitDurationMinutes', 'rif', 'legalName', 'fiscalAddress', 'corporateEmails', 'contacts', 'paymentTerms', 'commercialNotes', 'salesChannel', 'priceListId', 'routeZone', 'visitDays', 'assignedSellerName', 'creditLimitUsd', 'creditDays', 'currentBalanceUsd', 'creditBlocked', 'updatedAt']);
 allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'CATALOGS') && isValidId(clientId);
 }
@@ -1818,6 +1848,7 @@ match /delivery_notes/{noteId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(noteId);
 allow list: if isWorkspaceMember(workspaceId);
 allow create: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(noteId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'controlNumber', 'clientId', 'clientName', 'receiverName', 'carrierName', 'dispatcherName', 'notes', 'status', 'voidReason', 'items', 'totalUsd', 'bcvRateAtIssue', 'createdAt', 'updatedAt']) &&
@@ -1885,45 +1916,51 @@ match /supplier_prices/{priceId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(priceId);
 allow list: if isWorkspaceMember(workspaceId);
 allow create: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(priceId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'createdAt', 'updatedAt']) &&
 incoming().keys().hasOnly(['userId', 'productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'createdAt', 'updatedAt']) &&
 isValidSupplierPrice(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(priceId) &&
 isValidSupplierPrice(incoming(), '') &&
 isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['productSku', 'productDescription', 'supplierId', 'supplierName', 'unitPriceUsd', 'includesIva', 'presentation', 'notes', 'updatedAt']);
-allow delete: if isWorkspaceMember(workspaceId) && isValidId(priceId);
+allow delete: if isWorkspaceMember(workspaceId) && notPosOnly(workspaceId) && isValidId(priceId);
 }
 match /client_dotations/{dotationId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(dotationId);
 allow list: if isWorkspaceMember(workspaceId);
 allow create: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(dotationId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'createdAt', 'updatedAt']) &&
 incoming().keys().hasOnly(['userId', 'companyId', 'clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'nextDeliveryDate', 'createdAt', 'updatedAt']) &&
 isValidClientDotation(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(dotationId) &&
 isValidClientDotation(incoming(), '') &&
 incoming().companyId == existing().companyId &&
 isLegacySafeUpdate(existing(), incoming()) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['clientId', 'clientName', 'productSku', 'productDescription', 'monthlyQuantity', 'frequency', 'nextDeliveryDate', 'updatedAt']);
-allow delete: if isWorkspaceMember(workspaceId) && isValidId(dotationId);
+allow delete: if isWorkspaceMember(workspaceId) && notPosOnly(workspaceId) && isValidId(dotationId);
 }
 match /workers/{workerId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(workerId);
 allow list: if isWorkspaceMember(workspaceId);
 allow create: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(workerId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'companyName', 'cedula', 'fullName', 'role', 'workCenter', 'status', 'hireDate', 'exitDate', 'shirtSize', 'pantsSize', 'bootSize', 'createdAt', 'updatedAt']) &&
 incoming().keys().hasOnly(['userId', 'companyId', 'companyName', 'cedula', 'fullName', 'role', 'workCenter', 'status', 'hireDate', 'exitDate', 'shirtSize', 'pantsSize', 'bootSize', 'workStartTime', 'workEndTime', 'workDaysPattern', 'isInterdiario', 'createdAt', 'updatedAt']) &&
 isValidWorker(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(workerId) &&
 isValidWorker(incoming(), '') &&
 isLegacySafeUpdate(existing(), incoming()) &&
@@ -1945,12 +1982,14 @@ match /machinery_assets/{assetId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(assetId);
 allow list: if isWorkspaceMember(workspaceId);
 allow create: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(assetId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'code', 'previousCode', 'category', 'description', 'model', 'quantity', 'currentLocation', 'status', 'observations', 'createdAt', 'updatedAt']) &&
 incoming().keys().hasOnly(['userId', 'companyId', 'code', 'previousCode', 'category', 'description', 'model', 'quantity', 'currentLocation', 'status', 'observations', 'createdAt', 'updatedAt']) &&
 isValidMachineryAsset(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(assetId) &&
 isValidMachineryAsset(incoming(), '') &&
 isLegacySafeUpdate(existing(), incoming()) &&
@@ -1976,12 +2015,14 @@ match /maintenance_tasks/{taskId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(taskId);
 allow list: if isWorkspaceMember(workspaceId);
 allow create: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(taskId) &&
 incoming().userId == request.auth.uid &&
 incoming().keys().hasAll(['userId', 'companyId', 'assetId', 'assetCode', 'assetDescription', 'location', 'technicianName', 'frequency', 'shift', 'scheduledDate', 'status', 'notes', 'createdAt', 'updatedAt']) &&
 incoming().keys().hasOnly(['userId', 'companyId', 'assetId', 'assetCode', 'assetDescription', 'location', 'technicianName', 'frequency', 'shift', 'scheduledDate', 'status', 'notes', 'createdAt', 'updatedAt']) &&
 isValidMaintenanceTask(incoming(), '');
 allow update: if isWorkspaceMember(workspaceId) &&
+notPosOnly(workspaceId) &&
 isValidId(taskId) &&
 isValidMaintenanceTask(incoming(), '') &&
 isLegacySafeUpdate(existing(), incoming()) &&
@@ -1995,9 +2036,10 @@ allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'M
 match /vendor_invoices/{invoiceId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(invoiceId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if isWorkspaceMember(workspaceId) &&
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'COMPRAS'], 'FINANCE') &&
 isValidId(invoiceId) &&
 incoming().userId == request.auth.uid &&
+(memberRoleOf(workspaceId) != 'COMPRAS' || (incoming().status == 'PENDIENTE' && incoming().paidUsd == 0)) &&
 incoming().keys().hasAll(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'lastPaymentRef', 'notes', 'createdAt', 'updatedAt']) &&
 incoming().keys().hasOnly(['userId', 'companyId', 'purchaseRequestId', 'purchaseRequestCode', 'supplierId', 'supplierName', 'supplierRif', 'invoiceNumber', 'controlNumber', 'issueDate', 'dueDate', 'subtotalUsd', 'ivaUsd', 'withholdingPercent', 'withholdingUsd', 'withholdingVoucherNo', 'netPayableUsd', 'paidUsd', 'bcvRate', 'status', 'workflowStage', 'paymentProofRef', 'paymentBsAmount', 'retencionSentAt', 'sentToEmails', 'editableLineItems', 'lastPaymentRef', 'refundUsd', 'refundRef', 'refundReason', 'voidReason', 'notes', 'createdAt', 'updatedAt']) &&
 isValidVendorInvoice(incoming(), '');
@@ -2103,7 +2145,9 @@ match /accounting_entries/{entryId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(entryId);
 allow list: if isWorkspaceMember(workspaceId);
 allow create: if (hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS', 'RRHH'], 'FINANCE') ||
-hasWorkspaceAction(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'canPayInvoices')) &&
+hasWorkspaceAction(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'canPayInvoices') ||
+(hasWorkspaceRole(workspaceId, ['ALMACEN']) && incoming().category in ['VENTA_DSD', 'DEPOSITO_ENVASES']) ||
+(hasWorkspaceRole(workspaceId, ['CAJERO']) && incoming().category in ['VENTA_POS', 'DEPOSITO_ENVASES'])) &&
 isValidId(entryId) && incoming().userId == request.auth.uid &&
 isValidAccountingEntry(incoming(), '');
 allow update: if (hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'], 'FINANCE') ||
@@ -2217,7 +2261,8 @@ allow delete: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION'],
 match /client_invoices/{invoiceId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(invoiceId);
 allow list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS'], 'FINANCE') &&
+allow create: if (hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS', 'ALMACEN'], 'FINANCE') ||
+(hasWorkspaceRole(workspaceId, ['CAJERO']) && incoming().paymentMethod == 'CREDITO_POS' && incoming().status == 'EMITIDA' && incoming().collectedUsd == 0)) &&
 isValidId(invoiceId) && incoming().userId == request.auth.uid &&
 isValidClientInvoice(incoming(), '');
 allow update: if hasWorkspaceModule(workspaceId, ['GERENCIA', 'ADMINISTRACION', 'VENTAS'], 'FINANCE') &&
@@ -2361,64 +2406,128 @@ d.status in ['INSTALADO','MANTENIMIENTO','RETIRADO'] && optStr(d,'photoAuditUrl'
 }
 match /warehouses/{warehouseId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create, update: if hasWorkspaceModule(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','PRODUCCION','TRANSPORTE'], 'INVENTORY') && isValidId(warehouseId) && isValidWarehouse(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : isLegacySafeUpdate(existing(), incoming()));
+allow create, update: if hasWorkspaceModule(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','PRODUCCION','TRANSPORTE'], 'INVENTORY') && isValidId(warehouseId) && isValidWarehouse(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : (isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId));
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(warehouseId);
 }
 match /warehouse_transfers/{transferId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create, update: if hasWorkspaceModule(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','PRODUCCION','TRANSPORTE'], 'INVENTORY') && isValidId(transferId) && isValidTransfer(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : isLegacySafeUpdate(existing(), incoming()));
+allow create, update: if hasWorkspaceModule(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','PRODUCCION','TRANSPORTE'], 'INVENTORY') && isValidId(transferId) && isValidTransfer(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : (isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId));
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(transferId);
 }
 match /inventory_batches/{batchId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create, update: if hasWorkspaceModule(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','PRODUCCION','CALIDAD','TRANSPORTE','VENTAS'], 'INVENTORY') && isValidId(batchId) && isValidBatch(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : isLegacySafeUpdate(existing(), incoming()));
+allow create: if hasWorkspaceModule(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','PRODUCCION','CALIDAD'], 'INVENTORY') && isValidId(batchId) && isValidBatch(incoming()) && incoming().userId == request.auth.uid;
+allow update: if isValidId(batchId) && isValidBatch(incoming()) && isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId && (
+(hasWorkspaceModule(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','PRODUCCION','CALIDAD','TRANSPORTE','VENTAS'], 'INVENTORY') && (incoming().qaStatus == existing().qaStatus || hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','CALIDAD']))) ||
+(hasWorkspaceRole(workspaceId, ['CAJERO']) && incoming().qaStatus == existing().qaStatus && incoming().diff(existing()).affectedKeys().hasOnly(['availableQty', 'updatedAt']))
+);
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(batchId);
 }
 match /bom_formulas/{bomId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','PRODUCCION','CALIDAD']) && isValidId(bomId) && isValidBom(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : isLegacySafeUpdate(existing(), incoming()));
+allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','PRODUCCION','CALIDAD']) && isValidId(bomId) && isValidBom(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : (isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId));
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(bomId);
 }
 match /production_orders/{orderId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','PRODUCCION','ALMACEN','CALIDAD']) && isValidId(orderId) && isValidProdOrder(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : isLegacySafeUpdate(existing(), incoming()));
+allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','PRODUCCION','ALMACEN','CALIDAD']) && isValidId(orderId) && isValidProdOrder(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : (existing().status != 'COMPLETADA' && isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId));
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(orderId);
 }
 match /qa_inspections/{inspectionId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','CALIDAD','PRODUCCION']) && isValidId(inspectionId) && isValidQa(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : isLegacySafeUpdate(existing(), incoming()));
+allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','CALIDAD','PRODUCCION']) && isValidId(inspectionId) && isValidQa(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : (isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId));
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA']) && isValidId(inspectionId);
 }
 match /price_lists/{listId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','VENTAS']) && isValidId(listId) && isValidPriceList(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : isLegacySafeUpdate(existing(), incoming()));
+allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','VENTAS']) && isValidId(listId) && isValidPriceList(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : (isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId));
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','VENTAS']) && isValidId(listId);
 }
 match /sales_orders/{orderId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','VENTAS','ALMACEN','TRANSPORTE']) && isValidId(orderId) && isValidSalesOrder(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : isLegacySafeUpdate(existing(), incoming()));
+allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','VENTAS','ALMACEN','TRANSPORTE']) && isValidId(orderId) && isValidSalesOrder(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : ((existing().status != 'ENTREGADO' || hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION'])) && isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId));
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(orderId);
 }
 match /dispatch_loads/{loadId} {
 allow get, list: if isWorkspaceMember(workspaceId);
 allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','TRANSPORTE','VENTAS']) && isValidId(loadId) && incoming().userId == request.auth.uid && isValidDispatchLoad(incoming());
-allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','TRANSPORTE','VENTAS']) && isValidId(loadId) && existing().status != 'LIQUIDADA' && isValidDispatchLoad(incoming()) && isLegacySafeUpdate(existing(), incoming());
-allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(loadId);
+allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','TRANSPORTE','VENTAS']) && isValidId(loadId) && existing().status != 'LIQUIDADA' && isValidDispatchLoad(incoming()) && isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId && (incoming().status != 'LIQUIDADA' || hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN']));
+allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(loadId) && existing().status != 'LIQUIDADA';
 }
 match /returnable_containers/{accountId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','TRANSPORTE','VENTAS']) && isValidId(accountId) && isValidContainerAcc(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : isLegacySafeUpdate(existing(), incoming()));
+allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','TRANSPORTE','VENTAS','CAJERO']) && isValidId(accountId) && isValidContainerAcc(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : (isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId));
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(accountId);
 }
 match /container_movements/{movId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','TRANSPORTE','VENTAS']) && isValidId(movId) && incoming().userId == request.auth.uid && isValidContainerMov(incoming());
+allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','ALMACEN','TRANSPORTE','VENTAS','CAJERO']) && isValidId(movId) && incoming().userId == request.auth.uid && isValidContainerMov(incoming());
 allow update, delete: if false;
 }
 match /comodato_assets/{comodatoId} {
 allow get, list: if isWorkspaceMember(workspaceId);
-allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','VENTAS','MANTENIMIENTO','TRANSPORTE']) && isValidId(comodatoId) && isValidComodato(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : isLegacySafeUpdate(existing(), incoming()));
+allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','VENTAS','MANTENIMIENTO','TRANSPORTE']) && isValidId(comodatoId) && isValidComodato(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : (isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId));
 allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(comodatoId);
+}
+function isValidPosShift(d) {
+return isIndBase(d) && isStr(d.shiftCode,3,40) && isStr(d.registerName,1,60) && isStr(d.cashierUid,1,128) && isStr(d.cashierName,1,100) &&
+isPosNumber(d.bcvRateAtOpen) && d.bcvRateAtOpen <= 1000000 && isNonNegNumber(d.openingCashUsd) && isNonNegNumber(d.openingCashBs) &&
+d.status in ['ABIERTA','CERRADA'] && d.expectedTotals is map && d.declaredTotals is map &&
+optNum(d,'differenceUsd',-10000000,10000000) && optNum(d,'differenceBs',-1000000000,1000000000) &&
+optInt(d,'ticketsCount',0,1000000) && optInt(d,'voidedCount',0,1000000) && optStr(d,'openedAt',40) && optStr(d,'closedAt',40) && optStr(d,'notes',300);
+}
+function isValidPosOrder(d) {
+return isIndBase(d) && isValidId(d.shiftId) && isStr(d.ticketCode,3,40) &&
+d.orderChannel in ['MOSTRADOR','MESA','PARA_LLEVAR','DELIVERY'] &&
+optStr(d,'tableId',128) && optStr(d,'tableName',60) && isStr(d.cashierName,0,100) && optStr(d,'waiterName',100) &&
+optStr(d,'customerName',120) && optStr(d,'customerRif',30) && optStr(d,'creditClientId',128) &&
+d.items is list && d.items.size() >= 1 && d.items.size() <= 150 &&
+isNonNegNumber(d.subtotalUsd) && isNonNegNumber(d.ivaUsd) && optNonNeg(d,'tipUsd',10000000) && isNonNegNumber(d.totalUsd) &&
+isPosNumber(d.bcvRate) && d.bcvRate <= 1000000 && d.payments is list && d.payments.size() <= 20 &&
+optNonNeg(d,'changeUsd',10000000) && optNonNeg(d,'changeBs',1000000000) &&
+d.status in ['ABIERTA','EN_COCINA','COBRADA','ANULADA'] && optStr(d,'voidReason',240) && optBool(d,'isNonFiscalNotice') && optStr(d,'notes',300);
+}
+function isValidPosOrderCreate(workspaceId, inc) {
+let ws = workspaceData(workspaceId);
+let role = ws.memberRoles[request.auth.uid];
+return isSignedIn() && exists(/databases/$(database)/documents/workspaces/$(workspaceId)) && isAllowedWorkspaceDoc(ws) &&
+inc.userId == request.auth.uid && isValidPosOrder(inc) &&
+((role in ['GERENCIA','ADMINISTRACION','VENTAS','CAJERO']) || (role == 'MESERO' && inc.status in ['ABIERTA','EN_COCINA']));
+}
+function isValidPosOrderUpdate(workspaceId, ex, inc) {
+let ws = workspaceData(workspaceId);
+let role = ws.memberRoles[request.auth.uid];
+return isSignedIn() && exists(/databases/$(database)/documents/workspaces/$(workspaceId)) && isAllowedWorkspaceDoc(ws) &&
+ex.status != 'ANULADA' && inc.companyId == ex.companyId && isLegacySafeUpdate(ex, inc) && isValidPosOrder(inc) &&
+(
+(ex.status == 'COBRADA' && role in ['GERENCIA','ADMINISTRACION'] && inc.status == 'ANULADA' && isStr(inc.voidReason,3,240) && inc.diff(ex).affectedKeys().hasOnly(['status','voidReason','notes','updatedAt'])) ||
+(ex.status in ['ABIERTA','EN_COCINA'] && (
+(role == 'MESERO' && inc.status in ['ABIERTA','EN_COCINA']) ||
+(role in ['GERENCIA','ADMINISTRACION','VENTAS','CAJERO'] && (inc.status in ['ABIERTA','EN_COCINA','COBRADA'] || (role in ['GERENCIA','ADMINISTRACION'] && inc.status == 'ANULADA' && isStr(inc.voidReason,3,240))))
+))
+);
+}
+function isValidPosTable(d) {
+return isIndBase(d) && isStr(d.tableCode,1,30) && isStr(d.name,1,60) && d.zone in ['SALON','TERRAZA','BARRA','VIP'] &&
+d.capacity is int && d.capacity >= 1 && d.capacity <= 50 && d.status in ['LIBRE','OCUPADA','POR_COBRAR','RESERVADA'] &&
+optStr(d,'activeOrderId',128) && optNonNeg(d,'activeOrderTotalUsd',10000000) && optStr(d,'notes',240);
+}
+match /pos_shifts/{shiftId} {
+allow get, list: if isWorkspaceMember(workspaceId);
+allow create: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','VENTAS','CAJERO']) && isValidId(shiftId) && incoming().userId == request.auth.uid && incoming().status == 'ABIERTA' && isValidPosShift(incoming());
+allow update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','VENTAS','CAJERO']) && isValidId(shiftId) && existing().status == 'ABIERTA' && isValidPosShift(incoming()) && isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId;
+allow delete: if false;
+}
+match /pos_orders/{orderId} {
+allow get, list: if isWorkspaceMember(workspaceId);
+allow create: if isValidId(orderId) && isValidPosOrderCreate(workspaceId, incoming());
+allow update: if isValidId(orderId) && isValidPosOrderUpdate(workspaceId, existing(), incoming());
+allow delete: if false;
+}
+match /pos_tables/{tableId} {
+allow get, list: if isWorkspaceMember(workspaceId);
+allow create, update: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION','VENTAS','CAJERO','MESERO']) && isValidId(tableId) && isValidPosTable(incoming()) && (request.method == 'create' ? incoming().userId == request.auth.uid : (isLegacySafeUpdate(existing(), incoming()) && incoming().companyId == existing().companyId));
+allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA','ADMINISTRACION']) && isValidId(tableId);
 }
 }
 function isBuyerWsMember(wsId) { return isSignedIn() && (wsId == request.auth.uid || isWorkspaceMember(wsId)); }
@@ -2427,6 +2536,9 @@ function isMarketVendorOwner(vendorId) {
 return isSignedIn() &&
 exists(/databases/$(database)/documents/market_vendors/$(vendorId)) &&
 get(/databases/$(database)/documents/market_vendors/$(vendorId)).data.ownerUid == request.auth.uid;
+}
+function marketVendorData(vendorId) {
+return get(/databases/$(database)/documents/market_vendors/$(vendorId)).data;
 }
 function rfqParent(rfqId) {
 return get(/databases/$(database)/documents/market_rfqs/$(rfqId)).data;
@@ -2588,14 +2700,11 @@ existing().vendorOwnerUid == request.auth.uid
 allow create: if isSignedIn() && isValidId(connectionId) &&
 connectionId == incoming().buyerWorkspaceId + '_' + incoming().vendorId &&
 isValidMarketConnection(incoming()) &&
-(
-(hasBuyerWsRole(incoming().buyerWorkspaceId, ['GERENCIA', 'ADMINISTRACION', 'COMPRAS']) &&
+hasBuyerWsRole(incoming().buyerWorkspaceId, ['GERENCIA', 'ADMINISTRACION', 'COMPRAS']) &&
 incoming().status in ['CONECTADO', 'SOLICITUD_VIP'] &&
 incoming().vipDiscountPercent == 0 &&
 incoming().approvedCreditDays == 0 &&
-(!('customPrices' in incoming()) || incoming().customPrices.size() == 0)) ||
-(incoming().vendorOwnerUid == request.auth.uid && isMarketVendorOwner(incoming().vendorId))
-);
+(!('customPrices' in incoming()) || incoming().customPrices.size() == 0);
 allow update: if isSignedIn() && isValidId(connectionId) &&
 isValidMarketConnection(incoming()) &&
 incoming().buyerWorkspaceId == existing().buyerWorkspaceId &&
@@ -2647,6 +2756,7 @@ incoming().vendorId == vendorId &&
 incoming().vendorOwnerUid == request.auth.uid &&
 isMarketVendorOwner(vendorId) &&
 rfqParent(rfqId).status == 'ABIERTA' &&
+(rfqParent(rfqId).isOpenMarket == true || request.auth.uid in rfqParent(rfqId).invitedVendorOwnerUids) &&
 incoming().status == 'ENVIADA' &&
 isValidMarketQuote(incoming());
 allow update: if isSignedIn() && isValidId(vendorId) &&
@@ -2668,6 +2778,20 @@ existing().vendorOwnerUid == request.auth.uid &&
 rfqParent(rfqId).status == 'ABIERTA';
 }
 }
+function isValidMarketOrderUpdate(ex, inc) {
+let ch = inc.diff(ex).affectedKeys();
+return (ex.vendorOwnerUid == request.auth.uid && (
+(ex.status == 'ENVIADA' && inc.status in ['ACEPTADA_PROVEEDOR', 'RECHAZADA_PROVEEDOR'] && ch.hasOnly(['status', 'notes', 'updatedAt'])) ||
+(ex.status == 'ACEPTADA_PROVEEDOR' && inc.status == 'EN_DESPACHO' && ch.hasOnly(['status', 'notes', 'updatedAt'])) ||
+(ex.status in ['EN_DESPACHO', 'ENTREGADA'] && inc.status == 'FACTURADA' && ch.hasOnly(['status', 'vendorInvoiceNumber', 'vendorControlNumber', 'notes', 'updatedAt'])) ||
+(inc.status == ex.status && ch.hasOnly(['vendorInvoiceNumber', 'vendorControlNumber', 'vendorRatingPaidOnTime', 'notes', 'updatedAt']))
+)) ||
+(hasBuyerWsRole(ex.buyerWorkspaceId, ['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'ALMACEN']) && (
+(ex.status in ['ENVIADA', 'ACEPTADA_PROVEEDOR'] && inc.status == 'CANCELADA' && ch.hasOnly(['status', 'notes', 'updatedAt'])) ||
+(ex.status in ['EN_DESPACHO', 'FACTURADA'] && inc.status == 'ENTREGADA' && ch.hasOnly(['status', 'buyerConfirmedAt', 'buyerRatingDeliveredOnTime', 'notes', 'updatedAt'])) ||
+(inc.status == ex.status && ch.hasOnly(['buyerConfirmedAt', 'buyerRatingDeliveredOnTime', 'notes', 'updatedAt']))
+));
+}
 match /market_orders/{orderId} {
 allow get, list: if isSignedIn() && (
 isBuyerWsMember(existing().buyerWorkspaceId) ||
@@ -2676,6 +2800,9 @@ existing().vendorOwnerUid == request.auth.uid
 allow create: if isSignedIn() && isValidId(orderId) &&
 hasBuyerWsRole(incoming().buyerWorkspaceId, ['GERENCIA', 'COMPRAS']) &&
 incoming().status == 'ENVIADA' &&
+exists(/databases/$(database)/documents/market_vendors/$(incoming().vendorId)) &&
+marketVendorData(incoming().vendorId).ownerUid == incoming().vendorOwnerUid &&
+marketVendorData(incoming().vendorId).verifiedStatus != 'SUSPENDIDO' &&
 isValidMarketOrder(incoming());
 allow update: if isSignedIn() && isValidId(orderId) &&
 incoming().buyerWorkspaceId == existing().buyerWorkspaceId &&
@@ -2683,19 +2810,7 @@ incoming().vendorId == existing().vendorId &&
 incoming().vendorOwnerUid == existing().vendorOwnerUid &&
 incoming().createdAt == existing().createdAt &&
 isValidMarketOrder(incoming()) &&
-(
-(existing().vendorOwnerUid == request.auth.uid && (
-(existing().status == 'ENVIADA' && incoming().status in ['ACEPTADA_PROVEEDOR', 'RECHAZADA_PROVEEDOR']) ||
-(existing().status == 'ACEPTADA_PROVEEDOR' && incoming().status == 'EN_DESPACHO') ||
-(existing().status in ['EN_DESPACHO', 'ENTREGADA'] && incoming().status == 'FACTURADA') ||
-(incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['vendorInvoiceNumber', 'vendorControlNumber', 'vendorRatingPaidOnTime', 'notes', 'updatedAt']))
-)) ||
-(hasBuyerWsRole(existing().buyerWorkspaceId, ['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'ALMACEN']) && (
-(existing().status in ['ENVIADA', 'ACEPTADA_PROVEEDOR'] && incoming().status == 'CANCELADA') ||
-(existing().status in ['EN_DESPACHO', 'FACTURADA'] && incoming().status == 'ENTREGADA') ||
-(incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['buyerConfirmedAt', 'buyerRatingDeliveredOnTime', 'notes', 'updatedAt']))
-))
-);
+isValidMarketOrderUpdate(existing(), incoming());
 allow delete: if false;
 }
 match /platform_config/{docId} {

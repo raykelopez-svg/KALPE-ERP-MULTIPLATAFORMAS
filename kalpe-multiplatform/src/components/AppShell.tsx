@@ -41,6 +41,7 @@ import {
   Factory,
   Route,
   PackageCheck,
+  Receipt,
 } from 'lucide-react';
 import type { Company, ErpModuleId, ErpRole, ErpSnapshot } from '../lib/types';
 import {
@@ -166,6 +167,14 @@ export const ERP_NAV_ITEMS: ErpNavItem[] = [
     icon: PackageCheck,
     group: 'Comercial y Flota DSD',
     description: 'Kardex de envases retornables por cliente y activos en comodato',
+  },
+  {
+    id: 'pos_horeca',
+    label: 'POS Mostrador HoReCa',
+    shortLabel: 'POS Caja',
+    icon: Receipt,
+    group: 'Comercial y Flota DSD',
+    description: 'Caja rápida bimoneda USD/Bs, mesas/KDS, recetas BOM y Cierre Z',
   },
   // Departamento 2: Compras, Administración y Contabilidad (3 módulos)
   {

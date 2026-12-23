@@ -219,13 +219,13 @@ export const onJoinRequestCreated = onDocumentCreated(
   {
     region: REGION,
     database: DATABASE_ID,
-    document: "join_requests/{requestId}",
+    document: "workspace_access_requests/{requestId}",
   },
   async (event) => {
     const data = event.data?.data();
     if (!data) return;
 
-    const ownerUid = String(data.workspaceOwnerUid ?? "");
+    const ownerUid = String(data.ownerUid ?? data.workspaceOwnerUid ?? "");
     if (!ownerUid) return;
 
     const applicantName = String(data.applicantName ?? "Un colaborador");
@@ -277,7 +277,9 @@ export const onPurchaseRequestPending = onDocumentCreated(
         }
       }
 
-      const code = String(data.code ?? event.params.requestId);
+      const code = String(
+        data.requestCode ?? data.code ?? event.params.requestId
+      );
       const totalUsd = Number(data.totalUsd ?? 0);
       await sendPushToUids(Array.from(gerenciaUids), {
         title: `Orden pendiente de aprobación • ${code}`,
@@ -288,6 +290,60 @@ export const onPurchaseRequestPending = onDocumentCreated(
       });
     } catch (err) {
       logger.warn("onPurchaseRequestPending notification failed", {
+        workspaceId,
+        err,
+      });
+    }
+  }
+);
+
+/**
+ * 7. Push notifications to GERENCIA when an inter-company worker loan awaits approval.
+ */
+export const onWorkerLoanRequested = onDocumentCreated(
+  {
+    region: REGION,
+    database: DATABASE_ID,
+    document: "workspaces/{workspaceId}/worker_loans/{loanId}",
+  },
+  async (event) => {
+    const data = event.data?.data();
+    if (!data) return;
+    if (String(data.status ?? "") !== "PENDIENTE") return;
+
+    const workspaceId = event.params.workspaceId;
+    const db = getDb();
+    try {
+      const wsDoc = await db.collection("workspaces").doc(workspaceId).get();
+      if (!wsDoc.exists) return;
+
+      const ownerUid = String(wsDoc.get("ownerUid") ?? "");
+      const memberRoles = (wsDoc.get("memberRoles") ?? {}) as Record<
+        string,
+        string
+      >;
+      const blockedUids = new Set<string>(
+        (wsDoc.get("blockedUids") ?? []) as string[]
+      );
+      const gerenciaUids = new Set<string>();
+      if (ownerUid && !blockedUids.has(ownerUid)) gerenciaUids.add(ownerUid);
+      for (const [uid, role] of Object.entries(memberRoles)) {
+        if (role === "GERENCIA" && !blockedUids.has(uid)) {
+          gerenciaUids.add(uid);
+        }
+      }
+
+      const workerName = String(data.workerName ?? "Colaborador");
+      const borrowing = String(data.borrowingCompanyName ?? "otra empresa");
+      await sendPushToUids(Array.from(gerenciaUids), {
+        title: "Solicitud de préstamo inter-empresa",
+        body: `${workerName} solicitado por ${borrowing}. Requiere autorización.`,
+        channelId: "kalpe_erp_approvals",
+        route: "GROUP_LOANS",
+        entityId: event.params.loanId,
+      });
+    } catch (err) {
+      logger.warn("onWorkerLoanRequested notification failed", {
         workspaceId,
         err,
       });

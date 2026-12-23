@@ -406,7 +406,12 @@ class ErpRepository private constructor(
         pdfDeliveryIntro: String = "",
         pdfMachineryIntro: String = "",
         industryProfile: String? = null,
-        enabledModules: List<String>? = null
+        enabledModules: List<String>? = null,
+        posBusinessSubtype: String? = null,
+        posEnableTablesAndKds: Boolean? = null,
+        posAutoDeductBom: Boolean? = null,
+        posAllowNegativeStockOverride: Boolean? = null,
+        posThermalPaperWidthMm: Int? = null
     ): Result<String> {
         var path = "users/unknown/companies"
         return try {
@@ -452,11 +457,21 @@ class ErpRepository private constructor(
                 "updatedAt" to ts
             )
             val cleanProfile = industryProfile?.trim()?.takeIf {
-                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "MULTIGIRO")
+                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "COMERCIO_HORECA", "MULTIGIRO")
             }
             if (cleanProfile != null) compPayload["industryProfile"] = cleanProfile
             val cleanMods = enabledModules?.map { it.trim() }?.filter { it.isNotBlank() }?.take(20)
             if (!cleanMods.isNullOrEmpty()) compPayload["enabledModules"] = cleanMods
+            val cleanSubtype = posBusinessSubtype?.trim()?.takeIf {
+                it in setOf("", "LICORERIA_BODEGON", "CAFETERIA_RESTAURANTE", "PANADERIA_PASTELERIA", "COMERCIO_RAPIDO")
+            }
+            if (cleanSubtype != null) compPayload["posBusinessSubtype"] = cleanSubtype
+            if (posEnableTablesAndKds != null) compPayload["posEnableTablesAndKds"] = posEnableTablesAndKds
+            if (posAutoDeductBom != null) compPayload["posAutoDeductBom"] = posAutoDeductBom
+            if (posAllowNegativeStockOverride != null) compPayload["posAllowNegativeStockOverride"] = posAllowNegativeStockOverride
+            if (posThermalPaperWidthMm != null) {
+                compPayload["posThermalPaperWidthMm"] = if (posThermalPaperWidthMm == 58) 58 else 80
+            }
             ref.set(compPayload).await()
 
             // Auto-activate this company if settings/global is missing or has no activeCompanyId yet.
@@ -512,7 +527,12 @@ class ErpRepository private constructor(
         pdfDeliveryIntro: String? = null,
         pdfMachineryIntro: String? = null,
         industryProfile: String? = null,
-        enabledModules: List<String>? = null
+        enabledModules: List<String>? = null,
+        posBusinessSubtype: String? = null,
+        posEnableTablesAndKds: Boolean? = null,
+        posAutoDeductBom: Boolean? = null,
+        posAllowNegativeStockOverride: Boolean? = null,
+        posThermalPaperWidthMm: Int? = null
     ): Result<Unit> {
         var path = "users/unknown/companies/$companyId"
         return try {
@@ -554,12 +574,22 @@ class ErpRepository private constructor(
             if (pdfDeliveryIntro != null) payload["pdfDeliveryIntro"] = pdfDeliveryIntro.trim().take(600)
             if (pdfMachineryIntro != null) payload["pdfMachineryIntro"] = pdfMachineryIntro.trim().take(600)
             val cleanProfile = industryProfile?.trim()?.takeIf {
-                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "MULTIGIRO")
+                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "COMERCIO_HORECA", "MULTIGIRO")
             }
             if (cleanProfile != null) payload["industryProfile"] = cleanProfile
             if (enabledModules != null) {
                 val cleanMods = enabledModules.map { it.trim() }.filter { it.isNotBlank() }.take(20)
                 if (cleanMods.isNotEmpty()) payload["enabledModules"] = cleanMods
+            }
+            val cleanSubtype = posBusinessSubtype?.trim()?.takeIf {
+                it in setOf("", "LICORERIA_BODEGON", "CAFETERIA_RESTAURANTE", "PANADERIA_PASTELERIA", "COMERCIO_RAPIDO")
+            }
+            if (cleanSubtype != null) payload["posBusinessSubtype"] = cleanSubtype
+            if (posEnableTablesAndKds != null) payload["posEnableTablesAndKds"] = posEnableTablesAndKds
+            if (posAutoDeductBom != null) payload["posAutoDeductBom"] = posAutoDeductBom
+            if (posAllowNegativeStockOverride != null) payload["posAllowNegativeStockOverride"] = posAllowNegativeStockOverride
+            if (posThermalPaperWidthMm != null) {
+                payload["posThermalPaperWidthMm"] = if (posThermalPaperWidthMm == 58) 58 else 80
             }
             ref.update(payload).await()
             Result.success(Unit)

@@ -109,6 +109,7 @@ import { WarehousesBatchesModule } from './components/modules/WarehousesBatchesM
 import { ManufacturingModule } from './components/modules/ManufacturingModule';
 import { DistributionDsdModule } from './components/modules/DistributionDsdModule';
 import { ReturnablesAssetsModule } from './components/modules/ReturnablesAssetsModule';
+import { PosHorecaModule } from './components/modules/PosHorecaModule';
 import type {
   BomFormula,
   InventoryBatch,
@@ -125,6 +126,7 @@ import type {
   ReturnableContainerAccount,
   SalesOrder,
 } from './types/distribution';
+import type { PosOrder, PosShift, PosTable } from './types/pos';
 
 const EMPTY_SNAPSHOT: ErpSnapshot = {
   workspace: null,
@@ -187,6 +189,9 @@ const EMPTY_SNAPSHOT: ErpSnapshot = {
   returnableContainers: [],
   containerMovements: [],
   comodatoAssets: [],
+  posShifts: [],
+  posOrders: [],
+  posTables: [],
 };
 
 export function App() {
@@ -546,6 +551,9 @@ export function App() {
     bindCol<ReturnableContainerAccount>('returnable_containers', 'returnableContainers', true);
     bindCol<ContainerMovement>('container_movements', 'containerMovements', true);
     bindCol<ComodatoAsset>('comodato_assets', 'comodatoAssets', true);
+    bindCol<PosShift>('pos_shifts', 'posShifts', true);
+    bindCol<PosOrder>('pos_orders', 'posOrders', true);
+    bindCol<PosTable>('pos_tables', 'posTables', true);
 
     if (roleCaps.isOwner || roleCaps.isGerencia) {
       unsubs.push(
@@ -787,6 +795,9 @@ export function App() {
       accessRequests: byCreatedDesc(snapshot.accessRequests),
       marketOrders: byCreatedDesc(snapshot.marketOrders, (x) => x.orderCode),
       marketRfqs: byCreatedDesc(snapshot.marketRfqs, (x) => x.rfqCode),
+      posShifts: byCreatedDesc(snapshot.posShifts || [], (x) => x.shiftCode),
+      posOrders: byCreatedDesc(snapshot.posOrders || [], (x) => x.ticketCode),
+      posTables: [...(snapshot.posTables || [])].sort((a, b) => nat(a.zone, b.zone) || nat(a.tableCode, b.tableCode)),
     };
   }, [snapshot]);
 
@@ -1028,6 +1039,7 @@ export function App() {
         {activeModule === 'manufacturing' && <ManufacturingModule {...commonProps} />}
         {activeModule === 'distribution_dsd' && <DistributionDsdModule {...commonProps} />}
         {activeModule === 'returnables_assets' && <ReturnablesAssetsModule {...commonProps} />}
+        {activeModule === 'pos_horeca' && <PosHorecaModule {...commonProps} />}
         {activeModule === 'purchases' && <PurchasesModule {...commonProps} />}
         {activeModule === 'market' && (
           <MarketModule {...commonProps} onOpenVendorPortal={() => setVendorPortalOpen(true)} />

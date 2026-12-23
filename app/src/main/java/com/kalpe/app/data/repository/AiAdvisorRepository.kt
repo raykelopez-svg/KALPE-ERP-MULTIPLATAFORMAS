@@ -35,18 +35,15 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
-import com.google.firebase.functions.functions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 private const val AI_TAG = "KalpeAi"
 private const val PRIMARY_TIMEOUT_MS = 35_000L
@@ -356,13 +353,12 @@ Evita tablas Markdown complejas; usa encabezados cortos y viñetas limpias.
         if (!responseMimeType.isNullOrBlank()) {
             payload["responseMimeType"] = responseMimeType
         }
-        val result = Firebase.functions("us-central1")
-            .getHttpsCallable("kalpeAiProxy")
-            .withTimeout(120L, TimeUnit.SECONDS)
-            .call(payload)
-            .await()
-        val data = result.getData() as? Map<*, *>
-        val text = (data?.get("text") as? String).orEmpty().trim()
+        val data = com.kalpe.app.data.firebase.KalpeCloudFunctionsClient.callRawCallable(
+            functionName = "kalpeAiProxy",
+            payload = payload,
+            timeoutSeconds = 120L
+        )
+        val text = (data["text"] as? String).orEmpty().trim()
         if (text.isBlank()) {
             throw IllegalStateException("El Asesor IA no devolvió respuesta.")
         }

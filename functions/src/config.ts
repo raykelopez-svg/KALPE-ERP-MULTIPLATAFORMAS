@@ -5,6 +5,7 @@ import * as logger from "firebase-functions/logger";
 
 export const REGION = "us-central1";
 export const DATABASE_ID =
+  process.env.KALPE_DATABASE_ID ||
   "ai-studio-android-nexuserp-1d2ce68c-daa9-464b-ae98-4b37525eb777";
 
 if (admin.apps.length === 0) {

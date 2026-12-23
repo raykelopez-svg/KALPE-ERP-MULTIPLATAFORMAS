@@ -244,10 +244,15 @@ fun TeamAuditScreen(
                                             )
                                         }
                                     }
+                                    val isPreviewingOtherRole = isOwner && !activeRoleCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
                                     StatusPill(
-                                        label = if (isOwner) "PROPIETARIO" else activeRoleLabel,
-                                        containerColor = kalpeColors.successContainer,
-                                        contentColor = kalpeColors.success
+                                        label = when {
+                                            isPreviewingOtherRole -> "PROPIETARIO • Vista: $activeRoleLabel"
+                                            isOwner -> "PROPIETARIO"
+                                            else -> activeRoleLabel
+                                        },
+                                        containerColor = if (isPreviewingOtherRole) kalpeColors.warningContainer else kalpeColors.successContainer,
+                                        contentColor = if (isPreviewingOtherRole) kalpeColors.warning else kalpeColors.success
                                     )
                                 }
                                 FilledTonalButton(
@@ -730,6 +735,11 @@ fun TeamAuditScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text("Vista previa de rol activo (Propietario)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "Simula qué módulos ve cada área sin perder tus permisos de Propietario.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)

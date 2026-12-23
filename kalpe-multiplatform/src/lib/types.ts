@@ -10,6 +10,8 @@ export type ErpRole =
   | 'TRANSPORTE'
   | 'PRODUCCION'
   | 'CALIDAD'
+  | 'CAJERO'
+  | 'MESERO'
   | string;
 
 export type ErpModuleId =
@@ -24,6 +26,7 @@ export type ErpModuleId =
   | 'manufacturing'
   | 'distribution_dsd'
   | 'returnables_assets'
+  | 'pos_horeca'
   | 'purchases'
   | 'market'
   | 'finance'
@@ -48,6 +51,7 @@ export const MODULE_CODE_MAP: Record<ErpModuleId, string> = {
   manufacturing: 'MANUFACTURING',
   distribution_dsd: 'DISTRIBUTION_DSD',
   returnables_assets: 'RETURNABLES_ASSETS',
+  pos_horeca: 'POS_HORECA',
   purchases: 'PURCHASES',
   market: 'PURCHASES',
   finance: 'FINANCE',
@@ -73,6 +77,8 @@ export const BUILTIN_ROLES: Array<{ code: ErpRole; label: string }> = [
   { code: 'VENTAS', label: 'Ventas y Licitaciones' },
   { code: 'PRODUCCION', label: 'Producción y Planta' },
   { code: 'CALIDAD', label: 'Control de Calidad QA' },
+  { code: 'CAJERO', label: 'Cajero / Mostrador POS' },
+  { code: 'MESERO', label: 'Mesero / Comandas Salón' },
 ];
 
 export interface CustomRoleDefinition {
@@ -180,6 +186,11 @@ export interface Company {
   pdfMachineryIntro?: string;
   industryProfile?: string;
   enabledModules?: string[];
+  posBusinessSubtype?: string;
+  posEnableTablesAndKds?: boolean;
+  posAutoDeductBom?: boolean;
+  posAllowNegativeStockOverride?: boolean;
+  posThermalPaperWidthMm?: number;
 }
 
 export interface Product {
@@ -303,6 +314,9 @@ export interface KardexMovement {
     | 'DESPACHO_RUTA'
     | 'RETORNO_RUTA'
     | 'MERMA_CUARENTENA'
+    | 'SALIDA_POS'
+    | 'SALIDA_RECETA_POS'
+    | 'REVERSO_POS'
     | string;
   documentRef: string;
   quantity: number;
@@ -1536,4 +1550,7 @@ export interface ErpSnapshot {
   returnableContainers?: import('../types/distribution').ReturnableContainerAccount[];
   containerMovements?: import('../types/distribution').ContainerMovement[];
   comodatoAssets?: import('../types/distribution').ComodatoAsset[];
+  posShifts?: import('../types/pos').PosShift[];
+  posOrders?: import('../types/pos').PosOrder[];
+  posTables?: import('../types/pos').PosTable[];
 }

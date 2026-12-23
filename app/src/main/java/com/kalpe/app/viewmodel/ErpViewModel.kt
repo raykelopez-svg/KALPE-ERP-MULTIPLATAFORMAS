@@ -192,7 +192,8 @@ enum class ErpDestination(val label: String, val moduleKey: ErpModuleKey) {
     WAREHOUSES_BATCHES("Almacenes y Lotes FEFO", ErpModuleKey.WAREHOUSES_BATCHES),
     MANUFACTURING("Manufactura y Calidad QA", ErpModuleKey.MANUFACTURING),
     DISTRIBUTION_DSD("Distribución y Preventa DSD", ErpModuleKey.DISTRIBUTION_DSD),
-    RETURNABLES_ASSETS("Envases y Comodatos", ErpModuleKey.RETURNABLES_ASSETS)
+    RETURNABLES_ASSETS("Envases y Comodatos", ErpModuleKey.RETURNABLES_ASSETS),
+    POS_HORECA("POS HoReCa", ErpModuleKey.POS_HORECA)
 }
 
 sealed interface DataLoadState<out T> {
@@ -615,8 +616,30 @@ class ErpViewModel(
         initialValue = ErpUserRole.GERENCIA.label
     )
 
+    private fun resolveActiveSharedWorkspace(): SharedWorkspace? {
+        val wsId = workspaceSession.activeWorkspaceId.value?.takeIf { it.isNotBlank() } ?: return null
+        return activeSharedWorkspace.value ?: _myWorkspaces.value.firstOrNull { it.id == wsId }
+    }
+
+    private fun hasResolvedWorkspaceAction(
+        workspaces: List<SharedWorkspace>,
+        wsId: String?,
+        roleCode: String,
+        action: ErpActionPermission
+    ): Boolean {
+        val cleanWsId = wsId?.trim()?.takeIf { it.isNotBlank() } ?: return true
+        val ws = workspaces.firstOrNull { it.id == cleanWsId }
+            ?: return ErpUserRole.fromCode(roleCode).hasAction(action)
+        val isOwnerUser = ws.isOwner(currentUserId)
+        val effectiveCode = if (isOwnerUser) ErpUserRole.GERENCIA.code else ws.roleCodeForUser(currentUserId)
+        return isOwnerUser ||
+            effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
+            ws.hasActionPermission(effectiveCode, false, action)
+    }
+
     fun isGerenciaOrOwnerNow(): Boolean {
-        val ws = activeSharedWorkspace.value
+        val wsId = workspaceSession.activeWorkspaceId.value?.takeIf { it.isNotBlank() } ?: return true
+        val ws = resolveActiveSharedWorkspace()
         val code = _activeRoleCode.value.uppercase(Locale.ROOT)
         if (ws == null) return code == ErpUserRole.GERENCIA.code
         val isOwnerUser = ws.isOwner(currentUserId)
@@ -624,90 +647,59 @@ class ErpViewModel(
         return isOwnerUser || memberRole == ErpUserRole.GERENCIA.code || code == ErpUserRole.GERENCIA.code
     }
 
-    fun hasActionPermission(action: ErpActionPermission): Boolean {
-        val ws = activeSharedWorkspace.value
-        val code = _activeRoleCode.value
-        return if (ws != null) {
-            val isOwnerUser = ws.isOwner(currentUserId)
-            val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
-            if (isOwnerUser || effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)) {
-                true
-            } else {
-                ws.hasActionPermission(effectiveCode, false, action)
-            }
-        } else {
-            ErpUserRole.fromCode(code).hasAction(action)
-        }
-    }
+    fun hasActionPermission(action: ErpActionPermission): Boolean =
+        hasResolvedWorkspaceAction(
+            workspaces = _myWorkspaces.value,
+            wsId = workspaceSession.activeWorkspaceId.value,
+            roleCode = _activeRoleCode.value,
+            action = action
+        )
 
     val canApprovePurchases: StateFlow<Boolean> = combine(
-        activeSharedWorkspace,
+        myWorkspaces,
+        activeWorkspaceId,
         activeRoleCode
-    ) { ws, code ->
-        if (ws != null) {
-            val isOwnerUser = ws.isOwner(currentUserId)
-            val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
-            isOwnerUser || effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
-                ws.hasActionPermission(effectiveCode, false, ErpActionPermission.APPROVE_PURCHASES)
-        } else {
-            ErpUserRole.fromCode(code).hasAction(ErpActionPermission.APPROVE_PURCHASES)
-        }
+    ) { workspaces, wsId, code ->
+        hasResolvedWorkspaceAction(workspaces, wsId, code, ErpActionPermission.APPROVE_PURCHASES)
     }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
 
     val canPayInvoices: StateFlow<Boolean> = combine(
-        activeSharedWorkspace,
+        myWorkspaces,
+        activeWorkspaceId,
         activeRoleCode
-    ) { ws, code ->
-        if (ws != null) {
-            val isOwnerUser = ws.isOwner(currentUserId)
-            val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
-            isOwnerUser || effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
-                ws.hasActionPermission(effectiveCode, false, ErpActionPermission.PAY_INVOICES)
-        } else {
-            ErpUserRole.fromCode(code).hasAction(ErpActionPermission.PAY_INVOICES)
-        }
+    ) { workspaces, wsId, code ->
+        hasResolvedWorkspaceAction(workspaces, wsId, code, ErpActionPermission.PAY_INVOICES)
     }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
 
     val canVoidNotes: StateFlow<Boolean> = combine(
-        activeSharedWorkspace,
+        myWorkspaces,
+        activeWorkspaceId,
         activeRoleCode
-    ) { ws, code ->
-        if (ws != null) {
-            val isOwnerUser = ws.isOwner(currentUserId)
-            val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
-            isOwnerUser || effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
-                ws.hasActionPermission(effectiveCode, false, ErpActionPermission.VOID_NOTES)
-        } else {
-            ErpUserRole.fromCode(code).hasAction(ErpActionPermission.VOID_NOTES)
-        }
+    ) { workspaces, wsId, code ->
+        hasResolvedWorkspaceAction(workspaces, wsId, code, ErpActionPermission.VOID_NOTES)
     }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
 
     val canDeleteDeliveryNotes: StateFlow<Boolean> = combine(
-        activeSharedWorkspace,
+        myWorkspaces,
+        activeWorkspaceId,
         activeRoleCode
-    ) { ws, code ->
-        if (ws != null) {
-            val isOwnerUser = ws.isOwner(currentUserId)
-            val memberRole = ws.roleCodeForUser(currentUserId)
-            isOwnerUser || memberRole.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
-                code.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
-        } else {
+    ) { workspaces, wsId, code ->
+        val cleanWsId = wsId?.trim()?.takeIf { it.isNotBlank() } ?: return@combine true
+        val ws = workspaces.firstOrNull { it.id == cleanWsId }
+            ?: return@combine code.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
+        val isOwnerUser = ws.isOwner(currentUserId)
+        val memberRole = ws.roleCodeForUser(currentUserId)
+        isOwnerUser ||
+            memberRole.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
             code.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
-        }
     }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
 
     val canManageQuotes: StateFlow<Boolean> = combine(
-        activeSharedWorkspace,
+        myWorkspaces,
+        activeWorkspaceId,
         activeRoleCode
-    ) { ws, code ->
-        if (ws != null) {
-            val isOwnerUser = ws.isOwner(currentUserId)
-            val effectiveCode = if (isOwnerUser) code else ws.roleCodeForUser(currentUserId)
-            isOwnerUser || effectiveCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true) ||
-                ws.hasActionPermission(effectiveCode, false, ErpActionPermission.MANAGE_QUOTES)
-        } else {
-            ErpUserRole.fromCode(code).hasAction(ErpActionPermission.MANAGE_QUOTES)
-        }
+    ) { workspaces, wsId, code ->
+        hasResolvedWorkspaceAction(workspaces, wsId, code, ErpActionPermission.MANAGE_QUOTES)
     }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
 
     val activeWorkspaceMemberCredentials: StateFlow<List<WorkspaceMemberCredential>> = activeSharedWorkspace
@@ -991,13 +983,9 @@ class ErpViewModel(
     init {
         viewModelScope.launch(Dispatchers.IO) {
             workspaceSession.restoreSavedWorkspaceId()
-            val savedRoleCode = rolePrefs.getString("active_role", ErpUserRole.GERENCIA.code)
-                ?.trim()?.uppercase(Locale.ROOT)?.ifBlank { ErpUserRole.GERENCIA.code }
-                ?: ErpUserRole.GERENCIA.code
-            if (_activeRoleCode.value == ErpUserRole.GERENCIA.code && savedRoleCode != ErpUserRole.GERENCIA.code) {
-                _activeRoleCode.value = savedRoleCode
-                _activeRole.value = ErpUserRole.fromCode(savedRoleCode)
-            }
+            // Always start sessions with GERENCIA as local default; shared member roles are synced
+            // authoritatively from SharedWorkspace.memberRoles once workspaces emit.
+            rolePrefs.edit().putString("active_role", ErpUserRole.GERENCIA.code).apply()
         }
 
         // Resilient, server-confirmed workspace synchronization (survives sign-out / re-sign-in
@@ -1294,7 +1282,7 @@ class ErpViewModel(
 
     fun selectUserRoleCode(roleCode: String) {
         val cleanCode = roleCode.trim().uppercase(Locale.ROOT).ifBlank { ErpUserRole.GERENCIA.code }
-        val shared = activeSharedWorkspace.value
+        val shared = resolveActiveSharedWorkspace()
         if (shared != null && !shared.isOwner(currentUserId)) {
             val assignedLabel = shared.roleLabelForCode(shared.roleCodeForUser(currentUserId))
             _snackbarMessage.value = "En equipo compartido tu rol asignado por Gerencia es $assignedLabel."
@@ -1302,9 +1290,12 @@ class ErpViewModel(
         }
         _activeRoleCode.value = cleanCode
         _activeRole.value = ErpUserRole.fromCode(cleanCode)
-        rolePrefs.edit().putString("active_role", cleanCode).apply()
+        // Only persist GERENCIA as default; never persist owner role-preview restrictions across restarts.
+        if (cleanCode == ErpUserRole.GERENCIA.code) {
+            rolePrefs.edit().putString("active_role", ErpUserRole.GERENCIA.code).apply()
+        }
         val label = shared?.roleLabelForCode(cleanCode) ?: ErpUserRole.fromCode(cleanCode).label
-        _snackbarMessage.value = "Perfil activo cambiado a: $label"
+        _snackbarMessage.value = "Vista previa activa: $label"
     }
 
     fun selectDestination(destination: ErpDestination) {
@@ -1399,7 +1390,12 @@ class ErpViewModel(
         pdfDeliveryIntro: String = "",
         pdfMachineryIntro: String = "",
         industryProfile: String? = null,
-        enabledModules: List<String>? = null
+        enabledModules: List<String>? = null,
+        posBusinessSubtype: String? = null,
+        posEnableTablesAndKds: Boolean? = null,
+        posAutoDeductBom: Boolean? = null,
+        posAllowNegativeStockOverride: Boolean? = null,
+        posThermalPaperWidthMm: Int? = null
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -1420,7 +1416,12 @@ class ErpViewModel(
                 pdfDeliveryIntro = pdfDeliveryIntro,
                 pdfMachineryIntro = pdfMachineryIntro,
                 industryProfile = industryProfile,
-                enabledModules = enabledModules
+                enabledModules = enabledModules,
+                posBusinessSubtype = posBusinessSubtype,
+                posEnableTablesAndKds = posEnableTablesAndKds,
+                posAutoDeductBom = posAutoDeductBom,
+                posAllowNegativeStockOverride = posAllowNegativeStockOverride,
+                posThermalPaperWidthMm = posThermalPaperWidthMm
             )
             result.onSuccess { newId ->
                 erpRepository.setActiveCompany(newId)
@@ -1450,7 +1451,12 @@ class ErpViewModel(
         pdfDeliveryIntro: String? = null,
         pdfMachineryIntro: String? = null,
         industryProfile: String? = null,
-        enabledModules: List<String>? = null
+        enabledModules: List<String>? = null,
+        posBusinessSubtype: String? = null,
+        posEnableTablesAndKds: Boolean? = null,
+        posAutoDeductBom: Boolean? = null,
+        posAllowNegativeStockOverride: Boolean? = null,
+        posThermalPaperWidthMm: Int? = null
     ) = runAction(
         if (withholdingAgent) "Empresa $shortName actualizada (Agente de Retención IVA $withholdingPercent%)"
         else "Empresa $shortName actualizada (NO Agente de Retención IVA)"
@@ -1473,7 +1479,12 @@ class ErpViewModel(
             pdfDeliveryIntro = pdfDeliveryIntro,
             pdfMachineryIntro = pdfMachineryIntro,
             industryProfile = industryProfile,
-            enabledModules = enabledModules
+            enabledModules = enabledModules,
+            posBusinessSubtype = posBusinessSubtype,
+            posEnableTablesAndKds = posEnableTablesAndKds,
+            posAutoDeductBom = posAutoDeductBom,
+            posAllowNegativeStockOverride = posAllowNegativeStockOverride,
+            posThermalPaperWidthMm = posThermalPaperWidthMm
         )
     }
 
@@ -2902,10 +2913,20 @@ class ErpViewModel(
     }
 
     fun generateCriticalStockPurchaseRequest(snapshot: ErpWorkspaceSnapshot) {
+        if (_isBusy.value) return
         val company = snapshot.activeCompany ?: return
         val critical = snapshot.products.filter { it.belowMinimum() }
         if (critical.isEmpty()) {
             _snackbarMessage.value = "No hay productos en stock crítico para esta empresa."
+            return
+        }
+        val existingPendingAuto = snapshot.purchaseRequests.firstOrNull { req ->
+            req.companyId == company.id &&
+                req.status == PurchaseStatus.PENDIENTE.code &&
+                req.title.startsWith("Reposición automática stock crítico", ignoreCase = true)
+        }
+        if (existingPendingAuto != null) {
+            _snackbarMessage.value = "Ya existe una solicitud pendiente de stock crítico (${existingPendingAuto.requestCode})."
             return
         }
         val items = critical.map { prod ->
@@ -4221,10 +4242,16 @@ class ErpViewModel(
             }
 
             workspaceSession.setActiveWorkspaceId(workspace.id)
-            val assignedCode = workspace.roleCodeForUser(currentUserId)
+            val assignedCode = if (isOwner) {
+                ErpUserRole.GERENCIA.code
+            } else {
+                workspace.roleCodeForUser(currentUserId)
+            }
             _activeRoleCode.value = assignedCode
             _activeRole.value = ErpUserRole.fromCode(assignedCode)
-            if (!isOwner) {
+            if (isOwner) {
+                rolePrefs.edit().putString("active_role", ErpUserRole.GERENCIA.code).apply()
+            } else {
                 val assignedCompanyId = workspace.companyIdForUser(currentUserId)
                 if (assignedCompanyId.isNotBlank()) {
                     runCatching { erpRepository.setActiveCompany(assignedCompanyId) }

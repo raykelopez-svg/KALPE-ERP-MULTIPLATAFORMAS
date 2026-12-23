@@ -548,31 +548,6 @@ fun QuoterPanel(
                                 Text("Licitar Lote a Ciegas en Kálpe Market (RFQ)")
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { showQuotePdfPreview = true },
-                                enabled = company != null && draftLines.isNotEmpty(),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Guardar PDF")
-                            }
-                            OutlinedButton(
-                                onClick = { showQuotePdfPreview = true },
-                                enabled = company != null && draftLines.isNotEmpty(),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("share_management_quote_pdf_button")
-                            ) {
-                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Compartir PDF")
-                            }
-                        }
                     }
                 }
             }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -245,6 +246,13 @@ fun PurchaseApprovalsScreen(
     }
 
     val criticalCount = snapshot.products.count { it.belowMinimum() }
+    val existingPendingCritical = remember(snapshot.purchaseRequests, company?.id) {
+        snapshot.purchaseRequests.firstOrNull { req ->
+            req.companyId == company?.id &&
+                req.status == PurchaseStatus.PENDIENTE.code &&
+                req.title.startsWith("Reposición automática stock crítico", ignoreCase = true)
+        }
+    }
 
     Scaffold(
         floatingActionButton = {
@@ -418,9 +426,11 @@ fun PurchaseApprovalsScreen(
                             FilledTonalButton(
                                 onClick = onAutoGenerateCritical,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.testTag("generate_critical_oc_button")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("generate_critical_oc_button")
                             ) {
-                                Text("Automática")
+                                Text(if (existingPendingCritical != null) "Ya solicitada" else "Automática")
                             }
                         }
                     }
@@ -474,7 +484,15 @@ fun PurchaseApprovalsScreen(
                                 onGerenciaEdit = { gerenciaEditTarget = req },
                                 onGerenciaDelete = { gerenciaDeleteTarget = req },
                                 onSharePdf = { pdfEditorTarget = req to true },
-                                onSavePdf = { pdfEditorTarget = req to false },
+                                onSavePdf = {
+                                    pdfSaveRequest = req
+                                    pdfSaveOverrides = (savedPoTemplate?.toOverrides() ?: PdfTextOverrides()).mergedWith(
+                                        fallbackTitle = "ORDEN DE COMPRA",
+                                        fallbackHeaderNote = company?.pdfHeaderNote.orEmpty(),
+                                        fallbackFooterNote = company?.pdfFooterNote.orEmpty()
+                                    )
+                                    savePoPdfLauncher.launch("${req.requestCode}.pdf")
+                                },
                                 matchedMarketConnection = matchedMarketConn,
                                 existingMarketOrder = existingMarketOrder,
                                 onSendToMarket = {
@@ -653,7 +671,11 @@ private fun PurchaseRequestCard(
 ) {
     val status = request.statusEnum()
     val urgency = request.urgencyEnum()
-    val items = request.parsedItems()
+    val items = remember(request.items) { request.parsedItems() }
+    val uncatalogedKeys = remember(uncatalogedItems) {
+        uncatalogedItems.map { "${it.productId}|${it.sku.trim().uppercase(Locale.ROOT)}|${it.description.trim().uppercase(Locale.ROOT)}" }.toSet()
+    }
+    var showAllItems by remember(request.id) { mutableStateOf(false) }
 
     val (statusBg, statusFg) = when (status) {
         PurchaseStatus.PENDIENTE -> kalpeColors.warningContainer to kalpeColors.warning
@@ -694,62 +716,51 @@ private fun PurchaseRequestCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (request.justification.isNotBlank()) {
+            if (request.justification.isNotBlank() && !request.justification.trim().equals(request.title.trim(), ignoreCase = true)) {
                 Spacer(Modifier.height(4.dp))
                 Text(request.justification, style = MaterialTheme.typography.bodySmall)
             }
 
             Spacer(Modifier.height(8.dp))
-            items.take(4).forEach { item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        "${item.description.ifBlank { item.sku }} (${item.sku})",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        "${formatQty(item.quantity)} ${item.uom} (${formatUsd(item.lineTotalUsd())})",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-            }
-            if (items.size > 4) {
-                Text("+ ${items.size - 4} ítems adicionales", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-
-            if (uncatalogedItems.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Surface(
-                    color = kalpeColors.warningContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, AmberTertiary.copy(alpha = 0.45f)),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Ítems de Ventas/RFQ aún fuera de catálogo (${uncatalogedItems.size})",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = kalpeColors.warning
-                        )
-                        uncatalogedItems.take(3).forEach { line ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+            val visibleItems = if (showAllItems) items else items.take(4)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                visibleItems.forEach { item ->
+                    val itemKey = "${item.productId}|${item.sku.trim().uppercase(Locale.ROOT)}|${item.description.trim().uppercase(Locale.ROOT)}"
+                    val isUncataloged = itemKey in uncatalogedKeys
+                    val displayLabel = item.description.ifBlank { item.sku }
+                    val showSkuSuffix = item.sku.isNotBlank() && !displayLabel.contains(item.sku, ignoreCase = true)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (showSkuSuffix) "$displayLabel (${item.sku})" else displayLabel,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (isUncataloged) {
                                 Text(
-                                    text = line.description.ifBlank { line.sku },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f)
+                                    text = "Fuera de catálogo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = kalpeColors.warning,
+                                    fontWeight = FontWeight.SemiBold
                                 )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                "${formatQty(item.quantity)} ${item.uom} (${formatUsd(item.lineTotalUsd())})",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            if (isUncataloged) {
                                 FilledTonalButton(
-                                    onClick = { onCatalogItem(line) },
+                                    onClick = { onCatalogItem(item) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.testTag("catalog_rfq_item_${request.id}_${line.sku}")
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("catalog_rfq_item_${request.id}_${item.sku}")
                                 ) {
                                     Icon(Icons.Rounded.Inventory, contentDescription = null, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -758,6 +769,23 @@ private fun PurchaseRequestCard(
                             }
                         }
                     }
+                }
+            }
+            if (items.size > 4) {
+                TextButton(
+                    onClick = { showAllItems = !showAllItems },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = if (showAllItems) {
+                            "Mostrar menos"
+                        } else {
+                            val extraUncat = if (uncatalogedItems.isNotEmpty()) " (${uncatalogedItems.size} fuera de catálogo)" else ""
+                            "+ Ver ${items.size - 4} ítems adicionales$extraUncat"
+                        },
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             }
 

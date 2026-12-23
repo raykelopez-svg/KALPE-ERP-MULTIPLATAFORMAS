@@ -2,9 +2,11 @@ package com.kalpe.app.ui.components
 
 import com.kalpe.app.ui.theme.kalpeColors
 import android.annotation.SuppressLint
+import android.os.Build
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -60,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -137,6 +140,20 @@ private fun WebView.configureForMap() {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
         }
         false
+    }
+}
+
+private fun WebView.disposeSafely() {
+    runCatching {
+        stopLoading()
+        webChromeClient = WebChromeClient()
+        webViewClient = WebViewClient()
+        onPause()
+        loadUrl("about:blank")
+        clearHistory()
+        removeAllViews()
+        (parent as? ViewGroup)?.removeView(this)
+        destroy()
     }
 }
 
@@ -399,12 +416,11 @@ fun InteractiveRouteWebMap(
     LaunchedEffect(reloadNonce) {
         isLoading = true
         errorText = null
-        webViewRef?.loadDataWithBaseURL(MAP_BASE_URL, htmlToLoad, "text/html", "UTF-8", null)
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(reloadNonce) {
         onDispose {
-            webViewRef?.destroy()
+            webViewRef?.disposeSafely()
             webViewRef = null
         }
     }
@@ -416,57 +432,85 @@ fun InteractiveRouteWebMap(
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFFE8EEF5))
     ) {
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    configureForMap()
-                    webChromeClient = WebChromeClient()
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            view?.evaluateJavascript("window.renderRoutePins && window.renderRoutePins($pinsJson);", null)
-                        }
+        key(reloadNonce) {
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        configureForMap()
+                        webChromeClient = WebChromeClient()
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                view?.evaluateJavascript("window.renderRoutePins && window.renderRoutePins($pinsJson);", null)
+                            }
 
-                        override fun onReceivedError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            error: WebResourceError?
-                        ) {
-                            super.onReceivedError(view, request, error)
-                            if (request?.isForMainFrame == true) {
-                                scope.launch {
-                                    isLoading = false
-                                    errorText = "No se pudo cargar el mapa (${error?.description ?: "sin conexión"})."
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                if (request?.isForMainFrame == true) {
+                                    scope.launch {
+                                        isLoading = false
+                                        errorText = "No se pudo cargar el mapa (${error?.description ?: "sin conexión"})."
+                                    }
                                 }
                             }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?
+                            ): Boolean {
+                                val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    detail?.didCrash() == true
+                                } else {
+                                    true
+                                }
+                                view?.let { crashedView ->
+                                    if (webViewRef === crashedView) {
+                                        webViewRef = null
+                                    }
+                                    crashedView.disposeSafely()
+                                }
+                                scope.launch {
+                                    isLoading = false
+                                    errorText = if (didCrash) {
+                                        "El visor del mapa se detuvo temporalmente. Toca Reintentar mapa."
+                                    } else {
+                                        "El sistema liberó memoria del mapa. Toca Reintentar mapa."
+                                    }
+                                }
+                                return true
+                            }
                         }
+                        addJavascriptInterface(
+                            object {
+                                @JavascriptInterface
+                                fun onMapReady() {
+                                    scope.launch {
+                                        isLoading = false
+                                        errorText = null
+                                    }
+                                }
+
+                                @JavascriptInterface
+                                fun onMapError(msg: String) {
+                                    scope.launch {
+                                        isLoading = false
+                                        errorText = msg.ifBlank { "Error de red cargando el mapa." }
+                                    }
+                                }
+                            },
+                            "KalpeMapBridge"
+                        )
+                        loadDataWithBaseURL(MAP_BASE_URL, htmlToLoad, "text/html", "UTF-8", null)
+                        webViewRef = this
                     }
-                    addJavascriptInterface(
-                        object {
-                            @JavascriptInterface
-                            fun onMapReady() {
-                                scope.launch {
-                                    isLoading = false
-                                    errorText = null
-                                }
-                            }
-
-                            @JavascriptInterface
-                            fun onMapError(msg: String) {
-                                scope.launch {
-                                    isLoading = false
-                                    errorText = msg.ifBlank { "Error de red cargando el mapa." }
-                                }
-                            }
-                        },
-                        "KalpeMapBridge"
-                    )
-                    loadDataWithBaseURL(MAP_BASE_URL, htmlToLoad, "text/html", "UTF-8", null)
-                    webViewRef = this
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         if (isLoading && errorText == null) {
             Surface(
@@ -603,12 +647,11 @@ fun InteractiveLocationPickerDialog(
     LaunchedEffect(mapReloadNonce) {
         mapLoading = true
         mapError = null
-        webViewRef?.loadDataWithBaseURL(MAP_BASE_URL, htmlToLoad, "text/html", "UTF-8", null)
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(mapReloadNonce) {
         onDispose {
-            webViewRef?.destroy()
+            webViewRef?.disposeSafely()
             webViewRef = null
         }
     }
@@ -828,69 +871,97 @@ fun InteractiveLocationPickerDialog(
                         .clip(RoundedCornerShape(14.dp))
                         .background(Color(0xFFE8EEF5))
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                configureForMap()
-                                webChromeClient = WebChromeClient()
-                                webViewClient = object : WebViewClient() {
-                                    override fun onReceivedError(
-                                        view: WebView?,
-                                        request: WebResourceRequest?,
-                                        error: WebResourceError?
-                                    ) {
-                                        super.onReceivedError(view, request, error)
-                                        if (request?.isForMainFrame == true) {
-                                            scope.launch {
-                                                mapLoading = false
-                                                mapError = "Sin conexión al mapa (${error?.description ?: "error de red"})."
-                                            }
-                                        }
-                                    }
-                                }
-                                addJavascriptInterface(
-                                    object {
-                                        @JavascriptInterface
-                                        fun onMapReady() {
-                                            scope.launch {
-                                                mapLoading = false
-                                                mapError = null
-                                            }
-                                        }
-
-                                        @JavascriptInterface
-                                        fun onMapError(msg: String) {
-                                            scope.launch {
-                                                mapLoading = false
-                                                mapError = msg.ifBlank { "No se pudieron cargar los tiles del mapa." }
-                                            }
-                                        }
-
-                                        @JavascriptInterface
-                                        fun onPinMoved(lat: Double, lng: Double) {
-                                            scope.launch {
-                                                selectedLat = lat
-                                                selectedLng = lng
-                                                hasUserPin = true
-                                                statusMessage = "Pin actualizado. Obteniendo dirección..."
-                                                val addr = GeoGeocoderService.reverseGeocode(lat, lng)
-                                                if (addr.isNotBlank()) {
-                                                    resolvedAddress = addr
-                                                    statusMessage = "Dirección sugerida lista."
-                                                } else {
-                                                    statusMessage = "Coordenadas fijadas manualmente."
+                    key(mapReloadNonce) {
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    configureForMap()
+                                    webChromeClient = WebChromeClient()
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onReceivedError(
+                                            view: WebView?,
+                                            request: WebResourceRequest?,
+                                            error: WebResourceError?
+                                        ) {
+                                            super.onReceivedError(view, request, error)
+                                            if (request?.isForMainFrame == true) {
+                                                scope.launch {
+                                                    mapLoading = false
+                                                    mapError = "Sin conexión al mapa (${error?.description ?: "error de red"})."
                                                 }
                                             }
                                         }
-                                    },
-                                    "KalpeMapBridge"
-                                )
-                                loadDataWithBaseURL(MAP_BASE_URL, htmlToLoad, "text/html", "UTF-8", null)
-                                webViewRef = this
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+
+                                        override fun onRenderProcessGone(
+                                            view: WebView?,
+                                            detail: RenderProcessGoneDetail?
+                                        ): Boolean {
+                                            val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                                detail?.didCrash() == true
+                                            } else {
+                                                true
+                                            }
+                                            view?.let { crashedView ->
+                                                if (webViewRef === crashedView) {
+                                                    webViewRef = null
+                                                }
+                                                crashedView.disposeSafely()
+                                            }
+                                            scope.launch {
+                                                mapLoading = false
+                                                mapError = if (didCrash) {
+                                                    "El visor del mapa se detuvo temporalmente. Toca Reintentar mapa."
+                                                } else {
+                                                    "El sistema liberó memoria del mapa. Toca Reintentar mapa."
+                                                }
+                                            }
+                                            return true
+                                        }
+                                    }
+                                    addJavascriptInterface(
+                                        object {
+                                            @JavascriptInterface
+                                            fun onMapReady() {
+                                                scope.launch {
+                                                    mapLoading = false
+                                                    mapError = null
+                                                }
+                                            }
+
+                                            @JavascriptInterface
+                                            fun onMapError(msg: String) {
+                                                scope.launch {
+                                                    mapLoading = false
+                                                    mapError = msg.ifBlank { "No se pudieron cargar los tiles del mapa." }
+                                                }
+                                            }
+
+                                            @JavascriptInterface
+                                            fun onPinMoved(lat: Double, lng: Double) {
+                                                scope.launch {
+                                                    selectedLat = lat
+                                                    selectedLng = lng
+                                                    hasUserPin = true
+                                                    statusMessage = "Pin actualizado. Obteniendo dirección..."
+                                                    val addr = GeoGeocoderService.reverseGeocode(lat, lng)
+                                                    if (addr.isNotBlank()) {
+                                                        resolvedAddress = addr
+                                                        statusMessage = "Dirección sugerida lista."
+                                                    } else {
+                                                        statusMessage = "Coordenadas fijadas manualmente."
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        "KalpeMapBridge"
+                                    )
+                                    loadDataWithBaseURL(MAP_BASE_URL, htmlToLoad, "text/html", "UTF-8", null)
+                                    webViewRef = this
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
                     Surface(
                         shape = RoundedCornerShape(999.dp),

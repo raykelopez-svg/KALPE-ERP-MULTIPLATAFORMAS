@@ -14,6 +14,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { getNextAtomicCorrelativeCloud, prepareUploadImage } from '../lib/cloudFunctionsService';
 import { getKalpeFirebase } from '../lib/firebase';
 import { escapeHtml, makeSafeId, printHtmlDocument, todayIso } from '../lib/formatters';
 import { stripUndefinedDeep } from '../lib/permissions';
@@ -47,6 +48,37 @@ function actorOf(user: User): string {
   return (user.displayName || user.email || 'Distribución').slice(0, 100);
 }
 
+function fallbackDocCode(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 4).toUpperCase();
+  return `${prefix}-${todayIso().slice(0, 4)}-${Date.now().toString(36).slice(-5).toUpperCase()}${rand}`;
+}
+
+function sanitizeSkuId(sku: string): string {
+  return sku.trim().toUpperCase().replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40) || 'ENV';
+}
+
+function applyIntegerContainerDelta(curBal: number, movementType: ContainerMovementType, qty: number): number {
+  switch (movementType) {
+    case 'ENTREGA_LLENO':
+      return curBal + qty;
+    case 'RETORNO_VACIO':
+    case 'AJUSTE_ROTURA':
+    case 'COBRO_DEPOSITO':
+      return curBal - qty;
+    default:
+      return curBal - qty;
+  }
+}
+
+function addDaysIso(isoDate: string, days: number): string {
+  const safeDays = Math.max(0, Math.round(days || 0));
+  if (!safeDays) return isoDate;
+  const parsed = new Date(`${isoDate}T12:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return isoDate;
+  parsed.setUTCDate(parsed.getUTCDate() + safeDays);
+  return parsed.toISOString().slice(0, 10);
+}
+
 export async function uploadComodatoAuditPhoto(
   workspaceId: string,
   companyId: string,
@@ -55,10 +87,12 @@ export async function uploadComodatoAuditPhoto(
 ): Promise<string> {
   const fb = getKalpeFirebase();
   if (!fb) throw new Error('Firebase no inicializado.');
+  const { blob, contentType } = await prepareUploadImage(file, 5 * 1024 * 1024);
+  const ext = contentType === 'image/webp' ? 'webp' : contentType === 'image/png' ? 'png' : 'jpg';
   const cleanCode = assetCode.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40) || 'comodato';
-  const path = `workspaces/${workspaceId}/companies/${companyId}/comodatos/${cleanCode}_${Date.now()}.webp`;
+  const path = `workspaces/${workspaceId}/companies/${companyId}/comodatos/${cleanCode}_${Date.now()}.${ext}`;
   const storageRef = ref(fb.storage, path);
-  await uploadBytes(storageRef, file, { contentType: file.type || 'image/jpeg' });
+  await uploadBytes(storageRef, blob, { contentType });
   return getDownloadURL(storageRef);
 }
 
@@ -78,7 +112,6 @@ export async function savePriceListRecord(
 ): Promise<string> {
   const id = input.id?.trim() || makeSafeId('plist');
   const payload = stripUndefinedDeep({
-    userId: user.uid,
     companyId,
     name: input.name.trim().slice(0, 100),
     channel: input.channel || 'MAYORISTA',
@@ -91,6 +124,7 @@ export async function savePriceListRecord(
     await updateDoc(wsDoc(db, workspaceId, 'price_lists', id), payload);
   } else {
     await setDoc(wsDoc(db, workspaceId, 'price_lists', id), {
+      userId: user.uid,
       ...payload,
       createdAt: serverTimestamp(),
     });
@@ -141,7 +175,8 @@ export async function createSalesOrderRecord(
   }
 
   const today = todayIso();
-  const orderCode = `PED-${today.slice(0, 4)}-${String(input.existingOrdersCount + 1).padStart(4, '0')}`;
+  const correlative = await getNextAtomicCorrelativeCloud(workspaceId, 'SALES_ORDER', 'PED');
+  const orderCode = (correlative?.code || fallbackDocCode('PED')).slice(0, 40);
   const id = makeSafeId('ped');
 
   await setDoc(
@@ -214,7 +249,8 @@ export async function createDispatchLoadAtomic(
     throw new Error(`Exceso de peso: ${totalLoadedKg.toFixed(1)} kg supera capacidad máxima de ${input.maxCapacityKg.toFixed(1)} kg.`);
   }
   const today = todayIso();
-  const loadCode = `CARGA-${today.slice(0, 4)}-${String(input.existingLoadsCount + 1).padStart(4, '0')}`;
+  const correlative = await getNextAtomicCorrelativeCloud(workspaceId, 'DISPATCH_LOAD', 'CARGA');
+  const loadCode = (correlative?.code || fallbackDocCode('CARGA')).slice(0, 40);
   const loadId = makeSafeId('load');
 
   const picks: Array<{ batch: InventoryBatch; baseQty: number }> = [];
@@ -234,7 +270,7 @@ export async function createDispatchLoadAtomic(
         finalItems.push({
           ...req,
           batchId: a.batch.id,
-          batchCode: a.batch.batchCode,
+          batchCode: a.batch.batchCode.trim().slice(0, 64),
           loadedQty: Number((a.takeBaseQty / factor).toFixed(4)),
         });
       }
@@ -260,12 +296,28 @@ export async function createDispatchLoadAtomic(
     for (const p of picks) {
       if (!(p.batch.id in batchSnaps)) {
         const bSnap = await tx.get(wsDoc(db, workspaceId, 'inventory_batches', p.batch.id));
-        batchSnaps[p.batch.id] = Number(bSnap.data()?.availableQty ?? p.batch.availableQty ?? 0);
+        if (!bSnap.exists()) {
+          throw new Error(`El lote ${p.batch.batchCode} ya no existe.`);
+        }
+        const bData = bSnap.data();
+        const qaStatus = String(bData?.qaStatus || '');
+        if (qaStatus !== 'APROBADO') {
+          throw new Error(`Bloqueo QA: El lote ${p.batch.batchCode} está en estado ${qaStatus || 'NO APROBADO'}.`);
+        }
+        const exp = String(bData?.expirationDate || '').trim();
+        if (exp && exp < today) {
+          throw new Error(`El lote ${p.batch.batchCode} venció el ${exp}.`);
+        }
+        batchSnaps[p.batch.id] = Number(bData?.availableQty ?? 0);
       }
     }
 
     for (const p of picks) {
-      const next = Math.max(0, (batchSnaps[p.batch.id] || 0) - p.baseQty);
+      const avail = batchSnaps[p.batch.id] ?? 0;
+      if (avail + 0.0001 < p.baseQty) {
+        throw new Error(`Stock insuficiente en lote ${p.batch.batchCode} (disponible ${avail.toFixed(2)}, requerido ${p.baseQty.toFixed(2)}).`);
+      }
+      const next = Math.max(0, Number((avail - p.baseQty).toFixed(4)));
       batchSnaps[p.batch.id] = next;
       tx.update(wsDoc(db, workspaceId, 'inventory_batches', p.batch.id), {
         availableQty: next,
@@ -276,7 +328,11 @@ export async function createDispatchLoadAtomic(
     for (const [pid, qtyOut] of Object.entries(baseOutByProd)) {
       const prod = input.productsById[pid];
       if (!prod) continue;
-      const nextStock = Math.max(0, (prodSnaps[pid] || 0) - qtyOut);
+      const curStock = prodSnaps[pid] ?? 0;
+      if (curStock + 0.0001 < qtyOut) {
+        throw new Error(`Stock insuficiente para ${prod.sku} (${prod.description}): disponible ${curStock.toFixed(2)}, requerido ${qtyOut.toFixed(2)}.`);
+      }
+      const nextStock = Math.max(0, Number((curStock - qtyOut).toFixed(4)));
       tx.update(wsDoc(db, workspaceId, 'products', pid), {
         currentStock: nextStock,
         updatedAt: serverTimestamp(),
@@ -368,6 +424,7 @@ export async function settleDispatchLoadAtomic(
     returnableDepositUsd?: number;
     existingAccounts: ReturnableContainerAccount[];
     existingInvoicesCount: number;
+    orderStatusOverrides?: Record<string, SalesOrderStatus>;
     notes?: string;
   }
 ) {
@@ -383,6 +440,42 @@ export async function settleDispatchLoadAtomic(
   );
   const today = todayIso();
   const loadRef = wsDoc(db, workspaceId, 'dispatch_loads', load.id);
+
+  const retCli = input.returnableClient;
+  const retSku = (input.returnableSku || '').trim().toUpperCase().slice(0, 40);
+  const delivInt = Math.max(0, Math.round(input.returnableDeliveredQty || 0));
+  const collInt = Math.max(0, Math.round(input.returnableCollectedQty || 0));
+  const existingRetAcc =
+    retCli && retSku
+      ? input.existingAccounts.find(
+          (a) => a.companyId === load.companyId && a.clientId === retCli.id && a.containerSku.toUpperCase() === retSku
+        )
+      : undefined;
+  const retAccDocId =
+    retCli && retSku ? existingRetAcc?.id || `${retCli.id}_${sanitizeSkuId(retSku)}` : '';
+
+  const returnedProductIds = new Set(
+    input.settledItems
+      .filter((i) => Number(i.returnedGoodQty || 0) > 0 || Number(i.damagedQty || 0) > 0)
+      .map((i) => i.productId)
+  );
+
+  // Pre-fetch atomic invoice codes for eligible credit orders outside runTransaction
+  const invoiceCodesByOrderId: Record<string, string> = {};
+  for (const ord of input.linkedOrders) {
+    const ordHasReturns = (ord.items || []).some((it) => returnedProductIds.has(it.productId));
+    const plannedStatus: SalesOrderStatus =
+      input.orderStatusOverrides?.[ord.id] || (ordHasReturns ? 'ENTREGADO_PARCIAL' : 'ENTREGADO');
+    if (
+      ord.paymentType !== 'CONTADO' &&
+      plannedStatus !== 'RECHAZADO' &&
+      ord.totalUsd > 0 &&
+      breakdown.expectedBillableUsd > 0
+    ) {
+      const corr = await getNextAtomicCorrelativeCloud(workspaceId, 'CLIENT_INVOICE', 'FACDSD');
+      invoiceCodesByOrderId[ord.id] = (corr?.code || fallbackDocCode('FACDSD')).slice(0, 40);
+    }
+  }
 
   await runTransaction(db, async (tx) => {
     const curSnap = await tx.get(loadRef);
@@ -415,6 +508,12 @@ export async function settleDispatchLoadAtomic(
       }
     }
 
+    const retAccRef =
+      retCli && retSku && (delivInt > 0 || collInt > 0) && retAccDocId
+        ? wsDoc(db, workspaceId, 'returnable_containers', retAccDocId)
+        : null;
+    const retAccSnap = retAccRef ? await tx.get(retAccRef) : null;
+
     const retByProd: Record<string, number> = {};
     const dmgByProd: Record<string, number> = {};
     for (const item of input.settledItems) {
@@ -439,20 +538,20 @@ export async function settleDispatchLoadAtomic(
             userId: user.uid,
             companyId: load.companyId,
             warehouseId: load.sourceWarehouseId,
-            warehouseName: load.sourceWarehouseName,
+            warehouseName: load.sourceWarehouseName.slice(0, 100),
             productId: item.productId,
             productSku: item.productSku,
             productName: item.productName,
             batchCode: `${item.batchCode || load.loadCode}-DMG`.slice(0, 64),
             sourceType: 'AJUSTE',
-            sourceDocRef: load.loadCode,
+            sourceDocRef: load.loadCode.slice(0, 60),
             manufactureDate: today,
             expirationDate: '',
             initialQty: dmgBase,
             availableQty: dmgBase,
             unitCostUsd: Number(prod?.averageCostUsd || 0),
             qaStatus: 'CUARENTENA',
-            notes: `Avería en ruta ${load.loadCode}`,
+            notes: `Avería en ruta ${load.loadCode}`.slice(0, 300),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           })
@@ -478,12 +577,12 @@ export async function settleDispatchLoadAtomic(
           productSku: prod.sku,
           productName: prod.description,
           movementType: 'RETORNO_RUTA',
-          documentRef: load.loadCode,
+          documentRef: load.loadCode.slice(0, 60),
           quantity: qtyIn,
           unitCostUsd: Number(prod.averageCostUsd || 0),
           resultingStock: nextStock,
           warehouseId: load.sourceWarehouseId,
-          notes: `Retorno bueno ruta ${load.loadCode}`,
+          notes: `Retorno bueno ruta ${load.loadCode}`.slice(0, 240),
           actorName: actorOf(user),
           createdAt: serverTimestamp(),
         })
@@ -502,12 +601,12 @@ export async function settleDispatchLoadAtomic(
           productSku: prod.sku,
           productName: prod.description,
           movementType: 'MERMA_CUARENTENA',
-          documentRef: load.loadCode,
+          documentRef: load.loadCode.slice(0, 60),
           quantity: qtyDmg,
           unitCostUsd: Number(prod.averageCostUsd || 0),
           resultingStock: prodStocks[pid] || 0,
           warehouseId: load.sourceWarehouseId,
-          notes: `Producto dañado ruta ${load.loadCode} en Cuarentena`,
+          notes: `Producto dañado ruta ${load.loadCode} en Cuarentena`.slice(0, 240),
           actorName: actorOf(user),
           createdAt: serverTimestamp(),
         })
@@ -524,8 +623,8 @@ export async function settleDispatchLoadAtomic(
           entryDate: today,
           entryType: 'INGRESO',
           category: 'VENTA_DSD',
-          concept: `Liquidación Ruta DSD ${load.loadCode} (${load.driverName})`,
-          documentRef: load.loadCode,
+          concept: `Liquidación Ruta DSD ${load.loadCode} (${load.driverName})`.slice(0, 200),
+          documentRef: load.loadCode.slice(0, 60),
           paymentMethod: 'EFECTIVO_TRANSF_POS',
           amountUsd: Number(cashIn.toFixed(2)),
           bcvRate: Math.max(1, input.bcvRate || 45),
@@ -537,34 +636,41 @@ export async function settleDispatchLoadAtomic(
       );
     }
 
-    let invSeq = input.existingInvoicesCount;
-    const hasReturns = input.settledItems.some((i) => i.returnedGoodQty > 0 || i.damagedQty > 0);
     for (const ord of input.linkedOrders) {
+      const ordHasReturns = (ord.items || []).some((it) => returnedProductIds.has(it.productId));
+      const nextStatus: SalesOrderStatus =
+        input.orderStatusOverrides?.[ord.id] || (ordHasReturns ? 'ENTREGADO_PARCIAL' : 'ENTREGADO');
       tx.update(wsDoc(db, workspaceId, 'sales_orders', ord.id), {
-        status: hasReturns ? 'ENTREGADO_PARCIAL' : 'ENTREGADO',
+        status: nextStatus,
         updatedAt: serverTimestamp(),
       });
-      if (ord.paymentType !== 'CONTADO' && ord.totalUsd > 0 && breakdown.expectedBillableUsd > 0) {
+      if (
+        ord.paymentType !== 'CONTADO' &&
+        nextStatus !== 'RECHAZADO' &&
+        ord.totalUsd > 0 &&
+        breakdown.expectedBillableUsd > 0
+      ) {
+        const cli = input.clientsById[ord.clientId];
         const nextBal = (clientBals[ord.clientId] || 0) + ord.totalUsd;
         clientBals[ord.clientId] = nextBal;
         tx.update(wsDoc(db, workspaceId, 'clients', ord.clientId), {
           currentBalanceUsd: nextBal,
           updatedAt: serverTimestamp(),
         });
-        invSeq++;
+        const invNumber = invoiceCodesByOrderId[ord.id] || fallbackDocCode('FACDSD').slice(0, 40);
         tx.set(
           wsDoc(db, workspaceId, 'client_invoices', makeSafeId('cinv')),
           stripUndefinedDeep({
             userId: user.uid,
             companyId: load.companyId,
-            invoiceNumber: `FAC-DSD-${String(invSeq).padStart(5, '0')}`,
-            controlNumber: `CTRL-${load.loadCode}`,
+            invoiceNumber: invNumber,
+            controlNumber: `CTRL-${load.loadCode}`.slice(0, 40),
             salesOpportunityId: ord.id,
             salesProposalCode: ord.orderCode,
             clientName: ord.clientName,
-            clientRif: input.clientsById[ord.clientId]?.rif || '',
+            clientRif: cli?.rif || '',
             issueDate: today,
-            dueDate: today,
+            dueDate: addDaysIso(today, cli?.creditDays || 0),
             items: ord.items,
             subtotalUsd: ord.subtotalUsd,
             ivaPercent: 16,
@@ -574,8 +680,8 @@ export async function settleDispatchLoadAtomic(
             bcvRate: Math.max(1, input.bcvRate || 45),
             status: 'EMITIDA',
             paymentMethod: 'CREDITO_DSD',
-            paymentRef: load.loadCode,
-            notes: `Facturada al liquidar ${load.loadCode}`,
+            paymentRef: load.loadCode.slice(0, 60),
+            notes: `Facturada al liquidar ${load.loadCode}`.slice(0, 300),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           })
@@ -583,75 +689,77 @@ export async function settleDispatchLoadAtomic(
       }
     }
 
-    const retCli = input.returnableClient;
-    const retSku = (input.returnableSku || '').trim().toUpperCase();
-    const delivInt = Math.max(0, Math.round(input.returnableDeliveredQty || 0));
-    const collInt = Math.max(0, Math.round(input.returnableCollectedQty || 0));
-    if (retCli && retSku && (delivInt > 0 || collInt > 0)) {
-      const existingAcc = input.existingAccounts.find(
-        (a) => a.companyId === load.companyId && a.clientId === retCli.id && a.containerSku.toUpperCase() === retSku
-      );
-      let bal = existingAcc?.balanceQty || 0;
-      const depUnit = Math.max(0, input.returnableDepositUsd || 0);
+    if (retCli && retSku && (delivInt > 0 || collInt > 0) && retAccRef && retAccSnap) {
+      let bal = retAccSnap.exists()
+        ? Math.round(Number(retAccSnap.data()?.balanceQty ?? 0))
+        : 0;
+      const depUnit = Math.max(0, Number(input.returnableDepositUsd || 0));
       if (delivInt > 0) {
-        bal += delivInt;
+        bal = applyIntegerContainerDelta(bal, 'ENTREGA_LLENO', delivInt);
         tx.set(
           wsDoc(db, workspaceId, 'container_movements', makeSafeId('cmov')),
           stripUndefinedDeep({
             userId: user.uid,
             companyId: load.companyId,
             clientId: retCli.id,
-            clientName: retCli.name,
+            clientName: retCli.name.trim().slice(0, 120),
             containerSku: retSku,
-            containerName: input.returnableName || retSku,
+            containerName: (input.returnableName || retSku).trim().slice(0, 120),
             movementType: 'ENTREGA_LLENO',
             quantity: delivInt,
             unitDepositUsd: depUnit,
             totalDepositUsd: delivInt * depUnit,
-            documentRef: load.loadCode,
+            documentRef: load.loadCode.slice(0, 60),
             actorName: actorOf(user),
-            notes: `Entrega envases ruta ${load.loadCode}`,
+            notes: `Entrega envases ruta ${load.loadCode}`.slice(0, 300),
             createdAt: serverTimestamp(),
           })
         );
       }
       if (collInt > 0) {
-        bal -= collInt;
+        bal = applyIntegerContainerDelta(bal, 'RETORNO_VACIO', collInt);
         tx.set(
           wsDoc(db, workspaceId, 'container_movements', makeSafeId('cmov')),
           stripUndefinedDeep({
             userId: user.uid,
             companyId: load.companyId,
             clientId: retCli.id,
-            clientName: retCli.name,
+            clientName: retCli.name.trim().slice(0, 120),
             containerSku: retSku,
-            containerName: input.returnableName || retSku,
+            containerName: (input.returnableName || retSku).trim().slice(0, 120),
             movementType: 'RETORNO_VACIO',
             quantity: collInt,
             unitDepositUsd: depUnit,
             totalDepositUsd: collInt * depUnit,
-            documentRef: load.loadCode,
+            documentRef: load.loadCode.slice(0, 60),
             actorName: actorOf(user),
-            notes: `Retorno envases ruta ${load.loadCode}`,
+            notes: `Retorno envases ruta ${load.loadCode}`.slice(0, 300),
             createdAt: serverTimestamp(),
           })
         );
       }
-      if (existingAcc) {
-        tx.update(wsDoc(db, workspaceId, 'returnable_containers', existingAcc.id), {
-          balanceQty: bal,
-          updatedAt: serverTimestamp(),
-        });
+      if (bal < -100000 || bal > 100000) {
+        throw new Error('Saldo de envases fuera del rango permitido.');
+      }
+      if (retAccSnap.exists()) {
+        tx.update(
+          retAccRef,
+          stripUndefinedDeep({
+            balanceQty: bal,
+            ...(depUnit > 0 ? { unitDepositUsd: depUnit } : {}),
+            updatedAt: serverTimestamp(),
+          })
+        );
       } else {
         tx.set(
-          wsDoc(db, workspaceId, 'returnable_containers', makeSafeId('cacc')),
+          retAccRef,
           stripUndefinedDeep({
             userId: user.uid,
             companyId: load.companyId,
             clientId: retCli.id,
-            clientName: retCli.name,
+            clientName: retCli.name.trim().slice(0, 120),
             containerSku: retSku,
-            containerName: input.returnableName || retSku,
+            containerName: (input.returnableName || retSku).trim().slice(0, 120),
             balanceQty: bal,
             unitDepositUsd: depUnit,
             createdAt: serverTimestamp(),
@@ -709,29 +817,31 @@ export async function recordContainerMovementAtomic(
   const existing = input.existingAccounts.find(
     (a) => a.companyId === companyId && a.clientId === input.client.id && a.containerSku.toUpperCase() === sku
   );
-  const delta = input.movementType === 'ENTREGA_LLENO' ? qty : -qty;
+  const accDocId = existing?.id || `${input.client.id}_${sanitizeSkuId(sku)}`;
+  const accRef = wsDoc(db, workspaceId, 'returnable_containers', accDocId);
+  const safeDep = Math.max(0, Number(input.unitDepositUsd || 0));
   let nextBalance = 0;
 
   await runTransaction(db, async (tx) => {
-    let curBal = 0;
-    if (existing) {
-      const snap = await tx.get(wsDoc(db, workspaceId, 'returnable_containers', existing.id));
-      curBal = Number(snap.data()?.balanceQty ?? existing.balanceQty ?? 0);
-    }
-    nextBalance = Math.round(curBal + delta);
+    const accSnap = await tx.get(accRef);
+    const curBal = accSnap.exists() ? Math.round(Number(accSnap.data()?.balanceQty ?? 0)) : 0;
+    nextBalance = Math.round(applyIntegerContainerDelta(curBal, input.movementType, qty));
     if (nextBalance < -100000 || nextBalance > 100000) {
       throw new Error('Saldo de envases fuera del rango permitido.');
     }
 
-    if (existing) {
-      tx.update(wsDoc(db, workspaceId, 'returnable_containers', existing.id), {
-        balanceQty: nextBalance,
-        unitDepositUsd: Math.max(0, input.unitDepositUsd),
-        updatedAt: serverTimestamp(),
-      });
+    if (accSnap.exists()) {
+      tx.update(
+        accRef,
+        stripUndefinedDeep({
+          balanceQty: nextBalance,
+          ...(safeDep > 0 ? { unitDepositUsd: safeDep } : {}),
+          updatedAt: serverTimestamp(),
+        })
+      );
     } else {
       tx.set(
-        wsDoc(db, workspaceId, 'returnable_containers', makeSafeId('cacc')),
+        accRef,
         stripUndefinedDeep({
           userId: user.uid,
           companyId,
@@ -740,14 +850,14 @@ export async function recordContainerMovementAtomic(
           containerSku: sku,
           containerName: input.containerName.trim().slice(0, 120),
           balanceQty: nextBalance,
-          unitDepositUsd: Math.max(0, input.unitDepositUsd),
+          unitDepositUsd: safeDep,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
       );
     }
 
-    const totalDepositUsd = qty * Math.max(0, input.unitDepositUsd);
+    const totalDepositUsd = qty * safeDep;
     tx.set(
       wsDoc(db, workspaceId, 'container_movements', makeSafeId('cmov')),
       stripUndefinedDeep({
@@ -759,7 +869,7 @@ export async function recordContainerMovementAtomic(
         containerName: input.containerName.trim().slice(0, 120),
         movementType: input.movementType,
         quantity: qty,
-        unitDepositUsd: Math.max(0, input.unitDepositUsd),
+        unitDepositUsd: safeDep,
         totalDepositUsd,
         documentRef: (input.documentRef || '').trim().slice(0, 60),
         actorName: actorOf(user),
@@ -777,8 +887,8 @@ export async function recordContainerMovementAtomic(
           entryDate: todayIso(),
           entryType: 'INGRESO',
           category: 'DEPOSITO_ENVASES',
-          concept: `Cobro depósito envases ${sku} x${qty} — ${input.client.name}`,
-          documentRef: input.documentRef || sku,
+          concept: `Cobro depósito envases ${sku} x${qty} — ${input.client.name}`.slice(0, 200),
+          documentRef: (input.documentRef || sku).trim().slice(0, 60),
           paymentMethod: 'GARANTIA_ENVASE',
           amountUsd: totalDepositUsd,
           bcvRate: Math.max(1, input.bcvRate || 45),
@@ -815,7 +925,6 @@ export async function saveComodatoAssetRecord(
 ): Promise<string> {
   const id = input.id?.trim() || makeSafeId('com');
   const payload = stripUndefinedDeep({
-    userId: user.uid,
     companyId,
     assetCode: input.assetCode.trim().toUpperCase().slice(0, 40),
     assetName: input.assetName.trim().slice(0, 120),
@@ -834,6 +943,7 @@ export async function saveComodatoAssetRecord(
     await updateDoc(wsDoc(db, workspaceId, 'comodato_assets', id), payload);
   } else {
     await setDoc(wsDoc(db, workspaceId, 'comodato_assets', id), {
+      userId: user.uid,
       ...payload,
       createdAt: serverTimestamp(),
     });
@@ -890,6 +1000,49 @@ export async function convertMarketOrderToDsdOrder(
     throw new Error('No se encontró una empresa activa en el espacio vinculado.');
   }
 
+  const productsSnap = await getDocs(
+    query(collection(db, 'workspaces', workspace.id, 'products'), where('companyId', '==', companyId))
+  );
+  const productBySku = new Map<string, { id: string; ivaPercent: number }>();
+  productsSnap.docs.forEach((d) => {
+    const data = d.data();
+    const sku = String(data.sku || '').trim().toUpperCase();
+    if (sku) {
+      const rawIva = Number(data.ivaPercent ?? 16);
+      const safeIva = Number.isFinite(rawIva) && rawIva >= 0 && rawIva <= 100 ? rawIva : 16;
+      productBySku.set(sku, { id: d.id, ivaPercent: safeIva });
+    }
+  });
+
+  const missingSkus: string[] = [];
+  const mappedItems = items.slice(0, 200).map((it) => {
+    const sku = String(it.sku || '').trim().toUpperCase().slice(0, 40);
+    const prodMatch = productBySku.get(sku);
+    const resolvedProductId = prodMatch?.id || '';
+    if (!resolvedProductId) {
+      missingSkus.push(sku || String(it.description || 'SIN-SKU').slice(0, 30));
+    }
+    const qty = Math.max(0.01, Number(it.quantity || 1));
+    const unitPrice = Math.max(0, Number(it.unitPriceUsd || 0));
+    return {
+      productId: resolvedProductId,
+      productSku: sku || 'MKT-ITEM',
+      productName: String(it.description || sku || 'Producto Market').trim().slice(0, 140),
+      uom: String(it.uom || 'UND').trim().toUpperCase().slice(0, 20),
+      quantity: qty,
+      bonusQty: 0,
+      unitPriceUsd: unitPrice,
+      ivaPercent: prodMatch ? prodMatch.ivaPercent : 16,
+      lineTotalUsd: Number((qty * unitPrice).toFixed(2)),
+    };
+  });
+  if (missingSkus.length > 0) {
+    const uniqueMissing = Array.from(new Set(missingSkus));
+    throw new Error(
+      `No se pudo importar el pedido Market B2B porque los siguientes SKUs no existen en tu catálogo de Productos: ${uniqueMissing.join(', ')}. Regístralos en Productos antes de convertir a pedido DSD.`
+    );
+  }
+
   const clientsSnap = await getDocs(collection(db, 'workspaces', workspace.id, 'clients'));
   const buyerRif = (order.buyerRif || '').trim().toLowerCase();
   const buyerName = (order.buyerName || '').trim();
@@ -899,41 +1052,46 @@ export async function convertMarketOrderToDsdOrder(
     return (buyerRif && rif === buyerRif) || (buyerName && name === buyerName.toLowerCase());
   });
 
-  const safeClientId =
-    matchedClient?.id ||
-    `mkt_${(order.buyerWorkspaceId || order.id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 50)}`;
-  const safeClientName = (String(matchedClient?.data().name || '').trim() || buyerName || 'Cliente Market B2B').slice(0, 120);
+  let safeClientId = matchedClient?.id || '';
+  const safeClientName = (
+    String(matchedClient?.data().name || '').trim() ||
+    buyerName ||
+    'Cliente Market B2B'
+  ).slice(0, 120);
 
-  const productsSnap = await getDocs(
-    query(collection(db, 'workspaces', workspace.id, 'products'), where('companyId', '==', companyId))
-  );
-  const productBySku = new Map<string, string>();
-  productsSnap.docs.forEach((d) => {
-    const sku = String(d.data().sku || '').trim().toUpperCase();
-    if (sku) productBySku.set(sku, d.id);
-  });
+  if (!safeClientId) {
+    safeClientId = makeSafeId('cli');
+    const rawAddr = String(order.deliveryAddress || '').trim();
+    const safeAddr = (rawAddr.length >= 2 ? rawAddr : 'Dirección por confirmar').slice(0, 250);
+    await setDoc(
+      wsDoc(db, workspace.id, 'clients', safeClientId),
+      stripUndefinedDeep({
+        userId: user.uid,
+        companyId,
+        name: safeClientName.length >= 2 ? safeClientName : 'Cliente Market B2B',
+        rif: (order.buyerRif || '').trim().toUpperCase().slice(0, 30),
+        address: safeAddr,
+        mapsUrl: (order.deliveryMapsUrl || '').trim().slice(0, 350),
+        active: true,
+        contactName: (buyerName || safeClientName).slice(0, 100),
+        contactPhone: '',
+        dotationSummary: 'Cliente Kálpe Market B2B',
+        salesChannel: 'MAYORISTA',
+        routeZone: 'Kálpe Market B2B',
+        creditLimitUsd: 0,
+        creditDays: 0,
+        currentBalanceUsd: 0,
+        creditBlocked: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
 
-  const existingSnap = await getDocs(collection(db, 'workspaces', workspace.id, 'sales_orders'));
   const today = todayIso();
-  const orderCode = `PED-${today.slice(0, 4)}-${String(existingSnap.size + 1).padStart(4, '0')}`;
+  const correlative = await getNextAtomicCorrelativeCloud(workspace.id, 'SALES_ORDER', 'PED');
+  const orderCode = (correlative?.code || fallbackDocCode('PED')).slice(0, 40);
   const orderId = makeSafeId('ped');
-
-  const mappedItems = items.slice(0, 200).map((it) => {
-    const sku = String(it.sku || '').trim().toUpperCase().slice(0, 40);
-    const qty = Math.max(0.01, Number(it.quantity || 1));
-    const unitPrice = Math.max(0, Number(it.unitPriceUsd || 0));
-    return {
-      productId: productBySku.get(sku) || '',
-      productSku: sku || 'MKT-ITEM',
-      productName: String(it.description || sku || 'Producto Market').trim().slice(0, 140),
-      uom: String(it.uom || 'UND').trim().toUpperCase().slice(0, 20),
-      quantity: qty,
-      bonusQty: 0,
-      unitPriceUsd: unitPrice,
-      ivaPercent: 16,
-      lineTotalUsd: Number((qty * unitPrice).toFixed(2)),
-    };
-  });
 
   await setDoc(
     wsDoc(db, workspace.id, 'sales_orders', orderId),

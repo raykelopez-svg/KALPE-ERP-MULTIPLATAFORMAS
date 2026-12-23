@@ -7,6 +7,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import com.kalpe.app.data.firebase.KalpeCloudFunctionsClient
 import com.kalpe.app.data.model.Product
 import com.kalpe.app.data.repository.WorkspaceSession
 import kotlinx.coroutines.CancellationException
@@ -319,7 +320,12 @@ class WarehouseBatchRepository(
             }
         }
 
-        val transferCode = "TR-${System.currentTimeMillis().toString().takeLast(6)}"
+        val wsId = workspaceSession.activeWorkspaceId.value?.trim()
+        val transferCode = KalpeCloudFunctionsClient
+            .getNextAtomicCorrelative(wsId, "WAREHOUSE_TRANSFER", "TRS")
+            .getOrNull()
+            ?.take(40)
+            ?: "TRS-${today.take(4)}-${System.currentTimeMillis().toString().takeLast(6)}"
         val transferRef = root.collection("warehouse_transfers").document()
 
         db.runTransaction { tx ->
@@ -420,15 +426,27 @@ class WarehouseBatchRepository(
             }
             val originBatchRefs = items.map { root.collection("inventory_batches").document(it.batchId) }
             val originSnaps = originBatchRefs.map { tx.get(it) }
+            val toWhSnap = tx.get(root.collection("warehouses").document(transfer.toWarehouseId))
             val prodRefs = items.map { it.productId }.distinct().associateWith { pid ->
                 root.collection("products").document(pid)
             }
             val prodSnaps = prodRefs.mapValues { (_, ref) -> tx.get(ref) }
 
+            val toWhType = toWhSnap.getString("warehouseType").orEmpty()
+            val isDestQuarantine = toWhType == WarehouseType.CUARENTENA.code ||
+                transfer.toWarehouseName.uppercase(Locale.ROOT).contains("CUARENTENA")
+
             items.forEachIndexed { idx, item ->
                 val oSnap = originSnaps[idx]
                 val rawSrc = oSnap.getString("sourceType").orEmpty()
                 val safeSrc = if (rawSrc in setOf("COMPRA", "PRODUCCION", "AJUSTE")) rawSrc else "AJUSTE"
+                val rawQa = oSnap.getString("qaStatus").orEmpty()
+                val resolvedQa = when {
+                    isDestQuarantine -> BatchQaStatus.CUARENTENA.code
+                    rawQa in setOf("CUARENTENA", "APROBADO", "RECHAZADO", "VENCIDO") -> rawQa
+                    else -> BatchQaStatus.APROBADO.code
+                }
+                val cleanBatchCode = item.batchCode.trim().uppercase(Locale.ROOT).take(64)
                 val destBatchRef = root.collection("inventory_batches").document()
                 tx.set(
                     destBatchRef,
@@ -440,7 +458,7 @@ class WarehouseBatchRepository(
                         "productId" to item.productId,
                         "productSku" to item.productSku.take(40),
                         "productName" to item.productName.take(160),
-                        "batchCode" to item.batchCode.take(64),
+                        "batchCode" to cleanBatchCode,
                         "sourceType" to safeSrc,
                         "sourceDocRef" to transfer.transferCode.take(80),
                         "manufactureDate" to oSnap.getString("manufactureDate").orEmpty().take(24),
@@ -449,7 +467,7 @@ class WarehouseBatchRepository(
                         "availableQty" to item.baseQuantity,
                         "reservedQty" to 0.0,
                         "unitCostUsd" to item.unitCostUsd.coerceAtLeast(0.0),
-                        "qaStatus" to "APROBADO",
+                        "qaStatus" to resolvedQa,
                         "coaUrl" to oSnap.getString("coaUrl").orEmpty().take(600),
                         "notes" to "Recibido de ${transfer.fromWarehouseName} (${transfer.transferCode})".take(300),
                         "createdAt" to ts,
@@ -476,7 +494,7 @@ class WarehouseBatchRepository(
                         "notes" to "Recepción en ${transfer.toWarehouseName} desde ${transfer.fromWarehouseName}".take(240),
                         "actorName" to actorName.ifBlank { "Almacén" }.take(100),
                         "warehouseId" to transfer.toWarehouseId,
-                        "batchCode" to item.batchCode.take(80),
+                        "batchCode" to cleanBatchCode,
                         "createdAt" to ts
                     )
                 )

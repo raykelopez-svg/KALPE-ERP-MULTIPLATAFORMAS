@@ -16,7 +16,6 @@ env:
   VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
   VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
   VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY: ${{ secrets.VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY || vars.VITE_FIREBASE_RECAPTCHA_ENTERPRISE_SITE_KEY || '' }}
-  VITE_FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN || vars.VITE_FIREBASE_APPCHECK_DEBUG_TOKEN || '' }}
 
 jobs:
   build-android:
@@ -97,6 +96,14 @@ jobs:
           fi
           chmod +x ./gradlew
 
+      - name: Run Android Unit Tests (JVM/Robolectric)
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --no-daemon \
+            --no-configuration-cache \
+            --console=plain \
+            --stacktrace
+
       - name: Build Debug APK
         run: |
           ./gradlew :app:assembleDebug \
@@ -113,6 +120,34 @@ jobs:
         with:
           name: kalpe-debug-apk
           path: kalpe-debug.apk
+          retention-days: 30
+
+      - name: Build Signed Release AAB (Google Play)
+        if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' && (secrets.RELEASE_STORE_PASSWORD != '' || secrets.STORE_PASSWORD != '') && (secrets.RELEASE_KEY_PASSWORD != '' || secrets.KEY_PASSWORD != '') }}
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD || secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD || secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS || secrets.KEY_ALIAS || 'upload' }}
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+        run: |
+          trap 'rm -f my-upload-key.jks' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+          ./gradlew :app:bundleRelease \
+            --no-daemon \
+            --no-configuration-cache \
+            --console=plain \
+            --stacktrace \
+            -Dorg.gradle.caching=false \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          cp app/build/outputs/bundle/release/app-release.aab kalpe-release.aab
+
+      - name: Upload Release AAB Artifact
+        if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' && (secrets.RELEASE_STORE_PASSWORD != '' || secrets.STORE_PASSWORD != '') && (secrets.RELEASE_KEY_PASSWORD != '' || secrets.KEY_PASSWORD != '') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: kalpe-release-aab
+          path: kalpe-release.aab
           retention-days: 30
 
   build-web-pwa:
@@ -136,7 +171,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
-      - run: npm install
+      - run: npm ci
       - run: npm run build
       - name: Deploy Web, iOS PWA & Cloud Functions to Firebase
         shell: bash
@@ -148,12 +183,16 @@ jobs:
             trap 'rm -f /tmp/fb-sa.json' EXIT
             printf '%s\n' "$FIREBASE_SERVICE_ACCOUNT" > /tmp/fb-sa.json
             export GOOGLE_APPLICATION_CREDENTIALS=/tmp/fb-sa.json
+            npx --yes firebase-tools deploy \
+              --only firestore:rules,firestore:indexes,storage \
+              --project "${VITE_FIREBASE_PROJECT_ID:-gen-lang-client-0897966859}" \
+              --non-interactive
             if [ -d functions ]; then
-              npm --prefix functions ci && npm --prefix functions run build || true
+              npm --prefix functions ci && npm --prefix functions run build
               npx --yes firebase-tools deploy \
                 --only functions \
                 --project "${VITE_FIREBASE_PROJECT_ID:-gen-lang-client-0897966859}" \
-                --non-interactive --force || echo "::warning::No se pudieron desplegar Cloud Functions automáticamente (verifica permisos/Blaze en Firebase)."
+                --non-interactive --force
             fi
             npx --yes firebase-tools deploy \
               --only hosting \
@@ -194,7 +233,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
-      - run: npm install
+      - run: npm ci
       - run: npm run build:win
       - uses: actions/upload-artifact@v6
         with:
@@ -205,7 +244,7 @@ jobs:
   build-macos:
     name: macOS (.dmg) & iOS Xcode (.zip)
     runs-on: macos-15-intel
-    timeout-minutes: 8
+    timeout-minutes: 20
     continue-on-error: true
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -228,7 +267,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
-      - run: npm install
+      - run: npm ci
       - name: Patch dmg-builder compatibility for macOS 15
         run: |
           python3 - <<'PY'

@@ -158,16 +158,19 @@ import com.kalpe.app.ui.screens.market.MarketRfqDraftRequest
 import com.kalpe.app.ui.screens.market.VendorPortalScreen
 import com.kalpe.app.ui.theme.CyanSecondary
 import com.kalpe.app.ui.theme.NavyPrimary
+import androidx.compose.material.icons.rounded.PointOfSale
 import com.kalpe.app.ui.screens.industrial.ManufacturingScreen
 import com.kalpe.app.ui.screens.industrial.WarehousesBatchesScreen
 import com.kalpe.app.ui.screens.distribution.DistributionDsdScreen
 import com.kalpe.app.ui.screens.distribution.ReturnablesAssetsScreen
+import com.kalpe.app.ui.screens.pos.PosHorecaScreen
 import com.kalpe.app.viewmodel.DataLoadState
 import com.kalpe.app.viewmodel.DistributionViewModel
 import com.kalpe.app.viewmodel.ErpDestination
 import com.kalpe.app.viewmodel.ErpViewModel
 import com.kalpe.app.viewmodel.IndustrialViewModel
 import com.kalpe.app.viewmodel.MarketViewModel
+import com.kalpe.app.viewmodel.PosViewModel
 import com.kalpe.app.viewmodel.ProjectsLoadState
 import java.util.Locale
 
@@ -194,6 +197,7 @@ private fun ErpDestination.icon(): ImageVector = when (this) {
     ErpDestination.MANUFACTURING -> Icons.Rounded.PrecisionManufacturing
     ErpDestination.DISTRIBUTION_DSD -> Icons.Rounded.LocalShipping
     ErpDestination.RETURNABLES_ASSETS -> Icons.Rounded.SwapHoriz
+    ErpDestination.POS_HORECA -> Icons.Rounded.PointOfSale
 }
 
 private val PRIMARY_BOTTOM_DESTINATIONS = listOf(
@@ -224,6 +228,7 @@ private val DEPARTMENT_GROUPS = listOf(
     DepartmentGroup(
         title = "Manufactura, Calidad QA y Distribución DSD",
         items = listOf(
+            Triple(ErpDestination.POS_HORECA, "POS Mostrador HoReCa", "Caja rápida bimoneda USD/Bs, mesas/KDS, recetas BOM y Cierre Z"),
             Triple(ErpDestination.MANUFACTURING, "Manufactura BOM y Calidad QA", "Fórmulas, Órdenes de Producción, costeo real, COA y Recall"),
             Triple(ErpDestination.DISTRIBUTION_DSD, "Distribución y Preventa DSD", "Listas de precios por canal, rutas, carga en camión y liquidación"),
             Triple(ErpDestination.RETURNABLES_ASSETS, "Envases Retornables y Comodatos", "Kardex de envases por cliente, depósitos y equipos en comodato")
@@ -269,6 +274,7 @@ fun ErpAppShell(
     marketViewModel: MarketViewModel,
     industrialViewModel: IndustrialViewModel,
     distributionViewModel: DistributionViewModel,
+    posViewModel: PosViewModel,
     onRequestSignOut: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -278,6 +284,7 @@ fun ErpAppShell(
         if (onRequestSignOut != null) {
             onRequestSignOut()
         } else {
+            posViewModel.prepareForSignOut()
             distributionViewModel.prepareForSignOut()
             industrialViewModel.prepareForSignOut()
             marketViewModel.prepareForSignOut()
@@ -471,6 +478,13 @@ fun ErpAppShell(
     val comodatoAssets by distributionViewModel.comodatoAssets.collectAsStateWithLifecycle()
     val distributionBusy by distributionViewModel.isBusy.collectAsStateWithLifecycle()
     val distributionSnackbar by distributionViewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val posShifts by posViewModel.shifts.collectAsStateWithLifecycle()
+    val posOrders by posViewModel.orders.collectAsStateWithLifecycle()
+    val posTables by posViewModel.tables.collectAsStateWithLifecycle()
+    val posBusy by posViewModel.isBusy.collectAsStateWithLifecycle()
+    val posSnackbar by posViewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val posLastCompletedOrder by posViewModel.lastCompletedOrder.collectAsStateWithLifecycle()
+    val posLastCloseSummary by posViewModel.lastCloseSummary.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var companyMenuExpanded by remember { mutableStateOf(false) }
@@ -519,6 +533,14 @@ fun ErpAppShell(
         if (msg != null) {
             snackbarHostState.showSnackbar(msg)
             distributionViewModel.clearSnackbar()
+        }
+    }
+
+    LaunchedEffect(posSnackbar) {
+        val msg = posSnackbar
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            posViewModel.clearSnackbar()
         }
     }
 
@@ -1186,11 +1208,11 @@ fun ErpAppShell(
                                         workspaceMembers = workspaceMembers,
                                         onSaveSupplierPrice = viewModel::saveSupplierPrice,
                                         onDeleteSupplierPrice = viewModel::deleteSupplierPrice,
-                                        onCreateCompany = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods ->
-                                            viewModel.createCompany(name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods)
+                                        onCreateCompany = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods, posSub, posKds, posBom, posNeg, posPaper ->
+                                            viewModel.createCompany(name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods, posSub, posKds, posBom, posNeg, posPaper)
                                         },
-                                        onUpdateCompany = { cid, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods ->
-                                            viewModel.updateCompany(cid, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods)
+                                        onUpdateCompany = { cid, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods, posSub, posKds, posBom, posNeg, posPaper ->
+                                            viewModel.updateCompany(cid, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods, posSub, posKds, posBom, posNeg, posPaper)
                                         },
                                         onUploadProductMsdsPdf = { uri ->
                                             com.kalpe.app.data.storage.MediaStorageRepository(context).uploadPdfDocument(
@@ -2176,6 +2198,25 @@ fun ErpAppShell(
                                         },
                                         onNotifyMessage = viewModel::notifyMessage
                                     )
+
+                                    ErpDestination.POS_HORECA -> PosHorecaScreen(
+                                        company = data.activeCompany,
+                                        activeRole = activeRole,
+                                        bcvRate = data.settings.bcvRate,
+                                        products = data.products,
+                                        clients = data.clients,
+                                        priceLists = dsdPriceLists,
+                                        boms = industrialBoms,
+                                        batches = industrialBatches,
+                                        shifts = posShifts,
+                                        orders = posOrders,
+                                        tables = posTables,
+                                        lastCompletedOrder = posLastCompletedOrder,
+                                        lastCloseSummary = posLastCloseSummary,
+                                        isBusy = posBusy,
+                                        posViewModel = posViewModel,
+                                        onNotifyMessage = viewModel::notifyMessage
+                                    )
                                 }
                                     }
                                 }
@@ -2409,7 +2450,7 @@ fun ErpAppShell(
     if (showNewCompanyDialog) {
         CompanyCreateDialog(
             onDismiss = { showNewCompanyDialog = false },
-            onCreate = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, headerNote, footerNote, deliveryIntro, machineryIntro, prof, mods ->
+            onCreate = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, headerNote, footerNote, deliveryIntro, machineryIntro, prof, mods, posSub, posKds, posBom, posNeg, posPaper ->
                 viewModel.createCompany(
                     name = name,
                     shortName = short,
@@ -2427,7 +2468,12 @@ fun ErpAppShell(
                     pdfDeliveryIntro = deliveryIntro,
                     pdfMachineryIntro = machineryIntro,
                     industryProfile = prof,
-                    enabledModules = mods
+                    enabledModules = mods,
+                    posBusinessSubtype = posSub,
+                    posEnableTablesAndKds = posKds,
+                    posAutoDeductBom = posBom,
+                    posAllowNegativeStockOverride = posNeg,
+                    posThermalPaperWidthMm = posPaper
                 )
                 showNewCompanyDialog = false
             }

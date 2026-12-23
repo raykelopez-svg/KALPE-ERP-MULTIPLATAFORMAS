@@ -1,6 +1,26 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { FieldValue } from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
-import { REGION, assertAuthenticated } from "./config";
+import { REGION, assertAuthenticated, getDb } from "./config";
+
+const MAX_AI_PARTS = 6;
+const MAX_INLINE_DATA_CHARS = 5_600_000;
+const DAILY_LIMIT_FREE = 30;
+const DAILY_LIMIT_PAID = 250;
+const ALLOWED_AI_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/mp4",
+  "audio/aac",
+  "audio/ogg",
+  "text/plain",
+  "text/csv",
+]);
 
 interface IncomingAiPart {
   text?: string;
@@ -237,18 +257,38 @@ export const kalpeAiProxy = onCall(
     const uid = assertAuthenticated(request);
     const data = (request.data || {}) as KalpeAiRequestData;
     const rawParts = Array.isArray(data.parts) ? data.parts : [];
+    if (rawParts.length > MAX_AI_PARTS) {
+      throw new HttpsError(
+        "invalid-argument",
+        `Se permiten máximo ${MAX_AI_PARTS} partes por consulta IA.`
+      );
+    }
     const cleanParts: IncomingAiPart[] = rawParts
       .map((p): IncomingAiPart | null => {
         if (p?.inlineData?.data && p?.inlineData?.mimeType) {
+          const mime = String(p.inlineData.mimeType).trim().toLowerCase();
+          const b64 = String(p.inlineData.data);
+          if (!ALLOWED_AI_MIME_TYPES.has(mime)) {
+            throw new HttpsError(
+              "invalid-argument",
+              `Tipo de adjunto no soportado para IA: ${mime}`
+            );
+          }
+          if (b64.length > MAX_INLINE_DATA_CHARS) {
+            throw new HttpsError(
+              "invalid-argument",
+              "El adjunto supera el límite de tamaño permitido (~4 MB) para análisis IA."
+            );
+          }
           return {
             inlineData: {
-              mimeType: String(p.inlineData.mimeType),
-              data: String(p.inlineData.data),
+              mimeType: mime,
+              data: b64,
             },
           };
         }
         if (typeof p?.text === "string" && p.text.trim()) {
-          return { text: p.text };
+          return { text: p.text.slice(0, 40_000) };
         }
         return null;
       })
@@ -260,6 +300,53 @@ export const kalpeAiProxy = onCall(
         "Debes enviar al menos un prompt o documento para analizar."
       );
     }
+
+    // Enforce atomic daily quota in /users/{uid}/ai_usage/{YYYY-MM-DD}
+    const db = getDb();
+    let dailyLimit = DAILY_LIMIT_FREE;
+    if (request.auth?.token?.kalpeSuperAdmin === true) {
+      dailyLimit = DAILY_LIMIT_PAID;
+    } else {
+      try {
+        const wsSnap = await db
+          .collection("workspaces")
+          .where("memberUids", "array-contains", uid)
+          .limit(10)
+          .get();
+        const hasPaidPlan = wsSnap.docs.some((doc) => {
+          const tier = String(doc.get("planTier") ?? "FREE").toUpperCase();
+          return tier === "PRO" || tier === "ENTERPRISE";
+        });
+        if (hasPaidPlan) {
+          dailyLimit = DAILY_LIMIT_PAID;
+        }
+      } catch (err) {
+        logger.warn("Could not inspect planTier for AI quota; defaulting to FREE", { uid, err });
+      }
+    }
+
+    const dayKey = new Date().toISOString().slice(0, 10);
+    const usageRef = db.collection("users").doc(uid).collection("ai_usage").doc(dayKey);
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(usageRef);
+      const currentCount = Number(snap.get("count") ?? 0);
+      if (currentCount >= dailyLimit) {
+        throw new HttpsError(
+          "resource-exhausted",
+          `Alcanzaste tu cuota diaria de ${dailyLimit} consultas IA (${dailyLimit === DAILY_LIMIT_FREE ? "Plan FREE" : "Plan PRO/ENTERPRISE"}). Intenta mañana.`
+        );
+      }
+      tx.set(
+        usageRef,
+        {
+          date: dayKey,
+          count: currentCount + 1,
+          limit: dailyLimit,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
 
     const maxOutputTokens = Math.max(
       256,

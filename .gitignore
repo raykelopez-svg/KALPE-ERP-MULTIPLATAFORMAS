@@ -23,5 +23,13 @@ kalpe-multiplatform/dist/
 kalpe-multiplatform/release/
 kalpe-multiplatform/.env
 kalpe-multiplatform/ios/
-
+my-upload-key.jks
+*.jks
+*.keystore
+*.p12
+functions/lib/
+functions/node_modules/
+.aistudio/
+keystore.properties
+app/google-services.prod.json
 

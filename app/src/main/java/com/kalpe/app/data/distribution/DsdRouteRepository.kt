@@ -7,6 +7,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import com.kalpe.app.data.firebase.KalpeCloudFunctionsClient
 import com.kalpe.app.data.industrial.BatchQaStatus
 import com.kalpe.app.data.industrial.FefoBatchEngine
 import com.kalpe.app.data.industrial.InventoryBatch
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -55,6 +57,27 @@ class DsdRouteRepository(
 
     private fun todayIso(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private fun fallbackCode(prefix: String, today: String): String {
+        val tail = (System.currentTimeMillis() % 1_000_000L).toString().padStart(6, '0')
+        return "$prefix-${today.take(4)}-$tail"
+    }
+
+    private fun addDaysIso(isoDate: String, days: Int): String {
+        val safeDays = days.coerceAtLeast(0)
+        if (safeDays == 0) return isoDate
+        return try {
+            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = fmt.parse(isoDate) ?: return isoDate
+            val cal = Calendar.getInstance().apply {
+                time = parsed
+                add(Calendar.DAY_OF_YEAR, safeDays)
+            }
+            fmt.format(cal.time)
+        } catch (_: Exception) {
+            isoDate
+        }
+    }
 
     private inline fun <reified T> observeWorkspaceCollection(
         collectionName: String,
@@ -172,7 +195,12 @@ class DsdRouteRepository(
         require(creditCheck.allowed) { creditCheck.blockedReason }
 
         val today = todayIso()
-        val orderCode = "PED-${today.take(4)}-${(existingOrdersCount + 1).toString().padStart(4, '0')}"
+        val wsId = workspaceSession.activeWorkspaceId.value?.trim()
+        val orderCode = KalpeCloudFunctionsClient
+            .getNextAtomicCorrelative(wsId, "SALES_ORDER", "PED")
+            .getOrNull()
+            ?.take(40)
+            ?: fallbackCode("PED", today)
         val ts = FieldValue.serverTimestamp()
         val ref = root.collection("sales_orders").document()
         val payload = mutableMapOf<String, Any>(
@@ -244,7 +272,12 @@ class DsdRouteRepository(
         }
 
         val today = todayIso()
-        val loadCode = "CARGA-${today.take(4)}-${(existingLoadsCount + 1).toString().padStart(4, '0')}"
+        val wsId = workspaceSession.activeWorkspaceId.value?.trim()
+        val loadCode = KalpeCloudFunctionsClient
+            .getNextAtomicCorrelative(wsId, "DISPATCH_LOAD", "CARGA")
+            .getOrNull()
+            ?.take(40)
+            ?: fallbackCode("CARGA", today)
         val loadRef = root.collection("dispatch_loads").document()
 
         // Pre-compute FEFO batch allocations from source warehouse
@@ -277,7 +310,7 @@ class DsdRouteRepository(
                     val uomQty = alloc.takeBaseQty / factor
                     val resolvedItem = req.copy(
                         batchId = alloc.batch.id,
-                        batchCode = alloc.batch.batchCode,
+                        batchCode = alloc.batch.batchCode.trim().take(64),
                         loadedQty = uomQty
                     )
                     picks += BatchPickOp(alloc.batch, alloc.takeBaseQty, uomQty, resolvedItem)
@@ -294,13 +327,31 @@ class DsdRouteRepository(
             val prodReads = finalLoadItems.map { it.productId }.distinct().mapNotNull { pid ->
                 productsById[pid]?.let { p -> p to tx.get(root.collection("products").document(pid)) }
             }.toMap()
+            val batchReads = picks.map { it.batch.id }.distinct().associateWith { bid ->
+                tx.get(root.collection("inventory_batches").document(bid))
+            }
 
+            val mutableBatchAvail = mutableMapOf<String, Double>()
             picks.forEach { pick ->
-                val bRef = root.collection("inventory_batches").document(pick.batch.id)
-                val bSnap = tx.get(bRef)
-                val curAvail = (bSnap.getDouble("availableQty") ?: pick.batch.availableQty).coerceAtLeast(0.0)
+                val bSnap = batchReads[pick.batch.id]
+                if (bSnap == null || !bSnap.exists()) {
+                    throw IllegalStateException("El lote ${pick.batch.batchCode} ya no existe.")
+                }
+                val qa = bSnap.getString("qaStatus").orEmpty()
+                if (qa != BatchQaStatus.APROBADO.code) {
+                    throw IllegalStateException("Bloqueo QA: El lote ${pick.batch.batchCode} está en estado ${qa.ifBlank { "NO APROBADO" }}.")
+                }
+                val exp = bSnap.getString("expirationDate").orEmpty().trim()
+                if (exp.isNotBlank() && exp < today) {
+                    throw IllegalStateException("El lote ${pick.batch.batchCode} venció el $exp.")
+                }
+                val curAvail = mutableBatchAvail[pick.batch.id] ?: (bSnap.getDouble("availableQty") ?: 0.0)
+                if (curAvail + 0.0001 < pick.baseQty) {
+                    throw IllegalStateException("Stock insuficiente en lote ${pick.batch.batchCode} (disponible ${String.format(Locale.US, "%.2f", curAvail)}, requerido ${String.format(Locale.US, "%.2f", pick.baseQty)}).")
+                }
                 val nextAvail = (curAvail - pick.baseQty).coerceAtLeast(0.0)
-                tx.update(bRef, mapOf("availableQty" to nextAvail, "updatedAt" to ts))
+                mutableBatchAvail[pick.batch.id] = nextAvail
+                tx.update(bSnap.reference, mapOf("availableQty" to nextAvail, "updatedAt" to ts))
             }
 
             // Deduct product stock and write Kardex per product
@@ -314,7 +365,10 @@ class DsdRouteRepository(
             baseByProduct.forEach { (pid, qtyOut) ->
                 val prod = productsById[pid] ?: return@forEach
                 val snap = prodReads[prod]
-                val curStock = (snap?.getDouble("currentStock") ?: prod.currentStock).coerceAtLeast(0.0)
+                val curStock = (snap?.getDouble("currentStock") ?: prod.currentStock)
+                if (curStock + 0.0001 < qtyOut) {
+                    throw IllegalStateException("Stock insuficiente para ${prod.sku} (${prod.description}): disponible ${String.format(Locale.US, "%.2f", curStock)}, requerido ${String.format(Locale.US, "%.2f", qtyOut)}.")
+                }
                 val nextStock = (curStock - qtyOut).coerceAtLeast(0.0)
                 tx.update(
                     root.collection("products").document(pid),
@@ -330,12 +384,12 @@ class DsdRouteRepository(
                         "productSku" to prod.sku,
                         "productName" to prod.description,
                         "movementType" to "DESPACHO_RUTA",
-                        "documentRef" to loadCode,
+                        "documentRef" to loadCode.take(60),
                         "quantity" to qtyOut,
                         "unitCostUsd" to prod.averageCostUsd,
                         "resultingStock" to nextStock,
                         "warehouseId" to sourceWarehouseId,
-                        "notes" to "Carga DSD $loadCode (${vehiclePlate.uppercase(Locale.ROOT)})",
+                        "notes" to "Carga DSD $loadCode (${vehiclePlate.uppercase(Locale.ROOT)})".take(240),
                         "actorName" to actorName(),
                         "createdAt" to ts
                     )
@@ -420,6 +474,7 @@ class DsdRouteRepository(
         returnableDepositUsd: Double = 0.0,
         existingAccounts: List<ReturnableContainerAccount> = emptyList(),
         existingInvoicesCount: Int = 0,
+        orderStatusOverrides: Map<String, SalesOrderStatus> = emptyMap(),
         notes: String = ""
     ): Result<DsdSettlementBreakdown> = runCatching {
         val uid = requireUid()
@@ -434,13 +489,40 @@ class DsdRouteRepository(
             creditAssignedUsd = creditAssignedUsd
         )
         val today = todayIso()
+        val wsId = workspaceSession.activeWorkspaceId.value?.trim()
         val loadRef = root.collection("dispatch_loads").document(load.id)
-        val existingAcc = if (returnableClient != null && returnableSku.isNotBlank()) {
+        val cleanRetSku = returnableSku.trim().uppercase(Locale.ROOT).take(40)
+        val existingAcc = if (returnableClient != null && cleanRetSku.isNotBlank()) {
             existingAccounts.firstOrNull {
                 it.companyId == load.companyId && it.clientId == returnableClient.id &&
-                    it.containerSku.equals(returnableSku, ignoreCase = true)
+                    it.containerSku.equals(cleanRetSku, ignoreCase = true)
             }
         } else null
+        val safeRetSkuId = cleanRetSku.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "ENV" }
+        val retAccRef = if (returnableClient != null && cleanRetSku.isNotBlank() && (returnableDeliveredQty > 0 || returnableCollectedQty > 0)) {
+            val docId = existingAcc?.id ?: "${returnableClient.id}_$safeRetSkuId"
+            root.collection("returnable_containers").document(docId)
+        } else null
+
+        val returnedProductIds = settledItems
+            .filter { it.returnedGoodQty > 0.0 || it.damagedQty > 0.0 }
+            .map { it.productId }
+            .toSet()
+
+        val invoiceCodesByOrderId = mutableMapOf<String, String>()
+        for (ord in linkedOrders) {
+            val ordHasReturns = ord.parsedItems().any { it.productId in returnedProductIds }
+            val nextStatus = orderStatusOverrides[ord.id]?.code
+                ?: if (ordHasReturns) SalesOrderStatus.ENTREGADO_PARCIAL.code else SalesOrderStatus.ENTREGADO.code
+            val isCredit = !ord.paymentType.equals("CONTADO", ignoreCase = true)
+            if (isCredit && nextStatus != SalesOrderStatus.RECHAZADO.code && ord.totalUsd > 0.0 && breakdown.expectedBillableUsd > 0.0) {
+                invoiceCodesByOrderId[ord.id] = KalpeCloudFunctionsClient
+                    .getNextAtomicCorrelative(wsId, "CLIENT_INVOICE", "FACDSD")
+                    .getOrNull()
+                    ?.take(40)
+                    ?: fallbackCode("FACDSD", today)
+            }
+        }
 
         db.runTransaction { tx ->
             val currentLoadSnap = tx.get(loadRef)
@@ -456,10 +538,15 @@ class DsdRouteRepository(
             val clientSnaps = linkedOrders.map { it.clientId }.distinct().associateWith { cid ->
                 tx.get(root.collection("clients").document(cid))
             }
+            val batchSnaps = settledItems.map { it.batchId }.filter { it.isNotBlank() }.distinct().associateWith { bid ->
+                tx.get(root.collection("inventory_batches").document(bid))
+            }
+            val retAccSnap = retAccRef?.let { tx.get(it) }
 
             // Return good unsold items and quarantine damaged items
             val returnedByProduct = mutableMapOf<String, Double>()
             val damagedByProduct = mutableMapOf<String, Double>()
+            val updatedBatchAvail = mutableMapOf<String, Double>()
             settledItems.forEach { item ->
                 val prod = productsById[item.productId]
                 val goodBase = if (prod != null) UomConverter.toBaseQty(item.returnedGoodQty, item.uom, prod) else item.returnedGoodQty
@@ -467,11 +554,12 @@ class DsdRouteRepository(
                 if (goodBase > 0.0) {
                     returnedByProduct[item.productId] = (returnedByProduct[item.productId] ?: 0.0) + goodBase
                     if (item.batchId.isNotBlank()) {
-                        val bRef = root.collection("inventory_batches").document(item.batchId)
-                        val bSnap = tx.get(bRef)
-                        if (bSnap.exists()) {
-                            val avail = (bSnap.getDouble("availableQty") ?: 0.0) + goodBase
-                            tx.update(bRef, mapOf("availableQty" to avail, "updatedAt" to ts))
+                        val bSnap = batchSnaps[item.batchId]
+                        if (bSnap != null && bSnap.exists()) {
+                            val curAvail = updatedBatchAvail[item.batchId] ?: (bSnap.getDouble("availableQty") ?: 0.0)
+                            val nextAvail = curAvail + goodBase
+                            updatedBatchAvail[item.batchId] = nextAvail
+                            tx.update(bSnap.reference, mapOf("availableQty" to nextAvail, "updatedAt" to ts))
                         }
                     }
                 }
@@ -484,20 +572,20 @@ class DsdRouteRepository(
                             "userId" to uid,
                             "companyId" to load.companyId,
                             "warehouseId" to load.sourceWarehouseId,
-                            "warehouseName" to load.sourceWarehouseName,
+                            "warehouseName" to load.sourceWarehouseName.take(100),
                             "productId" to item.productId,
                             "productSku" to item.productSku,
                             "productName" to item.productName,
                             "batchCode" to (item.batchCode.ifBlank { load.loadCode } + "-DMG").take(64),
                             "sourceType" to "AJUSTE",
-                            "sourceDocRef" to load.loadCode,
+                            "sourceDocRef" to load.loadCode.take(60),
                             "manufactureDate" to today,
                             "expirationDate" to "",
                             "initialQty" to dmgBase,
                             "availableQty" to dmgBase,
                             "unitCostUsd" to (prod?.averageCostUsd ?: 0.0),
                             "qaStatus" to "CUARENTENA",
-                            "notes" to "Avería / devolución dañada en liquidación ${load.loadCode}",
+                            "notes" to "Avería / devolución dañada en liquidación ${load.loadCode}".take(300),
                             "createdAt" to ts,
                             "updatedAt" to ts
                         )
@@ -520,12 +608,12 @@ class DsdRouteRepository(
                         "productSku" to prod.sku,
                         "productName" to prod.description,
                         "movementType" to "RETORNO_RUTA",
-                        "documentRef" to load.loadCode,
+                        "documentRef" to load.loadCode.take(60),
                         "quantity" to qtyIn,
                         "unitCostUsd" to prod.averageCostUsd,
                         "resultingStock" to nextStock,
                         "warehouseId" to load.sourceWarehouseId,
-                        "notes" to "Retorno bueno de ruta ${load.loadCode}",
+                        "notes" to "Retorno bueno de ruta ${load.loadCode}".take(240),
                         "actorName" to actorName(),
                         "createdAt" to ts
                     )
@@ -545,12 +633,12 @@ class DsdRouteRepository(
                         "productSku" to prod.sku,
                         "productName" to prod.description,
                         "movementType" to "MERMA_CUARENTENA",
-                        "documentRef" to load.loadCode,
+                        "documentRef" to load.loadCode.take(60),
                         "quantity" to qtyDmg,
                         "unitCostUsd" to prod.averageCostUsd,
                         "resultingStock" to curStock,
                         "warehouseId" to load.sourceWarehouseId,
-                        "notes" to "Producto averiado en ruta ${load.loadCode} enviado a Cuarentena",
+                        "notes" to "Producto averiado en ruta ${load.loadCode} enviado a Cuarentena".take(240),
                         "actorName" to actorName(),
                         "createdAt" to ts
                     )
@@ -570,8 +658,8 @@ class DsdRouteRepository(
                         "entryDate" to today,
                         "entryType" to "INGRESO",
                         "category" to "VENTA_DSD",
-                        "concept" to "Liquidación Ruta DSD ${load.loadCode} (${load.driverName})",
-                        "documentRef" to load.loadCode,
+                        "concept" to "Liquidación Ruta DSD ${load.loadCode} (${load.driverName})".take(200),
+                        "documentRef" to load.loadCode.take(60),
                         "paymentMethod" to buildString {
                             if (cashCollectedUsd > 0) append("Efec ")
                             if (transferCollectedUsd > 0) append("Transf ")
@@ -588,12 +676,11 @@ class DsdRouteRepository(
             }
 
             // Update linked sales orders and client credit balances + invoices
-            var invSeq = existingInvoicesCount
             linkedOrders.forEach { ord ->
                 val deliveredRatio = if (breakdown.expectedBillableUsd > 0.0) 1.0 else 0.0
-                val nextOrderStatus = if (settledItems.any { it.returnedGoodQty > 0.0 || it.damagedQty > 0.0 }) {
-                    SalesOrderStatus.ENTREGADO_PARCIAL.code
-                } else SalesOrderStatus.ENTREGADO.code
+                val ordHasReturns = ord.parsedItems().any { it.productId in returnedProductIds }
+                val nextOrderStatus = orderStatusOverrides[ord.id]?.code
+                    ?: if (ordHasReturns) SalesOrderStatus.ENTREGADO_PARCIAL.code else SalesOrderStatus.ENTREGADO.code
 
                 tx.update(
                     root.collection("sales_orders").document(ord.id),
@@ -601,7 +688,7 @@ class DsdRouteRepository(
                 )
 
                 val isCreditOrder = !ord.paymentType.equals("CONTADO", ignoreCase = true)
-                if (isCreditOrder && ord.totalUsd > 0.0 && deliveredRatio > 0.0) {
+                if (isCreditOrder && nextOrderStatus != SalesOrderStatus.RECHAZADO.code && ord.totalUsd > 0.0 && deliveredRatio > 0.0) {
                     val cli = clientsById[ord.clientId]
                     val cliSnap = clientSnaps[ord.clientId]
                     val curBalance = (cliSnap?.getDouble("currentBalanceUsd") ?: cli?.currentBalanceUsd ?: 0.0)
@@ -609,21 +696,20 @@ class DsdRouteRepository(
                         root.collection("clients").document(ord.clientId),
                         mapOf("currentBalanceUsd" to (curBalance + ord.totalUsd), "updatedAt" to ts)
                     )
-                    invSeq++
-                    val invNumber = "FAC-DSD-${invSeq.toString().padStart(5, '0')}"
+                    val invNumber = invoiceCodesByOrderId[ord.id] ?: fallbackCode("FACDSD", today)
                     tx.set(
                         root.collection("client_invoices").document(),
                         mapOf(
                             "userId" to uid,
                             "companyId" to load.companyId,
                             "invoiceNumber" to invNumber,
-                            "controlNumber" to "CTRL-${load.loadCode}",
+                            "controlNumber" to "CTRL-${load.loadCode}".take(40),
                             "salesOpportunityId" to ord.id,
                             "salesProposalCode" to ord.orderCode,
                             "clientName" to ord.clientName,
                             "clientRif" to (cli?.rif.orEmpty()),
                             "issueDate" to today,
-                            "dueDate" to today,
+                            "dueDate" to addDaysIso(today, cli?.creditDays ?: 0),
                             "items" to ord.items,
                             "subtotalUsd" to ord.subtotalUsd,
                             "ivaPercent" to 16,
@@ -633,8 +719,8 @@ class DsdRouteRepository(
                             "bcvRate" to bcvRate.coerceAtLeast(1.0),
                             "status" to "EMITIDA",
                             "paymentMethod" to "CREDITO_DSD",
-                            "paymentRef" to load.loadCode,
-                            "notes" to "Facturada al liquidar ${load.loadCode}",
+                            "paymentRef" to load.loadCode.take(60),
+                            "notes" to "Facturada al liquidar ${load.loadCode}".take(300),
                             "createdAt" to ts,
                             "updatedAt" to ts
                         )
@@ -643,69 +729,73 @@ class DsdRouteRepository(
             }
 
             // Optional returnable container movements during route settlement
-            if (returnableClient != null && returnableSku.isNotBlank() && (returnableDeliveredQty > 0 || returnableCollectedQty > 0)) {
-                var runningBal = existingAcc?.balanceQty ?: 0
+            if (returnableClient != null && cleanRetSku.isNotBlank() && retAccRef != null && retAccSnap != null && (returnableDeliveredQty > 0 || returnableCollectedQty > 0)) {
+                var runningBal = if (retAccSnap.exists()) (retAccSnap.getLong("balanceQty")?.toInt() ?: 0) else 0
+                val safeDep = returnableDepositUsd.coerceAtLeast(0.0)
                 if (returnableDeliveredQty > 0) {
-                    runningBal += returnableDeliveredQty
+                    runningBal = DistributionCalculator.applyIntegerContainerDelta(runningBal, ContainerMovementType.ENTREGA_LLENO, returnableDeliveredQty)
                     tx.set(
                         root.collection("container_movements").document(),
                         mapOf(
                             "userId" to uid,
                             "companyId" to load.companyId,
                             "clientId" to returnableClient.id,
-                            "clientName" to returnableClient.name,
-                            "containerSku" to returnableSku.trim().uppercase(Locale.ROOT),
-                            "containerName" to returnableName.ifBlank { returnableSku },
+                            "clientName" to returnableClient.name.trim().take(120),
+                            "containerSku" to cleanRetSku,
+                            "containerName" to returnableName.ifBlank { cleanRetSku }.trim().take(120),
                             "movementType" to ContainerMovementType.ENTREGA_LLENO.code,
                             "quantity" to returnableDeliveredQty,
-                            "unitDepositUsd" to returnableDepositUsd.coerceAtLeast(0.0),
-                            "totalDepositUsd" to returnableDeliveredQty * returnableDepositUsd.coerceAtLeast(0.0),
-                            "documentRef" to load.loadCode,
+                            "unitDepositUsd" to safeDep,
+                            "totalDepositUsd" to returnableDeliveredQty * safeDep,
+                            "documentRef" to load.loadCode.take(60),
                             "actorName" to actorName(),
-                            "notes" to "Entrega envases en ruta ${load.loadCode}",
+                            "notes" to "Entrega envases en ruta ${load.loadCode}".take(300),
                             "createdAt" to ts
                         )
                     )
                 }
                 if (returnableCollectedQty > 0) {
-                    runningBal -= returnableCollectedQty
+                    runningBal = DistributionCalculator.applyIntegerContainerDelta(runningBal, ContainerMovementType.RETORNO_VACIO, returnableCollectedQty)
                     tx.set(
                         root.collection("container_movements").document(),
                         mapOf(
                             "userId" to uid,
                             "companyId" to load.companyId,
                             "clientId" to returnableClient.id,
-                            "clientName" to returnableClient.name,
-                            "containerSku" to returnableSku.trim().uppercase(Locale.ROOT),
-                            "containerName" to returnableName.ifBlank { returnableSku },
+                            "clientName" to returnableClient.name.trim().take(120),
+                            "containerSku" to cleanRetSku,
+                            "containerName" to returnableName.ifBlank { cleanRetSku }.trim().take(120),
                             "movementType" to ContainerMovementType.RETORNO_VACIO.code,
                             "quantity" to returnableCollectedQty,
-                            "unitDepositUsd" to returnableDepositUsd.coerceAtLeast(0.0),
-                            "totalDepositUsd" to returnableCollectedQty * returnableDepositUsd.coerceAtLeast(0.0),
-                            "documentRef" to load.loadCode,
+                            "unitDepositUsd" to safeDep,
+                            "totalDepositUsd" to returnableCollectedQty * safeDep,
+                            "documentRef" to load.loadCode.take(60),
                             "actorName" to actorName(),
-                            "notes" to "Retorno vacíos en ruta ${load.loadCode}",
+                            "notes" to "Retorno vacíos en ruta ${load.loadCode}".take(300),
                             "createdAt" to ts
                         )
                     )
                 }
-                if (existingAcc != null) {
-                    tx.update(
-                        root.collection("returnable_containers").document(existingAcc.id),
-                        mapOf("balanceQty" to runningBal, "updatedAt" to ts)
+                require(runningBal in -100000..100000) { "Saldo de envases fuera de rango permitido." }
+                if (retAccSnap.exists()) {
+                    val accUpdates = mutableMapOf<String, Any>(
+                        "balanceQty" to runningBal,
+                        "updatedAt" to ts
                     )
+                    if (safeDep > 0.0) accUpdates["unitDepositUsd"] = safeDep
+                    tx.update(retAccRef, accUpdates)
                 } else {
                     tx.set(
-                        root.collection("returnable_containers").document(),
+                        retAccRef,
                         mapOf(
                             "userId" to uid,
                             "companyId" to load.companyId,
                             "clientId" to returnableClient.id,
-                            "clientName" to returnableClient.name,
-                            "containerSku" to returnableSku.trim().uppercase(Locale.ROOT),
-                            "containerName" to returnableName.ifBlank { returnableSku },
+                            "clientName" to returnableClient.name.trim().take(120),
+                            "containerSku" to cleanRetSku,
+                            "containerName" to returnableName.ifBlank { cleanRetSku }.trim().take(120),
                             "balanceQty" to runningBal,
-                            "unitDepositUsd" to returnableDepositUsd.coerceAtLeast(0.0),
+                            "unitDepositUsd" to safeDep,
                             "createdAt" to ts,
                             "updatedAt" to ts
                         )

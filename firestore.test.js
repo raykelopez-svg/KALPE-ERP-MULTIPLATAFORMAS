@@ -4167,14 +4167,1461 @@ test("Industrial Wave A & Distribution Wave B rules enforce roles, immutability,
   );
 });
 
+test("Pre-Prod Audit v2 (1): market_orders price/items immutability and SUSPENDIDO vendor block", async () => {
+  const buyerUid = "buyer_v2_01";
+  const vendorUid = "vendor_v2_01";
+  const created = pastDate(10000);
+  const buyerDb = testEnv.authenticatedContext(buyerUid, { email: "buyer_v2@kalpe.app" }).firestore();
+  const vendorDb = testEnv.authenticatedContext(vendorUid, { email: "vendor_v2@kalpe.app" }).firestore();
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.collection("market_vendors").doc("vnd_active").set({
+      ownerUid: vendorUid,
+      companyName: "Proveedor Activo C.A.",
+      rif: "J-11111111-1",
+      vendorType: "PRODUCTOS",
+      categories: ["Quimicos"],
+      description: "Activo",
+      phone: "04141111111",
+      emails: ["vendor_v2@kalpe.app"],
+      address: "Caracas",
+      mapsUrl: "",
+      latitude: 10.5,
+      longitude: -66.9,
+      coverageZones: ["Caracas"],
+      logisticsMode: "DELIVERY_GRATIS",
+      minOrderUsd: 10,
+      fixedFreightUsd: 0,
+      paymentTerms: "CONTADO",
+      verifiedStatus: "VERIFICADO",
+      trustScore: 700,
+      completedOrdersCount: 5,
+      onTimeRatePercent: 100,
+      planTier: "PRO",
+      acceptedTermsAt: created,
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("market_vendors").doc("vnd_suspended").set({
+      ownerUid: vendorUid,
+      companyName: "Proveedor Suspendido C.A.",
+      rif: "J-22222222-2",
+      vendorType: "PRODUCTOS",
+      categories: ["Quimicos"],
+      description: "Suspendido",
+      phone: "04142222222",
+      emails: ["vendor_v2@kalpe.app"],
+      address: "Caracas",
+      mapsUrl: "",
+      latitude: 10.5,
+      longitude: -66.9,
+      coverageZones: ["Caracas"],
+      logisticsMode: "DELIVERY_GRATIS",
+      minOrderUsd: 10,
+      fixedFreightUsd: 0,
+      paymentTerms: "CONTADO",
+      verifiedStatus: "SUSPENDIDO",
+      trustScore: 100,
+      completedOrdersCount: 0,
+      onTimeRatePercent: 0,
+      planTier: "FREE",
+      acceptedTermsAt: created,
+      active: false,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
 
+  const baseOrder = {
+    orderCode: "MKT-V2-001",
+    buyerWorkspaceId: buyerUid,
+    buyerName: "Comprador V2 C.A.",
+    buyerRif: "J-33333333-3",
+    buyerPurchaseRequestId: "pr_v2_1",
+    vendorId: "vnd_suspended",
+    vendorOwnerUid: vendorUid,
+    vendorWorkspaceId: "",
+    vendorName: "Proveedor Suspendido C.A.",
+    sourceRfqId: "",
+    items: [{ sku: "CL-1", description: "Cloro", qty: 10, unitPriceUsd: 5.0 }],
+    subtotalUsd: 50,
+    ivaUsd: 8,
+    freightUsd: 0,
+    totalUsd: 58,
+    deliveryAddress: "Chacao",
+    deliveryMapsUrl: "",
+    paymentTerms: "CONTADO",
+    status: "ENVIADA",
+    vendorInvoiceNumber: "",
+    vendorControlNumber: "",
+    notes: "",
+    createdAt: created,
+    updatedAt: created,
+  };
 
+  // Creating order for SUSPENDIDO vendor or mismatched vendorOwnerUid MUST FAIL
+  await assertFails(buyerDb.collection("market_orders").doc("ord_susp").set(baseOrder));
+  await assertFails(
+    buyerDb.collection("market_orders").doc("ord_spoof_owner").set({
+      ...baseOrder,
+      vendorId: "vnd_active",
+      vendorOwnerUid: "someone_else",
+    })
+  );
 
+  // Valid order for VERIFICADO vendor succeeds
+  const orderRef = buyerDb.collection("market_orders").doc("ord_ok_v2");
+  await assertSucceeds(
+    orderRef.set({
+      ...baseOrder,
+      vendorId: "vnd_active",
+      vendorName: "Proveedor Activo C.A.",
+    })
+  );
 
+  // Vendor attempting to inflate totalUsd / items while accepting MUST FAIL
+  await assertFails(
+    vendorDb.collection("market_orders").doc("ord_ok_v2").update({
+      status: "ACEPTADA_PROVEEDOR",
+      totalUsd: 999,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    vendorDb.collection("market_orders").doc("ord_ok_v2").update({
+      status: "ACEPTADA_PROVEEDOR",
+      items: [{ sku: "CL-1", description: "Cloro", qty: 10, unitPriceUsd: 50.0 }],
+      subtotalUsd: 500,
+      updatedAt: pastDate(2000),
+    })
+  );
+  // Buyer attempting to reduce totalUsd while cancelling MUST FAIL
+  await assertFails(
+    orderRef.update({
+      status: "CANCELADA",
+      totalUsd: 1,
+      updatedAt: pastDate(1500),
+    })
+  );
+  // Legitimate accept without financial tampering succeeds
+  await assertSucceeds(
+    vendorDb.collection("market_orders").doc("ord_ok_v2").update({
+      status: "ACEPTADA_PROVEEDOR",
+      notes: "Confirmado",
+      updatedAt: pastDate(1200),
+    })
+  );
+});
 
+test("Pre-Prod Audit v2 (2-3): QA bypass block, product cost protection, and COMPRAS vendor_invoice restrictions", async () => {
+  const created = pastDate(12000);
+  const wsId = "ws_rbac_v2";
+  const OWNER_UID = "owner_v2";
+  const SALES_UID = "sales_v2";
+  const TRANS_UID = "trans_v2";
+  const QA_UID = "qa_v2";
+  const COMPRAS_UID = "compras_v2";
 
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.collection("workspaces").doc(wsId).set({
+      ownerUid: OWNER_UID,
+      name: "Planta Segura",
+      ownerName: "Owner",
+      memberUids: [OWNER_UID, SALES_UID, TRANS_UID, QA_UID, COMPRAS_UID],
+      memberRoles: {
+        [OWNER_UID]: "GERENCIA",
+        [SALES_UID]: "VENTAS",
+        [TRANS_UID]: "TRANSPORTE",
+        [QA_UID]: "CALIDAD",
+        [COMPRAS_UID]: "COMPRAS",
+      },
+      memberNames: {
+        [OWNER_UID]: "Owner",
+        [SALES_UID]: "Ventas",
+        [TRANS_UID]: "Transporte",
+        [QA_UID]: "Calidad",
+        [COMPRAS_UID]: "Compras",
+      },
+      memberEmails: {
+        [OWNER_UID]: "owner@v2.app",
+        [SALES_UID]: "sales@v2.app",
+        [TRANS_UID]: "trans@v2.app",
+        [QA_UID]: "qa@v2.app",
+        [COMPRAS_UID]: "compras@v2.app",
+      },
+      lastJoinCode: "SEC2026V",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("workspaces").doc(wsId).collection("inventory_batches").doc("batch_qa_1").set({
+      userId: OWNER_UID,
+      companyId: "comp_1",
+      productId: "prod_1",
+      productSku: "SKU-1",
+      productName: "Quimico Base",
+      warehouseId: "wh_1",
+      batchCode: "L-QA-01",
+      sourceType: "PRODUCCION",
+      initialQty: 50,
+      availableQty: 50,
+      unitCostUsd: 4,
+      qaStatus: "CUARENTENA",
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("workspaces").doc(wsId).collection("products").doc("prod_1").set({
+      userId: OWNER_UID,
+      companyId: "comp_1",
+      sku: "SKU-1",
+      category: "Quimicos",
+      description: "Quimico Base",
+      uom: "L",
+      ivaPercent: 16,
+      averageCostUsd: 4,
+      minStock: 5,
+      currentStock: 100,
+      specs: "N/A",
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
 
+  const salesWs = testEnv.authenticatedContext(SALES_UID).firestore().collection("workspaces").doc(wsId);
+  const transWs = testEnv.authenticatedContext(TRANS_UID).firestore().collection("workspaces").doc(wsId);
+  const qaWs = testEnv.authenticatedContext(QA_UID).firestore().collection("workspaces").doc(wsId);
+  const comprasWs = testEnv.authenticatedContext(COMPRAS_UID).firestore().collection("workspaces").doc(wsId);
 
+  // VENTAS and TRANSPORTE CANNOT approve/change qaStatus on inventory_batches
+  await assertFails(
+    salesWs.collection("inventory_batches").doc("batch_qa_1").update({
+      qaStatus: "APROBADO",
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertFails(
+    transWs.collection("inventory_batches").doc("batch_qa_1").update({
+      qaStatus: "APROBADO",
+      updatedAt: pastDate(3000),
+    })
+  );
+  // CALIDAD CAN release qaStatus
+  await assertSucceeds(
+    qaWs.collection("inventory_batches").doc("batch_qa_1").update({
+      qaStatus: "APROBADO",
+      updatedAt: pastDate(2500),
+    })
+  );
 
+  // TRANSPORTE CANNOT alter averageCostUsd on products, but CAN update currentStock only
+  await assertFails(
+    transWs.collection("products").doc("prod_1").update({
+      averageCostUsd: 0.01,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    transWs.collection("products").doc("prod_1").update({
+      currentStock: 92,
+      updatedAt: pastDate(1800),
+    })
+  );
 
+  // COMPRAS CANNOT create a vendor_invoice already marked PAGADA or with paidUsd > 0
+  const baseVInv = {
+    userId: COMPRAS_UID,
+    companyId: "comp_1",
+    purchaseRequestId: "pr_1",
+    purchaseRequestCode: "OC-01",
+    supplierId: "sup_1",
+    supplierName: "Proveedor Uno",
+    supplierRif: "J-99999999-9",
+    invoiceNumber: "F-001",
+    controlNumber: "00-001",
+    issueDate: "2026-12-20",
+    dueDate: "2027-01-20",
+    subtotalUsd: 100,
+    ivaUsd: 16,
+    withholdingPercent: 75,
+    withholdingUsd: 12,
+    withholdingVoucherNo: "",
+    netPayableUsd: 104,
+    paidUsd: 104,
+    bcvRate: 54,
+    status: "PAGADA",
+    lastPaymentRef: "FAKE-REF",
+    notes: "Intento fraude",
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertFails(comprasWs.collection("vendor_invoices").doc("vinv_fraud").set(baseVInv));
+  await assertSucceeds(
+    comprasWs.collection("vendor_invoices").doc("vinv_ok").set({
+      ...baseVInv,
+      paidUsd: 0,
+      status: "PENDIENTE",
+      lastPaymentRef: "",
+      notes: "Factura pendiente",
+    })
+  );
+});
+
+test("Pre-Prod Audit v2 (4-5): Private RFQ invite enforcement, unilateral vendor connection denial, and blocked workspace list block", async () => {
+  const created = pastDate(10000);
+  const buyerUid = "buyer_v2_p4";
+  const invitedVendorUid = "inv_vnd_uid";
+  const uninvitedVendorUid = "uninv_vnd_uid";
+  const blockedUid = "blocked_member_uid";
+
+  const buyerDb = testEnv.authenticatedContext(buyerUid, { email: "buyer4@kalpe.app" }).firestore();
+  const invitedDb = testEnv.authenticatedContext(invitedVendorUid, { email: "inv@kalpe.app" }).firestore();
+  const uninvitedDb = testEnv.authenticatedContext(uninvitedVendorUid, { email: "uninv@kalpe.app" }).firestore();
+  const blockedDb = testEnv.authenticatedContext(blockedUid, { email: "blocked@kalpe.app" }).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    for (const [vid, uid] of [["vnd_inv", invitedVendorUid], ["vnd_uninv", uninvitedVendorUid]]) {
+      await adminDb.collection("market_vendors").doc(vid).set({
+        ownerUid: uid,
+        companyName: `Vendor ${vid}`,
+        rif: "J-44444444-4",
+        vendorType: "PRODUCTOS",
+        categories: ["General"],
+        description: "Test",
+        phone: "04140000000",
+        emails: ["v@kalpe.app"],
+        address: "Caracas",
+        mapsUrl: "",
+        latitude: 10.5,
+        longitude: -66.9,
+        coverageZones: ["Caracas"],
+        logisticsMode: "DELIVERY_GRATIS",
+        minOrderUsd: 1,
+        fixedFreightUsd: 0,
+        paymentTerms: "CONTADO",
+        verifiedStatus: "VERIFICADO",
+        trustScore: 600,
+        completedOrdersCount: 1,
+        onTimeRatePercent: 100,
+        planTier: "FREE",
+        acceptedTermsAt: created,
+        active: true,
+        createdAt: created,
+        updatedAt: created,
+      });
+    }
+    await adminDb.collection("market_rfqs").doc("rfq_priv_1").set({
+      rfqCode: "RFQ-PRIV-1",
+      buyerWorkspaceId: buyerUid,
+      buyerOwnerUid: buyerUid,
+      buyerName: "Buyer Privado",
+      sourceModule: "COMPRAS",
+      title: "Compra Cerrada",
+      category: "Quimicos",
+      deliveryZone: "Caracas",
+      requiredDate: "2026-12-30",
+      notes: "",
+      items: [{ sku: "X1", description: "Insumo", uom: "UND", quantity: 5 }],
+      invitedVendorIds: ["vnd_inv"],
+      invitedVendorOwnerUids: [invitedVendorUid],
+      isOpenMarket: false,
+      status: "ABIERTA",
+      awardedVendorId: "",
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("workspaces").doc("ws_blocked_list").set({
+      ownerUid: buyerUid,
+      name: "Workspace Bloqueo",
+      ownerName: "Buyer",
+      memberUids: [buyerUid, blockedUid],
+      blockedUids: [blockedUid],
+      blockedEmails: ["blocked@kalpe.app"],
+      memberRoles: { [buyerUid]: "GERENCIA", [blockedUid]: "VENTAS" },
+      memberNames: { [buyerUid]: "Buyer", [blockedUid]: "Blocked" },
+      memberEmails: { [buyerUid]: "buyer4@kalpe.app", [blockedUid]: "blocked@kalpe.app" },
+      lastJoinCode: "BLK2026X",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  // Uninvited vendor CANNOT quote private RFQ
+  const quoteBase = {
+    rfqId: "rfq_priv_1",
+    items: [{ sku: "X1", unitPriceUsd: 10, includesIva: false, subtotalUsd: 50 }],
+    subtotalUsd: 50,
+    ivaUsd: 8,
+    freightUsd: 0,
+    totalUsd: 58,
+    deliveryDays: 2,
+    paymentTerms: "CONTADO",
+    validUntil: "2026-12-31",
+    notes: "",
+    status: "ENVIADA",
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertFails(
+    uninvitedDb.collection("market_rfqs").doc("rfq_priv_1").collection("quotes").doc("vnd_uninv").set({
+      ...quoteBase,
+      vendorId: "vnd_uninv",
+      vendorOwnerUid: uninvitedVendorUid,
+      vendorName: "Vendor vnd_uninv",
+    })
+  );
+  // Invited vendor CAN quote private RFQ
+  await assertSucceeds(
+    invitedDb.collection("market_rfqs").doc("rfq_priv_1").collection("quotes").doc("vnd_inv").set({
+      ...quoteBase,
+      vendorId: "vnd_inv",
+      vendorOwnerUid: invitedVendorUid,
+      vendorName: "Vendor vnd_inv",
+    })
+  );
+
+  // Vendor CANNOT create unilateral market_connections in buyer's workspace
+  await assertFails(
+    invitedDb.collection("market_connections").doc(`${buyerUid}_vnd_inv`).set({
+      buyerWorkspaceId: buyerUid,
+      buyerName: "Buyer",
+      vendorId: "vnd_inv",
+      vendorOwnerUid: invitedVendorUid,
+      vendorName: "Vendor vnd_inv",
+      localSupplierId: "",
+      status: "VIP_APROBADO",
+      vipDiscountPercent: 5,
+      customPrices: {},
+      approvedCreditDays: 30,
+      autoSyncPrices: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Blocked user CANNOT get workspace doc, subcollections, unfiltered list, or list buyer's workspaces
+  await assertFails(blockedDb.collection("workspaces").doc("ws_blocked_list").get());
+  await assertFails(blockedDb.collection("workspaces").doc("ws_blocked_list").collection("products").get());
+  await assertFails(blockedDb.collection("workspaces").get());
+  await assertFails(
+    blockedDb.collection("workspaces").where("memberUids", "array-contains", buyerUid).get()
+  );
+  // Active owner CAN list
+  await assertSucceeds(
+    buyerDb.collection("workspaces").where("memberUids", "array-contains", buyerUid).get()
+  );
+});
+
+test("Pre-Prod Audit v2 (6): warehouse_transfers userId acceptance, LIQUIDADA delete block, and companyId immutability", async () => {
+  const created = pastDate(10000);
+  const wsId = "ws_dsd_v2";
+  const OWNER_UID = "owner_dsd_v2";
+  const ALMACEN_UID = "almacen_dsd_v2";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.collection("workspaces").doc(wsId).set({
+      ownerUid: OWNER_UID,
+      name: "Distribuidora DSD",
+      ownerName: "Owner",
+      memberUids: [OWNER_UID, ALMACEN_UID],
+      memberRoles: { [OWNER_UID]: "GERENCIA", [ALMACEN_UID]: "ALMACEN" },
+      memberNames: { [OWNER_UID]: "Owner", [ALMACEN_UID]: "Almacen" },
+      memberEmails: { [OWNER_UID]: "owner@dsd.app", [ALMACEN_UID]: "almacen@dsd.app" },
+      lastJoinCode: "DSD2026X",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("workspaces").doc(wsId).collection("dispatch_loads").doc("load_liq").set({
+      userId: ALMACEN_UID,
+      companyId: "comp_a",
+      loadCode: "CARGA-LIQ-1",
+      sourceWarehouseId: "wh_a",
+      loadType: "DESPACHO_PREVENTA",
+      driverName: "Carlos",
+      vehiclePlate: "XYZ987",
+      maxCapacityKg: 3000,
+      totalLoadedKg: 200,
+      items: [{ productId: "p1", loadedQty: 10 }],
+      status: "LIQUIDADA",
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const ownerWs = testEnv.authenticatedContext(OWNER_UID).firestore().collection("workspaces").doc(wsId);
+  const almWs = testEnv.authenticatedContext(ALMACEN_UID).firestore().collection("workspaces").doc(wsId);
+
+  // warehouse_transfers with userId succeeds; missing userId fails
+  await assertFails(
+    almWs.collection("warehouse_transfers").doc("trs_missing_uid").set({
+      companyId: "comp_a",
+      transferCode: "TRS-000001",
+      fromWarehouseId: "wh_a",
+      toWarehouseId: "wh_b",
+      status: "EN_TRANSITO",
+      items: [{ productId: "p1", quantity: 5 }],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    almWs.collection("warehouse_transfers").doc("trs_ok").set({
+      userId: ALMACEN_UID,
+      companyId: "comp_a",
+      transferCode: "TRS-000002",
+      fromWarehouseId: "wh_a",
+      toWarehouseId: "wh_b",
+      status: "EN_TRANSITO",
+      items: [{ productId: "p1", quantity: 5 }],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // companyId immutability on update
+  await assertFails(
+    almWs.collection("warehouse_transfers").doc("trs_ok").update({
+      companyId: "comp_b",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // LIQUIDADA dispatch_loads CANNOT be deleted even by GERENCIA
+  await assertFails(ownerWs.collection("dispatch_loads").doc("load_liq").delete());
+});
+
+test("Wave C (POS_HORECA): COMERCIO_HORECA company config, MESERO vs CAJERO RBAC, immutable CERRADA shift, and GERENCIA-only void", async () => {
+  const created = pastDate(10000);
+  const wsId = "ws_horeca_c";
+  const GERENCIA_UID = "gerencia_horeca_c";
+  const CAJERO_UID = "cajero_horeca_c";
+  const MESERO_UID = "mesero_horeca_c";
+  const COMPANY_ID = "comp_horeca_1";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.collection("workspaces").doc(wsId).set({
+      ownerUid: GERENCIA_UID,
+      name: "Bodegón & Café Kálpe",
+      ownerName: "Owner",
+      memberUids: [GERENCIA_UID, CAJERO_UID, MESERO_UID],
+      blockedUids: [],
+      blockedEmails: [],
+      memberRoles: {
+        [GERENCIA_UID]: "GERENCIA",
+        [CAJERO_UID]: "CAJERO",
+        [MESERO_UID]: "MESERO",
+      },
+      memberNames: {
+        [GERENCIA_UID]: "Gerente",
+        [CAJERO_UID]: "Cajero 1",
+        [MESERO_UID]: "Mesero 1",
+      },
+      memberEmails: {
+        [GERENCIA_UID]: "ger@horeca.app",
+        [CAJERO_UID]: "caj@horeca.app",
+        [MESERO_UID]: "mes@horeca.app",
+      },
+      industryProfile: "COMERCIO_HORECA",
+      enabledModules: ["CORE_ERP", "POS_HORECA", "MULTIALMACEN_FEFO", "MANUFACTURA_QA"],
+      lastJoinCode: "HORECA26",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("workspaces").doc(wsId).collection("products").doc("prod_cafe").set({
+      userId: GERENCIA_UID,
+      companyId: COMPANY_ID,
+      sku: "CAF-01",
+      category: "Cafetería",
+      description: "Café Latte Grande",
+      uom: "UND",
+      ivaPercent: 16,
+      averageCostUsd: 1.0,
+      minStock: 5,
+      currentStock: 20,
+      specs: "",
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const gerenciaWs = testEnv.authenticatedContext(GERENCIA_UID).firestore().collection("workspaces").doc(wsId);
+  const cajeroWs = testEnv.authenticatedContext(CAJERO_UID).firestore().collection("workspaces").doc(wsId);
+  const meseroWs = testEnv.authenticatedContext(MESERO_UID).firestore().collection("workspaces").doc(wsId);
+
+  // 1. Create company with COMERCIO_HORECA & POS_HORECA settings
+  await assertSucceeds(
+    gerenciaWs.collection("companies").doc(COMPANY_ID).set({
+      userId: GERENCIA_UID,
+      name: "Café & Licor Caracas C.A.",
+      shortName: "CAFELICOR",
+      rif: "J-50123456-7",
+      fiscalAddress: "Chacao, Caracas",
+      withholdingAgent: true,
+      withholdingPercent: 75,
+      warehouseName: "Barra Principal",
+      prefixOc: "OC",
+      prefixNe: "NE",
+      nextNeNumber: 1,
+      nextOcNumber: 1,
+      industryProfile: "COMERCIO_HORECA",
+      enabledModules: ["CORE_ERP", "POS_HORECA", "MULTIALMACEN_FEFO", "MANUFACTURA_QA"],
+      posBusinessSubtype: "CAFETERIA_RESTAURANTE",
+      posEnableTablesAndKds: true,
+      posAutoDeductBom: true,
+      posAllowNegativeStockOverride: false,
+      posThermalPaperWidthMm: 80,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 2. MESERO cannot open a shift; CAJERO can open shift
+  const shiftBase = {
+    companyId: COMPANY_ID,
+    shiftCode: "CAJA-2026-0001",
+    registerName: "Caja 1",
+    cashierUid: CAJERO_UID,
+    cashierName: "Cajero 1",
+    bcvRateAtOpen: 55.0,
+    openingCashUsd: 50.0,
+    openingCashBs: 500.0,
+    status: "ABIERTA",
+    expectedTotals: { EFECTIVO_USD: 0 },
+    declaredTotals: {},
+    differenceUsd: 0,
+    differenceBs: 0,
+    ticketsCount: 0,
+    voidedCount: 0,
+    openedAt: "2026-12-23T08:00:00Z",
+    closedAt: "",
+    notes: "",
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertFails(
+    meseroWs.collection("pos_shifts").doc("shift_fail").set({ ...shiftBase, userId: MESERO_UID })
+  );
+  await assertSucceeds(
+    cajeroWs.collection("pos_shifts").doc("shift_1").set({ ...shiftBase, userId: CAJERO_UID })
+  );
+
+  // 3. MESERO can manage tables and create/update EN_COCINA orders, CANNOT charge (COBRADA)
+  await assertSucceeds(
+    meseroWs.collection("pos_tables").doc("table_1").set({
+      userId: MESERO_UID,
+      companyId: COMPANY_ID,
+      tableCode: "M01",
+      name: "Mesa 1",
+      zone: "SALON",
+      capacity: 4,
+      status: "OCUPADA",
+      activeOrderId: "order_1",
+      activeOrderTotalUsd: 11.6,
+      notes: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  const orderBase = {
+    companyId: COMPANY_ID,
+    shiftId: "shift_1",
+    ticketCode: "TK-2026-0001",
+    orderChannel: "MESA",
+    tableId: "table_1",
+    tableName: "Mesa 1",
+    cashierName: "Cajero 1",
+    waiterName: "Mesero 1",
+    customerName: "Cliente Contado",
+    customerRif: "",
+    items: [
+      {
+        productId: "prod_cafe",
+        sku: "CAF-01",
+        description: "Café Latte Grande",
+        quantity: 2,
+        unitPriceUsd: 5.0,
+        discountPercent: 0,
+        modifiers: ["Sin azúcar"],
+        station: "BARRA",
+        kdsStatus: "PENDIENTE",
+        bomId: "",
+        lineTotalUsd: 10.0,
+      },
+    ],
+    subtotalUsd: 10.0,
+    ivaUsd: 1.6,
+    tipUsd: 0.0,
+    totalUsd: 11.6,
+    bcvRate: 55.0,
+    payments: [],
+    changeUsd: 0,
+    changeBs: 0,
+    voidReason: "",
+    isNonFiscalNotice: true,
+    notes: "",
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  await assertFails(
+    meseroWs.collection("pos_orders").doc("order_fail_cob").set({
+      ...orderBase,
+      userId: MESERO_UID,
+      status: "COBRADA",
+    })
+  );
+  await assertSucceeds(
+    meseroWs.collection("pos_orders").doc("order_1").set({
+      ...orderBase,
+      userId: MESERO_UID,
+      status: "EN_COCINA",
+    })
+  );
+  await assertFails(
+    meseroWs.collection("pos_orders").doc("order_1").update({
+      status: "COBRADA",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // 4. CAJERO can charge order_1 (COBRADA), deduct stock & create SALIDA_POS kardex, CANNOT void COBRADA, CANNOT delete
+  await assertSucceeds(
+    cajeroWs.collection("pos_orders").doc("order_1").update({
+      status: "COBRADA",
+      payments: [{ method: "EFECTIVO_USD", amountUsd: 11.6, amountBs: 0, reference: "" }],
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    cajeroWs.collection("products").doc("prod_cafe").update({
+      currentStock: 18,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    cajeroWs.collection("kardex").doc("kdx_pos_1").set({
+      userId: CAJERO_UID,
+      companyId: COMPANY_ID,
+      productId: "prod_cafe",
+      productSku: "CAF-01",
+      productName: "Café Latte Grande",
+      movementType: "SALIDA_POS",
+      documentRef: "TK-2026-0001",
+      quantity: 2,
+      unitCostUsd: 1.0,
+      resultingStock: 18,
+      notes: "Venta mostrador",
+      actorName: "Cajero 1",
+      createdAt: created,
+    })
+  );
+
+  await assertFails(
+    cajeroWs.collection("pos_orders").doc("order_1").update({
+      status: "ANULADA",
+      voidReason: "Intento cajero",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(cajeroWs.collection("pos_orders").doc("order_1").delete());
+
+  // 5. Only GERENCIA/ADMINISTRACION can void COBRADA with voidReason, and ANULADA becomes immutable
+  await assertFails(
+    gerenciaWs.collection("pos_orders").doc("order_1").update({
+      status: "ANULADA",
+      voidReason: "",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    gerenciaWs.collection("pos_orders").doc("order_1").update({
+      status: "ANULADA",
+      voidReason: "Error en bebida",
+      notes: "Reversado",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    gerenciaWs.collection("pos_orders").doc("order_1").update({
+      status: "COBRADA",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // 6. CAJERO can record VENTA_POS entry and close shift (CERRADA); CERRADA shift is immutable and cannot be deleted
+  await assertSucceeds(
+    cajeroWs.collection("accounting_entries").doc("acc_pos_z1").set({
+      userId: CAJERO_UID,
+      companyId: COMPANY_ID,
+      entryDate: "2026-12-23",
+      entryType: "INGRESO",
+      category: "VENTA_POS",
+      concept: "Cierre Z CAJA-2026-0001",
+      documentRef: "CAJA-2026-0001",
+      paymentMethod: "MIXTO",
+      amountUsd: 11.6,
+      bcvRate: 55.0,
+      linkedServiceId: "",
+      notes: "Cierre POS",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    cajeroWs.collection("pos_shifts").doc("shift_1").update({
+      status: "CERRADA",
+      declaredTotals: { EFECTIVO_USD: 61.6 },
+      closedAt: "2026-12-23T18:00:00Z",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    gerenciaWs.collection("pos_shifts").doc("shift_1").update({
+      notes: "Editar turno cerrado",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(gerenciaWs.collection("pos_shifts").doc("shift_1").delete());
+});
+
+test("Final Audit Patch: CAJERO permissions on inventory_batches, returnables, clients balance, and CREDITO_POS invoices", async () => {
+  const created = pastDate(10000);
+  const wsId = "ws_cajero_audit_final";
+  const GERENCIA_UID = "gerencia_caj_final";
+  const CAJERO_UID = "cajero_caj_final";
+  const COMPANY_ID = "comp_caj_1";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.collection("workspaces").doc(wsId).set({
+      ownerUid: GERENCIA_UID,
+      name: "Bodegón Kálpe Audit",
+      ownerName: "Owner",
+      memberUids: [GERENCIA_UID, CAJERO_UID],
+      blockedUids: [],
+      blockedEmails: [],
+      memberRoles: { [GERENCIA_UID]: "GERENCIA", [CAJERO_UID]: "CAJERO" },
+      memberNames: { [GERENCIA_UID]: "Gerente", [CAJERO_UID]: "Cajero Audit" },
+      memberEmails: { [GERENCIA_UID]: "ger@audit.app", [CAJERO_UID]: "caj@audit.app" },
+      industryProfile: "COMERCIO_HORECA",
+      enabledModules: ["CORE_ERP", "POS_HORECA", "MULTIALMACEN_FEFO"],
+      lastJoinCode: "AUDIT26X",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("workspaces").doc(wsId).collection("inventory_batches").doc("batch_pos_1").set({
+      userId: GERENCIA_UID,
+      companyId: COMPANY_ID,
+      productId: "prod_licor",
+      productSku: "LIC-01",
+      productName: "Cerveza Retornable",
+      warehouseId: "wh_barra",
+      batchCode: "L-POS-01",
+      sourceType: "COMPRA",
+      initialQty: 50,
+      availableQty: 50,
+      unitCostUsd: 1.2,
+      qaStatus: "APROBADO",
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("workspaces").doc(wsId).collection("inventory_batches").doc("batch_quar_1").set({
+      userId: GERENCIA_UID,
+      companyId: COMPANY_ID,
+      productId: "prod_licor",
+      productSku: "LIC-01",
+      productName: "Cerveza Retornable",
+      warehouseId: "wh_barra",
+      batchCode: "L-QUAR-01",
+      sourceType: "COMPRA",
+      initialQty: 10,
+      availableQty: 10,
+      unitCostUsd: 1.2,
+      qaStatus: "CUARENTENA",
+      createdAt: created,
+      updatedAt: created,
+    });
+    await adminDb.collection("workspaces").doc(wsId).collection("clients").doc("cli_pos_1").set({
+      userId: GERENCIA_UID,
+      companyId: COMPANY_ID,
+      name: "Cliente VIP POS",
+      address: "Altamira, Caracas",
+      contactName: "Juan Pérez",
+      contactPhone: "0414-0001122",
+      dotationSummary: "Cliente mostrador",
+      rif: "V-12345678",
+      creditLimitUsd: 200,
+      creditDays: 15,
+      currentBalanceUsd: 20,
+      creditBlocked: false,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const cajeroWs = testEnv.authenticatedContext(CAJERO_UID).firestore().collection("workspaces").doc(wsId);
+
+  // 1. CAJERO CAN deduct inventory_batches.availableQty, CANNOT change qaStatus or unitCostUsd
+  await assertSucceeds(
+    cajeroWs.collection("inventory_batches").doc("batch_pos_1").update({
+      availableQty: 44,
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertFails(
+    cajeroWs.collection("inventory_batches").doc("batch_quar_1").update({
+      qaStatus: "APROBADO",
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertFails(
+    cajeroWs.collection("inventory_batches").doc("batch_pos_1").update({
+      availableQty: 40,
+      unitCostUsd: 0.01,
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // 2. CAJERO CAN create & update returnable_containers and create container_movements
+  const retAccRef = cajeroWs.collection("returnable_containers").doc("cacc_pos_1");
+  await assertSucceeds(
+    retAccRef.set({
+      userId: CAJERO_UID,
+      companyId: COMPANY_ID,
+      clientId: "cli_pos_1",
+      clientName: "Cliente VIP POS",
+      containerSku: "ENV-355",
+      containerName: "Caja 355ml",
+      balanceQty: 2,
+      unitDepositUsd: 3.0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    retAccRef.update({
+      balanceQty: 1,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    cajeroWs.collection("container_movements").doc("cmov_pos_1").set({
+      userId: CAJERO_UID,
+      companyId: COMPANY_ID,
+      clientId: "cli_pos_1",
+      clientName: "Cliente VIP POS",
+      containerSku: "ENV-355",
+      containerName: "Caja 355ml",
+      movementType: "ENTREGA_LLENO",
+      quantity: 2,
+      unitDepositUsd: 3.0,
+      totalDepositUsd: 6.0,
+      documentRef: "TK-2026-0099",
+      actorName: "Cajero Audit",
+      notes: "Entrega mostrador",
+      createdAt: created,
+    })
+  );
+
+  // 3. CAJERO CAN update ONLY clients.currentBalanceUsd + updatedAt, CANNOT alter creditLimitUsd or other fields
+  await assertSucceeds(
+    cajeroWs.collection("clients").doc("cli_pos_1").update({
+      currentBalanceUsd: 45,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    cajeroWs.collection("clients").doc("cli_pos_1").update({
+      currentBalanceUsd: 0,
+      creditLimitUsd: 99999,
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    cajeroWs.collection("clients").doc("cli_pos_1").update({
+      creditBlocked: true,
+      updatedAt: pastDate(1500),
+    })
+  );
+  const gerenciaWs = testEnv.authenticatedContext(GERENCIA_UID).firestore().collection("workspaces").doc(wsId);
+  await assertSucceeds(
+    gerenciaWs.collection("clients").doc("cli_pos_1").update({
+      creditLimitUsd: 350,
+      updatedAt: pastDate(1200),
+    })
+  );
+
+  // 4. CAJERO CAN create client_invoices ONLY with paymentMethod == 'CREDITO_POS'
+  const basePosInvoice = {
+    userId: CAJERO_UID,
+    companyId: COMPANY_ID,
+    invoiceNumber: "POS-CRED-0001",
+    controlNumber: "TK-2026-0099",
+    salesOpportunityId: "order_pos_99",
+    salesProposalCode: "TK-2026-0099",
+    clientName: "Cliente VIP POS",
+    clientRif: "V-12345678",
+    issueDate: "2026-12-23",
+    dueDate: "2027-01-07",
+    items: [{ productId: "prod_licor", sku: "LIC-01", description: "Cerveza", quantity: 5, unitPriceUsd: 5 }],
+    subtotalUsd: 25,
+    ivaPercent: 0,
+    ivaUsd: 0,
+    totalUsd: 25,
+    collectedUsd: 0,
+    bcvRate: 55.0,
+    status: "EMITIDA",
+    paymentMethod: "CREDITO_POS",
+    paymentRef: "TK-2026-0099",
+    notes: "Venta a crédito desde Caja POS",
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertSucceeds(cajeroWs.collection("client_invoices").doc("cinv_pos_ok").set(basePosInvoice));
+  await assertFails(
+    cajeroWs.collection("client_invoices").doc("cinv_pos_bad_method").set({
+      ...basePosInvoice,
+      paymentMethod: "CREDITO_DSD",
+    })
+  );
+});
+
+test("Adenda Final: multi-user updates preserve userId and ALMACEN/CAJERO DEPOSITO_ENVASES entries", async () => {
+  const created = pastDate(10000);
+  const wsId = "ws_adenda_final";
+  const GERENCIA_UID = "ger_adenda";
+  const ALMACEN_UID = "alm_adenda";
+  const PRODUCCION_UID = "prod_adenda";
+  const CALIDAD_UID = "qa_adenda";
+  const VENTAS_UID = "ven_adenda";
+  const CAJERO_UID = "caj_adenda";
+  const COMPANY_ID = "comp_adenda_1";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("workspaces").doc(wsId).set({
+      ownerUid: GERENCIA_UID,
+      name: "Planta Integral Kálpe",
+      ownerName: "Gerente",
+      memberUids: [GERENCIA_UID, ALMACEN_UID, PRODUCCION_UID, CALIDAD_UID, VENTAS_UID, CAJERO_UID],
+      blockedUids: [],
+      blockedEmails: [],
+      memberRoles: {
+        [GERENCIA_UID]: "GERENCIA",
+        [ALMACEN_UID]: "ALMACEN",
+        [PRODUCCION_UID]: "PRODUCCION",
+        [CALIDAD_UID]: "CALIDAD",
+        [VENTAS_UID]: "VENTAS",
+        [CAJERO_UID]: "CAJERO",
+      },
+      memberNames: {
+        [GERENCIA_UID]: "Gerente",
+        [ALMACEN_UID]: "Almacen",
+        [PRODUCCION_UID]: "Produccion",
+        [CALIDAD_UID]: "Calidad",
+        [VENTAS_UID]: "Ventas",
+        [CAJERO_UID]: "Cajero",
+      },
+      memberEmails: {
+        [GERENCIA_UID]: "g@kalpe.app",
+        [ALMACEN_UID]: "a@kalpe.app",
+        [PRODUCCION_UID]: "p@kalpe.app",
+        [CALIDAD_UID]: "q@kalpe.app",
+        [VENTAS_UID]: "v@kalpe.app",
+        [CAJERO_UID]: "c@kalpe.app",
+      },
+      industryProfile: "MANUFACTURA_QUIMICA",
+      enabledModules: ["CORE_ERP", "MULTIALMACEN_FEFO", "MANUFACTURA_BOM", "DISTRIBUCION_DSD", "POS_HORECA"],
+      lastJoinCode: "ADENDA26",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const gerenciaWs = testEnv.authenticatedContext(GERENCIA_UID).firestore().collection("workspaces").doc(wsId);
+  const almacenWs = testEnv.authenticatedContext(ALMACEN_UID).firestore().collection("workspaces").doc(wsId);
+  const prodWs = testEnv.authenticatedContext(PRODUCCION_UID).firestore().collection("workspaces").doc(wsId);
+  const qaWs = testEnv.authenticatedContext(CALIDAD_UID).firestore().collection("workspaces").doc(wsId);
+  const ventasWs = testEnv.authenticatedContext(VENTAS_UID).firestore().collection("workspaces").doc(wsId);
+  const cajeroWs = testEnv.authenticatedContext(CAJERO_UID).firestore().collection("workspaces").doc(wsId);
+
+  // 1. Multi-user update on warehouses (created by ALMACEN, updated by PRODUCCION without changing userId)
+  const whRef = almacenWs.collection("warehouses").doc("wh_adenda_1");
+  await assertSucceeds(
+    whRef.set({
+      userId: ALMACEN_UID,
+      companyId: COMPANY_ID,
+      code: "ALM-PT",
+      name: "Almacén Producto Terminado",
+      warehouseType: "PRODUCTO_TERMINADO",
+      hazardCompatibility: "GENERAL",
+      temperatureControl: false,
+      address: "Zona Industrial",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    prodWs.collection("warehouses").doc("wh_adenda_1").update({
+      name: "Almacén PT Actualizado",
+      active: true,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    prodWs.collection("warehouses").doc("wh_adenda_1").update({
+      userId: PRODUCCION_UID,
+      name: "Hijack userId",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // 2. Multi-user update on bom_formulas (created by PRODUCCION, updated by CALIDAD without changing userId)
+  const bomRef = prodWs.collection("bom_formulas").doc("bom_adenda_1");
+  await assertSucceeds(
+    bomRef.set({
+      userId: PRODUCCION_UID,
+      companyId: COMPANY_ID,
+      bomCode: "BOM-CLORO-01",
+      version: 1,
+      outputProductId: "prod_cloro",
+      outputSku: "CLORO-5L",
+      outputName: "Cloro Industrial 5L",
+      outputQty: 100,
+      outputUom: "LT",
+      expectedYieldPercent: 98,
+      estimatedLaborCostUsd: 10,
+      estimatedOverheadCostUsd: 5,
+      ingredients: [{ productId: "mp_hipo", productSku: "HIPO-01", productName: "Hipoclorito", quantity: 15, uom: "LT", baseQuantity: 15, scrapAllowancePercent: 2 }],
+      processSteps: ["Mezcla"],
+      safetyPpeNotes: "Guantes",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    qaWs.collection("bom_formulas").doc("bom_adenda_1").update({
+      expectedYieldPercent: 97,
+      safetyPpeNotes: "Guantes y gafas",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    qaWs.collection("bom_formulas").doc("bom_adenda_1").update({
+      userId: CALIDAD_UID,
+      expectedYieldPercent: 95,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // 3. Multi-user update on price_lists (created by VENTAS, updated by GERENCIA without changing userId)
+  const plistRef = ventasWs.collection("price_lists").doc("plist_adenda_1");
+  await assertSucceeds(
+    plistRef.set({
+      userId: VENTAS_UID,
+      companyId: COMPANY_ID,
+      name: "Lista Mayorista Q1",
+      channel: "MAYORISTA",
+      currency: "USD",
+      items: [{ productId: "prod_cloro", productSku: "CLORO-5L", productName: "Cloro 5L", unitPriceUsd: 4.5, uom: "GAL", minQty: 1 }],
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    gerenciaWs.collection("price_lists").doc("plist_adenda_1").update({
+      name: "Lista Mayorista Q1 Revisada",
+      active: true,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    gerenciaWs.collection("price_lists").doc("plist_adenda_1").update({
+      userId: GERENCIA_UID,
+      name: "Overwrite userId",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // 4. ALMACEN & CAJERO can record accounting_entries with category == DEPOSITO_ENVASES (blocked for disallowed categories)
+  const baseDepEntry = {
+    companyId: COMPANY_ID,
+    entryDate: "2026-12-23",
+    entryType: "INGRESO",
+    category: "DEPOSITO_ENVASES",
+    concept: "Cobro garantía ENV-355 x5 — Bodegón Central",
+    documentRef: "DEP-0001",
+    paymentMethod: "GARANTIA_ENVASE",
+    amountUsd: 15.0,
+    bcvRate: 55.0,
+    linkedServiceId: "cli_1",
+    notes: "Garantía envases",
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertSucceeds(
+    almacenWs.collection("accounting_entries").doc("acc_dep_alm").set({ ...baseDepEntry, userId: ALMACEN_UID })
+  );
+  await assertSucceeds(
+    cajeroWs.collection("accounting_entries").doc("acc_dep_caj").set({ ...baseDepEntry, userId: CAJERO_UID })
+  );
+  await assertFails(
+    almacenWs.collection("accounting_entries").doc("acc_alm_bad").set({
+      ...baseDepEntry,
+      userId: ALMACEN_UID,
+      category: "GASTO_OPERATIVO",
+    })
+  );
+  await assertFails(
+    cajeroWs.collection("accounting_entries").doc("acc_caj_bad").set({
+      ...baseDepEntry,
+      userId: CAJERO_UID,
+      category: "VENTA_DSD",
+    })
+  );
+});
+
+test("Cierre Definitivo: fcm_tokens createdAt immutability, CAJERO CREDITO_POS constraints, CAJERO/MESERO RBAC denials, and terminal locks", async () => {
+  const created = pastDate(10000);
+  const wsId = "ws_cierre_definitivo";
+  const GERENCIA_UID = "ger_cierre";
+  const CAJERO_UID = "caj_cierre";
+  const MESERO_UID = "mes_cierre";
+  const PRODUCCION_UID = "prod_cierre";
+  const VENTAS_UID = "ven_cierre";
+  const COMPANY_ID = "comp_cierre_1";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("workspaces").doc(wsId).set({
+      ownerUid: GERENCIA_UID,
+      name: "Restaurante & Planta Kálpe",
+      ownerName: "Gerente",
+      memberUids: [GERENCIA_UID, CAJERO_UID, MESERO_UID, PRODUCCION_UID, VENTAS_UID],
+      blockedUids: [],
+      blockedEmails: [],
+      memberRoles: {
+        [GERENCIA_UID]: "GERENCIA",
+        [CAJERO_UID]: "CAJERO",
+        [MESERO_UID]: "MESERO",
+        [PRODUCCION_UID]: "PRODUCCION",
+        [VENTAS_UID]: "VENTAS",
+      },
+      memberNames: {
+        [GERENCIA_UID]: "Gerente",
+        [CAJERO_UID]: "Cajero",
+        [MESERO_UID]: "Mesero",
+        [PRODUCCION_UID]: "Produccion",
+        [VENTAS_UID]: "Ventas",
+      },
+      memberEmails: {
+        [GERENCIA_UID]: "g@kalpe.app",
+        [CAJERO_UID]: "c@kalpe.app",
+        [MESERO_UID]: "m@kalpe.app",
+        [PRODUCCION_UID]: "p@kalpe.app",
+        [VENTAS_UID]: "v@kalpe.app",
+      },
+      industryProfile: "COMERCIO_HORECA",
+      enabledModules: ["CORE_ERP", "POS_HORECA", "CATALOGS", "FINANCE", "OPERATIONS", "HR_PAYROLL", "MACHINERY", "PURCHASES"],
+      lastJoinCode: "CIERRE26",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+
+    const wsRef = ctx.firestore().collection("workspaces").doc(wsId);
+    await wsRef.collection("client_dotations").doc("dot_seed_1").set({
+      userId: GERENCIA_UID,
+      companyId: COMPANY_ID,
+      clientId: "cli_1",
+      clientName: "Cliente Seed",
+      productSku: "SKU-01",
+      productDescription: "Producto Seed",
+      monthlyQuantity: 10,
+      frequency: "MENSUAL",
+      createdAt: created,
+      updatedAt: created,
+    });
+    await wsRef.collection("production_orders").doc("op_done_1").set({
+      userId: PRODUCCION_UID,
+      companyId: COMPANY_ID,
+      orderCode: "OP-2026-0001",
+      bomId: "bom_1",
+      outputProductId: "prod_1",
+      outputSku: "SKU-01",
+      outputName: "Producto Terminado",
+      sourceWarehouseId: "wh_1",
+      targetWarehouseId: "wh_2",
+      plannedQty: 10,
+      actualProducedQty: 10,
+      scrapQty: 0,
+      status: "COMPLETADA",
+      createdAt: created,
+      updatedAt: created,
+    });
+    await wsRef.collection("sales_orders").doc("ped_done_1").set({
+      userId: VENTAS_UID,
+      companyId: COMPANY_ID,
+      orderCode: "PED-2026-0001",
+      clientId: "cli_1",
+      clientName: "Cliente Seed",
+      orderMode: "PREVENTA",
+      items: [{ productId: "prod_1", productSku: "SKU-01", productName: "Producto", uom: "UND", quantity: 1, unitPriceUsd: 10 }],
+      subtotalUsd: 10,
+      ivaUsd: 1.6,
+      totalUsd: 11.6,
+      status: "ENTREGADO",
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  // 1. fcm_tokens: create and update preserving createdAt; reject modifying createdAt
+  const cajeroUserRoot = testEnv.authenticatedContext(CAJERO_UID).firestore().collection("users").doc(CAJERO_UID);
+  const fcmRef = cajeroUserRoot.collection("fcm_tokens").doc("dev_android_1");
+  await assertSucceeds(
+    fcmRef.set({
+      userId: CAJERO_UID,
+      token: "fcm_token_valid_sample_1234567890",
+      platform: "ANDROID",
+      deviceModel: "Pixel 8",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    fcmRef.update({
+      token: "fcm_token_rotated_sample_1234567890",
+      platform: "ANDROID",
+      deviceModel: "Pixel 8",
+      active: true,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    fcmRef.update({
+      token: "fcm_token_tamper_sample_1234567890",
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  const gerenciaWs = testEnv.authenticatedContext(GERENCIA_UID).firestore().collection("workspaces").doc(wsId);
+  const cajeroWs = testEnv.authenticatedContext(CAJERO_UID).firestore().collection("workspaces").doc(wsId);
+  const meseroWs = testEnv.authenticatedContext(MESERO_UID).firestore().collection("workspaces").doc(wsId);
+  const prodWs = testEnv.authenticatedContext(PRODUCCION_UID).firestore().collection("workspaces").doc(wsId);
+  const ventasWs = testEnv.authenticatedContext(VENTAS_UID).firestore().collection("workspaces").doc(wsId);
+
+  // 2. CAJERO client_invoices CREDITO_POS: reject collectedUsd > 0 or status != 'EMITIDA'
+  const basePosInvoice = {
+    userId: CAJERO_UID,
+    companyId: COMPANY_ID,
+    invoiceNumber: "FAC-POS-TK-0001",
+    controlNumber: "CTRL-TK-0001",
+    salesOpportunityId: "ord_pos_1",
+    salesProposalCode: "TK-2026-0001",
+    clientName: "Bodegón La Esquina",
+    clientRif: "J-12345678-9",
+    issueDate: "2026-12-23",
+    dueDate: "2026-12-30",
+    items: [],
+    subtotalUsd: 40,
+    ivaPercent: 0,
+    ivaUsd: 0,
+    totalUsd: 40,
+    collectedUsd: 0,
+    bcvRate: 55,
+    status: "EMITIDA",
+    paymentMethod: "CREDITO_POS",
+    paymentRef: "TK-2026-0001",
+    notes: "Crédito POS",
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertSucceeds(cajeroWs.collection("client_invoices").doc("inv_cajero_ok").set(basePosInvoice));
+  await assertFails(
+    cajeroWs.collection("client_invoices").doc("inv_cajero_paid").set({
+      ...basePosInvoice,
+      collectedUsd: 10,
+    })
+  );
+  await assertFails(
+    cajeroWs.collection("client_invoices").doc("inv_cajero_status").set({
+      ...basePosInvoice,
+      status: "COBRADA",
+    })
+  );
+
+  // 3. CAJERO and MESERO denied from writing suppliers, workers, delivery_notes (create), or deleting client_dotations
+  const supplierDoc = {
+    name: "Proveedor Test",
+    rif: "J-99999999-1",
+    paymentTerms: "CONTADO",
+    pricesIncludeIva: true,
+    minOrderUsd: 50,
+    logisticsMode: "RETIRO_PROPIO",
+    fixedFreightUsd: 0,
+    corridor: "Caracas",
+    distanceKm: 5,
+    travelMinutes: 15,
+    phone: "+584140000000",
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertFails(cajeroWs.collection("suppliers").doc("sup_caj").set({ ...supplierDoc, userId: CAJERO_UID }));
+  await assertFails(meseroWs.collection("suppliers").doc("sup_mes").set({ ...supplierDoc, userId: MESERO_UID }));
+
+  const workerDoc = {
+    companyId: COMPANY_ID,
+    companyName: "Restaurante",
+    cedula: "V-12345678",
+    fullName: "Juan Pérez",
+    role: "OPERADOR",
+    workCenter: "Sede 1",
+    status: "ACTIVO",
+    hireDate: "2026-01-01",
+    exitDate: "",
+    shirtSize: "M",
+    pantsSize: "32",
+    bootSize: "42",
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertFails(cajeroWs.collection("workers").doc("wrk_caj").set({ ...workerDoc, userId: CAJERO_UID }));
+  await assertFails(meseroWs.collection("workers").doc("wrk_mes").set({ ...workerDoc, userId: MESERO_UID }));
+  await assertFails(cajeroWs.collection("client_dotations").doc("dot_seed_1").delete());
+  await assertFails(meseroWs.collection("client_dotations").doc("dot_seed_1").delete());
+
+  // 4. Terminal locks: production_orders COMPLETADA immutable; sales_orders ENTREGADO blocked for VENTAS, allowed for GERENCIA
+  await assertFails(
+    prodWs.collection("production_orders").doc("op_done_1").update({
+      notes: "Mutación post-completada",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    ventasWs.collection("sales_orders").doc("ped_done_1").update({
+      notes: "Mutación post-entrega por ventas",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    gerenciaWs.collection("sales_orders").doc("ped_done_1").update({
+      notes: "Ajuste autorizado por gerencia",
+      updatedAt: pastDate(2000),
+    })
+  );
+});

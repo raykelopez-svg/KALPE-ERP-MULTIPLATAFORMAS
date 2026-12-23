@@ -113,31 +113,33 @@ class ReturnablesComodatoRepository(
             it.companyId == companyId && it.clientId == client.id &&
                 it.containerSku.equals(cleanSku, ignoreCase = true)
         }
+        val safeSkuId = cleanSku.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { "ENV" }
+        val accountDocId = existing?.id?.takeIf { it.isNotBlank() } ?: "${client.id}_$safeSkuId"
+        val accRef = root.collection("returnable_containers").document(accountDocId)
+        val safeDep = unitDepositUsd.coerceAtLeast(0.0)
         val today = todayIso()
         var nextBalance = 0
 
         db.runTransaction { tx ->
             val ts = FieldValue.serverTimestamp()
-            val curBalance = if (existing != null) {
-                val accSnap = tx.get(root.collection("returnable_containers").document(existing.id))
-                (accSnap.getLong("balanceQty")?.toInt() ?: existing.balanceQty)
-            } else 0
+            val accSnap = tx.get(accRef)
+            val curBalance = if (accSnap.exists()) (accSnap.getLong("balanceQty")?.toInt() ?: 0) else 0
 
             nextBalance = DistributionCalculator.applyIntegerContainerDelta(curBalance, movementType, quantity)
             require(nextBalance in -100000..100000) { "Saldo de envases fuera de rango permitido." }
 
-            if (existing != null) {
-                tx.update(
-                    root.collection("returnable_containers").document(existing.id),
-                    mapOf(
-                        "balanceQty" to nextBalance,
-                        "unitDepositUsd" to unitDepositUsd.coerceAtLeast(0.0),
-                        "updatedAt" to ts
-                    )
+            if (accSnap.exists()) {
+                val accUpdates = mutableMapOf<String, Any>(
+                    "balanceQty" to nextBalance,
+                    "updatedAt" to ts
                 )
+                if (safeDep > 0.0) {
+                    accUpdates["unitDepositUsd"] = safeDep
+                }
+                tx.update(accRef, accUpdates)
             } else {
                 tx.set(
-                    root.collection("returnable_containers").document(),
+                    accRef,
                     mapOf(
                         "userId" to uid,
                         "companyId" to companyId,
@@ -146,14 +148,14 @@ class ReturnablesComodatoRepository(
                         "containerSku" to cleanSku,
                         "containerName" to cleanName,
                         "balanceQty" to nextBalance,
-                        "unitDepositUsd" to unitDepositUsd.coerceAtLeast(0.0),
+                        "unitDepositUsd" to safeDep,
                         "createdAt" to ts,
                         "updatedAt" to ts
                     )
                 )
             }
 
-            val totalDeposit = quantity * unitDepositUsd.coerceAtLeast(0.0)
+            val totalDeposit = quantity * safeDep
             tx.set(
                 root.collection("container_movements").document(),
                 mapOf(
@@ -165,7 +167,7 @@ class ReturnablesComodatoRepository(
                     "containerName" to cleanName,
                     "movementType" to movementType.code,
                     "quantity" to quantity,
-                    "unitDepositUsd" to unitDepositUsd.coerceAtLeast(0.0),
+                    "unitDepositUsd" to safeDep,
                     "totalDepositUsd" to totalDeposit,
                     "documentRef" to documentRef.trim().take(60),
                     "actorName" to actorName(),
@@ -183,8 +185,8 @@ class ReturnablesComodatoRepository(
                         "entryDate" to today,
                         "entryType" to "INGRESO",
                         "category" to "DEPOSITO_ENVASES",
-                        "concept" to "Cobro garantía $cleanSku x$quantity — ${client.name}",
-                        "documentRef" to documentRef.ifBlank { cleanSku },
+                        "concept" to "Cobro garantía $cleanSku x$quantity — ${client.name}".take(200),
+                        "documentRef" to documentRef.trim().ifBlank { cleanSku }.take(60),
                         "paymentMethod" to "GARANTIA_ENVASE",
                         "amountUsd" to totalDeposit,
                         "bcvRate" to bcvRate.coerceAtLeast(1.0),

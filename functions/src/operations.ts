@@ -14,6 +14,12 @@ const ALLOWED_DOC_TYPES: Record<string, string> = {
   MARKET_RFQ: "RFQ",
   MARKET_ORDER: "ORD",
   TRANSPORT_TRIP: "TRP",
+  WAREHOUSE_TRANSFER: "TRS",
+  PRODUCTION_ORDER: "OP",
+  SALES_ORDER: "PED",
+  DISPATCH_LOAD: "CARGA",
+  POS_SHIFT: "CAJA",
+  POS_ORDER: "TK",
 };
 
 /**
@@ -209,6 +215,22 @@ export const deleteUserAccountData = onCall(
     const db = getDb();
     let purgedDocs = 0;
 
+    // 0. Guard: prevent orphaning multi-member workspaces owned by this user
+    const wsSnap = await db
+      .collection("workspaces")
+      .where("memberUids", "array-contains", uid)
+      .get();
+    for (const wsDoc of wsSnap.docs) {
+      const ownerUid = String(wsDoc.get("ownerUid") ?? "");
+      const members = (wsDoc.get("memberUids") ?? []) as string[];
+      if (ownerUid === uid && members.length > 1) {
+        throw new HttpsError(
+          "failed-precondition",
+          `Eres propietario del espacio "${String(wsDoc.get("name") ?? wsDoc.id)}" con ${members.length} miembros activos. Remueve a los demás miembros o elimina el espacio antes de borrar tu cuenta.`
+        );
+      }
+    }
+
     // 1. Delete all personal subcollections under /users/{uid}
     const userDocRef = db.collection("users").doc(uid);
     const subcollections = await userDocRef.listCollections();
@@ -218,10 +240,6 @@ export const deleteUserAccountData = onCall(
     await userDocRef.delete().catch(() => undefined);
 
     // 2. Remove user from shared workspaces (delete single-member owned workspaces)
-    const wsSnap = await db
-      .collection("workspaces")
-      .where("memberUids", "array-contains", uid)
-      .get();
     for (const wsDoc of wsSnap.docs) {
       const ownerUid = String(wsDoc.get("ownerUid") ?? "");
       const members = (wsDoc.get("memberUids") ?? []) as string[];
@@ -240,10 +258,15 @@ export const deleteUserAccountData = onCall(
           [`memberEmails.${uid}`]: FieldValue.delete(),
           updatedAt: FieldValue.serverTimestamp(),
         });
+        await wsDoc.ref
+          .collection("member_credentials")
+          .doc(uid)
+          .delete()
+          .catch(() => undefined);
       }
     }
 
-    // 3. Deactivate/purge user's Kálpe Market vendor profiles and listings
+    // 3. Deactivate/purge user's Kálpe Market vendor profiles, listings, and connections
     const vendorsSnap = await db
       .collection("market_vendors")
       .where("ownerUid", "==", uid)
@@ -263,16 +286,31 @@ export const deleteUserAccountData = onCall(
       purgedDocs += 1;
     }
 
-    // 4. Delete pending join_requests authored by this user
-    const joinSnap = await db
-      .collection("join_requests")
-      .where("applicantUid", "==", uid)
+    const connSnap = await db
+      .collection("market_connections")
+      .where("vendorOwnerUid", "==", uid)
       .get();
-    if (!joinSnap.empty) {
-      const batch = db.batch();
-      joinSnap.docs.forEach((doc) => batch.delete(doc.ref));
-      await batch.commit();
-      purgedDocs += joinSnap.size;
+    if (!connSnap.empty) {
+      for (let i = 0; i < connSnap.docs.length; i += 400) {
+        const batch = db.batch();
+        connSnap.docs.slice(i, i + 400).forEach((c) => batch.delete(c.ref));
+        await batch.commit();
+        purgedDocs += Math.min(400, connSnap.docs.length - i);
+      }
+    }
+
+    // 4. Delete pending access & legacy join requests authored by this user
+    for (const colName of ["workspace_access_requests", "join_requests"]) {
+      const reqSnap = await db
+        .collection(colName)
+        .where("applicantUid", "==", uid)
+        .get();
+      if (!reqSnap.empty) {
+        const batch = db.batch();
+        reqSnap.docs.forEach((doc) => batch.delete(doc.ref));
+        await batch.commit();
+        purgedDocs += reqSnap.size;
+      }
     }
 
     // 5. Delete personal Firebase Storage media under users/{uid}/

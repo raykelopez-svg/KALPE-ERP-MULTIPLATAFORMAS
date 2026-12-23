@@ -8,6 +8,7 @@ export type KalpeSystemModuleCode =
   | 'MANUFACTURA_QA'
   | 'DISTRIBUCION_DSD'
   | 'ENVASES_COMODATO'
+  | 'POS_HORECA'
   | 'KALPE_MARKET';
 
 export type IndustryProfileCode =
@@ -15,6 +16,7 @@ export type IndustryProfileCode =
   | 'MANUFACTURA_QUIMICA'
   | 'ALIMENTOS_BEBIDAS'
   | 'DISTRIBUIDORA_DSD'
+  | 'COMERCIO_HORECA'
   | 'MULTIGIRO';
 
 export const SYSTEM_MODULE_CATALOG: Array<{
@@ -56,6 +58,11 @@ export const SYSTEM_MODULE_CATALOG: Array<{
     code: 'ENVASES_COMODATO',
     label: 'Envases Retornables y Comodatos',
     description: 'Kardex de envases por cliente y equipos entregados en comodato',
+  },
+  {
+    code: 'POS_HORECA',
+    label: 'POS Mostrador HoReCa / Bimoneda',
+    description: 'Caja rápida bimoneda USD/Bs, mesas/KDS, recetas BOM y Cierre Z',
   },
   {
     code: 'KALPE_MARKET',
@@ -115,9 +122,22 @@ export const INDUSTRY_PROFILES: Array<{
     ],
   },
   {
+    code: 'COMERCIO_HORECA',
+    label: 'Comercio y HoReCa',
+    summary: 'Panaderías, cafeterías, licorerías, bodegones y restaurantes: POS bimoneda, mesas/KDS y Cierre Z.',
+    defaultModules: [
+      'CORE_ERP',
+      'POS_HORECA',
+      'MULTIALMACEN_FEFO',
+      'MANUFACTURA_QA',
+      'ENVASES_COMODATO',
+      'KALPE_MARKET',
+    ],
+  },
+  {
     code: 'MULTIGIRO',
     label: 'Multigiro Integral',
-    summary: 'Todos los módulos operativos activos simultáneamente (Servicios + Planta + DSD).',
+    summary: 'Todos los módulos operativos activos simultáneamente (Servicios + Planta + DSD + POS).',
     defaultModules: SYSTEM_MODULE_CATALOG.map((m) => m.code),
   },
 ];
@@ -166,6 +186,8 @@ export function isModuleEnabledByIndustryProfile(
       return enabledModules.has('DISTRIBUCION_DSD');
     case 'returnables_assets':
       return enabledModules.has('ENVASES_COMODATO');
+    case 'pos_horeca':
+      return enabledModules.has('POS_HORECA');
     default:
       return true;
   }

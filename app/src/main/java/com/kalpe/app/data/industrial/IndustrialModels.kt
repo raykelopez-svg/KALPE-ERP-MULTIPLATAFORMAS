@@ -22,6 +22,7 @@ enum class KalpeSystemModule(val code: String, val label: String, val descriptio
     MANUFACTURA_QA("MANUFACTURA_QA", "Manufactura BOM y Calidad QA", "Fórmulas, Órdenes de Producción, costeo real, QA y Recall por lote"),
     DISTRIBUCION_DSD("DISTRIBUCION_DSD", "Distribución y Preventa DSD", "Listas de precios, preventa por ruta, cargas de camión y liquidación"),
     ENVASES_COMODATO("ENVASES_COMODATO", "Envases Retornables y Comodatos", "Kardex de envases por cliente y equipos entregados en comodato"),
+    POS_HORECA("POS_HORECA", "POS Mostrador HoReCa / Bimoneda", "Caja rápida bimoneda USD/Bs, mesas/KDS, recetas BOM y Cierre Z"),
     KALPE_MARKET("KALPE_MARKET", "Kálpe Market B2B", "Portal de proveedor y compras mayoristas B2B");
 
     companion object {
@@ -91,10 +92,23 @@ enum class IndustryProfile(
             KalpeSystemModule.KALPE_MARKET.code
         )
     ),
+    COMERCIO_HORECA(
+        code = "COMERCIO_HORECA",
+        label = "Comercio y HoReCa",
+        summary = "Panaderías, cafeterías, licorerías, bodegones y restaurantes: POS bimoneda, mesas/KDS y Cierre Z.",
+        defaultModules = listOf(
+            KalpeSystemModule.CORE_ERP.code,
+            KalpeSystemModule.POS_HORECA.code,
+            KalpeSystemModule.MULTIALMACEN_FEFO.code,
+            KalpeSystemModule.MANUFACTURA_QA.code,
+            KalpeSystemModule.ENVASES_COMODATO.code,
+            KalpeSystemModule.KALPE_MARKET.code
+        )
+    ),
     MULTIGIRO(
         code = "MULTIGIRO",
         label = "Multigiro Integral",
-        summary = "Todos los módulos operativos activos simultáneamente (Servicios + Planta + DSD).",
+        summary = "Todos los módulos operativos activos simultáneamente (Servicios + Planta + DSD + POS).",
         defaultModules = KalpeSystemModule.entries.map { it.code }
     );
 
@@ -131,6 +145,7 @@ object IndustryProfileResolver {
             "MANUFACTURING" -> KalpeSystemModule.MANUFACTURA_QA.code in enabledModules
             "DISTRIBUTION_DSD" -> KalpeSystemModule.DISTRIBUCION_DSD.code in enabledModules
             "RETURNABLES_ASSETS" -> KalpeSystemModule.ENVASES_COMODATO.code in enabledModules
+            "POS_HORECA" -> KalpeSystemModule.POS_HORECA.code in enabledModules
             else -> true
         }
 }

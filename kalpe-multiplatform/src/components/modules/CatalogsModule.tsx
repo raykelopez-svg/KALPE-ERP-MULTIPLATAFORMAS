@@ -105,6 +105,7 @@ import {
   resolveEnabledModules,
   type IndustryProfileCode,
 } from '../../types/industrial';
+import { POS_BUSINESS_SUBTYPES, type PosBusinessSubtype } from '../../types/pos';
 import { uploadIndustrialPdf } from '../../services/industrialService';
 
 interface Props {
@@ -351,6 +352,11 @@ export const CatalogsModule: React.FC<Props> = ({
   const [cEnabledModules, setCEnabledModules] = useState<string[]>(
     INDUSTRY_PROFILES[0].defaultModules
   );
+  const [cPosSubtype, setCPosSubtype] = useState<PosBusinessSubtype>('COMERCIO_RAPIDO');
+  const [cPosTablesKds, setCPosTablesKds] = useState(false);
+  const [cPosAutoBom, setCPosAutoBom] = useState(false);
+  const [cPosNegStock, setCPosNegStock] = useState(false);
+  const [cPosPaperMm, setCPosPaperMm] = useState<58 | 80>(80);
 
   // Client form (full APK fields)
   const [clName, setClName] = useState('');
@@ -969,6 +975,13 @@ export const CatalogsModule: React.FC<Props> = ({
     const prof = resolveEffectiveProfileCode(c, snapshot.workspace);
     setCIndustryProfile(prof);
     setCEnabledModules(Array.from(resolveEnabledModules(c, snapshot.workspace)));
+    const rawSub = (c?.posBusinessSubtype || 'COMERCIO_RAPIDO').toUpperCase() as PosBusinessSubtype;
+    const matchedSub = POS_BUSINESS_SUBTYPES.find((s) => s.code === rawSub)?.code || 'COMERCIO_RAPIDO';
+    setCPosSubtype(matchedSub);
+    setCPosTablesKds(Boolean(c?.posEnableTablesAndKds));
+    setCPosAutoBom(Boolean(c?.posAutoDeductBom));
+    setCPosNegStock(Boolean(c?.posAllowNegativeStockOverride));
+    setCPosPaperMm(c?.posThermalPaperWidthMm === 58 ? 58 : 80);
     setCmpModal(true);
   };
 
@@ -1022,6 +1035,10 @@ export const CatalogsModule: React.FC<Props> = ({
     if (!wsId) return;
     setBusy(true);
     try {
+      const isPosRelevant =
+        cIndustryProfile === 'COMERCIO_HORECA' ||
+        cEnabledModules.includes('POS_HORECA') ||
+        Boolean(editCmp?.posBusinessSubtype);
       const payload = {
         name: cName,
         shortName: cShort.toUpperCase(),
@@ -1041,6 +1058,15 @@ export const CatalogsModule: React.FC<Props> = ({
         pdfFooterNote: cFooter,
         industryProfile: cIndustryProfile,
         enabledModules: cEnabledModules,
+        ...(isPosRelevant
+          ? {
+              posBusinessSubtype: cPosSubtype,
+              posEnableTablesAndKds: cPosTablesKds,
+              posAutoDeductBom: cPosAutoBom,
+              posAllowNegativeStockOverride: cPosNegStock,
+              posThermalPaperWidthMm: cPosPaperMm,
+            }
+          : {}),
       };
       if (editCmp) {
         await updateCompany(db, wsId, user, role, editCmp.id, payload);
@@ -2303,12 +2329,91 @@ export const CatalogsModule: React.FC<Props> = ({
                   setCIndustryProfile(code);
                   const found = INDUSTRY_PROFILES.find((p) => p.code === code);
                   if (found) setCEnabledModules([...found.defaultModules]);
+                  if (code === 'COMERCIO_HORECA' && !editCmp?.posBusinessSubtype) {
+                    const preset = POS_BUSINESS_SUBTYPES.find((s) => s.code === 'CAFETERIA_RESTAURANTE')!;
+                    setCPosSubtype(preset.code);
+                    setCEnabledModules([...preset.defaultModules]);
+                    setCPosTablesKds(preset.enableTablesAndKds);
+                    setCPosAutoBom(preset.autoDeductBom);
+                  }
                 }}
                 className={inputCls}
               >
                 {INDUSTRY_PROFILES.map((p) => <option key={p.code} value={p.code}>{p.label}</option>)}
               </select>
             </Field>
+            {(cIndustryProfile === 'COMERCIO_HORECA' || cEnabledModules.includes('POS_HORECA')) && (
+              <div className="rounded-xl border border-kalpe-primary/30 bg-kalpe-primary-soft/15 p-3 space-y-2.5 text-xs">
+                <div className="font-bold text-kalpe-ink">Sub-Preset Rápido HoReCa y POS</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {POS_BUSINESS_SUBTYPES.map((sub) => (
+                    <button
+                      key={sub.code}
+                      type="button"
+                      onClick={() => {
+                        setCPosSubtype(sub.code);
+                        setCEnabledModules([...sub.defaultModules]);
+                        setCPosTablesKds(sub.enableTablesAndKds);
+                        setCPosAutoBom(sub.autoDeductBom);
+                      }}
+                      className={`rounded-full border px-2.5 py-1 text-[10px] font-bold transition ${
+                        cPosSubtype === sub.code
+                          ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk'
+                          : 'border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted hover:border-kalpe-primary'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-kalpe-inkMuted">
+                  {POS_BUSINESS_SUBTYPES.find((s) => s.code === cPosSubtype)?.summary}
+                </p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cPosTablesKds}
+                      onChange={(e) => setCPosTablesKds(e.target.checked)}
+                    />
+                    <span>Mesas y Comandas KDS</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cPosAutoBom}
+                      onChange={(e) => setCPosAutoBom(e.target.checked)}
+                    />
+                    <span>Descontar recetas BOM en POS</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cPosNegStock}
+                      onChange={(e) => setCPosNegStock(e.target.checked)}
+                    />
+                    <span>Permitir venta stock negativo</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span className="text-kalpe-inkMuted">Papel térmico:</span>
+                    {([58, 80] as const).map((mm) => (
+                      <button
+                        key={mm}
+                        type="button"
+                        onClick={() => setCPosPaperMm(mm)}
+                        className={`rounded-lg px-2.5 py-1 text-[10px] font-bold border ${
+                          cPosPaperMm === mm
+                            ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk'
+                            : 'border-kalpe-border bg-kalpe-surface text-kalpe-inkMuted'
+                        }`}
+                      >
+                        {mm} mm
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap gap-1.5">
               {SYSTEM_MODULE_CATALOG.map((mod) => {
                 const active = cEnabledModules.includes(mod.code);

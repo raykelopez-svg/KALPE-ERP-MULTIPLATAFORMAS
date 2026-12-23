@@ -7,6 +7,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import com.kalpe.app.data.firebase.KalpeCloudFunctionsClient
 import com.kalpe.app.data.model.KardexMovement
 import com.kalpe.app.data.model.Product
 import com.kalpe.app.data.repository.WorkspaceSession
@@ -58,6 +59,11 @@ class ManufacturingRepository(
 
     private fun todayIso(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private fun fallbackCode(prefix: String, today: String): String {
+        val tail = (System.currentTimeMillis() % 1_000_000L).toString().padStart(6, '0')
+        return "$prefix-${today.take(4)}-$tail"
+    }
 
     private inline fun <reified T> observeWorkspaceCollection(
         collectionName: String,
@@ -171,10 +177,15 @@ class ManufacturingRepository(
         val uid = requireUid()
         val root = requireWorkspaceRoot()
         require(plannedQty > 0.0) { "Cantidad planificada debe ser mayor a cero." }
-        val cleanBatch = batchCode.trim().uppercase(Locale.ROOT).take(80)
+        val cleanBatch = batchCode.trim().uppercase(Locale.ROOT).take(64)
         require(cleanBatch.isNotEmpty()) { "Código de lote de salida requerido." }
         val today = todayIso()
-        val orderCode = "OP-${today.take(4)}-${(existingOrdersCount + 1).toString().padStart(4, '0')}"
+        val wsId = workspaceSession.activeWorkspaceId.value?.trim()
+        val orderCode = KalpeCloudFunctionsClient
+            .getNextAtomicCorrelative(wsId, "PRODUCTION_ORDER", "OP")
+            .getOrNull()
+            ?.take(40)
+            ?: fallbackCode("OP", today)
         val ratio = if (bom.outputQty > 0.0) plannedQty / bom.outputQty else 1.0
         val theoreticalTotal = BomCostEngine.calculateTheoreticalBatchCost(bom, productsById) * ratio
 
@@ -270,6 +281,9 @@ class ManufacturingRepository(
                 "ivaUsd" to iva,
                 "withholdingUsd" to 0.0,
                 "totalUsd" to (sub + iva),
+                "aiRecommendation" to "",
+                "aiRecommendedSupplier" to "",
+                "aiDecisionScore" to 0,
                 "approverNotes" to "",
                 "createdAt" to ts,
                 "updatedAt" to ts
@@ -344,6 +358,15 @@ class ManufacturingRepository(
             for (c in consumed) {
                 if (!batchStock.containsKey(c.batchId)) {
                     val bSnap = tx.get(batchesCol.document(c.batchId))
+                    check(bSnap.exists()) { "El lote ${c.batchCode} ya no existe." }
+                    val qa = bSnap.getString("qaStatus").orEmpty()
+                    check(qa == BatchQaStatus.APROBADO.code) {
+                        "Bloqueo QA: El lote ${c.batchCode} está en estado ${qa.ifBlank { "NO APROBADO" }}."
+                    }
+                    val exp = bSnap.getString("expirationDate").orEmpty().trim()
+                    check(exp.isBlank() || exp >= today) {
+                        "El lote ${c.batchCode} venció el $exp."
+                    }
                     batchStock[c.batchId] = (bSnap.getDouble("availableQty") ?: 0.0)
                 }
                 if (!prodStock.containsKey(c.ingredientProductId)) {
@@ -386,7 +409,7 @@ class ManufacturingRepository(
                         "unitCostUsd" to c.unitCostUsd,
                         "resultingStock" to nextP,
                         "warehouseId" to c.warehouseId,
-                        "batchCode" to c.batchCode.take(80),
+                        "batchCode" to c.batchCode.take(64),
                         "notes" to "Consumo OP ${order.orderCode} -> ${order.outputSku}".take(240),
                         "actorName" to actor,
                         "createdAt" to ts
@@ -439,7 +462,7 @@ class ManufacturingRepository(
             overheadCostUsd = overheadCostUsd,
             actualYieldQty = actualProducedQty
         )
-        val outBatchCode = order.batchCode.ifBlank { "LOT-${order.orderCode}" }.trim().uppercase(Locale.ROOT)
+        val outBatchCode = order.batchCode.ifBlank { "LOT-${order.orderCode}" }.trim().uppercase(Locale.ROOT).take(64)
         val opRef = root.collection("production_orders").document(order.id)
         val prodRef = root.collection("products").document(order.outputProductId)
         val outBatchRef = root.collection("inventory_batches").document()
@@ -448,6 +471,10 @@ class ManufacturingRepository(
         val actor = actorName()
 
         db.runTransaction { tx ->
+            val opSnap = tx.get(opRef)
+            check(opSnap.getString("status") == ProductionOrderStatus.EN_PROCESO.code) {
+                "La orden de producción ya fue cerrada o no está EN_PROCESO."
+            }
             val pSnap = tx.get(prodRef)
             val curStock = pSnap.getDouble("currentStock") ?: 0.0
             val curAvg = pSnap.getDouble("averageCostUsd") ?: 0.0
@@ -463,7 +490,7 @@ class ManufacturingRepository(
                     "productName" to order.outputName,
                     "warehouseId" to order.targetWarehouseId,
                     "warehouseName" to targetWarehouseName.ifBlank { "Producto Terminado" }.take(100),
-                    "batchCode" to outBatchCode.take(80),
+                    "batchCode" to outBatchCode,
                     "supplierBatchCode" to "",
                     "sourceType" to BatchSourceType.PRODUCCION.code,
                     "sourceDocRef" to order.orderCode.take(60),
@@ -507,7 +534,7 @@ class ManufacturingRepository(
                         "unitCostUsd" to actualUnitCost,
                         "resultingStock" to nextStock,
                         "warehouseId" to order.targetWarehouseId,
-                        "batchCode" to outBatchCode.take(80),
+                        "batchCode" to outBatchCode,
                         "notes" to "Ingreso producto terminado OP ${order.orderCode}".take(240),
                         "actorName" to actor,
                         "createdAt" to ts
@@ -526,7 +553,7 @@ class ManufacturingRepository(
                     "overheadCostUsd" to overheadCostUsd.coerceAtLeast(0.0),
                     "actualUnitCostUsd" to actualUnitCost,
                     "outputBatchId" to outBatchRef.id,
-                    "batchCode" to outBatchCode.take(80),
+                    "batchCode" to outBatchCode,
                     "completedAt" to today,
                     "updatedAt" to ts
                 )
@@ -556,6 +583,8 @@ class ManufacturingRepository(
         val prodRef = root.collection("products").document(batch.productId)
         val qaRef = root.collection("qa_inspections").document()
         val kdxRef = root.collection("kardex").document()
+        val linkedOpRef = linkedOrder?.let { root.collection("production_orders").document(it.id) }
+        val cleanBatchCode = batch.batchCode.trim().uppercase(Locale.ROOT).take(64)
         val ts = FieldValue.serverTimestamp()
         val actor = actorName()
 
@@ -566,6 +595,10 @@ class ManufacturingRepository(
             val pSnap = tx.get(prodRef)
             val curStock = pSnap.getDouble("currentStock") ?: 0.0
             val curAvg = pSnap.getDouble("averageCostUsd") ?: 0.0
+            val linkedOpSnap = linkedOpRef?.let { tx.get(it) }
+            val resolvedUnitCost = (bSnap.getDouble("unitCostUsd") ?: batch.unitCostUsd).let {
+                if (it > 0.0) it else curAvg
+            }
 
             val nextBatchQa = when (decision) {
                 QaDecision.APROBADO -> BatchQaStatus.APROBADO.code
@@ -583,7 +616,7 @@ class ManufacturingRepository(
 
             if (decision == QaDecision.APROBADO && prevQa != BatchQaStatus.APROBADO.code && avail > 0.0) {
                 val nextStock = curStock + avail
-                val unitCost = if (batch.unitCostUsd > 0.0) batch.unitCostUsd else curAvg
+                val unitCost = resolvedUnitCost
                 val nextAvg = ProductionCostEngine.calculateWeightedAverageCost(curStock, curAvg, avail, unitCost)
                 tx.update(prodRef, mapOf("currentStock" to nextStock, "averageCostUsd" to nextAvg, "updatedAt" to ts))
                 tx.set(
@@ -600,8 +633,8 @@ class ManufacturingRepository(
                         "unitCostUsd" to unitCost,
                         "resultingStock" to nextStock,
                         "warehouseId" to batch.warehouseId,
-                        "batchCode" to batch.batchCode.take(80),
-                        "notes" to "Liberación QA $cleanCode lote ${batch.batchCode}".take(240),
+                        "batchCode" to cleanBatchCode,
+                        "notes" to "Liberación QA $cleanCode lote $cleanBatchCode".take(240),
                         "actorName" to actor,
                         "createdAt" to ts
                     )
@@ -622,10 +655,10 @@ class ManufacturingRepository(
                         "movementType" to "MERMA_CUARENTENA",
                         "documentRef" to cleanCode.take(60),
                         "quantity" to avail,
-                        "unitCostUsd" to batch.unitCostUsd,
+                        "unitCostUsd" to resolvedUnitCost,
                         "resultingStock" to nextStock,
                         "warehouseId" to batch.warehouseId,
-                        "batchCode" to batch.batchCode.take(80),
+                        "batchCode" to cleanBatchCode,
                         "notes" to "Rechazo QA $cleanCode: ${notes.trim()}".take(240),
                         "actorName" to actor,
                         "createdAt" to ts
@@ -633,14 +666,16 @@ class ManufacturingRepository(
                 )
             }
 
-            if (linkedOrder != null && linkedOrder.statusEnum() == ProductionOrderStatus.EN_CUARENTENA_QA) {
+            if (linkedOpRef != null && linkedOpSnap?.exists() == true &&
+                linkedOpSnap.getString("status") == ProductionOrderStatus.EN_CUARENTENA_QA.code
+            ) {
                 val nextOpStatus = when (decision) {
                     QaDecision.APROBADO -> ProductionOrderStatus.COMPLETADA.code
                     QaDecision.RECHAZADO -> ProductionOrderStatus.CANCELADA.code
                     QaDecision.RETENIDO -> ProductionOrderStatus.EN_CUARENTENA_QA.code
                 }
                 tx.update(
-                    root.collection("production_orders").document(linkedOrder.id),
+                    linkedOpRef,
                     mapOf("status" to nextOpStatus, "updatedAt" to ts)
                 )
             }
@@ -652,7 +687,7 @@ class ManufacturingRepository(
                     "companyId" to batch.companyId,
                     "inspectionCode" to cleanCode,
                     "batchId" to batch.id,
-                    "batchCode" to batch.batchCode.take(80),
+                    "batchCode" to cleanBatchCode,
                     "productId" to batch.productId,
                     "productSku" to batch.productSku,
                     "productName" to batch.productName,

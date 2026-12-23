@@ -190,4 +190,17 @@ class KalpeRobolectricCujTest {
         shadowApp.grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION)
         assertTrue(DeviceLocationHelper.hasLocationPermission(app))
     }
+
+    @Test
+    fun `fcm auto init stays disabled and iid is bypassed on emulator or quota backoff`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val sdkPrefs = app.getSharedPreferences("com.google.firebase.messaging", Context.MODE_PRIVATE)
+        sdkPrefs.edit().putBoolean("auto_init", true).commit()
+
+        assertTrue(FcmTokenManager.isLikelyAndroidEmulator())
+        assertTrue(FcmTokenManager.shouldBypassFirebaseInstanceId(app))
+
+        FcmTokenManager.sanitizeMessagingAutoInit(app)
+        assertFalse(sdkPrefs.getBoolean("auto_init", true))
+    }
 }

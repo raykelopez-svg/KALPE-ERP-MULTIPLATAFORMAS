@@ -11,7 +11,13 @@ export type AtomicCorrelativeDocType =
   | 'CLIENT_INVOICE'
   | 'MARKET_RFQ'
   | 'MARKET_ORDER'
-  | 'TRANSPORT_TRIP';
+  | 'TRANSPORT_TRIP'
+  | 'WAREHOUSE_TRANSFER'
+  | 'PRODUCTION_ORDER'
+  | 'SALES_ORDER'
+  | 'DISPATCH_LOAD'
+  | 'POS_SHIFT'
+  | 'POS_ORDER';
 
 export interface PlatformOverviewVendor {
   id: string;
@@ -133,8 +139,79 @@ export async function deleteUserAccountDataCloud(
   return res.data;
 }
 
+const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
 /**
- * Uploads image or PDF (<= 5 MB) to Firebase Storage matching `storage.rules`:
+ * Validates allowed image MIME (rejecting SVG/HTML/arbitrary binaries) and resizes/compresses
+ * images > 1600px or above maxBytes via HTML5 Canvas before Storage upload.
+ */
+export async function prepareUploadImage(
+  file: File,
+  maxBytes: number = 5 * 1024 * 1024
+): Promise<{ blob: Blob; contentType: string }> {
+  const mime = (file.type || '').toLowerCase();
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(mime)) {
+    throw new Error('Formato de imagen no permitido. Usa JPG, PNG o WebP (SVG bloqueado por seguridad).');
+  }
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    if (file.size > maxBytes) {
+      throw new Error(`La imagen supera el límite permitido (${Math.round(maxBytes / (1024 * 1024))} MB).`);
+    }
+    return { blob: file, contentType: mime };
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('No se pudo procesar la imagen seleccionada.'));
+      el.src = objectUrl;
+    });
+
+    const maxDim = 1600;
+    const needsResize = img.width > maxDim || img.height > maxDim;
+    if (!needsResize && file.size <= maxBytes) {
+      return { blob: file, contentType: mime };
+    }
+
+    const scale = needsResize ? Math.min(maxDim / img.width, maxDim / img.height) : 1;
+    const targetW = Math.max(1, Math.round(img.width * scale));
+    const targetH = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      if (file.size > maxBytes) {
+        throw new Error(`La imagen supera el límite permitido (${Math.round(maxBytes / (1024 * 1024))} MB).`);
+      }
+      return { blob: file, contentType: mime };
+    }
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    const outType = mime === 'image/webp' ? 'image/webp' : 'image/jpeg';
+    const encode = (quality: number) =>
+      new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, outType, quality));
+
+    let outBlob = await encode(0.84);
+    if (outBlob && outBlob.size > maxBytes) {
+      outBlob = await encode(0.68);
+    }
+    if (!outBlob) {
+      throw new Error('Error al comprimir la imagen.');
+    }
+    if (outBlob.size > maxBytes) {
+      throw new Error(`La imagen comprimida aún supera el límite de ${Math.round(maxBytes / (1024 * 1024))} MB.`);
+    }
+    return { blob: outBlob, contentType: outType };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+/**
+ * Uploads image (JPEG/PNG/WebP, auto-resized <= 1600px) or PDF (<= 5 MB) to Firebase Storage matching `storage.rules`:
  * - Workspace media: `workspaces/{workspaceId}/{folder}/{ts}_{name}`
  * - Personal media: `users/{uid}/{folder}/{ts}_{name}`
  * - Market media: `market/{vendorId}/{folder}/{ts}_{name}` (<= 3 MB, images only)
@@ -148,11 +225,26 @@ export async function uploadKalpeMediaToStorage(params: {
   const fb = getKalpeFirebase();
   if (!fb) throw new Error('Firebase Storage no disponible.');
   const maxBytes = params.scope === 'market' ? 3 * 1024 * 1024 : 5 * 1024 * 1024;
-  if (params.file.size > maxBytes) {
-    throw new Error(
-      `El archivo supera el límite permitido (${params.scope === 'market' ? '3 MB' : '5 MB'}).`
-    );
+  const mime = (params.file.type || '').toLowerCase();
+  const isPdf = mime === 'application/pdf' || (!mime && params.file.name.toLowerCase().endsWith('.pdf'));
+
+  let uploadBody: Blob = params.file;
+  let contentType = mime;
+
+  if (isPdf) {
+    if (params.scope === 'market') {
+      throw new Error('Las imágenes de Kálpe Market solo aceptan JPG, PNG o WebP.');
+    }
+    if (params.file.size > maxBytes) {
+      throw new Error('El PDF supera el límite permitido (5 MB).');
+    }
+    contentType = 'application/pdf';
+  } else {
+    const prepared = await prepareUploadImage(params.file, maxBytes);
+    uploadBody = prepared.blob;
+    contentType = prepared.contentType;
   }
+
   const safeName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 60);
   const prefix =
     params.scope === 'workspace'
@@ -162,9 +254,7 @@ export async function uploadKalpeMediaToStorage(params: {
         : `users/${params.scopeId}`;
   const path = `${prefix}/${params.folder}/${Date.now()}_${safeName}`;
   const storageRef = ref(fb.storage, path);
-  await uploadBytes(storageRef, params.file, {
-    contentType: params.file.type || 'application/octet-stream',
-  });
+  await uploadBytes(storageRef, uploadBody, { contentType });
   return getDownloadURL(storageRef);
 }
 

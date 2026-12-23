@@ -230,7 +230,7 @@ class TeamWorkspaceRepository private constructor(
                 "updatedAt" to now
             )
             val cleanProfile = industryProfile?.trim()?.takeIf {
-                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "MULTIGIRO")
+                it in setOf("SERVICIOS_MANTENIMIENTO", "MANUFACTURA_QUIMICA", "ALIMENTOS_BEBIDAS", "DISTRIBUIDORA_DSD", "COMERCIO_HORECA", "MULTIGIRO")
             }
             if (cleanProfile != null) payload["industryProfile"] = cleanProfile
             val cleanMods = enabledModules?.map { it.trim() }?.filter { it.isNotBlank() }?.take(20)

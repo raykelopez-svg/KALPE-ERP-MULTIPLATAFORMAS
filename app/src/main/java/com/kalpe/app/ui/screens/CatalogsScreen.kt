@@ -138,9 +138,9 @@ fun CatalogsScreen(
     onSaveClient: (String?, String, ClientStructureInput) -> Unit,
     onSaveSupplierPrice: (String?, String, String, Supplier, Double, Boolean, String, String) -> Unit,
     onDeleteSupplierPrice: (String) -> Unit,
-    onCreateCompany: (String, String, String, String, String, Boolean, Int, String, String, String, String, String, String, String, String, String?, List<String>?) -> Unit,
-    onUpdateCompany: (String, String, String, String, String, String, Boolean, Int, String, String, String, String?, String?, String?, String?, String?, String?, List<String>?) -> Unit =
-        { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onCreateCompany: (String, String, String, String, String, Boolean, Int, String, String, String, String, String, String, String, String, String?, List<String>?, String?, Boolean?, Boolean?, Boolean?, Int?) -> Unit,
+    onUpdateCompany: (String, String, String, String, String, String, Boolean, Int, String, String, String, String?, String?, String?, String?, String?, String?, List<String>?, String?, Boolean?, Boolean?, Boolean?, Int?) -> Unit =
+        { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onUploadProductMsdsPdf: (suspend (android.net.Uri) -> Result<String>)? = null,
     onSelectCompany: (String) -> Unit,
     activeCompanyInviteCode: String? = null,
@@ -1036,12 +1036,12 @@ fun CatalogsScreen(
                 showCompanyDialog = false
                 editingCompany = null
             },
-            onCreate = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods ->
+            onCreate = { name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods, posSub, posKds, posBom, posNeg, posPaper ->
                 val target = editingCompany
                 if (target == null) {
-                    onCreateCompany(name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods)
+                    onCreateCompany(name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods, posSub, posKds, posBom, posNeg, posPaper)
                 } else {
-                    onUpdateCompany(target.id, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods)
+                    onUpdateCompany(target.id, name, short, rif, addr, mapsUrl, agent, pct, wh, pOc, pNe, logoB64, hNote, fNote, dIntro, mIntro, prof, mods, posSub, posKds, posBom, posNeg, posPaper)
                 }
                 showCompanyDialog = false
                 editingCompany = null

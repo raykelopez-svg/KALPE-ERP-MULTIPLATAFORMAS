@@ -9,6 +9,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { getNextAtomicCorrelativeCloud } from '../lib/cloudFunctionsService';
 import { getKalpeFirebase } from '../lib/firebase';
 import { makeSafeId, printHtmlDocument, todayIso, escapeHtml } from '../lib/formatters';
 import { stripUndefinedDeep } from '../lib/permissions';
@@ -50,6 +51,11 @@ function actorOf(user: User): string {
   return (user.displayName || user.email || 'Usuario').slice(0, 100);
 }
 
+function fallbackDocCode(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 4).toUpperCase();
+  return `${prefix}-${todayIso().slice(0, 4)}-${Date.now().toString(36).slice(-5).toUpperCase()}${rand}`;
+}
+
 // ---------- STORAGE UPLOAD (MSDS / COA PDFs) ----------
 
 export async function uploadIndustrialPdf(
@@ -61,11 +67,20 @@ export async function uploadIndustrialPdf(
 ): Promise<string> {
   const fb = getKalpeFirebase();
   if (!fb) throw new Error('Firebase no inicializado.');
+  const isPdf =
+    file.type === 'application/pdf' ||
+    (!file.type && file.name.toLowerCase().endsWith('.pdf'));
+  if (!isPdf) {
+    throw new Error('Solo se permiten documentos PDF (.pdf) para MSDS/COA.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('El documento PDF supera el límite permitido de 5 MB.');
+  }
   const cleanSlug = codeSlug.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40) || 'doc';
   const path = `workspaces/${workspaceId}/companies/${companyId}/${folder}/${cleanSlug}_${Date.now()}.pdf`;
   const storageRef = ref(fb.storage, path);
   await uploadBytes(storageRef, file, {
-    contentType: file.type || 'application/pdf',
+    contentType: 'application/pdf',
   });
   return getDownloadURL(storageRef);
 }
@@ -81,10 +96,9 @@ export async function saveWarehouseRecord(
 ): Promise<string> {
   const id = input.id?.trim() || makeSafeId('wh');
   const payload = stripUndefinedDeep({
-    userId: user.uid,
     companyId,
-    code: input.code.trim().toUpperCase().slice(0, 30),
-    name: input.name.trim().slice(0, 120),
+    code: input.code.trim().toUpperCase().slice(0, 32),
+    name: input.name.trim().slice(0, 100),
     warehouseType: input.warehouseType || 'CEDI',
     hazardCompatibility: input.hazardCompatibility || 'GENERAL',
     temperatureControl: Boolean(input.temperatureControl),
@@ -93,7 +107,7 @@ export async function saveWarehouseRecord(
     ...(typeof input.latitude === 'number' && Number.isFinite(input.latitude) ? { latitude: input.latitude } : {}),
     ...(typeof input.longitude === 'number' && Number.isFinite(input.longitude) ? { longitude: input.longitude } : {}),
     ...(input.vehicleAssetId ? { vehicleAssetId: input.vehicleAssetId.trim().slice(0, 128) } : {}),
-    address: (input.address || '').trim().slice(0, 240),
+    address: (input.address || '').trim().slice(0, 250),
     active: input.active !== false,
     updatedAt: serverTimestamp(),
   });
@@ -101,6 +115,7 @@ export async function saveWarehouseRecord(
     await updateDoc(wsDoc(db, workspaceId, 'warehouses', id), payload);
   } else {
     await setDoc(wsDoc(db, workspaceId, 'warehouses', id), {
+      userId: user.uid,
       ...payload,
       createdAt: serverTimestamp(),
     });
@@ -145,6 +160,9 @@ export async function registerInventoryBatchAtomic(
   const prodRef = wsDoc(db, workspaceId, 'products', productSnapshot.id);
   const kdxRef = wsDoc(db, workspaceId, 'kardex', kdxId);
 
+  const cleanBatchCode = input.batchCode.trim().toUpperCase().slice(0, 64);
+  const safeWarehouseName = input.warehouse.name.trim().slice(0, 100);
+
   await runTransaction(db, async (tx) => {
     const pSnap = await tx.get(prodRef);
     const curStock = Number(pSnap.data()?.currentStock ?? productSnapshot.currentStock ?? 0);
@@ -163,12 +181,12 @@ export async function registerInventoryBatchAtomic(
         userId: user.uid,
         companyId,
         productId: productSnapshot.id,
-        productSku: productSnapshot.sku,
-        productName: productSnapshot.description,
+        productSku: productSnapshot.sku.trim().slice(0, 40),
+        productName: productSnapshot.description.trim().slice(0, 160),
         warehouseId: input.warehouse.id,
-        warehouseName: input.warehouse.name,
-        batchCode: input.batchCode.trim().toUpperCase().slice(0, 80),
-        supplierBatchCode: (input.supplierBatchCode || '').trim().toUpperCase().slice(0, 80),
+        warehouseName: safeWarehouseName,
+        batchCode: cleanBatchCode,
+        supplierBatchCode: (input.supplierBatchCode || '').trim().toUpperCase().slice(0, 64),
         sourceType: input.sourceType,
         sourceDocRef: (input.sourceDocRef || '').trim().slice(0, 60),
         manufactureDate: (input.manufactureDate || '').trim().slice(0, 20),
@@ -194,28 +212,28 @@ export async function registerInventoryBatchAtomic(
         averageCostUsd: Number(nextAvg.toFixed(4)),
         updatedAt: serverTimestamp(),
       });
-    }
 
-    tx.set(
-      kdxRef,
-      stripUndefinedDeep({
-        userId: user.uid,
-        companyId,
-        productId: productSnapshot.id,
-        productSku: productSnapshot.sku,
-        productName: productSnapshot.description,
-        movementType: input.sourceType === 'COMPRA' ? 'ENTRADA_COMPRA' : 'AJUSTE_POSITIVO',
-        documentRef: (input.sourceDocRef || input.batchCode).trim().slice(0, 60),
-        quantity: isApproved ? baseQty : 0,
-        unitCostUsd: baseUnitCost > 0 ? baseUnitCost : curAvg,
-        resultingStock: nextStock,
-        warehouseId: input.warehouse.id,
-        batchCode: input.batchCode.trim().toUpperCase().slice(0, 80),
-        notes: `Alta lote ${input.batchCode} (${input.qaStatus}) en ${input.warehouse.name}`.slice(0, 240),
-        actorName: actorOf(user),
-        createdAt: serverTimestamp(),
-      })
-    );
+      tx.set(
+        kdxRef,
+        stripUndefinedDeep({
+          userId: user.uid,
+          companyId,
+          productId: productSnapshot.id,
+          productSku: productSnapshot.sku.trim().slice(0, 40),
+          productName: productSnapshot.description.trim().slice(0, 160),
+          movementType: input.sourceType === 'COMPRA' ? 'ENTRADA_COMPRA' : 'AJUSTE_POSITIVO',
+          documentRef: (input.sourceDocRef || cleanBatchCode).trim().slice(0, 60),
+          quantity: baseQty,
+          unitCostUsd: baseUnitCost > 0 ? baseUnitCost : curAvg,
+          resultingStock: nextStock,
+          warehouseId: input.warehouse.id,
+          batchCode: cleanBatchCode,
+          notes: `Alta lote ${cleanBatchCode} (${input.qaStatus}) en ${safeWarehouseName}`.slice(0, 240),
+          actorName: actorOf(user),
+          createdAt: serverTimestamp(),
+        })
+      );
+    }
   });
 
   return batchId;
@@ -245,7 +263,10 @@ export async function createWarehouseTransferAtomic(
     throw new Error('El almacén de origen y destino deben ser distintos.');
   }
   const today = todayIso();
-  const transferCode = `TR-${today.slice(0, 4)}-${String(input.existingTransfersCount + 1).padStart(4, '0')}`;
+  const correlative = await getNextAtomicCorrelativeCloud(workspaceId, 'WAREHOUSE_TRANSFER', 'TRS');
+  const transferCode = (correlative?.code || fallbackDocCode('TRS')).slice(0, 40);
+  const fromWhName = input.fromWarehouse.name.trim().slice(0, 100);
+  const toWhName = input.toWarehouse.name.trim().slice(0, 100);
   const plannedItems: WarehouseTransferItem[] = [];
 
   for (const line of input.lines) {
@@ -260,7 +281,7 @@ export async function createWarehouseTransferAtomic(
     );
     if (!alloc.fulfilled) {
       throw new Error(
-        `Stock FEFO liberado insuficiente para ${line.product.sku} en ${input.fromWarehouse.name} (faltan ${alloc.missingBaseQty.toFixed(2)} ${line.product.baseUom || line.product.uom}).`
+        `Stock FEFO liberado insuficiente para ${line.product.sku} en ${fromWhName} (faltan ${alloc.missingBaseQty.toFixed(2)} ${line.product.baseUom || line.product.uom}).`
       );
     }
     for (const slice of alloc.allocations) {
@@ -269,7 +290,7 @@ export async function createWarehouseTransferAtomic(
         productSku: line.product.sku,
         productName: line.product.description,
         batchId: slice.batch.id,
-        batchCode: slice.batch.batchCode,
+        batchCode: slice.batch.batchCode.trim().slice(0, 64),
         uom: line.product.baseUom || line.product.uom,
         quantity: slice.takeBaseQty,
         baseQuantity: slice.takeBaseQty,
@@ -287,17 +308,36 @@ export async function createWarehouseTransferAtomic(
 
   await runTransaction(db, async (tx) => {
     const batchSnaps = new Map<string, { avail: number }>();
+    const prodStocks = new Map<string, number>();
+
     for (const item of plannedItems) {
-      const bSnap = await tx.get(wsDoc(db, workspaceId, 'inventory_batches', item.batchId));
-      const avail = Number(bSnap.data()?.availableQty ?? 0);
-      if (avail + 0.0001 < item.baseQuantity) {
-        throw new Error(`El lote ${item.batchCode} ya no tiene saldo suficiente (${avail.toFixed(2)}).`);
+      if (!batchSnaps.has(item.batchId)) {
+        const bSnap = await tx.get(wsDoc(db, workspaceId, 'inventory_batches', item.batchId));
+        if (!bSnap.exists()) {
+          throw new Error(`El lote ${item.batchCode} ya no existe.`);
+        }
+        const bData = bSnap.data();
+        const qaStatus = String(bData?.qaStatus || 'APROBADO');
+        if (qaStatus !== 'APROBADO') {
+          throw new Error(`Bloqueo QA: El lote ${item.batchCode} está en estado ${qaStatus}.`);
+        }
+        const exp = String(bData?.expirationDate || '').trim();
+        if (exp && exp < today) {
+          throw new Error(`El lote ${item.batchCode} venció el ${exp}.`);
+        }
+        batchSnaps.set(item.batchId, { avail: Number(bData?.availableQty ?? 0) });
       }
-      batchSnaps.set(item.batchId, { avail });
+      if (!prodStocks.has(item.productId)) {
+        const pSnap = await tx.get(wsDoc(db, workspaceId, 'products', item.productId));
+        prodStocks.set(item.productId, Number(pSnap.data()?.currentStock ?? 0));
+      }
     }
 
     for (const item of plannedItems) {
       const cur = batchSnaps.get(item.batchId)!;
+      if (cur.avail + 0.0001 < item.baseQuantity) {
+        throw new Error(`El lote ${item.batchCode} ya no tiene saldo suficiente (${cur.avail.toFixed(2)}).`);
+      }
       const nextAvail = Math.max(0, Number((cur.avail - item.baseQuantity).toFixed(4)));
       cur.avail = nextAvail;
       tx.update(wsDoc(db, workspaceId, 'inventory_batches', item.batchId), {
@@ -310,16 +350,16 @@ export async function createWarehouseTransferAtomic(
           userId: user.uid,
           companyId,
           productId: item.productId,
-          productSku: item.productSku,
-          productName: item.productName,
+          productSku: item.productSku.trim().slice(0, 40),
+          productName: item.productName.trim().slice(0, 160),
           movementType: 'TRASLADO_SALIDA',
-          documentRef: transferCode,
+          documentRef: transferCode.slice(0, 60),
           quantity: item.baseQuantity,
           unitCostUsd: item.unitCostUsd,
-          resultingStock: nextAvail,
+          resultingStock: Math.max(0, prodStocks.get(item.productId) ?? 0),
           warehouseId: input.fromWarehouse.id,
-          batchCode: item.batchCode,
-          notes: `Salida traslado ${transferCode} hacia ${input.toWarehouse.name}`.slice(0, 240),
+          batchCode: item.batchCode.trim().slice(0, 64),
+          notes: `Salida traslado ${transferCode} hacia ${toWhName}`.slice(0, 240),
           actorName: actorOf(user),
           createdAt: serverTimestamp(),
         })
@@ -329,12 +369,13 @@ export async function createWarehouseTransferAtomic(
     tx.set(
       transferRef,
       stripUndefinedDeep({
+        userId: user.uid,
         companyId,
         transferCode,
         fromWarehouseId: input.fromWarehouse.id,
-        fromWarehouseName: input.fromWarehouse.name,
+        fromWarehouseName: fromWhName,
         toWarehouseId: input.toWarehouse.id,
-        toWarehouseName: input.toWarehouse.name,
+        toWarehouseName: toWhName,
         status: 'EN_TRANSITO',
         items: plannedItems,
         actorName: actorOf(user),
@@ -361,6 +402,7 @@ export async function completeWarehouseTransferAtomic(
   if (transfer.status !== 'EN_TRANSITO') return;
   const today = todayIso();
   const transferRef = wsDoc(db, workspaceId, 'warehouse_transfers', transfer.id);
+  const toWhRef = wsDoc(db, workspaceId, 'warehouses', transfer.toWarehouseId);
 
   await runTransaction(db, async (tx) => {
     const tSnap = await tx.get(transferRef);
@@ -368,8 +410,42 @@ export async function completeWarehouseTransferAtomic(
       throw new Error('Este traslado ya fue procesado.');
     }
 
-    for (const item of transfer.items || []) {
+    const items = transfer.items || [];
+    const toWhSnap = await tx.get(toWhRef);
+    const originSnaps = new Map<string, Record<string, unknown> | null>();
+    const prodStocks = new Map<string, number>();
+
+    for (const item of items) {
+      if (item.batchId && !originSnaps.has(item.batchId)) {
+        const bSnap = await tx.get(wsDoc(db, workspaceId, 'inventory_batches', item.batchId));
+        originSnaps.set(item.batchId, bSnap.exists() ? (bSnap.data() as Record<string, unknown>) : null);
+      }
+      if (!prodStocks.has(item.productId)) {
+        const pSnap = await tx.get(wsDoc(db, workspaceId, 'products', item.productId));
+        prodStocks.set(item.productId, Number(pSnap.data()?.currentStock ?? 0));
+      }
+    }
+
+    const destWhType = String(toWhSnap.data()?.warehouseType || '');
+    const safeToWhName = (transfer.toWarehouseName || '').trim().slice(0, 100);
+    const safeFromWhName = (transfer.fromWarehouseName || '').trim().slice(0, 100);
+    const isDestQuarantine =
+      destWhType === 'CUARENTENA' || safeToWhName.toUpperCase().includes('CUARENTENA');
+
+    for (const item of items) {
       const originBatch = allBatches.find((b) => b.id === item.batchId);
+      const originData = item.batchId ? originSnaps.get(item.batchId) : null;
+      const rawOriginQa = String(originData?.qaStatus || originBatch?.qaStatus || 'APROBADO');
+      const resolvedQa: BatchQaStatus = isDestQuarantine
+        ? 'CUARENTENA'
+        : rawOriginQa === 'CUARENTENA' || rawOriginQa === 'RECHAZADO' || rawOriginQa === 'VENCIDO'
+          ? (rawOriginQa as BatchQaStatus)
+          : 'APROBADO';
+      const rawSource = String(originData?.sourceType || originBatch?.sourceType || 'AJUSTE');
+      const resolvedSource: BatchSourceType =
+        rawSource === 'COMPRA' || rawSource === 'PRODUCCION' ? rawSource : 'AJUSTE';
+      const cleanBatchCode = item.batchCode.trim().toUpperCase().slice(0, 64);
+
       const newBatchId = makeSafeId('lot');
       tx.set(
         wsDoc(db, workspaceId, 'inventory_batches', newBatchId),
@@ -377,23 +453,23 @@ export async function completeWarehouseTransferAtomic(
           userId: user.uid,
           companyId: transfer.companyId,
           productId: item.productId,
-          productSku: item.productSku,
-          productName: item.productName,
+          productSku: item.productSku.trim().slice(0, 40),
+          productName: item.productName.trim().slice(0, 160),
           warehouseId: transfer.toWarehouseId,
-          warehouseName: transfer.toWarehouseName,
-          batchCode: item.batchCode,
-          supplierBatchCode: originBatch?.supplierBatchCode || '',
-          sourceType: 'AJUSTE',
-          sourceDocRef: transfer.transferCode,
-          manufactureDate: originBatch?.manufactureDate || '',
-          expirationDate: originBatch?.expirationDate || '',
+          warehouseName: safeToWhName,
+          batchCode: cleanBatchCode,
+          supplierBatchCode: String(originData?.supplierBatchCode || originBatch?.supplierBatchCode || '').slice(0, 64),
+          sourceType: resolvedSource,
+          sourceDocRef: transfer.transferCode.slice(0, 60),
+          manufactureDate: String(originData?.manufactureDate || originBatch?.manufactureDate || '').slice(0, 24),
+          expirationDate: String(originData?.expirationDate || originBatch?.expirationDate || '').slice(0, 24),
           initialQty: item.baseQuantity,
           availableQty: item.baseQuantity,
           reservedQty: 0,
           unitCostUsd: item.unitCostUsd,
-          qaStatus: 'APROBADO',
-          coaUrl: originBatch?.coaUrl || '',
-          notes: `Recibido de ${transfer.fromWarehouseName} (${transfer.transferCode})`.slice(0, 300),
+          qaStatus: resolvedQa,
+          coaUrl: String(originData?.coaUrl || originBatch?.coaUrl || '').slice(0, 600),
+          notes: `Recibido de ${safeFromWhName} (${transfer.transferCode})`.slice(0, 300),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
@@ -405,16 +481,16 @@ export async function completeWarehouseTransferAtomic(
           userId: user.uid,
           companyId: transfer.companyId,
           productId: item.productId,
-          productSku: item.productSku,
-          productName: item.productName,
+          productSku: item.productSku.trim().slice(0, 40),
+          productName: item.productName.trim().slice(0, 160),
           movementType: 'TRASLADO_ENTRADA',
-          documentRef: transfer.transferCode,
+          documentRef: transfer.transferCode.slice(0, 60),
           quantity: item.baseQuantity,
           unitCostUsd: item.unitCostUsd,
-          resultingStock: item.baseQuantity,
+          resultingStock: Math.max(0, prodStocks.get(item.productId) ?? 0),
           warehouseId: transfer.toWarehouseId,
-          batchCode: item.batchCode,
-          notes: `Recepción traslado ${transfer.transferCode} en ${transfer.toWarehouseName}`.slice(0, 240),
+          batchCode: cleanBatchCode,
+          notes: `Recepción traslado ${transfer.transferCode} en ${safeToWhName}`.slice(0, 240),
           actorName: actorOf(user),
           createdAt: serverTimestamp(),
         })
@@ -446,9 +522,16 @@ export async function cancelWarehouseTransferAtomic(
     }
 
     const batchReads = new Map<string, number>();
+    const prodStocks = new Map<string, number>();
     for (const item of transfer.items || []) {
-      const bSnap = await tx.get(wsDoc(db, workspaceId, 'inventory_batches', item.batchId));
-      batchReads.set(item.batchId, Number(bSnap.data()?.availableQty ?? 0));
+      if (!batchReads.has(item.batchId)) {
+        const bSnap = await tx.get(wsDoc(db, workspaceId, 'inventory_batches', item.batchId));
+        batchReads.set(item.batchId, Number(bSnap.data()?.availableQty ?? 0));
+      }
+      if (!prodStocks.has(item.productId)) {
+        const pSnap = await tx.get(wsDoc(db, workspaceId, 'products', item.productId));
+        prodStocks.set(item.productId, Number(pSnap.data()?.currentStock ?? 0));
+      }
     }
 
     for (const item of transfer.items || []) {
@@ -465,15 +548,15 @@ export async function cancelWarehouseTransferAtomic(
           userId: user.uid,
           companyId: transfer.companyId,
           productId: item.productId,
-          productSku: item.productSku,
-          productName: item.productName,
+          productSku: item.productSku.trim().slice(0, 40),
+          productName: item.productName.trim().slice(0, 160),
           movementType: 'REVERSO_ANULACION',
-          documentRef: transfer.transferCode,
+          documentRef: transfer.transferCode.slice(0, 60),
           quantity: item.baseQuantity,
           unitCostUsd: item.unitCostUsd,
-          resultingStock: restored,
+          resultingStock: Math.max(0, prodStocks.get(item.productId) ?? 0),
           warehouseId: transfer.fromWarehouseId,
-          batchCode: item.batchCode,
+          batchCode: item.batchCode.trim().slice(0, 64),
           notes: `Anulación traslado ${transfer.transferCode}`.slice(0, 240),
           actorName: actorOf(user),
           createdAt: serverTimestamp(),
@@ -499,7 +582,6 @@ export async function saveBomFormula(
 ): Promise<string> {
   const id = input.id?.trim() || makeSafeId('bom');
   const payload = stripUndefinedDeep({
-    userId: user.uid,
     companyId,
     bomCode: input.bomCode.trim().toUpperCase().slice(0, 40),
     version: Math.max(1, Math.round(Number(input.version || 1))),
@@ -521,6 +603,7 @@ export async function saveBomFormula(
     await updateDoc(wsDoc(db, workspaceId, 'bom_formulas', id), payload);
   } else {
     await setDoc(wsDoc(db, workspaceId, 'bom_formulas', id), {
+      userId: user.uid,
       ...payload,
       createdAt: serverTimestamp(),
     });
@@ -548,7 +631,8 @@ export async function createProductionOrderRecord(
 ): Promise<string> {
   const id = makeSafeId('op');
   const today = todayIso();
-  const orderCode = `OP-${today.slice(0, 4)}-${String(input.existingOrdersCount + 1).padStart(4, '0')}`;
+  const correlative = await getNextAtomicCorrelativeCloud(workspaceId, 'PRODUCTION_ORDER', 'OP');
+  const orderCode = (correlative?.code || fallbackDocCode('OP')).slice(0, 40);
   const estTotalCost =
     bom.outputQty > 0
       ? calculateBomTheoreticalCost(bom, input.productsById) * (input.plannedQty / bom.outputQty)
@@ -573,7 +657,7 @@ export async function createProductionOrderRecord(
       scrapQty: 0,
       deviationReason: '',
       outputBatchId: '',
-      batchCode: input.batchCode.trim().toUpperCase().slice(0, 80),
+      batchCode: input.batchCode.trim().toUpperCase().slice(0, 64),
       expirationDate: (input.expirationDate || '').trim().slice(0, 20),
       status: 'PLANIFICADA',
       consumedBatches: [],
@@ -635,6 +719,9 @@ export async function generateMrpShortagePurchaseRequest(
       ivaUsd: Number(ivaUsd.toFixed(2)),
       withholdingUsd: 0,
       totalUsd: Number((subtotalUsd + ivaUsd).toFixed(2)),
+      aiRecommendation: '',
+      aiRecommendedSupplier: '',
+      aiDecisionScore: 0,
       approverNotes: '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -704,7 +791,19 @@ export async function startProductionOrderAtomic(
     for (const c of consumed) {
       if (!batchStock.has(c.batchId)) {
         const bSnap = await tx.get(wsDoc(db, workspaceId, 'inventory_batches', c.batchId));
-        batchStock.set(c.batchId, Number(bSnap.data()?.availableQty ?? 0));
+        if (!bSnap.exists()) {
+          throw new Error(`El lote ${c.batchCode} ya no existe.`);
+        }
+        const bData = bSnap.data();
+        const qaStatus = String(bData?.qaStatus || '');
+        if (qaStatus !== 'APROBADO') {
+          throw new Error(`Bloqueo QA: El lote ${c.batchCode} está en estado ${qaStatus || 'NO APROBADO'}.`);
+        }
+        const exp = String(bData?.expirationDate || '').trim();
+        if (exp && exp < today) {
+          throw new Error(`El lote ${c.batchCode} venció el ${exp}.`);
+        }
+        batchStock.set(c.batchId, Number(bData?.availableQty ?? 0));
       }
       if (!prodStock.has(c.ingredientProductId)) {
         const pSnap = await tx.get(wsDoc(db, workspaceId, 'products', c.ingredientProductId));
@@ -741,12 +840,12 @@ export async function startProductionOrderAtomic(
           productSku: c.ingredientSku,
           productName: c.ingredientName,
           movementType: 'SALIDA_PRODUCCION',
-          documentRef: order.orderCode,
+          documentRef: order.orderCode.slice(0, 60),
           quantity: c.consumedBaseQty,
           unitCostUsd: c.unitCostUsd,
           resultingStock: nextP,
           warehouseId: c.warehouseId,
-          batchCode: c.batchCode,
+          batchCode: c.batchCode.trim().slice(0, 64),
           notes: `Consumo en OP ${order.orderCode} para ${order.outputSku}`.slice(0, 240),
           actorName: actorOf(user),
           createdAt: serverTimestamp(),
@@ -801,12 +900,17 @@ export async function completeProductionOrderAtomic(
     Math.max(0, input.overheadCostUsd);
   const actualUnitCost = Number((totalCost / input.actualProducedQty).toFixed(4));
   const outBatchId = makeSafeId('lot');
-  const finalBatchCode = (order.batchCode || `LOT-${order.orderCode}`).trim().toUpperCase();
+  const finalBatchCode = (order.batchCode || `LOT-${order.orderCode}`).trim().toUpperCase().slice(0, 64);
+  const safeTargetWarehouseName = (input.targetWarehouseName || 'Almacén Producto Terminado').trim().slice(0, 100);
   const opRef = wsDoc(db, workspaceId, 'production_orders', order.id);
   const prodRef = wsDoc(db, workspaceId, 'products', order.outputProductId);
   const batchRef = wsDoc(db, workspaceId, 'inventory_batches', outBatchId);
 
   await runTransaction(db, async (tx) => {
+    const opSnap = await tx.get(opRef);
+    if (opSnap.data()?.status !== 'EN_PROCESO') {
+      throw new Error('La orden de producción ya fue cerrada o no está EN_PROCESO.');
+    }
     const pSnap = await tx.get(prodRef);
     const curStock = Number(pSnap.data()?.currentStock ?? 0);
     const curAvg = Number(pSnap.data()?.averageCostUsd ?? 0);
@@ -821,11 +925,11 @@ export async function completeProductionOrderAtomic(
         productSku: order.outputSku,
         productName: order.outputName,
         warehouseId: order.targetWarehouseId,
-        warehouseName: input.targetWarehouseName || 'Almacén Producto Terminado',
+        warehouseName: safeTargetWarehouseName,
         batchCode: finalBatchCode,
         supplierBatchCode: '',
         sourceType: 'PRODUCCION',
-        sourceDocRef: order.orderCode,
+        sourceDocRef: order.orderCode.slice(0, 60),
         manufactureDate: today,
         expirationDate: (input.expirationDate || order.expirationDate || '').trim().slice(0, 20),
         initialQty: input.actualProducedQty,
@@ -866,7 +970,7 @@ export async function completeProductionOrderAtomic(
           productSku: order.outputSku,
           productName: order.outputName,
           movementType: 'ENTRADA_PRODUCCION',
-          documentRef: order.orderCode,
+          documentRef: order.orderCode.slice(0, 60),
           quantity: input.actualProducedQty,
           unitCostUsd: actualUnitCost,
           resultingStock: nextStock,
@@ -922,6 +1026,8 @@ export async function recordQaInspectionAtomic(
   const batchRef = wsDoc(db, workspaceId, 'inventory_batches', batch.id);
   const prodRef = wsDoc(db, workspaceId, 'products', batch.productId);
   const qaRef = wsDoc(db, workspaceId, 'qa_inspections', qaId);
+  const linkedOpRef = input.linkedOrder ? wsDoc(db, workspaceId, 'production_orders', input.linkedOrder.id) : null;
+  const safeBatchCode = batch.batchCode.trim().toUpperCase().slice(0, 64);
 
   await runTransaction(db, async (tx) => {
     const bSnap = await tx.get(batchRef);
@@ -930,6 +1036,8 @@ export async function recordQaInspectionAtomic(
     const pSnap = await tx.get(prodRef);
     const curStock = Number(pSnap.data()?.currentStock ?? 0);
     const curAvg = Number(pSnap.data()?.averageCostUsd ?? 0);
+    const linkedOpSnap = linkedOpRef ? await tx.get(linkedOpRef) : null;
+    const resolvedUnitCost = Number(bSnap.data()?.unitCostUsd ?? batch.unitCostUsd ?? curAvg ?? 0);
 
     const newBatchQa: BatchQaStatus =
       input.decision === 'APROBADO'
@@ -942,7 +1050,7 @@ export async function recordQaInspectionAtomic(
       batchRef,
       stripUndefinedDeep({
         qaStatus: newBatchQa,
-        ...(input.coaDocumentUrl ? { coaUrl: input.coaDocumentUrl } : {}),
+        ...(input.coaDocumentUrl ? { coaUrl: input.coaDocumentUrl.trim().slice(0, 600) } : {}),
         ...(input.decision === 'RECHAZADO' ? { availableQty: 0 } : {}),
         updatedAt: serverTimestamp(),
       })
@@ -950,7 +1058,7 @@ export async function recordQaInspectionAtomic(
 
     if (input.decision === 'APROBADO' && prevQa !== 'APROBADO' && avail > 0) {
       const nextStock = Number((curStock + avail).toFixed(4));
-      const unitCost = Number(batch.unitCostUsd || curAvg || 0);
+      const unitCost = resolvedUnitCost > 0 ? resolvedUnitCost : curAvg;
       const nextAvg =
         nextStock > 0 && unitCost > 0
           ? Number(((Math.max(0, curStock) * Math.max(0, curAvg) + avail * unitCost) / nextStock).toFixed(4))
@@ -969,13 +1077,13 @@ export async function recordQaInspectionAtomic(
           productSku: batch.productSku,
           productName: batch.productName,
           movementType: batch.sourceType === 'PRODUCCION' ? 'ENTRADA_PRODUCCION' : 'AJUSTE_POSITIVO',
-          documentRef: input.inspectionCode.slice(0, 60),
+          documentRef: input.inspectionCode.trim().slice(0, 60),
           quantity: avail,
           unitCostUsd: unitCost,
           resultingStock: nextStock,
           warehouseId: batch.warehouseId,
-          batchCode: batch.batchCode,
-          notes: `Liberación QA ${input.inspectionCode} lote ${batch.batchCode}`.slice(0, 240),
+          batchCode: safeBatchCode,
+          notes: `Liberación QA ${input.inspectionCode} lote ${safeBatchCode}`.slice(0, 240),
           actorName: actorOf(user),
           createdAt: serverTimestamp(),
         })
@@ -997,12 +1105,12 @@ export async function recordQaInspectionAtomic(
           productSku: batch.productSku,
           productName: batch.productName,
           movementType: 'MERMA_CUARENTENA',
-          documentRef: input.inspectionCode.slice(0, 60),
+          documentRef: input.inspectionCode.trim().slice(0, 60),
           quantity: avail,
-          unitCostUsd: Number(batch.unitCostUsd || 0),
+          unitCostUsd: resolvedUnitCost,
           resultingStock: nextStock,
           warehouseId: batch.warehouseId,
-          batchCode: batch.batchCode,
+          batchCode: safeBatchCode,
           notes: `Rechazo QA ${input.inspectionCode}: ${(input.notes || '').trim()}`.slice(0, 240),
           actorName: actorOf(user),
           createdAt: serverTimestamp(),
@@ -1010,8 +1118,8 @@ export async function recordQaInspectionAtomic(
       );
     }
 
-    if (input.linkedOrder && input.linkedOrder.status === 'EN_CUARENTENA_QA') {
-      tx.update(wsDoc(db, workspaceId, 'production_orders', input.linkedOrder.id), {
+    if (linkedOpRef && linkedOpSnap?.exists() && linkedOpSnap.data()?.status === 'EN_CUARENTENA_QA') {
+      tx.update(linkedOpRef, {
         status: input.decision === 'APROBADO' ? 'COMPLETADA' : input.decision === 'RECHAZADO' ? 'CANCELADA' : 'EN_CUARENTENA_QA',
         updatedAt: serverTimestamp(),
       });
@@ -1024,7 +1132,7 @@ export async function recordQaInspectionAtomic(
         companyId: batch.companyId,
         inspectionCode: input.inspectionCode.trim().toUpperCase().slice(0, 40),
         batchId: batch.id,
-        batchCode: batch.batchCode,
+        batchCode: safeBatchCode,
         productId: batch.productId,
         productSku: batch.productSku,
         productName: batch.productName,

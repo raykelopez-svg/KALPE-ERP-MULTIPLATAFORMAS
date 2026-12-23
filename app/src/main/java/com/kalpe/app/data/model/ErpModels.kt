@@ -50,6 +50,11 @@ data class Company(
     val pdfMachineryIntro: String = "",
     val industryProfile: String = "",
     val enabledModules: List<String> = emptyList(),
+    val posBusinessSubtype: String = "",
+    val posEnableTablesAndKds: Boolean = false,
+    val posAutoDeductBom: Boolean = false,
+    val posAllowNegativeStockOverride: Boolean = false,
+    val posThermalPaperWidthMm: Int = 80,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -251,7 +256,10 @@ enum class MovementType(val code: String, val label: String, val inbound: Boolea
     TRASLADO_ENTRADA("TRASLADO_ENTRADA", "Entrada por Traslado", true),
     DESPACHO_RUTA("DESPACHO_RUTA", "Despacho Ruta DSD", false),
     RETORNO_RUTA("RETORNO_RUTA", "Retorno Ruta DSD", true),
-    MERMA_CUARENTENA("MERMA_CUARENTENA", "Merma / Cuarentena", false);
+    MERMA_CUARENTENA("MERMA_CUARENTENA", "Merma / Cuarentena", false),
+    SALIDA_POS("SALIDA_POS", "Salida Venta POS", false),
+    SALIDA_RECETA_POS("SALIDA_RECETA_POS", "Consumo Receta POS", false),
+    REVERSO_POS("REVERSO_POS", "Reverso Anulación POS", true);
 
     companion object {
         fun fromCode(raw: String): MovementType =
@@ -1493,6 +1501,28 @@ enum class ErpUserRole(
         canVoidNotes = false,
         canManageCatalogs = false,
         canManageMaintenance = false
+    ),
+    CAJERO(
+        code = "CAJERO",
+        label = "Cajero / Mostrador POS",
+        shortLabel = "Cajero",
+        description = "Apertura y Cierre Z de caja bimoneda, facturación rápida y envases retornables.",
+        canApprovePurchases = false,
+        canPayInvoices = false,
+        canVoidNotes = false,
+        canManageCatalogs = false,
+        canManageMaintenance = false
+    ),
+    MESERO(
+        code = "MESERO",
+        label = "Mesero / Comandas Salón",
+        shortLabel = "Mesero",
+        description = "Toma de pedidos en mesas, envío de comandas KDS y cierre de cuenta sin acceso financiero.",
+        canApprovePurchases = false,
+        canPayInvoices = false,
+        canVoidNotes = false,
+        canManageCatalogs = false,
+        canManageMaintenance = false
     );
 
     fun hasAction(action: ErpActionPermission): Boolean = when (action) {
@@ -1513,7 +1543,7 @@ enum class ErpUserRole(
             ErpModuleKey.CATALOGS, ErpModuleKey.NOTES, ErpModuleKey.NOTE_EDITOR,
             ErpModuleKey.HR_PAYROLL, ErpModuleKey.RECEPTION, ErpModuleKey.SALES,
             ErpModuleKey.GROUP_LOANS, ErpModuleKey.TEAM_AUDIT,
-            ErpModuleKey.DISTRIBUTION_DSD, ErpModuleKey.RETURNABLES_ASSETS
+            ErpModuleKey.DISTRIBUTION_DSD, ErpModuleKey.RETURNABLES_ASSETS, ErpModuleKey.POS_HORECA
         ).map { it.code }
         COMPRAS -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.PURCHASES, ErpModuleKey.CATALOGS,
@@ -1536,7 +1566,8 @@ enum class ErpUserRole(
         ).map { it.code }
         VENTAS -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.SALES, ErpModuleKey.CATALOGS,
-            ErpModuleKey.NOTE_EDITOR, ErpModuleKey.DISTRIBUTION_DSD, ErpModuleKey.RETURNABLES_ASSETS
+            ErpModuleKey.NOTE_EDITOR, ErpModuleKey.DISTRIBUTION_DSD, ErpModuleKey.RETURNABLES_ASSETS,
+            ErpModuleKey.POS_HORECA
         ).map { it.code }
         RRHH -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.HR_PAYROLL, ErpModuleKey.RECEPTION, ErpModuleKey.EPP,
@@ -1554,6 +1585,12 @@ enum class ErpUserRole(
         CALIDAD -> listOf(
             ErpModuleKey.DASHBOARD, ErpModuleKey.INVENTORY, ErpModuleKey.CATALOGS,
             ErpModuleKey.WAREHOUSES_BATCHES, ErpModuleKey.MANUFACTURING
+        ).map { it.code }
+        CAJERO -> listOf(
+            ErpModuleKey.DASHBOARD, ErpModuleKey.POS_HORECA
+        ).map { it.code }
+        MESERO -> listOf(
+            ErpModuleKey.DASHBOARD, ErpModuleKey.POS_HORECA
         ).map { it.code }
     }
 

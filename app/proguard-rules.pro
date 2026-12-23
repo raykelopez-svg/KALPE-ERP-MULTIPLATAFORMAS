@@ -15,6 +15,9 @@
 # Firestore & Kálpe Data Models (reflection serialization/deserialization)
 -keep class com.kalpe.app.data.model.** { *; }
 -keep class com.kalpe.app.data.market.** { *; }
+-keep class com.kalpe.app.data.industrial.** { *; }
+-keep class com.kalpe.app.data.distribution.** { *; }
+-keep class com.kalpe.app.data.pos.** { *; }
 -keep class com.kalpe.app.data.storage.** { *; }
 -keepclassmembers class com.kalpe.app.data.model.** {
     public <init>(...);
@@ -22,6 +25,21 @@
     public <methods>;
 }
 -keepclassmembers class com.kalpe.app.data.market.** {
+    public <init>(...);
+    public <fields>;
+    public <methods>;
+}
+-keepclassmembers class com.kalpe.app.data.industrial.** {
+    public <init>(...);
+    public <fields>;
+    public <methods>;
+}
+-keepclassmembers class com.kalpe.app.data.distribution.** {
+    public <init>(...);
+    public <fields>;
+    public <methods>;
+}
+-keepclassmembers class com.kalpe.app.data.pos.** {
     public <init>(...);
     public <fields>;
     public <methods>;

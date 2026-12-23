@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -65,6 +66,7 @@ import com.kalpe.app.ui.theme.NavyPrimaryDark
 import com.kalpe.app.ui.theme.KalpeTheme
 import com.kalpe.app.viewmodel.ErpViewModel
 import com.kalpe.app.viewmodel.MarketViewModel
+import com.kalpe.app.viewmodel.PosViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -156,12 +158,14 @@ private fun KalpeRoot(
         }
     }
 
+    val currentAuthState by rememberUpdatedState(authState)
+
     DisposableEffect(firebaseAuth) {
         val auth = firebaseAuth ?: return@DisposableEffect onDispose {}
         val listener = FirebaseAuth.AuthStateListener { updated ->
-            if (authState is RootAuthState.SigningOut) return@AuthStateListener
+            val current = currentAuthState
+            if (current is RootAuthState.SigningOut) return@AuthStateListener
             val user = updated.currentUser
-            val current = authState
             if (user != null) {
                 if (current !is RootAuthState.SignedIn || current.user.uid != user.uid) {
                     sessionNonce += 1
@@ -354,11 +358,23 @@ private fun KalpeRoot(
                         }
                     }
                 )
+                val posViewModel: PosViewModel = viewModel(
+                    key = "pos_$vmKey",
+                    factory = viewModelFactory {
+                        initializer {
+                            PosViewModel(
+                                appContext = appContext,
+                                workspaceSession = sharedWorkspaceSession
+                            )
+                        }
+                    }
+                )
                 ErpAppShell(
                     viewModel = viewModel,
                     marketViewModel = marketViewModel,
                     industrialViewModel = industrialViewModel,
                     distributionViewModel = distributionViewModel,
+                    posViewModel = posViewModel,
                     onRequestSignOut = {
                         // 1. Unmount authenticated UI and cancel all Firestore listeners BEFORE revoking token.
                         authState = RootAuthState.SigningOut
@@ -366,6 +382,7 @@ private fun KalpeRoot(
                             withContext(Dispatchers.IO) {
                                 FcmTokenManager.deactivateCurrentDeviceToken(appContext)
                             }
+                            posViewModel.prepareForSignOut()
                             distributionViewModel.prepareForSignOut()
                             industrialViewModel.prepareForSignOut()
                             marketViewModel.prepareForSignOut()

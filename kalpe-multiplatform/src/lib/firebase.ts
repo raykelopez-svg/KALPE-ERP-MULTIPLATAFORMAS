@@ -1,4 +1,4 @@
-import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
+import { initializeApp, getApps, deleteApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -135,6 +135,20 @@ export function loadFirebaseConfig(): KalpeFirebaseConfig {
   };
 }
 
+function resetCachedFirebaseInstances(): void {
+  const prevApp = cachedApp;
+  cachedApp = null;
+  cachedAuth = null;
+  cachedDb = null;
+  cachedFunctions = null;
+  cachedStorage = null;
+  cachedAppCheck = null;
+  appCheckAttempted = false;
+  if (prevApp) {
+    void deleteApp(prevApp).catch(() => {});
+  }
+}
+
 export function saveRuntimeFirebaseConfig(config: Partial<KalpeFirebaseConfig>): void {
   const merged = {
     ...loadFirebaseConfig(),
@@ -143,24 +157,12 @@ export function saveRuntimeFirebaseConfig(config: Partial<KalpeFirebaseConfig>):
     appId: sanitizeWebAppId(config.appId) || loadFirebaseConfig().appId,
   };
   localStorage.setItem(RUNTIME_CONFIG_KEY, JSON.stringify(merged));
-  cachedApp = null;
-  cachedAuth = null;
-  cachedDb = null;
-  cachedFunctions = null;
-  cachedStorage = null;
-  cachedAppCheck = null;
-  appCheckAttempted = false;
+  resetCachedFirebaseInstances();
 }
 
 export function clearRuntimeFirebaseConfig(): void {
   localStorage.removeItem(RUNTIME_CONFIG_KEY);
-  cachedApp = null;
-  cachedAuth = null;
-  cachedDb = null;
-  cachedFunctions = null;
-  cachedStorage = null;
-  cachedAppCheck = null;
-  appCheckAttempted = false;
+  resetCachedFirebaseInstances();
 }
 
 export function isFirebaseConfigured(cfg = loadFirebaseConfig()): boolean {
@@ -201,7 +203,8 @@ export function getKalpeFirebase(): {
       if (config.appId && !config.appId.includes(':android:')) {
         firebaseOptions.appId = config.appId;
       }
-      cachedApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseOptions);
+      const appName = `kalpe_${config.projectId}_${config.apiKey.slice(-6)}_${config.databaseId.slice(0, 12)}`;
+      cachedApp = getApps().find((a) => a.name === appName) || initializeApp(firebaseOptions, appName);
     }
 
     // Initialize Web Firebase App Check only when a genuine Web reCAPTCHA Enterprise key (not Android's) or Debug Token is set

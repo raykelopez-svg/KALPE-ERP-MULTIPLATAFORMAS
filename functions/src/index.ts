@@ -5,6 +5,7 @@ export {
   onMarketConnectionChanged,
   onJoinRequestCreated,
   onPurchaseRequestPending,
+  onWorkerLoanRequested,
 } from "./notifications";
 
 export { recomputeVendorTrustScore } from "./trustScore";

@@ -1492,7 +1492,12 @@ fun CompanyCreateDialog(
         pdfDeliveryIntro: String,
         pdfMachineryIntro: String,
         industryProfile: String?,
-        enabledModules: List<String>?
+        enabledModules: List<String>?,
+        posBusinessSubtype: String?,
+        posEnableTablesAndKds: Boolean?,
+        posAutoDeductBom: Boolean?,
+        posAllowNegativeStockOverride: Boolean?,
+        posThermalPaperWidthMm: Int?
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -1533,6 +1538,23 @@ fun CompanyCreateDialog(
             existing?.enabledModules?.takeIf { it.isNotEmpty() }?.toSet()
                 ?: industryProfile.defaultModules.toSet()
         )
+    }
+    var posSubtype by remember(existing?.id) {
+        mutableStateOf(
+            com.kalpe.app.data.pos.PosBusinessSubtype.fromCode(existing?.posBusinessSubtype)
+        )
+    }
+    var posEnableTablesAndKds by remember(existing?.id) {
+        mutableStateOf(existing?.posEnableTablesAndKds ?: false)
+    }
+    var posAutoDeductBom by remember(existing?.id) {
+        mutableStateOf(existing?.posAutoDeductBom ?: false)
+    }
+    var posAllowNegativeStockOverride by remember(existing?.id) {
+        mutableStateOf(existing?.posAllowNegativeStockOverride ?: false)
+    }
+    var posThermalPaperWidthMm by remember(existing?.id) {
+        mutableStateOf(if (existing?.posThermalPaperWidthMm == 58) 58 else 80)
     }
 
     // Google Play compliant zero-permission Photo Picker!
@@ -1769,9 +1791,102 @@ fun CompanyCreateDialog(
                                 onClick = {
                                     industryProfile = prof
                                     enabledModules = prof.defaultModules.toSet()
+                                    if (prof == com.kalpe.app.data.industrial.IndustryProfile.COMERCIO_HORECA &&
+                                        existing?.posBusinessSubtype.isNullOrBlank()
+                                    ) {
+                                        posSubtype = com.kalpe.app.data.pos.PosBusinessSubtype.CAFETERIA_RESTAURANTE
+                                        enabledModules = posSubtype.defaultModules.toSet()
+                                        posEnableTablesAndKds = posSubtype.enableTablesAndKds
+                                        posAutoDeductBom = posSubtype.autoDeductBom
+                                    }
                                 },
                                 label = { Text(prof.label, style = MaterialTheme.typography.labelSmall) }
                             )
+                        }
+                    }
+                    if (industryProfile == com.kalpe.app.data.industrial.IndustryProfile.COMERCIO_HORECA ||
+                        com.kalpe.app.data.industrial.KalpeSystemModule.POS_HORECA.code in enabledModules
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    "Sub-Preset Rápido HoReCa y POS",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    com.kalpe.app.data.pos.PosBusinessSubtype.entries.forEach { sub ->
+                                        FilterChip(
+                                            selected = posSubtype == sub,
+                                            onClick = {
+                                                posSubtype = sub
+                                                enabledModules = sub.defaultModules.toSet()
+                                                posEnableTablesAndKds = sub.enableTablesAndKds
+                                                posAutoDeductBom = sub.autoDeductBom
+                                            },
+                                            label = { Text(sub.label, style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.testTag("pos_subpreset_${sub.code.lowercase()}")
+                                        )
+                                    }
+                                }
+                                Text(
+                                    posSubtype.summary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Checkbox(
+                                        checked = posEnableTablesAndKds,
+                                        onCheckedChange = { posEnableTablesAndKds = it },
+                                        modifier = Modifier.testTag("pos_cfg_tables_kds_checkbox")
+                                    )
+                                    Text("Mapa de Mesas y KDS Cocina/Barra", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Checkbox(
+                                        checked = posAutoDeductBom,
+                                        onCheckedChange = { posAutoDeductBom = it },
+                                        modifier = Modifier.testTag("pos_cfg_auto_bom_checkbox")
+                                    )
+                                    Text("Descontar recetas BOM automáticamente al vender", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Checkbox(
+                                        checked = posAllowNegativeStockOverride,
+                                        onCheckedChange = { posAllowNegativeStockOverride = it },
+                                        modifier = Modifier.testTag("pos_cfg_negative_stock_checkbox")
+                                    )
+                                    Text("Permitir venta con stock negativo (Solo emergencia)", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("Papel térmico:", style = MaterialTheme.typography.labelSmall)
+                                    FilterChip(
+                                        selected = posThermalPaperWidthMm == 58,
+                                        onClick = { posThermalPaperWidthMm = 58 },
+                                        label = { Text("58 mm") },
+                                        modifier = Modifier.testTag("pos_cfg_paper_58")
+                                    )
+                                    FilterChip(
+                                        selected = posThermalPaperWidthMm == 80,
+                                        onClick = { posThermalPaperWidthMm = 80 },
+                                        label = { Text("80 mm") },
+                                        modifier = Modifier.testTag("pos_cfg_paper_80")
+                                    )
+                                }
+                            }
                         }
                     }
                     com.kalpe.app.data.industrial.KalpeSystemModule.entries.forEach { mod ->
@@ -1794,10 +1909,18 @@ fun CompanyCreateDialog(
                     val effectivePct = if (!agent) 0 else if (pct100) 100 else 75
                     val profileToSave = if (showIndustryConfig || existing?.industryProfile?.isNotBlank() == true) industryProfile.code else null
                     val modulesToSave = if (showIndustryConfig || existing?.enabledModules?.isNotEmpty() == true) enabledModules.toList() else null
+                    val isPosRelevant = profileToSave == com.kalpe.app.data.industrial.IndustryProfile.COMERCIO_HORECA.code ||
+                        com.kalpe.app.data.industrial.KalpeSystemModule.POS_HORECA.code in enabledModules ||
+                        existing?.posBusinessSubtype?.isNotBlank() == true
                     onCreate(
                         name, shortName, rif, address, mapsUrl, agent, effectivePct, warehouse, prefixOc, prefixNe,
                         customLogoBase64, pdfHeaderNote, pdfFooterNote, pdfDeliveryIntro, pdfMachineryIntro,
-                        profileToSave, modulesToSave
+                        profileToSave, modulesToSave,
+                        if (isPosRelevant) posSubtype.code else null,
+                        if (isPosRelevant) posEnableTablesAndKds else null,
+                        if (isPosRelevant) posAutoDeductBom else null,
+                        if (isPosRelevant) posAllowNegativeStockOverride else null,
+                        if (isPosRelevant) posThermalPaperWidthMm else null
                     )
                 },
                 enabled = name.trim().length >= 2 && shortName.trim().length >= 2 && rif.trim().length >= 4 && !isEncodingLogo,

@@ -26,7 +26,8 @@ enum class ErpModuleKey(val code: String, val label: String, val departmentGroup
     WAREHOUSES_BATCHES("WAREHOUSES_BATCHES", "Almacenes, UOM y Lotes FEFO", "Almacén y Logística"),
     MANUFACTURING("MANUFACTURING", "Manufactura BOM y Calidad QA", "Planta y Calidad"),
     DISTRIBUTION_DSD("DISTRIBUTION_DSD", "Distribución, Preventa y Rutas DSD", "Comercial y Flota"),
-    RETURNABLES_ASSETS("RETURNABLES_ASSETS", "Envases Retornables y Comodatos", "Comercial y Flota")
+    RETURNABLES_ASSETS("RETURNABLES_ASSETS", "Envases Retornables y Comodatos", "Comercial y Flota"),
+    POS_HORECA("POS_HORECA", "POS Mostrador HoReCa / Bimoneda", "Comercial y Punto de Venta")
 }
 
 enum class ProductRubro(
