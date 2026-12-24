@@ -3031,7 +3031,7 @@ class ErpViewModel(
                     )
                     _snackbarMessage.value = if (approve) "Solicitud ${request.requestCode} aprobada" else "Solicitud ${request.requestCode} rechazada"
                 }.onFailure { err ->
-                    _snackbarMessage.value = ErpErrorFormatter.format(err, "procesando decisión de compra")
+                    _snackbarMessage.value = ErpErrorFormatter.format(err, "procesar la decisión de compra")
                 }
             _isBusy.value = false
         }

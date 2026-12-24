@@ -1874,23 +1874,115 @@ class ErpRepository private constructor(
         var path = "users/unknown/purchase_requests/${request.id}"
         return try {
             val uid = requireUserId()
+            require(request.id.isNotBlank()) { "El identificador de la orden de compra está vacío." }
             val ref = userRoot(uid).collection("purchase_requests").document(request.id)
             path = ref.path
             val targetStatus = if (approve) PurchaseStatus.APROBADA.code else PurchaseStatus.RECHAZADA.code
+            val cleanNotes = approverNotes.trim().take(300)
+            val cleanSupplierId = supplierId.take(128)
+            val cleanSupplierName = supplierName.take(120)
             ref.update(mapOf(
                 "status" to targetStatus,
-                "approverNotes" to approverNotes.trim().take(300),
-                "supplierId" to supplierId.take(128),
-                "supplierName" to supplierName.take(120),
+                "approverNotes" to cleanNotes,
+                "supplierId" to cleanSupplierId,
+                "supplierName" to cleanSupplierName,
                 "updatedAt" to FieldValue.serverTimestamp()
             )).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                val diagnostic = diagnosePurchaseDecisionDenial(request, approverNotes)
+                if (diagnostic != null) {
+                    return Result.failure(IllegalStateException(diagnostic, e))
+                }
+            }
+            Result.failure(e)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    private suspend fun diagnosePurchaseDecisionDenial(
+        request: PurchaseRequest,
+        approverNotes: String
+    ): String? {
+        val uid = auth.currentUser?.uid ?: return null
+        val wsId = workspaceSession.activeWorkspaceId.value?.takeIf { it.isNotBlank() }
+        val reasons = mutableListOf<String>()
+
+        if (wsId != null) {
+            runCatching {
+                db.collection("workspaces").document(wsId).get().await()
+            }.getOrNull()?.let { wsSnap ->
+                if (!wsSnap.exists()) {
+                    reasons += "El proyecto compartido ya no existe en la nube."
+                } else {
+                    val ownerUid = wsSnap.getString("ownerUid").orEmpty()
+                    val members = (wsSnap.get("memberUids") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+                    val roles = wsSnap.get("memberRoles") as? Map<*, *>
+                    val role = roles?.get(uid) as? String
+                    val blocked = (wsSnap.get("blockedUids") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+                    val isOwner = ownerUid == uid
+                    if (!isOwner && uid !in members) {
+                        reasons += "Tu usuario no figura en la lista de miembros de este proyecto."
+                    }
+                    if (!isOwner && uid in blocked) {
+                        reasons += "Tu usuario está bloqueado en este proyecto."
+                    }
+                    if (isOwner && (uid !in members || role != "GERENCIA")) {
+                        reasons += "Tu proyecto tenía desincronizado el rol del propietario en la nube (actualiza las reglas de Firestore o vuelve a guardar tu membresía)."
+                    }
+                }
+            }
+        }
+
+        val docSnap = runCatching {
+            userRoot(uid).collection("purchase_requests").document(request.id).get().await()
+        }.getOrNull()
+        if (docSnap != null && docSnap.exists()) {
+            val status = docSnap.getString("status").orEmpty()
+            if (status != PurchaseStatus.PENDIENTE.code) {
+                reasons += "La orden ya está en estado '$status' (solo se pueden aprobar/rechazar órdenes PENDIENTE)."
+            }
+            if (docSnap.getTimestamp("createdAt") == null) {
+                reasons += "Al documento le falta la fecha de creación (createdAt)."
+            }
+            val ownerField = docSnap.getString("userId").orEmpty()
+            if (ownerField.isBlank()) {
+                reasons += "Al documento le falta el campo userId del solicitante."
+            }
+            val title = docSnap.getString("title").orEmpty()
+            if (title.length < 2 || title.length > 140) {
+                reasons += "El título (${title.length} chars) no cumple el límite de 2 a 140 caracteres."
+            }
+            val justification = docSnap.getString("justification").orEmpty()
+            if (justification.length > 400) {
+                reasons += "La justificación (${justification.length} chars) supera el límite de 400 caracteres."
+            }
+            val comparisonNotes = docSnap.getString("comparisonNotes").orEmpty()
+            if (comparisonNotes.length > 1500) {
+                reasons += "Las notas de comparación (${comparisonNotes.length} chars) superan el límite de 1500 caracteres."
+            }
+            val aiRec = docSnap.getString("aiRecommendation").orEmpty()
+            if (aiRec.length > 2500) {
+                reasons += "La recomendación (${aiRec.length} chars) supera el límite de 2500 caracteres."
+            }
+            val items = docSnap.get("items") as? List<*>
+            if (items.isNullOrEmpty() || items.size > 200) {
+                reasons += "La lista de artículos (${items?.size ?: 0}) está vacía o supera 200 renglones."
+            }
+        }
+        if (approverNotes.trim().length > 300) {
+            reasons += "La nota de aprobación supera los 300 caracteres."
+        }
+        if (reasons.isEmpty()) return null
+        return "No se pudo procesar la decisión de compra (permiso denegado).\n" +
+            "Causa: ${reasons.joinToString(" ")}\n" +
+            "Solución: Corrige los datos indicados o edita la orden desde Gerencia antes de volver a aprobarla; si el problema persiste, verifica que las reglas de Firestore estén actualizadas."
     }
 
     /**

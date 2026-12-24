@@ -506,4 +506,46 @@ class KalpeRobolectricCujTest {
             composeRule.onAllNodesWithText("Manufactura BOM y Calidad QA", substring = true).fetchSemanticsNodes().size
         )
     }
+
+    @Test
+    fun `teamAuditScreen roles tab shows owner current role pill and clarifies permission selector defaults to gerencia`() {
+        val workspace = SharedWorkspace(
+            id = "ws_owner_roles",
+            ownerUid = "owner_uid",
+            name = "Proyecto Demo",
+            ownerName = "Propietario",
+            memberUids = listOf("owner_uid"),
+            memberRoles = mapOf("owner_uid" to ErpUserRole.GERENCIA.code)
+        )
+        composeRule.setContent {
+            KalpeTheme {
+                TeamAuditScreen(
+                    snapshot = testSnapshot(),
+                    currentUserId = "owner_uid",
+                    activeRoleCode = ErpUserRole.GERENCIA.code,
+                    activeRoleLabel = ErpUserRole.GERENCIA.label,
+                    activeWorkspace = workspace,
+                    activeWorkspaceInviteCodes = emptyList(),
+                    onSelectRoleCode = {},
+                    onCreateCustomInviteCode = { _, _, _, _, _, _, _, _ -> },
+                    onUpdateInviteCode = { _, _, _, _, _, _ -> },
+                    onToggleInviteCodeActive = { _, _ -> },
+                    onDeleteInviteCode = {},
+                    onUpdateMemberRole = { _, _, _ -> },
+                    onRemoveMember = { _, _ -> },
+                    onBlockMember = { _, _, _ -> },
+                    onUnblockUser = { _, _, _ -> },
+                    onUpdateRolePermissions = { _, _, _ -> },
+                    onOpenQrScanner = {},
+                    onNotify = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("team_tab_roles").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tu rol actual: PROPIETARIO • Gerencia General").assertIsDisplayed()
+        composeRule.onNodeWithText("Selecciona el rol cuyos permisos quieres consultar o configurar (no cambia tu rol actual):").assertIsDisplayed()
+        composeRule.onNodeWithText("Gerencia General:", substring = true).performScrollTo().assertIsDisplayed()
+    }
 }

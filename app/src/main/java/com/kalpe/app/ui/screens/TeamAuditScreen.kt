@@ -186,7 +186,11 @@ fun TeamAuditScreen(
     var approveTargetRequest by remember { mutableStateOf<WorkspaceAccessRequest?>(null) }
     var rejectTargetRequest by remember { mutableStateOf<WorkspaceAccessRequest?>(null) }
     var credentialTargetMember by remember { mutableStateOf<QuadMemberTarget?>(null) }
-    var selectedRoleCodeForMatrix by remember { mutableStateOf(ErpUserRole.ALMACEN.code) }
+    var selectedRoleCodeForMatrix by remember(activeRoleCode) {
+        mutableStateOf(
+            activeRoleCode.trim().ifBlank { ErpUserRole.GERENCIA.code }
+        )
+    }
     var showCustomRoleDialog by remember { mutableStateOf(false) }
     var editingCustomRole by remember { mutableStateOf<CustomRoleDefinition?>(null) }
     var deletingCustomRole by remember { mutableStateOf<CustomRoleDefinition?>(null) }
@@ -584,18 +588,27 @@ fun TeamAuditScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                         Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = kalpeColors.navy)
                                         Spacer(Modifier.width(8.dp))
-                                        Column {
-                                            Text(
-                                                text = "Control de Roles y Permisos",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "Configura módulos visibles y acciones o crea tus propios roles.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "Control de Roles y Permisos",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Configura módulos visibles y acciones o crea tus propios roles.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        StatusPill(
+                                            label = if (isOwner) {
+                                                "Tu rol actual: PROPIETARIO • $activeRoleLabel"
+                                            } else {
+                                                "Tu rol actual: $activeRoleLabel"
+                                            },
+                                            containerColor = if (isOwner) EmeraldContainer else NavyContainer,
+                                            contentColor = if (isOwner) EmeraldSuccess else NavyPrimary
+                                        )
+                                    }
                                     }
                                 }
 
@@ -612,6 +625,12 @@ fun TeamAuditScreen(
                                         Text("Crear Rol Personalizado")
                                     }
                                 }
+
+                                Text(
+                                    text = "Selecciona el rol cuyos permisos quieres consultar o configurar (no cambia tu rol actual):",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
 
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -907,7 +926,7 @@ fun TeamAuditScreen(
                         onClick = {
                             onDeleteCustomRole(activeWorkspace, target.code)
                             if (selectedRoleCodeForMatrix == target.code) {
-                                selectedRoleCodeForMatrix = ErpUserRole.ALMACEN.code
+                                selectedRoleCodeForMatrix = ErpUserRole.GERENCIA.code
                             }
                             deletingCustomRole = null
                         },

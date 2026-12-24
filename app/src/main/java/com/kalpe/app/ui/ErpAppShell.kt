@@ -1243,7 +1243,7 @@ fun ErpAppShell(
                                         marketVendorLatestListingMillis = vendorLatestListingMillis,
                                         marketIsBusy = marketIsBusy,
                                         onOpenMarketExplorer = {
-                                            if (ErpDestination.MARKET in allowedDestinations) {
+                                            if (ErpDestination.MARKET in allowedDestinations || viewModel.isGerenciaOrOwnerNow()) {
                                                 showInErpVendorPortal = false
                                                 viewModel.selectDestination(ErpDestination.MARKET)
                                             } else {
