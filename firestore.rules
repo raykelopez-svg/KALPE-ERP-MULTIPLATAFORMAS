@@ -461,9 +461,17 @@ optStr(data,'refundDate',30) &&
 optStr(data,'marketOrderId',128) &&
 hasTs(data);
 }
+function isValidPurchaseDecisionFields(d) {
+return d.status in ['APROBADA', 'RECHAZADA'] &&
+optStr(d,'approverNotes',300) &&
+optStr(d,'supplierId',128) &&
+optStr(d,'supplierName',120) &&
+optStr(d,'selectedSupplierReason',400) &&
+isValidTimestamp(d.updatedAt);
+}
 function isValidSharedPurchaseRequestUpdate(workspaceId) {
 let ws = workspaceData(workspaceId);
-let role = ws.memberRoles.get(request.auth.uid, '');
+let role = ws.get('memberRoles', {}).get(request.auth.uid, '');
 let canApprove = ws.ownerUid == request.auth.uid || role == 'GERENCIA' || isCustomRoleWithAction(ws, role, 'canApprovePurchases');
 let canPay = ws.ownerUid == request.auth.uid || role in rGAC() || isCustomRoleWithAction(ws, role, 'canPayInvoices');
 let changed = incoming().diff(existing()).affectedKeys();
@@ -1335,20 +1343,22 @@ incoming().status in ['PENDIENTE', 'APROBADA'] &&
 isValidPurchaseRequest(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(requestId) &&
-isValidPurchaseRequest(incoming(), userId) &&
 incoming().companyId == existing().companyId &&
 isLegacySafeUpdate(existing(), incoming()) &&
 (
+(existing().status == 'PENDIENTE' && incoming().status in ['APROBADA', 'RECHAZADA'] &&
+incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt']) &&
+isValidPurchaseDecisionFields(incoming())) ||
+(isValidPurchaseRequest(incoming(), userId) && (
 (existing().status == 'PENDIENTE' && incoming().status == 'PENDIENTE' &&
 incoming().diff(existing()).affectedKeys().hasOnly(['aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'supplierId', 'supplierName', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt'])) ||
-(existing().status == 'PENDIENTE' && incoming().status in ['APROBADA', 'RECHAZADA'] &&
-incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt'])) ||
 (existing().status == 'APROBADA' && incoming().status == 'RECIBIDA' &&
 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'updatedAt'])) ||
 (existing().status in ['PENDIENTE', 'APROBADA', 'RECIBIDA'] && incoming().status == existing().status &&
 incoming().diff(existing()).affectedKeys().hasOnly(['paymentMethod', 'paymentReference', 'paymentBank', 'paymentDate', 'paidAmountUsd', 'refundAmountUsd', 'refundReference', 'refundReason', 'refundDate', 'updatedAt'])) ||
 (incoming().status == existing().status &&
 incoming().diff(existing()).affectedKeys().hasOnly(['title', 'supplierId', 'supplierName', 'urgency', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'approverNotes', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt']))
+))
 );
 allow delete: if isOwner(userId) && isValidId(requestId);
 }
@@ -1960,7 +1970,12 @@ isValidId(requestId) &&
 incoming().companyId == existing().companyId &&
 isLegacySafeUpdate(existing(), incoming()) &&
 isValidSharedPurchaseRequestUpdate(workspaceId) &&
-isValidPurchaseRequest(incoming(), '');
+(
+isValidPurchaseRequest(incoming(), '') ||
+(existing().status == 'PENDIENTE' &&
+incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt']) &&
+isValidPurchaseDecisionFields(incoming()))
+);
 allow delete: if isWorkspaceMember(workspaceId) &&
 isValidId(requestId) &&
 (isWorkspaceOwner(workspaceId) || hasWorkspaceAction(workspaceId, ['GERENCIA'], 'canApprovePurchases') ||

@@ -189,6 +189,13 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm run build
+      - name: Package Web/iOS PWA ZIP
+        run: zip -r ../kalpe-web-ios-pwa.zip dist firebase.hosting.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: kalpe-web-ios-pwa
+          path: kalpe-web-ios-pwa.zip
+          retention-days: 30
       - name: Deploy Web, iOS PWA & Cloud Functions to Firebase
         shell: bash
         working-directory: .
@@ -199,32 +206,30 @@ jobs:
             trap 'rm -f /tmp/fb-sa.json' EXIT
             printf '%s\n' "$FIREBASE_SERVICE_ACCOUNT" > /tmp/fb-sa.json
             export GOOGLE_APPLICATION_CREDENTIALS=/tmp/fb-sa.json
+            PROJECT_ID="${VITE_FIREBASE_PROJECT_ID:-gen-lang-client-0897966859}"
             npx --yes firebase-tools deploy \
-              --only firestore:rules,firestore:indexes,storage \
-              --project "${VITE_FIREBASE_PROJECT_ID:-gen-lang-client-0897966859}" \
-              --non-interactive
+              --only firestore:rules,firestore:indexes \
+              --project "$PROJECT_ID" \
+              --non-interactive || echo "::warning::No se pudieron desplegar reglas/índices de Firestore (revisa los permisos de FIREBASE_SERVICE_ACCOUNT)."
+            npx --yes firebase-tools deploy \
+              --only storage \
+              --project "$PROJECT_ID" \
+              --non-interactive || echo "::warning::Se omitió Storage por falta de permiso en firebasestorage.googleapis.com (agrega el rol Service Usage Consumer / Storage Admin o habilita la API en Google Cloud)."
             if [ -d functions ]; then
               npm --prefix functions ci && npm --prefix functions run build
               npx --yes firebase-tools deploy \
                 --only functions \
-                --project "${VITE_FIREBASE_PROJECT_ID:-gen-lang-client-0897966859}" \
-                --non-interactive --force
+                --project "$PROJECT_ID" \
+                --non-interactive --force || echo "::warning::Se omitió Cloud Functions por permisos o configuración de facturación en Google Cloud."
             fi
             npx --yes firebase-tools deploy \
               --only hosting \
               --config kalpe-multiplatform/firebase.hosting.json \
-              --project "${VITE_FIREBASE_PROJECT_ID:-gen-lang-client-0897966859}" \
-              --non-interactive
+              --project "$PROJECT_ID" \
+              --non-interactive || echo "::warning::No se pudo desplegar Firebase Hosting (revisa los permisos de FIREBASE_SERVICE_ACCOUNT)."
           else
             echo "::notice::Agrega el secreto FIREBASE_SERVICE_ACCOUNT en GitHub para publicar automáticamente Web/iPhone y Cloud Functions."
           fi
-      - name: Package Web/iOS PWA ZIP
-        run: zip -r ../kalpe-web-ios-pwa.zip dist firebase.hosting.json
-      - uses: actions/upload-artifact@v6
-        with:
-          name: kalpe-web-ios-pwa
-          path: kalpe-web-ios-pwa.zip
-          retention-days: 30
 
   build-windows:
     name: Windows PC Installer (.exe)

@@ -1894,10 +1894,7 @@ class ErpRepository private constructor(
         } catch (e: FirebaseFirestoreException) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                val diagnostic = diagnosePurchaseDecisionDenial(request, approverNotes)
-                if (diagnostic != null) {
-                    return Result.failure(IllegalStateException(diagnostic, e))
-                }
+                return Result.failure(IllegalStateException(diagnosePurchaseDecisionDenial(request, approverNotes), e))
             }
             Result.failure(e)
         } catch (e: Exception) {
@@ -1909,80 +1906,148 @@ class ErpRepository private constructor(
     private suspend fun diagnosePurchaseDecisionDenial(
         request: PurchaseRequest,
         approverNotes: String
-    ): String? {
-        val uid = auth.currentUser?.uid ?: return null
+    ): String {
+        val uid = auth.currentUser?.uid.orEmpty()
         val wsId = workspaceSession.activeWorkspaceId.value?.takeIf { it.isNotBlank() }
         val reasons = mutableListOf<String>()
+        var roleSummary = "personal"
+        var ownerSummary = "n/a"
+
+        if (uid.isBlank()) {
+            return "No se pudo procesar la decisión de compra (sin sesión).\nCausa: No hay usuario autenticado.\nSolución: Inicia sesión nuevamente con Google."
+        }
 
         if (wsId != null) {
-            runCatching {
-                db.collection("workspaces").document(wsId).get().await()
-            }.getOrNull()?.let { wsSnap ->
+            try {
+                val wsSnap = db.collection("workspaces").document(wsId).get().await()
                 if (!wsSnap.exists()) {
-                    reasons += "El proyecto compartido ya no existe en la nube."
+                    reasons += "El proyecto compartido ($wsId) no existe en la nube."
                 } else {
                     val ownerUid = wsSnap.getString("ownerUid").orEmpty()
                     val members = (wsSnap.get("memberUids") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
                     val roles = wsSnap.get("memberRoles") as? Map<*, *>
-                    val role = roles?.get(uid) as? String
+                    val role = roles?.get(uid) as? String ?: ""
                     val blocked = (wsSnap.get("blockedUids") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
                     val isOwner = ownerUid == uid
+                    ownerSummary = if (isOwner) "eres owner" else "owner distinto"
+                    roleSummary = role.ifBlank { "sin rol" }
                     if (!isOwner && uid !in members) {
-                        reasons += "Tu usuario no figura en la lista de miembros de este proyecto."
+                        reasons += "Tu usuario no figura en memberUids del proyecto."
                     }
                     if (!isOwner && uid in blocked) {
                         reasons += "Tu usuario está bloqueado en este proyecto."
                     }
-                    if (isOwner && (uid !in members || role != "GERENCIA")) {
-                        reasons += "Tu proyecto tenía desincronizado el rol del propietario en la nube (actualiza las reglas de Firestore o vuelve a guardar tu membresía)."
+                    if (!isOwner && role != "GERENCIA") {
+                        val customRoles = wsSnap.get("customRoles") as? Map<*, *>
+                        val customDef = customRoles?.get(role) as? Map<*, *>
+                        val canApproveCustom = customDef?.get("canApprovePurchases") == true
+                        if (!canApproveCustom) {
+                            reasons += "Tu rol en la nube es '$roleSummary' sin permiso canApprovePurchases."
+                        }
                     }
                 }
+            } catch (e: Exception) {
+                reasons += "No se pudo leer el proyecto en la nube (${e.javaClass.simpleName})."
             }
         }
 
-        val docSnap = runCatching {
-            userRoot(uid).collection("purchase_requests").document(request.id).get().await()
-        }.getOrNull()
-        if (docSnap != null && docSnap.exists()) {
-            val status = docSnap.getString("status").orEmpty()
-            if (status != PurchaseStatus.PENDIENTE.code) {
-                reasons += "La orden ya está en estado '$status' (solo se pueden aprobar/rechazar órdenes PENDIENTE)."
+        var docStatus = "desconocido"
+        try {
+            val docSnap = userRoot(uid).collection("purchase_requests").document(request.id).get().await()
+            if (!docSnap.exists()) {
+                reasons += "La orden (${request.id}) no existe en ${workspaceSession.resolvePathPrefix(uid)}."
+            } else {
+                val data = docSnap.data.orEmpty()
+                docStatus = (data["status"] as? String).orEmpty()
+                if (docStatus != PurchaseStatus.PENDIENTE.code) {
+                    reasons += "La orden está en estado '$docStatus' (solo PENDIENTE admite aprobación/rechazo)."
+                }
+                val ts = data["createdAt"]
+                if (ts !is com.google.firebase.Timestamp) {
+                    reasons += "createdAt falta o no es timestamp."
+                }
+                val ownerField = data["userId"]
+                if (ownerField !is String || ownerField.isBlank()) {
+                    reasons += "userId falta o está vacío."
+                } else if (wsId == null && ownerField != uid) {
+                    reasons += "userId del documento no coincide con tu sesión en modo personal."
+                }
+                val companyId = data["companyId"]
+                if (companyId !is String || companyId.isBlank()) {
+                    reasons += "companyId falta o no es válido."
+                }
+                fun checkStr(field: String, min: Int, max: Int, optional: Boolean = false) {
+                    if (!data.containsKey(field)) {
+                        if (!optional) reasons += "Falta campo obligatorio '$field'."
+                        return
+                    }
+                    val v = data[field]
+                    if (v !is String) {
+                        reasons += "Campo '$field' tiene tipo inválido (${v?.javaClass?.simpleName ?: "null"})."
+                    } else if (v.length < min || v.length > max) {
+                        reasons += "Campo '$field' (${v.length} chars) fuera de rango $min..$max."
+                    }
+                }
+                fun checkNonNeg(field: String, max: Double = 100_000_000.0, optional: Boolean = false) {
+                    if (!data.containsKey(field)) {
+                        if (!optional) reasons += "Falta monto '$field'."
+                        return
+                    }
+                    val v = (data[field] as? Number)?.toDouble()
+                    if (v == null || v.isNaN() || v < 0.0 || v > max) {
+                        reasons += "Monto '$field' inválido ($v)."
+                    }
+                }
+                checkStr("requestCode", 2, 40)
+                checkStr("title", 2, 140)
+                checkStr("requesterName", 1, 100)
+                checkStr("supplierId", 0, 128, optional = true)
+                checkStr("supplierName", 0, 120, optional = true)
+                checkStr("justification", 0, 400, optional = true)
+                checkStr("aiRecommendation", 0, 2500, optional = true)
+                checkStr("aiRecommendedSupplier", 0, 120, optional = true)
+                checkStr("approverNotes", 0, 300, optional = true)
+                checkStr("comparisonNotes", 0, 1500, optional = true)
+                checkStr("selectedSupplierReason", 0, 400, optional = true)
+                checkStr("paymentMethod", 0, 40, optional = true)
+                checkStr("paymentReference", 0, 120, optional = true)
+                checkStr("paymentBank", 0, 80, optional = true)
+                checkStr("paymentDate", 0, 30, optional = true)
+                checkStr("refundReference", 0, 120, optional = true)
+                checkStr("refundReason", 0, 240, optional = true)
+                checkStr("refundDate", 0, 30, optional = true)
+                checkStr("marketOrderId", 0, 128, optional = true)
+                checkNonNeg("subtotalUsd")
+                checkNonNeg("ivaUsd")
+                checkNonNeg("withholdingUsd")
+                checkNonNeg("totalUsd")
+                checkNonNeg("aiDecisionScore", max = 100.0, optional = true)
+                checkNonNeg("paidAmountUsd", optional = true)
+                checkNonNeg("refundAmountUsd", optional = true)
+                val urgency = data["urgency"] as? String
+                if (urgency !in listOf("BAJA", "MEDIA", "ALTA", "CRITICA")) {
+                    reasons += "urgency inválido ('$urgency')."
+                }
+                val items = data["items"] as? List<*>
+                if (items.isNullOrEmpty() || items.size > 200 || items.firstOrNull() !is Map<*, *>) {
+                    reasons += "items inválido (cantidad=${items?.size ?: 0})."
+                }
             }
-            if (docSnap.getTimestamp("createdAt") == null) {
-                reasons += "Al documento le falta la fecha de creación (createdAt)."
-            }
-            val ownerField = docSnap.getString("userId").orEmpty()
-            if (ownerField.isBlank()) {
-                reasons += "Al documento le falta el campo userId del solicitante."
-            }
-            val title = docSnap.getString("title").orEmpty()
-            if (title.length < 2 || title.length > 140) {
-                reasons += "El título (${title.length} chars) no cumple el límite de 2 a 140 caracteres."
-            }
-            val justification = docSnap.getString("justification").orEmpty()
-            if (justification.length > 400) {
-                reasons += "La justificación (${justification.length} chars) supera el límite de 400 caracteres."
-            }
-            val comparisonNotes = docSnap.getString("comparisonNotes").orEmpty()
-            if (comparisonNotes.length > 1500) {
-                reasons += "Las notas de comparación (${comparisonNotes.length} chars) superan el límite de 1500 caracteres."
-            }
-            val aiRec = docSnap.getString("aiRecommendation").orEmpty()
-            if (aiRec.length > 2500) {
-                reasons += "La recomendación (${aiRec.length} chars) supera el límite de 2500 caracteres."
-            }
-            val items = docSnap.get("items") as? List<*>
-            if (items.isNullOrEmpty() || items.size > 200) {
-                reasons += "La lista de artículos (${items?.size ?: 0}) está vacía o supera 200 renglones."
-            }
+        } catch (e: Exception) {
+            reasons += "No se pudo leer la orden en la nube (${e.javaClass.simpleName})."
         }
+
         if (approverNotes.trim().length > 300) {
-            reasons += "La nota de aprobación supera los 300 caracteres."
+            reasons += "La nota de aprobación supera 300 caracteres."
         }
-        if (reasons.isEmpty()) return null
+        val detail = if (reasons.isNotEmpty()) {
+            reasons.joinToString(" ")
+        } else {
+            "Firestore rechazó la escritura (modo=${if (wsId != null) "equipo" else "personal"}, $ownerSummary, rol=$roleSummary, estado=$docStatus, oc=${request.requestCode})."
+        }
         return "No se pudo procesar la decisión de compra (permiso denegado).\n" +
-            "Causa: ${reasons.joinToString(" ")}\n" +
-            "Solución: Corrige los datos indicados o edita la orden desde Gerencia antes de volver a aprobarla; si el problema persiste, verifica que las reglas de Firestore estén actualizadas."
+            "Causa: $detail\n" +
+            "Solución: Comparte este diagnóstico o corrige el campo indicado antes de volver a aprobar."
     }
 
     /**
