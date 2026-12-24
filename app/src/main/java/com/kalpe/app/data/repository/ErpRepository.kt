@@ -1756,7 +1756,8 @@ class ErpRepository private constructor(
         supplier: Supplier?,
         urgency: PurchaseUrgency,
         justification: String,
-        items: List<Pair<Product, Double>>
+        items: List<Pair<Product, Double>>,
+        unitCostOverrides: Map<String, Double> = emptyMap()
     ): Result<String> {
         var path = "users/unknown/purchase_requests"
         return try {
@@ -1767,17 +1768,18 @@ class ErpRepository private constructor(
 
             val lineItems = items.map { (prod, qty) ->
                 require(qty > 0.0) { "Cantidad inválida para ${prod.sku}." }
+                val effectiveCost = (unitCostOverrides[prod.id] ?: unitCostOverrides[prod.sku] ?: prod.averageCostUsd).coerceAtLeast(0.0)
                 ErpLineItem(
                     productId = prod.id,
                     sku = prod.sku,
                     description = prod.description,
                     uom = prod.uom,
                     quantity = qty,
-                    unitCostUsd = prod.averageCostUsd
+                    unitCostUsd = effectiveCost
                 )
             }
             val subtotal = lineItems.sumOf { it.lineTotalUsd() }
-            val iva = items.sumOf { (prod, qty) -> qty * prod.averageCostUsd * (prod.ivaPercent / 100.0) }
+            val iva = lineItems.zip(items).sumOf { (line, pair) -> line.lineTotalUsd() * (pair.first.ivaPercent / 100.0) }
             val withholding = if (company.withholdingAgent) iva * (company.withholdingPercent / 100.0) else 0.0
             val totalNet = (subtotal + iva - withholding).coerceAtLeast(0.0)
 
@@ -1795,7 +1797,7 @@ class ErpRepository private constructor(
                 "title" to cleanTitle,
                 "requesterName" to requesterName.trim().ifBlank { "Compras" }.take(100),
                 "supplierId" to (supplier?.id ?: ""),
-                "supplierName" to (supplier?.name ?: "Por definir con IA"),
+                "supplierName" to (supplier?.name?.take(120) ?: "Por cotizar (sin proveedor)"),
                 "urgency" to urgency.code,
                 "status" to PurchaseStatus.PENDIENTE.code,
                 "justification" to justification.trim().take(400),
@@ -1894,7 +1896,7 @@ class ErpRepository private constructor(
         } catch (e: FirebaseFirestoreException) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                return Result.failure(IllegalStateException(diagnosePurchaseDecisionDenial(request, approverNotes), e))
+                return Result.failure(IllegalStateException(diagnosePurchaseDecisionDenial(request, approverNotes, e), e))
             }
             Result.failure(e)
         } catch (e: Exception) {
@@ -1905,7 +1907,8 @@ class ErpRepository private constructor(
 
     private suspend fun diagnosePurchaseDecisionDenial(
         request: PurchaseRequest,
-        approverNotes: String
+        approverNotes: String,
+        firestoreError: FirebaseFirestoreException? = null
     ): String {
         val uid = auth.currentUser?.uid.orEmpty()
         val wsId = workspaceSession.activeWorkspaceId.value?.takeIf { it.isNotBlank() }
@@ -2037,13 +2040,24 @@ class ErpRepository private constructor(
             reasons += "No se pudo leer la orden en la nube (${e.javaClass.simpleName})."
         }
 
+        val idRegex = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
+        if (!idRegex.matches(request.id)) {
+            reasons += "ID de documento inválido ('${request.id}')."
+        }
+        if (wsId != null && !idRegex.matches(wsId)) {
+            reasons += "ID de proyecto inválido ('$wsId')."
+        }
+        if (!idRegex.matches(request.companyId)) {
+            reasons += "companyId inválido ('${request.companyId}')."
+        }
         if (approverNotes.trim().length > 300) {
             reasons += "La nota de aprobación supera 300 caracteres."
         }
         val detail = if (reasons.isNotEmpty()) {
             reasons.joinToString(" ")
         } else {
-            "Firestore rechazó la escritura (modo=${if (wsId != null) "equipo" else "personal"}, $ownerSummary, rol=$roleSummary, estado=$docStatus, oc=${request.requestCode})."
+            val shortErr = firestoreError?.message?.take(80).orEmpty()
+            "Firestore rechazó la escritura (modo=${if (wsId != null) "equipo" else "personal"}, $ownerSummary, rol=$roleSummary, estado=$docStatus, oc=${request.requestCode}, id=${request.id}, err=$shortErr)."
         }
         return "No se pudo procesar la decisión de compra (permiso denegado).\n" +
             "Causa: $detail\n" +

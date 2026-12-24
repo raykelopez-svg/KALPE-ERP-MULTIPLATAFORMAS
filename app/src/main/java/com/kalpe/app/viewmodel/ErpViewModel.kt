@@ -1943,7 +1943,7 @@ class ErpViewModel(
     private fun optimizeDraftLinesInternal(snapshot: ErpWorkspaceSnapshot, overwriteManual: Boolean) {
         val pricesBySku = snapshot.supplierPrices.groupBy { it.productSku.trim().uppercase(Locale.ROOT) }
         val suppliersById = snapshot.suppliers.associateBy { it.id }
-        val defaultSupId = snapshot.suppliers.firstOrNull()?.id.orEmpty()
+        val defaultSupId = ""
         val weight = _quoteProximityWeight.value
 
         val stage1 = _quoteDraftLines.value.map { line ->
@@ -1981,7 +1981,7 @@ class ErpViewModel(
         }
         val pricesBySku = snapshot.supplierPrices.groupBy { it.productSku.trim().uppercase(Locale.ROOT) }
         val suppliersById = snapshot.suppliers.associateBy { it.id }
-        val defaultSupplierId = snapshot.suppliers.firstOrNull()?.id.orEmpty()
+        val defaultSupplierId = ""
         val weight = _quoteProximityWeight.value
 
         val stage1 = valid.map { (row, qty) ->
@@ -2026,7 +2026,7 @@ class ErpViewModel(
 
         val pricesBySku = snapshot.supplierPrices.groupBy { it.productSku.trim().uppercase(Locale.ROOT) }
         val suppliersById = snapshot.suppliers.associateBy { it.id }
-        val defaultSupId = snapshot.suppliers.firstOrNull()?.id.orEmpty()
+        val defaultSupId = ""
         val weight = _quoteProximityWeight.value
 
         val current = _quoteDraftLines.value.toMutableList()
@@ -2092,7 +2092,7 @@ class ErpViewModel(
         }
         val pricesBySku = snapshot.supplierPrices.groupBy { it.productSku.trim().uppercase(Locale.ROOT) }
         val suppliersById = snapshot.suppliers.associateBy { it.id }
-        val defaultSupId = snapshot.suppliers.firstOrNull()?.id.orEmpty()
+        val defaultSupId = ""
         val weight = _quoteProximityWeight.value
 
         val lines = lowItems.map { product ->
@@ -2476,7 +2476,7 @@ class ErpViewModel(
                 val allProductsBySku = snapshot.allProducts.associateBy { it.sku.trim().uppercase(Locale.ROOT) }
                 val pricesBySku = snapshot.supplierPrices.groupBy { it.productSku.trim().uppercase(Locale.ROOT) }
                 val suppliersById = snapshot.suppliers.associateBy { it.id }
-                val defaultSupId = snapshot.suppliers.firstOrNull()?.id.orEmpty()
+                val defaultSupId = ""
                 val weight = _quoteProximityWeight.value
 
                 val lines = rows.map { row ->
@@ -2940,20 +2940,78 @@ class ErpViewModel(
             _snackbarMessage.value = "Ya existe una solicitud pendiente de stock crítico (${existingPendingAuto.requestCode})."
             return
         }
-        val items = critical.map { prod ->
-            val targetQty = ((prod.minStock * 2.0) - prod.currentStock).coerceAtLeast(1.0)
-            prod to targetQty
-        }
-        val defaultSupplier = snapshot.suppliers.firstOrNull { it.logisticsMode == LogisticsMode.DELIVERY_GRATIS.code }
-            ?: snapshot.suppliers.firstOrNull()
-        createPurchaseRequest(
-            company = company,
-            title = "Reposición automática stock crítico (${critical.size} ítems)",
-            supplier = defaultSupplier,
-            urgency = PurchaseUrgency.CRITICA,
-            justification = "Generada automáticamente por alerta de quiebre de stock en ${company.shortName}.",
-            items = items
+        val pricesBySku = snapshot.supplierPrices.groupBy { it.productSku.trim().uppercase(Locale.ROOT) }
+        val suppliersById = snapshot.suppliers.associateBy { it.id }
+
+        data class MatchedCritical(
+            val product: Product,
+            val targetQty: Double,
+            val supplier: Supplier?,
+            val unitCostUsd: Double
         )
+
+        val matched = critical.map { prod ->
+            val targetQty = ((prod.minStock * 2.0) - prod.currentStock).coerceAtLeast(1.0)
+            val skuKey = prod.sku.trim().uppercase(Locale.ROOT)
+            val bestOffer = pricesBySku[skuKey].orEmpty()
+                .filter { it.supplierId in suppliersById && it.unitPriceUsd > 0.0 }
+                .minByOrNull { it.netBasePriceUsd(prod.ivaPercent) }
+            val sup = bestOffer?.let { suppliersById[it.supplierId] }
+            val unitCost = bestOffer?.netBasePriceUsd(prod.ivaPercent) ?: prod.averageCostUsd
+            MatchedCritical(prod, targetQty, sup, unitCost)
+        }
+
+        val groups = matched.groupBy { it.supplier?.id.orEmpty() }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val createdCodes = mutableListOf<String>()
+            var unquotedCount = 0
+            var lastError: Throwable? = null
+            var curCompany = company
+
+            for ((supId, entries) in groups) {
+                val sup = suppliersById[supId]
+                if (sup == null) unquotedCount += entries.size
+                val groupTitle = if (sup != null) {
+                    "Reposición automática stock crítico — ${sup.name} (${entries.size} ítems)"
+                } else {
+                    "Reposición automática stock crítico — Por cotizar (${entries.size} ítems)"
+                }.take(140)
+                val groupJust = if (sup != null) {
+                    "Alerta de quiebre de stock en ${company.shortName}. Proveedor asignado según mejor precio registrado en matriz."
+                } else {
+                    "Alerta de quiebre de stock en ${company.shortName}. Ítems sin oferta registrada en proveedores; cotizar antes de aprobar."
+                }.take(400)
+                val overrides = entries.associate { it.product.id to it.unitCostUsd }
+                val res = erpRepository.createPurchaseRequest(
+                    company = curCompany,
+                    title = groupTitle,
+                    requesterName = currentUserName,
+                    supplier = sup,
+                    urgency = PurchaseUrgency.CRITICA,
+                    justification = groupJust,
+                    items = entries.map { it.product to it.targetQty },
+                    unitCostOverrides = overrides
+                )
+                res.onSuccess { code ->
+                    createdCodes += code
+                    curCompany = curCompany.copy(nextOcNumber = curCompany.nextOcNumber + 1)
+                }.onFailure { err ->
+                    lastError = err
+                }
+            }
+
+            _snackbarMessage.value = when {
+                createdCodes.isNotEmpty() && unquotedCount > 0 ->
+                    "Se crearon ${createdCodes.size} orden(es): ${createdCodes.joinToString(", ")}. ($unquotedCount ítem(s) quedaron 'Por cotizar' por no tener precios registrados)."
+                createdCodes.isNotEmpty() ->
+                    "Se crearon ${createdCodes.size} orden(es) con proveedores reales según matriz de precios: ${createdCodes.joinToString(", ")}."
+                lastError != null ->
+                    ErpErrorFormatter.format(lastError, "crear la solicitud de stock crítico")
+                else -> "No se pudo generar la orden de stock crítico."
+            }
+            _isBusy.value = false
+        }
     }
 
     fun analyzePurchaseWithAi(request: PurchaseRequest, snapshot: ErpWorkspaceSnapshot) {

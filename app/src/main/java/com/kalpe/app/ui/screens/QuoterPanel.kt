@@ -760,7 +760,7 @@ fun QuoterPanel(
             draftLines.take(10).joinToString(" | ") { line ->
                 val skuKey = line.product.sku.trim().uppercase(Locale.ROOT)
                 val offers = pricesBySku[skuKey].orEmpty().sortedBy { it.netBasePriceUsd(line.product.ivaPercent) }
-                val chosenName = supById[line.selectedSupplierId]?.name?.take(14) ?: "Asig."
+                val chosenName = supById[line.selectedSupplierId]?.name?.take(14) ?: "Sin prov."
                 val comp = offers.take(3).joinToString(" vs ") { off ->
                     val net = off.netBasePriceUsd(line.product.ivaPercent)
                     val mark = if (off.supplierId == line.selectedSupplierId) "★" else ""

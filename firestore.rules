@@ -1969,12 +1969,12 @@ allow update: if isWorkspaceMember(workspaceId) &&
 isValidId(requestId) &&
 incoming().companyId == existing().companyId &&
 isLegacySafeUpdate(existing(), incoming()) &&
-isValidSharedPurchaseRequestUpdate(workspaceId) &&
 (
-isValidPurchaseRequest(incoming(), '') ||
 (existing().status == 'PENDIENTE' &&
+(isWorkspaceOwner(workspaceId) || hasWorkspaceAction(workspaceId, ['GERENCIA'], 'canApprovePurchases')) &&
 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt']) &&
-isValidPurchaseDecisionFields(incoming()))
+isValidPurchaseDecisionFields(incoming())) ||
+(isValidSharedPurchaseRequestUpdate(workspaceId) && isValidPurchaseRequest(incoming(), ''))
 );
 allow delete: if isWorkspaceMember(workspaceId) &&
 isValidId(requestId) &&
