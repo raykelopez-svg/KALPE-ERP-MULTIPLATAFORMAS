@@ -657,12 +657,49 @@ class ErpViewModel(
             action = action
         )
 
+    fun canPayPurchaseOrdersNow(): Boolean {
+        val wsId = workspaceSession.activeWorkspaceId.value?.takeIf { it.isNotBlank() } ?: return true
+        val ws = resolveActiveSharedWorkspace() ?: return _activeRoleCode.value.uppercase(Locale.ROOT) in setOf(
+            ErpUserRole.GERENCIA.code,
+            ErpUserRole.ADMINISTRACION.code,
+            ErpUserRole.COMPRAS.code
+        )
+        val isOwnerUser = ws.isOwner(currentUserId)
+        val effectiveCode = if (isOwnerUser) ErpUserRole.GERENCIA.code else ws.roleCodeForUser(currentUserId)
+        return ws.canPayPurchaseOrders(effectiveCode, isOwnerUser)
+    }
+
     val canApprovePurchases: StateFlow<Boolean> = combine(
         myWorkspaces,
         activeWorkspaceId,
         activeRoleCode
     ) { workspaces, wsId, code ->
         hasResolvedWorkspaceAction(workspaces, wsId, code, ErpActionPermission.APPROVE_PURCHASES)
+    }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
+
+    val canReceivePurchases: StateFlow<Boolean> = combine(
+        myWorkspaces,
+        activeWorkspaceId,
+        activeRoleCode
+    ) { workspaces, wsId, code ->
+        hasResolvedWorkspaceAction(workspaces, wsId, code, ErpActionPermission.RECEIVE_PURCHASES)
+    }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
+
+    val canPayPurchaseOrders: StateFlow<Boolean> = combine(
+        myWorkspaces,
+        activeWorkspaceId,
+        activeRoleCode
+    ) { workspaces, wsId, code ->
+        val cleanWsId = wsId?.trim()?.takeIf { it.isNotBlank() } ?: return@combine true
+        val ws = workspaces.firstOrNull { it.id == cleanWsId }
+            ?: return@combine code.trim().uppercase(Locale.ROOT) in setOf(
+                ErpUserRole.GERENCIA.code,
+                ErpUserRole.ADMINISTRACION.code,
+                ErpUserRole.COMPRAS.code
+            )
+        val isOwnerUser = ws.isOwner(currentUserId)
+        val effectiveCode = if (isOwnerUser) ErpUserRole.GERENCIA.code else ws.roleCodeForUser(currentUserId)
+        ws.canPayPurchaseOrders(effectiveCode, isOwnerUser)
     }.stateIn(scope = bgScope, started = SharingStarted.WhileSubscribed(5000L), initialValue = true)
 
     val canPayInvoices: StateFlow<Boolean> = combine(
@@ -3096,6 +3133,10 @@ class ErpViewModel(
     }
 
     fun receivePurchaseRequest(request: PurchaseRequest, productsById: Map<String, Product>) {
+        if (!hasActionPermission(ErpActionPermission.RECEIVE_PURCHASES)) {
+            _snackbarMessage.value = "Solo Propietario, Gerencia, Almacén o Administración pueden recibir mercancía al Kardex."
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             erpRepository.receivePurchaseRequest(request, productsById, currentUserName)
@@ -3129,6 +3170,10 @@ class ErpViewModel(
         refundReason: String,
         refundDate: String
     ) {
+        if (!canPayPurchaseOrdersNow()) {
+            _snackbarMessage.value = "Solo Propietario, Gerencia, Administración o Compras pueden registrar pagos o reintegros en órdenes de compra."
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             erpRepository.recordPurchasePaymentAndRefund(

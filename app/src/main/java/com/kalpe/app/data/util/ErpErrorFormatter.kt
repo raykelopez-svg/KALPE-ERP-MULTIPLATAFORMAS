@@ -43,6 +43,10 @@ object ErpErrorFormatter {
                         "Una nota vinculada o tu rol no cumplen las reglas de edición de despacho. Verifica que la nota esté emitida y que tu sesión siga activa en la empresa."
                     contextLabel.contains("viaje", ignoreCase = true) || contextLabel.contains("ruta", ignoreCase = true) || contextLabel.contains("transporte", ignoreCase = true) ->
                         "Tu usuario no tiene permisos vigentes en este espacio de trabajo, o el registro tiene datos antiguos incompatibles (como fecha de creación faltante o propietario distinto)."
+                    contextLabel.contains("recib", ignoreCase = true) || contextLabel.contains("recepci", ignoreCase = true) || contextLabel.contains("kardex", ignoreCase = true) ->
+                        "Solo Propietario, Gerencia, Almacén o Administración (o un rol personalizado con Recibir Mercancía) pueden recibir órdenes aprobadas e ingresarlas al Kardex."
+                    contextLabel.contains("pago", ignoreCase = true) || contextLabel.contains("reintegro", ignoreCase = true) ->
+                        "Solo Propietario, Gerencia, Administración o Compras (o un rol personalizado con Registrar Pagos) pueden registrar pagos o reintegros en órdenes de compra."
                     contextLabel.contains("compra", ignoreCase = true) || contextLabel.contains("decisión", ignoreCase = true) || contextLabel.contains("decision", ignoreCase = true) ->
                         "No solo puede deberse al rol: también ocurre si la orden ya no está PENDIENTE, tiene campos antiguos incompletos (como createdAt/userId), excede el límite de caracteres, o las reglas de Firestore desplegadas están desactualizadas."
                     contextLabel.contains("auditor", ignoreCase = true) || contextLabel.contains("restaur", ignoreCase = true) ->

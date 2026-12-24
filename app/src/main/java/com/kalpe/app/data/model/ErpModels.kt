@@ -1280,10 +1280,15 @@ enum class ErpActionPermission(
         label = "Aprobar o Rechazar Compras y Cotizaciones",
         description = "Autoriza órdenes de compra y aprueba o rechaza cotizaciones en revisión."
     ),
+    RECEIVE_PURCHASES(
+        key = "canReceivePurchases",
+        label = "Recibir Mercancía de Compras (Kardex)",
+        description = "Autoriza recibir órdenes aprobadas, actualizar stock e ingresar asientos al Kardex."
+    ),
     PAY_INVOICES(
         key = "canPayInvoices",
-        label = "Registrar Pagos de Tesorería",
-        description = "Registra pagos, abonos y comprobantes en Cuentas por Pagar."
+        label = "Registrar Pagos y Reintegros",
+        description = "Registra pagos en Cuentas por Pagar y habilita pagos/reintegros en Órdenes de Compra."
     ),
     VOID_NOTES(
         key = "canVoidNotes",
@@ -1332,6 +1337,7 @@ data class CustomRoleDefinition(
     val description: String = "",
     val allowedModules: List<String> = emptyList(),
     val canApprovePurchases: Boolean = false,
+    val canReceivePurchases: Boolean = false,
     val canPayInvoices: Boolean = false,
     val canVoidNotes: Boolean = false,
     val canManageCatalogs: Boolean = false,
@@ -1342,6 +1348,7 @@ data class CustomRoleDefinition(
 ) {
     fun hasAction(action: ErpActionPermission): Boolean = when (action) {
         ErpActionPermission.APPROVE_PURCHASES -> canApprovePurchases
+        ErpActionPermission.RECEIVE_PURCHASES -> canReceivePurchases
         ErpActionPermission.PAY_INVOICES -> canPayInvoices
         ErpActionPermission.VOID_NOTES -> canVoidNotes
         ErpActionPermission.MANAGE_CATALOGS -> canManageCatalogs
@@ -1360,6 +1367,7 @@ data class CustomRoleDefinition(
         "description" to description,
         "allowedModules" to (allowedModules + ErpModuleKey.DASHBOARD.code).distinct(),
         "canApprovePurchases" to canApprovePurchases,
+        "canReceivePurchases" to canReceivePurchases,
         "canPayInvoices" to canPayInvoices,
         "canVoidNotes" to canVoidNotes,
         "canManageCatalogs" to canManageCatalogs,
@@ -1379,7 +1387,8 @@ enum class ErpUserRole(
     val canPayInvoices: Boolean,
     val canVoidNotes: Boolean,
     val canManageCatalogs: Boolean,
-    val canManageMaintenance: Boolean
+    val canManageMaintenance: Boolean,
+    val canReceivePurchases: Boolean = false
 ) {
     GERENCIA(
         code = "GERENCIA",
@@ -1390,29 +1399,32 @@ enum class ErpUserRole(
         canPayInvoices = true,
         canVoidNotes = true,
         canManageCatalogs = true,
-        canManageMaintenance = true
+        canManageMaintenance = true,
+        canReceivePurchases = true
     ),
     ADMINISTRACION(
         code = "ADMINISTRACION",
         label = "Administración y Finanzas",
         shortLabel = "Administración",
-        description = "Gestión de Cuentas por Pagar, solicitudes de pago, retenciones, facturación a clientes y contabilidad.",
+        description = "Gestión de Cuentas por Pagar, solicitudes de pago, recepción de compras, retenciones, facturación y contabilidad.",
         canApprovePurchases = false,
         canPayInvoices = true,
         canVoidNotes = true,
         canManageCatalogs = true,
-        canManageMaintenance = false
+        canManageMaintenance = false,
+        canReceivePurchases = true
     ),
     COMPRAS(
         code = "COMPRAS",
         label = "Analista de Compras",
         shortLabel = "Compras",
-        description = "Proyección de demanda, cotizador multi-proveedor, órdenes de compra y registro de facturas.",
+        description = "Proyección de demanda, cotizador multi-proveedor, órdenes de compra, pagos de OC y registro de facturas.",
         canApprovePurchases = false,
         canPayInvoices = false,
         canVoidNotes = false,
         canManageCatalogs = true,
-        canManageMaintenance = false
+        canManageMaintenance = false,
+        canReceivePurchases = false
     ),
     ALMACEN(
         code = "ALMACEN",
@@ -1423,7 +1435,8 @@ enum class ErpUserRole(
         canPayInvoices = false,
         canVoidNotes = false,
         canManageCatalogs = true,
-        canManageMaintenance = false
+        canManageMaintenance = false,
+        canReceivePurchases = true
     ),
     MANTENIMIENTO(
         code = "MANTENIMIENTO",
@@ -1527,6 +1540,7 @@ enum class ErpUserRole(
 
     fun hasAction(action: ErpActionPermission): Boolean = when (action) {
         ErpActionPermission.APPROVE_PURCHASES -> canApprovePurchases
+        ErpActionPermission.RECEIVE_PURCHASES -> canReceivePurchases
         ErpActionPermission.PAY_INVOICES -> canPayInvoices
         ErpActionPermission.VOID_NOTES -> canVoidNotes
         ErpActionPermission.MANAGE_CATALOGS -> canManageCatalogs
@@ -1750,6 +1764,16 @@ data class SharedWorkspace(
         if (custom != null) return custom.hasAction(action)
         val builtIn = ErpUserRole.entries.firstOrNull { it.code.equals(clean, ignoreCase = true) } ?: return false
         return builtIn.hasAction(action)
+    }
+
+    fun canPayPurchaseOrders(roleCode: String, isOwnerUser: Boolean): Boolean {
+        if (isOwnerUser) return true
+        val clean = roleCode.trim().uppercase(java.util.Locale.ROOT)
+        if (clean == ErpUserRole.GERENCIA.code ||
+            clean == ErpUserRole.ADMINISTRACION.code ||
+            clean == ErpUserRole.COMPRAS.code
+        ) return true
+        return customRoleForCode(clean)?.canPayInvoices == true
     }
 
     fun parsedMembers(): List<WorkspaceMember> {

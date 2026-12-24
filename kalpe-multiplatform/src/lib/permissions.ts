@@ -157,6 +157,8 @@ export interface RoleCapabilities {
   canAssignLeaders: boolean;
   // Purchases & Quotes
   canApprovePurchases: boolean;
+  canReceivePurchases: boolean;
+  canPayPurchaseOrders: boolean;
   canDeletePurchaseRequest: (status: string) => boolean;
   canManageQuotes: boolean;
   canManageSalesQuoteRequests: boolean;
@@ -245,7 +247,9 @@ export function getRoleCapabilities(
     canWriteAttendance: hasModule(['GERENCIA', 'ADMINISTRACION', 'OPERACIONES', 'RRHH'], 'OPERATIONS'),
     canWriteCleaning: hasModule(['GERENCIA', 'ADMINISTRACION', 'OPERACIONES'], 'OPERATIONS'),
     canAssignLeaders: isOwner || hasRole(['GERENCIA', 'ADMINISTRACION']) || isOpsLeadershipCustom,
-    canApprovePurchases: isOwner || hasAction(['GERENCIA'], 'canApprovePurchases'),
+    canApprovePurchases: isOwner || roleCode === 'GERENCIA' || hasAction(['GERENCIA'], 'canApprovePurchases'),
+    canReceivePurchases: isOwner || roleCode === 'GERENCIA' || hasAction(['GERENCIA', 'ADMINISTRACION', 'ALMACEN'], 'canReceivePurchases'),
+    canPayPurchaseOrders: isOwner || roleCode === 'GERENCIA' || hasAction(['GERENCIA', 'ADMINISTRACION', 'COMPRAS'], 'canPayInvoices'),
     canDeletePurchaseRequest: (status: string) =>
       isOwner ||
       hasAction(['GERENCIA'], 'canApprovePurchases') ||
@@ -256,7 +260,7 @@ export function getRoleCapabilities(
     canManageSalesQuoteRequests:
       hasModule(['GERENCIA', 'ADMINISTRACION', 'COMPRAS', 'VENTAS'], 'SALES') ||
       hasModule(['GERENCIA', 'ADMINISTRACION', 'COMPRAS'], 'PURCHASES'),
-    canPayInvoices: isOwner || hasAction(['GERENCIA', 'ADMINISTRACION'], 'canPayInvoices'),
+    canPayInvoices: isOwner || roleCode === 'GERENCIA' || hasAction(['GERENCIA', 'ADMINISTRACION'], 'canPayInvoices'),
     canDeleteVendorInvoices: hasRole(['GERENCIA', 'ADMINISTRACION']),
     canCreateAccounting:
       hasModule(['GERENCIA', 'ADMINISTRACION', 'VENTAS', 'RRHH'], 'FINANCE') ||

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HistoryEdu
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -676,12 +677,46 @@ fun TeamAuditScreen(
                                     }
                                 }
 
+                                val isGerenciaMatrix = activeSelectedRole.code.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
                                 val currentAllowed = remember(activeWorkspace, activeSelectedRole.code) {
-                                    activeWorkspace?.allowedModuleCodesForRoleCode(activeSelectedRole.code)
-                                        ?: ErpUserRole.entries
-                                            .firstOrNull { it.code.equals(activeSelectedRole.code, ignoreCase = true) }
-                                            ?.defaultModuleCodes()?.toSet()
-                                        ?: setOf(ErpModuleKey.DASHBOARD.code)
+                                    if (isGerenciaMatrix) {
+                                        ErpModuleKey.entries.map { it.code }.toSet()
+                                    } else {
+                                        activeWorkspace?.allowedModuleCodesForRoleCode(activeSelectedRole.code)
+                                            ?: ErpUserRole.entries
+                                                .firstOrNull { it.code.equals(activeSelectedRole.code, ignoreCase = true) }
+                                                ?.defaultModuleCodes()?.toSet()
+                                            ?: setOf(ErpModuleKey.DASHBOARD.code)
+                                    }
+                                }
+
+                                if (isGerenciaMatrix) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = EmeraldContainer.copy(alpha = 0.55f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("gerencia_locked_banner")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = "Acceso total fijo",
+                                                tint = EmeraldSuccess,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Acceso total fijo (no modificable): Gerencia y el Propietario siempre conservan todos los módulos y acciones.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = EmeraldSuccess,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Text(
@@ -691,7 +726,7 @@ fun TeamAuditScreen(
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     visibleProfileModules.forEach { mod ->
-                                        val isEnabled = mod == ErpModuleKey.DASHBOARD || mod.code in currentAllowed
+                                        val isEnabled = isGerenciaMatrix || mod == ErpModuleKey.DASHBOARD || mod.code in currentAllowed
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
                                             color = if (isEnabled) EmeraldContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -708,9 +743,9 @@ fun TeamAuditScreen(
                                                 }
                                                 Switch(
                                                     checked = isEnabled,
-                                                    enabled = isOwner && activeWorkspace != null && mod != ErpModuleKey.DASHBOARD && activeSelectedRole.code != ErpUserRole.GERENCIA.code,
+                                                    enabled = isOwner && activeWorkspace != null && mod != ErpModuleKey.DASHBOARD && !isGerenciaMatrix,
                                                     onCheckedChange = { checked ->
-                                                        if (activeWorkspace != null) {
+                                                        if (activeWorkspace != null && !isGerenciaMatrix) {
                                                             val next = currentAllowed.toMutableSet()
                                                             if (checked) next.add(mod.code) else next.remove(mod.code)
                                                             next.add(ErpModuleKey.DASHBOARD.code)
@@ -728,28 +763,43 @@ fun TeamAuditScreen(
                                     }
                                 }
 
-                                if (activeCustomDef != null) {
-                                    HorizontalDivider()
-                                    Text(
-                                        text = "Acciones permitidas (${activeCustomDef.grantedActions().size} activas)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        ErpActionPermission.entries.forEach { action ->
-                                            val granted = activeCustomDef.hasAction(action)
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(action.label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                                StatusPill(
-                                                    label = if (granted) "Permitido" else "Bloqueado",
-                                                    containerColor = if (granted) EmeraldContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                                    contentColor = if (granted) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
+                                val builtInRoleDef = remember(activeSelectedRole.code) {
+                                    ErpUserRole.entries.firstOrNull { it.code.equals(activeSelectedRole.code, ignoreCase = true) }
+                                }
+                                HorizontalDivider()
+                                val activeActionsCount = remember(activeCustomDef, builtInRoleDef, isGerenciaMatrix) {
+                                    ErpActionPermission.entries.count { action ->
+                                        isGerenciaMatrix || activeCustomDef?.hasAction(action) ?: builtInRoleDef?.hasAction(action) ?: false
+                                    }
+                                }
+                                Text(
+                                    text = "Acciones permitidas ($activeActionsCount activas)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    ErpActionPermission.entries.forEach { action ->
+                                        val granted = isGerenciaMatrix ||
+                                            activeCustomDef?.hasAction(action) ?: builtInRoleDef?.hasAction(action) ?: false
+                                        val labelSuffix = if (!isGerenciaMatrix && action == ErpActionPermission.PAY_INVOICES && activeSelectedRole.code.equals(ErpUserRole.COMPRAS.code, ignoreCase = true)) {
+                                            " (Solo OC)"
+                                        } else ""
+                                        val effectiveGranted = granted || labelSuffix.isNotEmpty()
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(action.label + labelSuffix, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                            StatusPill(
+                                                label = when {
+                                                    isGerenciaMatrix -> "Fijo"
+                                                    effectiveGranted -> "Permitido"
+                                                    else -> "Bloqueado"
+                                                },
+                                                containerColor = if (effectiveGranted) EmeraldContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                                contentColor = if (effectiveGranted) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
                                     }
                                 }

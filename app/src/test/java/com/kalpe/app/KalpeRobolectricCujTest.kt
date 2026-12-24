@@ -547,5 +547,132 @@ class KalpeRobolectricCujTest {
         composeRule.onNodeWithText("Tu rol actual: PROPIETARIO • Gerencia General").assertIsDisplayed()
         composeRule.onNodeWithText("Selecciona el rol cuyos permisos quieres consultar o configurar (no cambia tu rol actual):").assertIsDisplayed()
         composeRule.onNodeWithText("Gerencia General:", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("gerencia_locked_banner").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `unified role permission matrix enforces gerencia lock, payment roles, and receive roles`() {
+        val customReceiver = com.kalpe.app.data.model.CustomRoleDefinition(
+            code = "CUSTOM_RECEPTOR",
+            label = "Receptor Turno Noche",
+            description = "Solo recibe mercancía.",
+            allowedModules = listOf("DASHBOARD", "INVENTORY", "PURCHASES"),
+            canReceivePurchases = true,
+            canPayInvoices = false,
+            canApprovePurchases = false
+        )
+        val ws = SharedWorkspace(
+            id = "ws_matrix",
+            ownerUid = "owner_1",
+            name = "Kálpe Test",
+            memberUids = listOf("owner_1", "u_ger", "u_adm", "u_com", "u_alm", "u_ven", "u_rec"),
+            memberRoles = mapOf(
+                "owner_1" to ErpUserRole.ALMACEN.code,
+                "u_ger" to ErpUserRole.GERENCIA.code,
+                "u_adm" to ErpUserRole.ADMINISTRACION.code,
+                "u_com" to ErpUserRole.COMPRAS.code,
+                "u_alm" to ErpUserRole.ALMACEN.code,
+                "u_ven" to ErpUserRole.VENTAS.code,
+                "u_rec" to "CUSTOM_RECEPTOR"
+            ),
+            rolePermissions = mapOf(
+                ErpUserRole.GERENCIA.code to listOf("DASHBOARD")
+            ),
+            customRoles = mapOf("CUSTOM_RECEPTOR" to customReceiver)
+        )
+
+        // Owner and GERENCIA always keep full fixed modules and actions even if restricted in rolePermissions
+        assertEquals(com.kalpe.app.data.model.ErpModuleKey.entries.map { it.code }.toSet(), ws.allowedModuleCodesForUser("owner_1"))
+        assertEquals(com.kalpe.app.data.model.ErpModuleKey.entries.map { it.code }.toSet(), ws.allowedModuleCodesForRoleCode("GERENCIA"))
+        assertTrue(ws.hasActionPermission("ALMACEN", isOwnerUser = true, action = com.kalpe.app.data.model.ErpActionPermission.APPROVE_PURCHASES))
+        assertTrue(ws.hasActionPermission("GERENCIA", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.RECEIVE_PURCHASES))
+        assertTrue(ws.canPayPurchaseOrders("GERENCIA", isOwnerUser = false))
+
+        // Payment/refund on Purchase Orders: Gerencia, Administración y Compras
+        assertTrue(ws.canPayPurchaseOrders("ADMINISTRACION", isOwnerUser = false))
+        assertTrue(ws.canPayPurchaseOrders("COMPRAS", isOwnerUser = false))
+        assertFalse(ws.canPayPurchaseOrders("ALMACEN", isOwnerUser = false))
+        assertFalse(ws.canPayPurchaseOrders("VENTAS", isOwnerUser = false))
+        assertFalse(ws.canPayPurchaseOrders("CAJERO", isOwnerUser = false))
+        assertFalse(ws.canPayPurchaseOrders("MESERO", isOwnerUser = false))
+
+        // Receive merchandise into Kardex: Gerencia, Almacén y Administración (+ custom)
+        assertTrue(ws.hasActionPermission("ALMACEN", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.RECEIVE_PURCHASES))
+        assertTrue(ws.hasActionPermission("ADMINISTRACION", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.RECEIVE_PURCHASES))
+        assertFalse(ws.hasActionPermission("COMPRAS", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.RECEIVE_PURCHASES))
+        assertFalse(ws.hasActionPermission("VENTAS", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.RECEIVE_PURCHASES))
+        assertFalse(ws.hasActionPermission("PRODUCCION", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.RECEIVE_PURCHASES))
+        assertTrue(ws.hasActionPermission("CUSTOM_RECEPTOR", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.RECEIVE_PURCHASES))
+        assertFalse(ws.hasActionPermission("CUSTOM_RECEPTOR", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.APPROVE_PURCHASES))
+        assertFalse(ws.canPayPurchaseOrders("CUSTOM_RECEPTOR", isOwnerUser = false))
+
+        // Approve purchases: Gerencia/Owner only (unless custom role)
+        assertFalse(ws.hasActionPermission("ADMINISTRACION", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.APPROVE_PURCHASES))
+        assertFalse(ws.hasActionPermission("COMPRAS", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.APPROVE_PURCHASES))
+        assertFalse(ws.hasActionPermission("ALMACEN", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.APPROVE_PURCHASES))
+
+        // CxP treasury invoices: Gerencia & Administración only (not Compras)
+        assertTrue(ws.hasActionPermission("ADMINISTRACION", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.PAY_INVOICES))
+        assertFalse(ws.hasActionPermission("COMPRAS", isOwnerUser = false, action = com.kalpe.app.data.model.ErpActionPermission.PAY_INVOICES))
+    }
+
+    @Test
+    fun `purchaseApprovalsScreen gates receive and payment buttons according to capabilities`() {
+        val approvedOc = PurchaseRequest(
+            id = "oc_approved_1",
+            companyId = "comp_1",
+            requestCode = "OC-MS-2026-0099",
+            title = "Compra Insumos",
+            supplierName = "Proveedor Demo",
+            status = PurchaseStatus.APROBADA.code,
+            totalUsd = 120.0
+        )
+        val snap = testSnapshot(purchaseRequests = listOf(approvedOc))
+        composeRule.setContent {
+            KalpeTheme {
+                PurchaseApprovalsScreen(
+                    snapshot = snap,
+                    selectedSubTab = 0,
+                    onSelectSubTab = {},
+                    analyzingRequestId = null,
+                    quoteDraftLines = emptyList(),
+                    corridorPlans = emptyList(),
+                    quoteAiState = com.kalpe.app.viewmodel.QuoteAiState.Idle,
+                    quoteBatchMode = com.kalpe.app.data.model.QuoteBatchMode.PUNTUAL,
+                    quoteBatchTitle = "",
+                    quoteRespectMinOrder = true,
+                    quoteProximityWeight = 0.3,
+                    requesterName = "Vendedor",
+                    onSetQuoteBatchMode = {},
+                    onSetQuoteBatchTitle = {},
+                    onSetQuoteRespectMinOrder = {},
+                    onSetQuoteProximityWeight = {},
+                    onCreateRequest = { _, _, _, _, _, _ -> },
+                    onAutoGenerateCritical = {},
+                    onAnalyzeWithAi = {},
+                    onDecideRequest = { _, _, _ -> },
+                    onReceiveRequest = { _, _ -> },
+                    onAddQuoteProductsBatch = { _, _ -> },
+                    onImportQuoteBatchUri = { _, _ -> },
+                    onLoadLowStock = {},
+                    onUpdateQuoteQty = { _, _ -> },
+                    onAssignQuoteSupplier = { _, _, _, _, _ -> },
+                    onAutoAssignLowest = {},
+                    onRemoveQuoteLine = {},
+                    onClearQuoteDraft = {},
+                    onOptimizeQuoteWithAi = {},
+                    onGenerateQuoteOrders = { _, _, _ -> },
+                    activeRole = ErpUserRole.VENTAS,
+                    canApprovePurchases = false,
+                    canReceivePurchases = false,
+                    canPayPurchaseOrders = false,
+                    onNotify = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("purchase_payment_ref_oc_approved_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("receive_purchase_oc_approved_1").assertDoesNotExist()
+        composeRule.onNodeWithText("Recepción al Kardex restringida a Gerencia, Almacén o Administración.").performScrollTo().assertIsDisplayed()
     }
 }

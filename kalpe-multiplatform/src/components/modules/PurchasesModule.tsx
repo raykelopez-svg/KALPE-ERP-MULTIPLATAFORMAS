@@ -860,12 +860,16 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
 
   const handleReceive = async (req: PurchaseRequest) => {
     if (!wsId) return;
+    if (!roleCaps.canReceivePurchases) {
+      onNotify('Solo Propietario, Gerencia, Almacén o Administración pueden recibir mercancía al Kardex.', 'error');
+      return;
+    }
     setBusy(true);
     try {
       await receivePurchaseRequest(db, wsId, user, role, req, companyProducts);
       onNotify(`OC ${req.requestCode} recibida e ingresada a Kardex.`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error recibiendo OC', 'error');
+      onNotify(formatFirestoreError(err, 'Error recibiendo OC'), 'error');
     } finally {
       setBusy(false);
     }
@@ -1010,7 +1014,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                   >
                     <Eye className="h-3.5 w-3.5" /> Detalle / IA
                   </button>
-                  {(r.status === 'PENDIENTE' || r.status === 'APROBADA') && (
+                  {(r.status === 'PENDIENTE' || r.status === 'APROBADA') && roleCaps.canApprovePurchases && (
                     <button
                       type="button"
                       onClick={() => openEditOc(r)}
@@ -1020,7 +1024,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                       <Edit3 className="h-3.5 w-3.5" /> Editar
                     </button>
                   )}
-                  {(r.status === 'APROBADA' || r.status === 'RECIBIDA') && (
+                  {r.status !== 'RECHAZADA' && roleCaps.canPayPurchaseOrders && (
                     <button
                       type="button"
                       onClick={() => openPayOc(r)}
@@ -1048,7 +1052,7 @@ export const PurchasesModule: React.FC<Props> = ({ db, user, role, snapshot, onN
                       <button type="button" disabled={busy} onClick={() => void handleDecide(r, 'RECHAZADA')} className="flex items-center gap-1 rounded-lg bg-kalpe-crimson px-2.5 py-1.5 text-[11px] font-bold text-white"><XCircle className="h-3.5 w-3.5" /> Rechazar</button>
                     </>
                   )}
-                  {r.status === 'APROBADA' && (
+                  {r.status === 'APROBADA' && roleCaps.canReceivePurchases && (
                     <button type="button" disabled={busy} onClick={() => void handleReceive(r)} className="flex items-center gap-1 rounded-lg bg-kalpe-primary px-2.5 py-1.5 text-[11px] font-bold text-kalpe-primaryInk"><PackageCheck className="h-3.5 w-3.5" /> Recibir Stock</button>
                   )}
                   {roleCaps.canDeletePurchaseRequest(r.status) && (

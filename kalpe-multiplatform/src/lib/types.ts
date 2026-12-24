@@ -87,6 +87,7 @@ export interface CustomRoleDefinition {
   description: string;
   allowedModules: string[];
   canApprovePurchases: boolean;
+  canReceivePurchases?: boolean;
   canPayInvoices: boolean;
   canVoidNotes: boolean;
   canManageCatalogs: boolean;

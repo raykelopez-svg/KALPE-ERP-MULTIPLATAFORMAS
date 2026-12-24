@@ -2188,6 +2188,8 @@ class ErpRepository private constructor(
         var path = "users/unknown/purchase_requests/${request.id}"
         return try {
             val uid = requireUserId()
+            require(request.id.isNotBlank()) { "La orden de compra no tiene un identificador válido." }
+            require(request.companyId.isNotBlank()) { "La orden de compra no tiene una empresa válida." }
             require(request.status == PurchaseStatus.APROBADA.code) {
                 "Solo se pueden recibir solicitudes previamente aprobadas."
             }
@@ -2203,13 +2205,23 @@ class ErpRepository private constructor(
                 "updatedAt" to ts
             ))
 
+            val productsBySku = productsById.values.associateBy { it.sku.trim().uppercase(Locale.ROOT) }
+            val safeActor = actorName.trim().ifBlank { "Almacén" }.take(100)
+            val safeDocRef = request.requestCode.trim().ifBlank { "OC" }.take(60)
+            val safeNotes = "Recepción compra proveedor: ${request.supplierName.trim().ifBlank { "Proveedor" }}".take(240)
+
             request.parsedItems().forEach { item ->
                 val prod = productsById[item.productId]
-                if (prod != null) {
-                    val newStock = prod.currentStock + item.quantity
+                    ?: item.sku.trim().uppercase(Locale.ROOT).takeIf { it.isNotBlank() }?.let { productsBySku[it] }
+                if (prod != null && item.quantity.isFinite() && item.quantity > 0.0) {
+                    val safeUnitCost = item.unitCostUsd.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                    val safeCurrentStock = prod.currentStock.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                    val safeCurrentAvg = prod.averageCostUsd.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                    val newStock = (safeCurrentStock + item.quantity).coerceIn(0.0, 10_000_000.0)
                     val weightedAvgCost = if (newStock > 0.0) {
-                        ((prod.currentStock * prod.averageCostUsd) + (item.quantity * item.unitCostUsd)) / newStock
-                    } else item.unitCostUsd
+                        (((safeCurrentStock * safeCurrentAvg) + (item.quantity * safeUnitCost)) / newStock)
+                            .takeIf { it.isFinite() }?.coerceIn(0.0, 10_000_000.0) ?: safeUnitCost
+                    } else safeUnitCost
 
                     batch.update(
                         root.collection("products").document(prod.id),
@@ -2224,15 +2236,15 @@ class ErpRepository private constructor(
                         "userId" to uid,
                         "companyId" to request.companyId,
                         "productId" to prod.id,
-                        "productSku" to prod.sku,
-                        "productName" to prod.description,
+                        "productSku" to prod.sku.trim().ifBlank { "SKU" }.take(40),
+                        "productName" to prod.description.trim().ifBlank { "Producto" }.take(160),
                         "movementType" to MovementType.ENTRADA_COMPRA.code,
-                        "documentRef" to request.requestCode,
-                        "quantity" to item.quantity,
-                        "unitCostUsd" to item.unitCostUsd,
+                        "documentRef" to safeDocRef,
+                        "quantity" to item.quantity.coerceAtMost(10_000_000.0),
+                        "unitCostUsd" to safeUnitCost.coerceAtMost(10_000_000.0),
                         "resultingStock" to newStock,
-                        "notes" to "Recepción compra proveedor: ${request.supplierName}",
-                        "actorName" to actorName.ifBlank { "Almacén" }.take(100),
+                        "notes" to safeNotes,
+                        "actorName" to safeActor,
                         "createdAt" to ts
                     ))
                 }
@@ -2242,6 +2254,12 @@ class ErpRepository private constructor(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                return Result.failure(IllegalStateException(diagnosePurchaseActionDenial("recibir mercancía", request, "canReceivePurchases", e), e))
+            }
+            Result.failure(e)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
@@ -2263,21 +2281,22 @@ class ErpRepository private constructor(
         var path = "users/unknown/purchase_requests/${request.id}"
         return try {
             val uid = requireUserId()
+            require(request.id.isNotBlank()) { "La orden de compra no tiene un identificador válido." }
             require(request.status != PurchaseStatus.RECHAZADA.code) {
                 "No se puede registrar pago o reintegro en una orden rechazada."
             }
-            require(paidAmountUsd >= 0.0 && refundAmountUsd >= 0.0) {
-                "Los montos de pago y reintegro no pueden ser negativos."
+            require(paidAmountUsd.isFinite() && paidAmountUsd >= 0.0 && refundAmountUsd.isFinite() && refundAmountUsd >= 0.0) {
+                "Los montos de pago y reintegro no pueden ser negativos ni inválidos."
             }
             val ref = userRoot(uid).collection("purchase_requests").document(request.id)
             path = ref.path
             ref.update(mapOf(
-                "paymentMethod" to (paymentMethod?.code ?: request.paymentMethod).take(40),
+                "paymentMethod" to (paymentMethod?.code ?: request.paymentMethod).trim().take(40),
                 "paymentReference" to paymentReference.trim().take(100),
                 "paymentBank" to paymentBank.trim().take(80),
                 "paymentDate" to paymentDate.trim().take(30),
-                "paidAmountUsd" to paidAmountUsd,
-                "refundAmountUsd" to refundAmountUsd,
+                "paidAmountUsd" to paidAmountUsd.coerceAtMost(100_000_000.0),
+                "refundAmountUsd" to refundAmountUsd.coerceAtMost(100_000_000.0),
                 "refundReference" to refundReference.trim().take(100),
                 "refundReason" to refundReason.trim().take(240),
                 "refundDate" to refundDate.trim().take(30),
@@ -2286,10 +2305,94 @@ class ErpRepository private constructor(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                return Result.failure(IllegalStateException(diagnosePurchaseActionDenial("registrar pago/reintegro", request, "canPayInvoices", e), e))
+            }
+            Result.failure(e)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    private suspend fun diagnosePurchaseActionDenial(
+        actionLabel: String,
+        request: PurchaseRequest,
+        requiredActionKey: String,
+        firestoreError: FirebaseFirestoreException
+    ): String {
+        val uid = auth.currentUser?.uid.orEmpty()
+        val wsId = workspaceSession.activeWorkspaceId.value?.takeIf { it.isNotBlank() }
+        val reasons = mutableListOf<String>()
+        var ownerSummary = "n/a"
+        var roleSummary = "personal"
+        var docStatus = request.status
+
+        if (wsId != null && uid.isNotBlank()) {
+            try {
+                val wsSnap = db.collection("workspaces").document(wsId).get().await()
+                if (!wsSnap.exists()) {
+                    reasons += "El proyecto compartido ($wsId) no existe en la nube."
+                } else {
+                    val ownerUid = wsSnap.getString("ownerUid").orEmpty()
+                    val members = (wsSnap.get("memberUids") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+                    val roles = wsSnap.get("memberRoles") as? Map<*, *>
+                    val role = (roles?.get(uid) as? String).orEmpty()
+                    val blocked = (wsSnap.get("blockedUids") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+                    val isOwner = ownerUid == uid
+                    ownerSummary = if (isOwner) "eres owner" else "owner distinto"
+                    roleSummary = role.ifBlank { "sin rol" }
+                    if (!isOwner && uid !in members) reasons += "Tu usuario no figura en memberUids."
+                    if (!isOwner && uid in blocked) reasons += "Tu usuario está bloqueado en este proyecto."
+                    val allowedBuiltIn = if (requiredActionKey == "canReceivePurchases") {
+                        setOf("GERENCIA", "ADMINISTRACION", "ALMACEN")
+                    } else {
+                        setOf("GERENCIA", "ADMINISTRACION", "COMPRAS")
+                    }
+                    if (!isOwner && role !in allowedBuiltIn) {
+                        val customRoles = wsSnap.get("customRoles") as? Map<*, *>
+                        val customDef = customRoles?.get(role) as? Map<*, *>
+                        if (customDef?.get(requiredActionKey) != true) {
+                            reasons += "Tu rol '$roleSummary' no tiene permiso $requiredActionKey."
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                reasons += "No se pudo verificar el proyecto (${e.javaClass.simpleName})."
+            }
+        }
+        if (uid.isNotBlank()) {
+            try {
+                val docSnap = userRoot(uid).collection("purchase_requests").document(request.id).get().await()
+                if (!docSnap.exists()) {
+                    reasons += "La orden (${request.id}) no existe en la ruta activa."
+                } else {
+                    docStatus = (docSnap.getString("status")).orEmpty()
+                    val expectedStatuses = if (requiredActionKey == "canReceivePurchases") {
+                        listOf("APROBADA")
+                    } else {
+                        listOf("PENDIENTE", "APROBADA", "RECIBIDA")
+                    }
+                    if (docStatus !in expectedStatuses) {
+                        reasons += "Estado actual en la nube es '$docStatus' (se requiere ${expectedStatuses.joinToString("/")})."
+                    }
+                    if (docSnap.getString("companyId").isNullOrBlank()) {
+                        reasons += "La orden no tiene companyId válido."
+                    }
+                }
+            } catch (_: Exception) {
+                // ignore secondary read error
+            }
+        }
+        val causa = if (reasons.isNotEmpty()) {
+            reasons.joinToString(" • ")
+        } else {
+            val mode = if (wsId != null) "equipo" else "personal"
+            "Firestore rechazó la escritura ($mode, $ownerSummary, rol=$roleSummary, estado=$docStatus, oc=${request.requestCode}, err=${firestoreError.code})."
+        }
+        return "No se pudo $actionLabel (permiso denegado).\nCausa: $causa\nSolución: Revisa el estado de la orden, los permisos de tu puesto en Equipo y Auditoría o vuelve a intentarlo."
     }
 
     suspend fun saveSpecialService(

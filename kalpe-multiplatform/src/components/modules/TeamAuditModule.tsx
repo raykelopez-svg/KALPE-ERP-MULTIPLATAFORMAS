@@ -131,6 +131,7 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   const [rlModules, setRlModules] = useState<string[]>(['DASHBOARD', 'NOTES']);
   const [rlPerms, setRlPerms] = useState({
     canApprovePurchases: false,
+    canReceivePurchases: false,
     canPayInvoices: false,
     canVoidNotes: false,
     canManageCatalogs: false,
@@ -141,7 +142,7 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
   });
 
   // Built-in Role Matrix selection
-  const [matrixRole, setMatrixRole] = useState<ErpRole>('ADMINISTRACION');
+  const [matrixRole, setMatrixRole] = useState<ErpRole>('GERENCIA');
 
   // Create code form
   const [newRole, setNewRole] = useState<ErpRole>('ALMACEN');
@@ -324,6 +325,7 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
     setRlModules(cr?.allowedModules?.length ? cr.allowedModules : ['DASHBOARD', 'NOTES']);
     setRlPerms({
       canApprovePurchases: cr?.canApprovePurchases ?? false,
+      canReceivePurchases: cr?.canReceivePurchases ?? false,
       canPayInvoices: cr?.canPayInvoices ?? false,
       canVoidNotes: cr?.canVoidNotes ?? false,
       canManageCatalogs: cr?.canManageCatalogs ?? false,
@@ -936,7 +938,8 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
           <Field label="Permisos Granulares de Acción">
             <div className="grid gap-2 sm:grid-cols-2 text-xs">
               <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canApprovePurchases} onChange={(e) => setRlPerms({ ...rlPerms, canApprovePurchases: e.target.checked })} /> Aprobar Órdenes de Compra</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canPayInvoices} onChange={(e) => setRlPerms({ ...rlPerms, canPayInvoices: e.target.checked })} /> Pagar Facturas CxP</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canReceivePurchases} onChange={(e) => setRlPerms({ ...rlPerms, canReceivePurchases: e.target.checked })} /> Recibir Mercancía (Kardex)</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canPayInvoices} onChange={(e) => setRlPerms({ ...rlPerms, canPayInvoices: e.target.checked })} /> Registrar Pagos y Reintegros (OC / CxP)</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canVoidNotes} onChange={(e) => setRlPerms({ ...rlPerms, canVoidNotes: e.target.checked })} /> Anular Notas de Entrega</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canManageCatalogs} onChange={(e) => setRlPerms({ ...rlPerms, canManageCatalogs: e.target.checked })} /> Gestionar Catálogos y Sedes</label>
               <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canManageMaintenance} onChange={(e) => setRlPerms({ ...rlPerms, canManageMaintenance: e.target.checked })} /> Gestionar Maquinaria</label>

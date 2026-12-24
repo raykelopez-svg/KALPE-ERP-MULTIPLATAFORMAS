@@ -160,6 +160,8 @@ fun PurchaseApprovalsScreen(
     onRecordPaymentAndRefund: (PurchaseRequest, PaymentInstrument?, String, String, String, Double, Double, String, String, String) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     activeRole: ErpUserRole = ErpUserRole.GERENCIA,
     canApprovePurchases: Boolean = activeRole == ErpUserRole.GERENCIA,
+    canReceivePurchases: Boolean = activeRole.canReceivePurchases,
+    canPayPurchaseOrders: Boolean = activeRole == ErpUserRole.GERENCIA || activeRole == ErpUserRole.ADMINISTRACION || activeRole == ErpUserRole.COMPRAS,
     activeQuoteDraftId: String? = null,
     activeQuoteCode: String = "",
     activeQuoteStatus: QuoteDraftStatus = QuoteDraftStatus.EN_PROCESO,
@@ -481,6 +483,8 @@ fun PurchaseApprovalsScreen(
                                 onEditPayment = { paymentTarget = req to false },
                                 onEditRefund = { paymentTarget = req to true },
                                 isGerencia = canApprovePurchases,
+                                canReceivePurchases = canReceivePurchases,
+                                canPayPurchaseOrders = canPayPurchaseOrders,
                                 onGerenciaEdit = { gerenciaEditTarget = req },
                                 onGerenciaDelete = { gerenciaDeleteTarget = req },
                                 onSharePdf = { pdfEditorTarget = req to true },
@@ -661,6 +665,8 @@ private fun PurchaseRequestCard(
     onEditPayment: () -> Unit,
     onEditRefund: () -> Unit,
     isGerencia: Boolean,
+    canReceivePurchases: Boolean = true,
+    canPayPurchaseOrders: Boolean = true,
     onGerenciaEdit: () -> Unit,
     onGerenciaDelete: () -> Unit,
     onSharePdf: () -> Unit,
@@ -1014,8 +1020,8 @@ private fun PurchaseRequestCard(
                 )
             }
 
-            // Payment Reference & Refund buttons (when not rejected)
-            if (status != PurchaseStatus.RECHAZADA) {
+            // Payment Reference & Refund buttons (when not rejected and role allows)
+            if (status != PurchaseStatus.RECHAZADA && canPayPurchaseOrders) {
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1169,15 +1175,30 @@ private fun PurchaseRequestCard(
                                 Text("Enviar Orden a Kálpe Market (${matchedMarketConnection.vendorName})")
                             }
                         }
-                        Button(
-                            onClick = onReceive,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("receive_purchase_${request.id}")
-                        ) {
-                            Icon(Icons.Rounded.Inventory, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Recibir Mercancía e Ingresar al Kardex")
+                        if (canReceivePurchases) {
+                            Button(
+                                onClick = onReceive,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("receive_purchase_${request.id}")
+                            ) {
+                                Icon(Icons.Rounded.Inventory, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Recibir Mercancía e Ingresar al Kardex")
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Recepción al Kardex restringida a Gerencia, Almacén o Administración.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
                         }
                     }
                 }

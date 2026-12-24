@@ -1829,40 +1829,49 @@ export async function receivePurchaseRequest(
   req: PurchaseRequest,
   products: Product[]
 ): Promise<void> {
-  const actor = (user.displayName || user.email || 'Almacén').slice(0, 100);
+  const actor = (user.displayName || user.email || 'Almacén').trim().slice(0, 100) || 'Almacén';
+  const safeDocRef = (req.requestCode || 'OC').trim().slice(0, 60) || 'OC';
+  const safeSupplier = (req.supplierName || 'Proveedor').trim().slice(0, 120) || 'Proveedor';
+  const safeNotes = `Recepción OC ${safeDocRef} — ${safeSupplier}`.slice(0, 240);
   const batch = writeBatch(db);
   batch.update(wsDoc(db, workspaceId, 'purchase_requests', req.id), {
     status: 'RECIBIDA',
-    approverNotes: req.approverNotes || 'Recibida en almacén',
+    approverNotes: `${req.approverNotes || 'Recibida en almacén'} • Ingresada al Kardex`.slice(0, 300),
     updatedAt: serverTimestamp(),
   });
   for (const item of req.items) {
-    const prod = products.find((p) => p.id === item.productId || p.sku === item.sku);
+    const qty = Number(item.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+    const prod = products.find((p) => p.id === item.productId || (Boolean(item.sku) && p.sku === item.sku));
     if (!prod) continue;
-    const nextStock = Number((prod.currentStock + item.quantity).toFixed(2));
+    const currentStock = Number.isFinite(prod.currentStock) && prod.currentStock >= 0 ? prod.currentStock : 0;
+    const currentAvg = Number.isFinite(prod.averageCostUsd) && prod.averageCostUsd >= 0 ? prod.averageCostUsd : 0;
+    const unitCost = Number.isFinite(item.unitCostUsd) && item.unitCostUsd >= 0 ? Math.min(item.unitCostUsd, 10000000) : 0;
+    const nextStock = Math.min(10000000, Math.max(0, Number((currentStock + qty).toFixed(2))));
+    const weightedAvg = nextStock > 0 ? Math.min(10000000, Math.max(0, ((currentStock * currentAvg) + (qty * unitCost)) / nextStock)) : unitCost;
     batch.update(wsDoc(db, workspaceId, 'products', prod.id), {
       currentStock: nextStock,
-      averageCostUsd: item.unitCostUsd > 0 ? item.unitCostUsd : prod.averageCostUsd,
+      averageCostUsd: Number(weightedAvg.toFixed(4)),
       updatedAt: serverTimestamp(),
     });
     batch.set(wsDoc(db, workspaceId, 'kardex', makeSafeId('kdx')), {
       userId: user.uid,
       companyId: req.companyId,
       productId: prod.id,
-      productSku: prod.sku,
-      productName: prod.description,
+      productSku: (prod.sku || 'SKU').trim().slice(0, 40) || 'SKU',
+      productName: (prod.description || 'Producto').trim().slice(0, 160) || 'Producto',
       movementType: 'ENTRADA_COMPRA',
-      documentRef: req.requestCode,
-      quantity: item.quantity,
-      unitCostUsd: item.unitCostUsd,
+      documentRef: safeDocRef,
+      quantity: Math.min(10000000, qty),
+      unitCostUsd: unitCost,
       resultingStock: nextStock,
-      notes: `Recepción OC ${req.requestCode} — ${req.supplierName}`,
+      notes: safeNotes,
       actorName: actor,
       createdAt: serverTimestamp(),
     });
   }
   await batch.commit();
-  await logAudit(db, workspaceId, user, req.companyId, role, 'PURCHASES', 'RECIBIR_OC', req.requestCode, 'Mercancía ingresada al almacén');
+  await logAudit(db, workspaceId, user, req.companyId, role, 'PURCHASES', 'RECIBIR_OC', safeDocRef, 'Mercancía ingresada al almacén');
 }
 
 export async function deletePurchaseRequest(

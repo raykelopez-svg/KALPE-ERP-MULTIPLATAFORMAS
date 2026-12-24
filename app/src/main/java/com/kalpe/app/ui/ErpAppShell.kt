@@ -418,6 +418,8 @@ fun ErpAppShell(
     val activeRoleCode by viewModel.activeRoleCode.collectAsStateWithLifecycle()
     val activeRoleLabel by viewModel.activeRoleLabel.collectAsStateWithLifecycle()
     val canApprovePurchases by viewModel.canApprovePurchases.collectAsStateWithLifecycle()
+    val canReceivePurchases by viewModel.canReceivePurchases.collectAsStateWithLifecycle()
+    val canPayPurchaseOrders by viewModel.canPayPurchaseOrders.collectAsStateWithLifecycle()
     val canPayInvoices by viewModel.canPayInvoices.collectAsStateWithLifecycle()
     val canDeleteDeliveryNotes by viewModel.canDeleteDeliveryNotes.collectAsStateWithLifecycle()
     val activeSharedWorkspace by viewModel.activeSharedWorkspace.collectAsStateWithLifecycle()
@@ -1369,6 +1371,8 @@ fun ErpAppShell(
                                         onRecordPaymentAndRefund = viewModel::recordPurchasePaymentAndRefund,
                                         activeRole = activeRole,
                                         canApprovePurchases = canApprovePurchases,
+                                        canReceivePurchases = canReceivePurchases,
+                                        canPayPurchaseOrders = canPayPurchaseOrders,
                                         activeQuoteDraftId = activeQuoteDraftId,
                                         activeQuoteCode = activeQuoteCode,
                                         activeQuoteStatus = activeQuoteDraftStatus,

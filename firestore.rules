@@ -100,6 +100,7 @@ function kc45() { return incoming().diff(existing()).affectedKeys().hasOnly(['cu
 function kc46() { return incoming().keys().hasAll(['userId', 'bcvRate', 'activeCompanyId', 'seeded', 'createdAt', 'updatedAt']); }
 function kc47() { return incoming().diff(existing()).affectedKeys().hasOnly(['status', 'scheduledDate', 'notes', 'updatedAt']); }
 function rGA() { return ['GERENCIA', 'ADMINISTRACION']; }
+function rGAA() { return ['GERENCIA', 'ADMINISTRACION', 'ALMACEN']; }
 function rGAO() { return ['GERENCIA', 'ADMINISTRACION', 'OPERACIONES']; }
 function rGAR() { return ['GERENCIA', 'ADMINISTRACION', 'RRHH']; }
 function rGAC() { return ['GERENCIA', 'ADMINISTRACION', 'COMPRAS']; }
@@ -119,6 +120,15 @@ function kc52() { return incoming().diff(existing()).affectedKeys().hasOnly(['st
 function kc53() { return incoming().diff(existing()).affectedKeys().hasOnly(['currentLocation', 'status', 'updatedAt']); }
 function kc54() { return incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']); }
 function kc55() { return incoming().diff(existing()).affectedKeys().hasOnly(['restoredAt', 'restoredBy']); }
+function kc56() { return incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt']); }
+function kc57() { return incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'updatedAt']); }
+function kc58() { return incoming().diff(existing()).affectedKeys().hasOnly(['paymentMethod', 'paymentReference', 'paymentBank', 'paymentDate', 'paidAmountUsd', 'refundAmountUsd', 'refundReference', 'refundReason', 'refundDate', 'updatedAt']); }
+function kc59() { return incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'itemClass', 'baseUom', 'purchaseUom', 'purchaseToBaseFactor', 'salesUom', 'salesToBaseFactor', 'unitWeightKg', 'requiresBatchControl', 'requiresColdChain', 'msdsUrl', 'hazardClass', 'sanitaryRegNo', 'updatedAt']); }
+function kc60() { return incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'averageCostUsd', 'updatedAt']); }
+function kc61() { return incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedAt']); }
+function kc62() { return incoming().diff(existing()).affectedKeys().hasOnly(['aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'supplierId', 'supplierName', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt']); }
+function kc63() { return incoming().diff(existing()).affectedKeys().hasOnly(['title', 'supplierId', 'supplierName', 'urgency', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'approverNotes', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt']); }
+function wsOk(workspaceId) { return isSignedIn() && exists(/databases/$(database)/documents/workspaces/$(workspaceId)); }
 function workspaceData(workspaceId) {
 return get(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
 }
@@ -133,14 +143,10 @@ return wsData.ownerUid == request.auth.uid ||
 (request.auth.uid in wsData.memberUids && !isBlockedInWorkspaceData(wsData));
 }
 function isWorkspaceMember(workspaceId) {
-return isSignedIn() &&
-exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
-isAllowedWorkspaceDoc(workspaceData(workspaceId));
+return wsOk(workspaceId) && isAllowedWorkspaceDoc(workspaceData(workspaceId));
 }
 function isWorkspaceOwner(workspaceId) {
-return isSignedIn() &&
-exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
-workspaceData(workspaceId).ownerUid == request.auth.uid;
+return wsOk(workspaceId) && workspaceData(workspaceId).ownerUid == request.auth.uid;
 }
 function memberRoleOf(workspaceId) {
 return workspaceData(workspaceId).get('memberRoles', {}).get(request.auth.uid, '');
@@ -150,9 +156,7 @@ return !(workspaceData(workspaceId).get('memberRoles', {}).get(request.auth.uid,
 }
 function hasWorkspaceRole(workspaceId, allowedRoles) {
 let ws = workspaceData(workspaceId);
-return isSignedIn() &&
-exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
-isAllowedWorkspaceDoc(ws) &&
+return wsOk(workspaceId) && isAllowedWorkspaceDoc(ws) &&
 (ws.ownerUid == request.auth.uid || ws.get('memberRoles', {}).get(request.auth.uid, '') in allowedRoles);
 }
 function isCustomRoleWithModule(ws, role, moduleKey) {
@@ -170,17 +174,13 @@ ws.customRoles[role].get(actionKey, false) == true;
 function hasWorkspaceModule(workspaceId, allowedRoles, moduleKey) {
 let ws = workspaceData(workspaceId);
 let role = ws.get('memberRoles', {}).get(request.auth.uid, '');
-return isSignedIn() &&
-exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
-isAllowedWorkspaceDoc(ws) &&
+return wsOk(workspaceId) && isAllowedWorkspaceDoc(ws) &&
 (ws.ownerUid == request.auth.uid || role in allowedRoles || isCustomRoleWithModule(ws, role, moduleKey));
 }
 function hasWorkspaceAction(workspaceId, allowedRoles, actionKey) {
 let ws = workspaceData(workspaceId);
 let role = ws.get('memberRoles', {}).get(request.auth.uid, '');
-return isSignedIn() &&
-exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
-isAllowedWorkspaceDoc(ws) &&
+return wsOk(workspaceId) && isAllowedWorkspaceDoc(ws) &&
 (ws.ownerUid == request.auth.uid || role in allowedRoles || isCustomRoleWithAction(ws, role, actionKey));
 }
 function isLegacySafeUpdate(existingData, incomingData) {
@@ -469,22 +469,34 @@ optStr(d,'supplierName',120) &&
 optStr(d,'selectedSupplierReason',400) &&
 isValidTimestamp(d.updatedAt);
 }
+function isValidPurchaseReceiveFields(d) {
+return d.status == 'RECIBIDA' &&
+optStr(d,'approverNotes',300) &&
+isValidTimestamp(d.updatedAt);
+}
+function isValidPurchasePaymentFields(d) {
+return optStr(d,'paymentMethod',40) &&
+optStr(d,'paymentReference',120) &&
+optStr(d,'paymentBank',80) &&
+optStr(d,'paymentDate',30) &&
+optNonNeg(d,'paidAmountUsd',100000000) &&
+optNonNeg(d,'refundAmountUsd',100000000) &&
+optStr(d,'refundReference',120) &&
+optStr(d,'refundReason',240) &&
+optStr(d,'refundDate',30) &&
+isValidTimestamp(d.updatedAt);
+}
+function isValidStockOnlyUpdate(inc) {
+return optNonNeg(inc,'currentStock',10000000) &&
+optNonNeg(inc,'averageCostUsd',10000000) &&
+isValidTimestamp(inc.updatedAt);
+}
 function isValidSharedPurchaseRequestUpdate(workspaceId) {
 let ws = workspaceData(workspaceId);
 let role = ws.get('memberRoles', {}).get(request.auth.uid, '');
 let canApprove = ws.ownerUid == request.auth.uid || role == 'GERENCIA' || isCustomRoleWithAction(ws, role, 'canApprovePurchases');
-let canPay = ws.ownerUid == request.auth.uid || role in rGAC() || isCustomRoleWithAction(ws, role, 'canPayInvoices');
-let changed = incoming().diff(existing()).affectedKeys();
-return (existing().status == 'PENDIENTE' && incoming().status == 'PENDIENTE' &&
-changed.hasOnly(['aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'supplierId', 'supplierName', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt'])) ||
-(canApprove && existing().status == 'PENDIENTE' && incoming().status in ['APROBADA', 'RECHAZADA'] &&
-changed.hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt'])) ||
-(existing().status == 'APROBADA' && incoming().status == 'RECIBIDA' &&
-changed.hasOnly(['status', 'approverNotes', 'updatedAt'])) ||
-(canPay && existing().status in ['PENDIENTE', 'APROBADA', 'RECIBIDA'] && incoming().status == existing().status &&
-changed.hasOnly(['paymentMethod', 'paymentReference', 'paymentBank', 'paymentDate', 'paidAmountUsd', 'refundAmountUsd', 'refundReference', 'refundReason', 'refundDate', 'updatedAt'])) ||
-(canApprove && incoming().status == existing().status &&
-changed.hasOnly(['title', 'supplierId', 'supplierName', 'urgency', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'approverNotes', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt']));
+return (existing().status == 'PENDIENTE' && incoming().status == 'PENDIENTE' && kc62()) ||
+(canApprove && incoming().status == existing().status && kc63());
 }
 function isValidSupplierPrice(data, userId) {
 return isValidOwnerField(data, userId) &&
@@ -1254,13 +1266,11 @@ kc9() &&
 isValidProduct(incoming(), userId);
 allow update: if isOwner(userId) &&
 isValidId(productId) &&
-isValidProduct(incoming(), userId) &&
 incoming().companyId == existing().companyId &&
 isLegacySafeUpdate(existing(), incoming()) &&
 (
-incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'itemClass', 'baseUom', 'purchaseUom', 'purchaseToBaseFactor', 'salesUom', 'salesToBaseFactor', 'unitWeightKg', 'requiresBatchControl', 'requiresColdChain', 'msdsUrl', 'hazardClass', 'sanitaryRegNo', 'updatedAt']) ||
-incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedAt']) ||
-incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'averageCostUsd', 'updatedAt'])
+((kc61() || kc60()) && isValidStockOnlyUpdate(incoming())) ||
+(isValidProduct(incoming(), userId) && kc59())
 );
 allow delete: if isOwner(userId) && isValidId(productId);
 }
@@ -1347,17 +1357,17 @@ incoming().companyId == existing().companyId &&
 isLegacySafeUpdate(existing(), incoming()) &&
 (
 (existing().status == 'PENDIENTE' && incoming().status in ['APROBADA', 'RECHAZADA'] &&
-incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt']) &&
+kc56() &&
 isValidPurchaseDecisionFields(incoming())) ||
-(isValidPurchaseRequest(incoming(), userId) && (
-(existing().status == 'PENDIENTE' && incoming().status == 'PENDIENTE' &&
-incoming().diff(existing()).affectedKeys().hasOnly(['aiRecommendation', 'aiRecommendedSupplier', 'aiDecisionScore', 'supplierId', 'supplierName', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt'])) ||
 (existing().status == 'APROBADA' && incoming().status == 'RECIBIDA' &&
-incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'updatedAt'])) ||
+kc57() &&
+isValidPurchaseReceiveFields(incoming())) ||
 (existing().status in ['PENDIENTE', 'APROBADA', 'RECIBIDA'] && incoming().status == existing().status &&
-incoming().diff(existing()).affectedKeys().hasOnly(['paymentMethod', 'paymentReference', 'paymentBank', 'paymentDate', 'paidAmountUsd', 'refundAmountUsd', 'refundReference', 'refundReason', 'refundDate', 'updatedAt'])) ||
-(incoming().status == existing().status &&
-incoming().diff(existing()).affectedKeys().hasOnly(['title', 'supplierId', 'supplierName', 'urgency', 'justification', 'items', 'subtotalUsd', 'ivaUsd', 'withholdingUsd', 'totalUsd', 'approverNotes', 'comparisonNotes', 'selectedSupplierReason', 'updatedAt']))
+kc58() &&
+isValidPurchasePaymentFields(incoming())) ||
+(isValidPurchaseRequest(incoming(), userId) && (
+(existing().status == 'PENDIENTE' && incoming().status == 'PENDIENTE' && kc62()) ||
+(incoming().status == existing().status && kc63())
 ))
 );
 allow delete: if isOwner(userId) && isValidId(requestId);
@@ -1844,20 +1854,15 @@ allow delete: if hasWorkspaceRole(workspaceId, ['GERENCIA']) && isValidId(compan
 function isValidProductUpdate(workspaceId, ex, inc) {
 let ws = workspaceData(workspaceId);
 let role = ws.get('memberRoles', {}).get(request.auth.uid, '');
-let ch = inc.diff(ex).affectedKeys();
-return isSignedIn() &&
-exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+let isStk = ws.ownerUid == request.auth.uid || role in ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'COMPRAS', 'PRODUCCION', 'CALIDAD'] || isCustomRoleWithModule(ws, role, 'INVENTORY') || isCustomRoleWithAction(ws, role, 'canReceivePurchases');
+return wsOk(workspaceId) &&
 isAllowedWorkspaceDoc(ws) &&
-isValidProduct(inc, '') &&
 inc.companyId == ex.companyId &&
 isLegacySafeUpdate(ex, inc) &&
 (
-((ws.ownerUid == request.auth.uid || role in ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'COMPRAS', 'PRODUCCION'] || isCustomRoleWithModule(ws, role, 'CATALOGS')) &&
-ch.hasOnly(['sku', 'category', 'description', 'uom', 'ivaPercent', 'averageCostUsd', 'minStock', 'currentStock', 'specs', 'itemClass', 'baseUom', 'purchaseUom', 'purchaseToBaseFactor', 'salesUom', 'salesToBaseFactor', 'unitWeightKg', 'requiresBatchControl', 'requiresColdChain', 'msdsUrl', 'hazardClass', 'sanitaryRegNo', 'updatedAt'])) ||
-((ws.ownerUid == request.auth.uid || role in ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'COMPRAS', 'PRODUCCION', 'CALIDAD'] || isCustomRoleWithModule(ws, role, 'INVENTORY')) &&
-ch.hasOnly(['currentStock', 'averageCostUsd', 'updatedAt'])) ||
-((ws.ownerUid == request.auth.uid || role in ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'COMPRAS', 'PRODUCCION', 'CALIDAD', 'VENTAS', 'TRANSPORTE', 'CAJERO'] || isCustomRoleWithModule(ws, role, 'INVENTORY')) &&
-ch.hasOnly(['currentStock', 'updatedAt']))
+(isStk && kc60() && isValidStockOnlyUpdate(inc)) ||
+((isStk || role in ['VENTAS', 'TRANSPORTE', 'CAJERO']) && kc61() && isValidStockOnlyUpdate(inc)) ||
+((ws.ownerUid == request.auth.uid || role in ['GERENCIA', 'ADMINISTRACION', 'ALMACEN', 'COMPRAS', 'PRODUCCION'] || isCustomRoleWithModule(ws, role, 'CATALOGS')) && isValidProduct(inc, '') && kc59())
 );
 }
 match /products/{productId} {
@@ -1919,6 +1924,7 @@ match /kardex/{movementId} {
 allow get: if isWorkspaceMember(workspaceId) && isValidId(movementId);
 allow list: if isWorkspaceMember(workspaceId);
 allow create: if isWorkspaceMember(workspaceId) &&
+(incoming().movementType != 'ENTRADA_COMPRA' || hasWorkspaceAction(workspaceId, rGAA(), 'canReceivePurchases')) &&
 isValidId(movementId) &&
 incoming().userId == request.auth.uid &&
 kc30() &&
@@ -1972,8 +1978,18 @@ isLegacySafeUpdate(existing(), incoming()) &&
 (
 (existing().status == 'PENDIENTE' &&
 (isWorkspaceOwner(workspaceId) || hasWorkspaceAction(workspaceId, ['GERENCIA'], 'canApprovePurchases')) &&
-incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approverNotes', 'supplierId', 'supplierName', 'selectedSupplierReason', 'updatedAt']) &&
+kc56() &&
 isValidPurchaseDecisionFields(incoming())) ||
+(existing().status == 'APROBADA' &&
+incoming().status == 'RECIBIDA' &&
+(isWorkspaceOwner(workspaceId) || hasWorkspaceAction(workspaceId, rGAA(), 'canReceivePurchases')) &&
+kc57() &&
+isValidPurchaseReceiveFields(incoming())) ||
+(existing().status in ['PENDIENTE', 'APROBADA', 'RECIBIDA'] &&
+incoming().status == existing().status &&
+(isWorkspaceOwner(workspaceId) || hasWorkspaceAction(workspaceId, rGAC(), 'canPayInvoices')) &&
+kc58() &&
+isValidPurchasePaymentFields(incoming())) ||
 (isValidSharedPurchaseRequestUpdate(workspaceId) && isValidPurchaseRequest(incoming(), ''))
 );
 allow delete: if isWorkspaceMember(workspaceId) &&

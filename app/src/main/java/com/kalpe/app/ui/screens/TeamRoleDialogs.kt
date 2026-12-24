@@ -567,6 +567,7 @@ internal fun CustomRoleConstructorDialog(
                             description = description.trim(),
                             allowedModules = (selectedModules + ErpModuleKey.DASHBOARD.code).toList().sorted(),
                             canApprovePurchases = ErpActionPermission.APPROVE_PURCHASES in grantedActions,
+                            canReceivePurchases = ErpActionPermission.RECEIVE_PURCHASES in grantedActions,
                             canPayInvoices = ErpActionPermission.PAY_INVOICES in grantedActions,
                             canVoidNotes = ErpActionPermission.VOID_NOTES in grantedActions,
                             canManageCatalogs = ErpActionPermission.MANAGE_CATALOGS in grantedActions,
