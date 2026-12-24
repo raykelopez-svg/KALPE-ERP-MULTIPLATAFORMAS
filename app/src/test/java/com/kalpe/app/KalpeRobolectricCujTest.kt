@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.google.firebase.FirebaseApp
 import com.kalpe.app.data.model.Company
@@ -547,7 +549,67 @@ class KalpeRobolectricCujTest {
         composeRule.onNodeWithText("Tu rol actual: PROPIETARIO • Gerencia General").assertIsDisplayed()
         composeRule.onNodeWithText("Selecciona el rol cuyos permisos quieres consultar o configurar (no cambia tu rol actual):").assertIsDisplayed()
         composeRule.onNodeWithText("Gerencia General:", substring = true).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("gerencia_locked_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("gerencia_control_total_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Control Total Activo").assertIsDisplayed()
+        // Disabled grey switches and old flat 9-item list must be hidden for Gerencia
+        composeRule.onNodeWithTag("perm_switch_sales").assertDoesNotExist()
+        composeRule.onNodeWithText("Acciones permitidas (9 activas)").assertDoesNotExist()
+        // Owner role preview starts collapsed until owner taps to test another role
+        composeRule.onNodeWithTag("preview_role_almacen").assertDoesNotExist()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("toggle_owner_role_preview"))
+        composeRule.onNodeWithTag("toggle_owner_role_preview").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("preview_role_almacen"))
+        composeRule.onNodeWithTag("preview_role_almacen").assertIsDisplayed()
+    }
+
+    @Test
+    fun `modulePermissionCatalog covers all 21 ErpModuleKey entries and groups non-gerencia roles`() {
+        val catalogModules = com.kalpe.app.data.model.ModulePermissionCatalog.allGroups.map { it.module }.toSet()
+        assertEquals(com.kalpe.app.data.model.ErpModuleKey.entries.toSet(), catalogModules)
+        assertTrue(com.kalpe.app.data.model.ModulePermissionCatalog.totalOperationsCount(com.kalpe.app.data.model.ErpModuleKey.entries) > 40)
+
+        val workspace = SharedWorkspace(
+            id = "ws_almacen_matrix",
+            ownerUid = "owner_uid",
+            name = "Proyecto Demo",
+            ownerName = "Propietario",
+            memberUids = listOf("owner_uid"),
+            memberRoles = mapOf("owner_uid" to ErpUserRole.GERENCIA.code)
+        )
+        composeRule.setContent {
+            KalpeTheme {
+                TeamAuditScreen(
+                    snapshot = testSnapshot(),
+                    currentUserId = "owner_uid",
+                    activeRoleCode = ErpUserRole.GERENCIA.code,
+                    activeRoleLabel = ErpUserRole.GERENCIA.label,
+                    activeWorkspace = workspace,
+                    activeWorkspaceInviteCodes = emptyList(),
+                    onSelectRoleCode = {},
+                    onCreateCustomInviteCode = { _, _, _, _, _, _, _, _ -> },
+                    onUpdateInviteCode = { _, _, _, _, _, _ -> },
+                    onToggleInviteCodeActive = { _, _ -> },
+                    onDeleteInviteCode = {},
+                    onUpdateMemberRole = { _, _, _ -> },
+                    onRemoveMember = { _, _ -> },
+                    onBlockMember = { _, _, _ -> },
+                    onUnblockUser = { _, _, _ -> },
+                    onUpdateRolePermissions = { _, _, _ -> },
+                    onOpenQrScanner = {},
+                    onNotify = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("team_tab_roles").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("matrix_role_almacen").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Módulos del cargo y sus acciones", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("role_module_card_inventory").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Recibir mercancía de OC al Kardex", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("toggle_other_modules_button").performScrollTo().assertIsDisplayed()
     }
 
     @Test

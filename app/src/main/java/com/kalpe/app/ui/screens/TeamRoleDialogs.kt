@@ -492,58 +492,76 @@ internal fun CustomRoleConstructorDialog(
 
                 HorizontalDivider()
                 Text(
-                    text = "Módulos visibles para este rol",
+                    text = "Módulos y acciones permitidas",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Activa cada módulo para desplegar y configurar las acciones que le corresponden.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     availableModules.forEach { mod ->
                         val checked = mod == ErpModuleKey.DASHBOARD || mod.code in selectedModules
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(mod.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                Text(mod.departmentGroup, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Switch(
-                                checked = checked,
-                                enabled = mod != ErpModuleKey.DASHBOARD,
-                                onCheckedChange = { on ->
-                                    selectedModules = if (on) selectedModules + mod.code else selectedModules - mod.code
-                                }
-                            )
+                        val moduleActions = remember(mod) {
+                            com.kalpe.app.data.model.ModulePermissionCatalog.actionPermissionsForModule(mod)
                         }
-                    }
-                }
-
-                HorizontalDivider()
-                Text(
-                    text = "Acciones permitidas dentro del sistema",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ErpActionPermission.entries.forEach { action ->
-                        val checked = action in grantedActions
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(action.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                Text(action.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(mod.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        Text(mod.departmentGroup, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Switch(
+                                        checked = checked,
+                                        enabled = mod != ErpModuleKey.DASHBOARD,
+                                        onCheckedChange = { on ->
+                                            selectedModules = if (on) selectedModules + mod.code else selectedModules - mod.code
+                                        }
+                                    )
+                                }
+                                AnimatedVisibility(visible = checked && moduleActions.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        moduleActions.forEach { action ->
+                                            val actionChecked = action in grantedActions
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(action.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+                                                    Text(action.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                                Switch(
+                                                    checked = actionChecked,
+                                                    onCheckedChange = { on ->
+                                                        grantedActions = if (on) grantedActions + action else grantedActions - action
+                                                    },
+                                                    modifier = Modifier.testTag("custom_role_action_${action.key.lowercase(Locale.ROOT)}")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            Switch(
-                                checked = checked,
-                                onCheckedChange = { on ->
-                                    grantedActions = if (on) grantedActions + action else grantedActions - action
-                                },
-                                modifier = Modifier.testTag("custom_role_action_${action.key.lowercase(Locale.ROOT)}")
-                            )
                         }
                     }
                 }

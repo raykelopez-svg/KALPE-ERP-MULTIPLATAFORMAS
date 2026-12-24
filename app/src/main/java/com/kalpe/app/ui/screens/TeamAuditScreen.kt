@@ -3,7 +3,9 @@ package com.kalpe.app.ui.screens
 import com.kalpe.app.ui.components.spotlightTarget
 
 import com.kalpe.app.ui.theme.kalpeColors
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -26,8 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HistoryEdu
 import androidx.compose.material.icons.rounded.Lock
@@ -691,115 +696,189 @@ fun TeamAuditScreen(
                                 }
 
                                 if (isGerenciaMatrix) {
+                                    val totalOps = remember(visibleProfileModules) {
+                                        com.kalpe.app.data.model.ModulePermissionCatalog.totalOperationsCount(visibleProfileModules)
+                                    }
+                                    val deptGroups = remember(visibleProfileModules) {
+                                        visibleProfileModules.map { it.departmentGroup }.distinct()
+                                    }
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = EmeraldContainer.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = EmeraldContainer.copy(alpha = 0.45f),
+                                        border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("gerencia_locked_banner")
+                                            .testTag("gerencia_control_total_card")
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Lock,
-                                                contentDescription = "Acceso total fijo",
-                                                tint = EmeraldSuccess,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "Acceso total fijo (no modificable): Gerencia y el Propietario siempre conservan todos los módulos y acciones.",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = EmeraldSuccess,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Text(
-                                    text = "Módulos visibles (${visibleProfileModules.size})",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    visibleProfileModules.forEach { mod ->
-                                        val isEnabled = isGerenciaMatrix || mod == ErpModuleKey.DASHBOARD || mod.code in currentAllowed
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (isEnabled) EmeraldContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                            modifier = Modifier.fillMaxWidth()
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(mod.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                                                    Text(mod.departmentGroup, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                                Switch(
-                                                    checked = isEnabled,
-                                                    enabled = isOwner && activeWorkspace != null && mod != ErpModuleKey.DASHBOARD && !isGerenciaMatrix,
-                                                    onCheckedChange = { checked ->
-                                                        if (activeWorkspace != null && !isGerenciaMatrix) {
-                                                            val next = currentAllowed.toMutableSet()
-                                                            if (checked) next.add(mod.code) else next.remove(mod.code)
-                                                            next.add(ErpModuleKey.DASHBOARD.code)
-                                                            if (activeCustomDef != null) {
-                                                                onSaveCustomRole(activeWorkspace, activeCustomDef.copy(allowedModules = next.toList().sorted()))
-                                                            } else {
-                                                                onUpdateRolePermissions(activeWorkspace, activeSelectedRole.code, next.toList())
-                                                            }
-                                                        }
-                                                    },
-                                                    modifier = Modifier.testTag("perm_switch_${mod.code.lowercase(Locale.ROOT)}")
+                                                Icon(
+                                                    imageVector = Icons.Rounded.VerifiedUser,
+                                                    contentDescription = "Control total activo",
+                                                    tint = EmeraldSuccess,
+                                                    modifier = Modifier.size(26.dp)
                                                 )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Control Total Activo",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = EmeraldSuccess
+                                                    )
+                                                    Text(
+                                                        text = "${visibleProfileModules.size} de ${visibleProfileModules.size} módulos activos • $totalOps operaciones autorizadas sin restricciones.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = "Por seguridad, Gerencia y el Propietario no muestran interruptores de restricción porque siempre conservan acceso completo (crear, editar, aprobar, pagar, recibir, anular, eliminar, exportar y auditar).",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                deptGroups.forEach { dept ->
+                                                    StatusPill(
+                                                        label = "✓ $dept",
+                                                        containerColor = EmeraldContainer.copy(alpha = 0.85f),
+                                                        contentColor = EmeraldSuccess
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
-
-                                val builtInRoleDef = remember(activeSelectedRole.code) {
-                                    ErpUserRole.entries.firstOrNull { it.code.equals(activeSelectedRole.code, ignoreCase = true) }
-                                }
-                                HorizontalDivider()
-                                val activeActionsCount = remember(activeCustomDef, builtInRoleDef, isGerenciaMatrix) {
-                                    ErpActionPermission.entries.count { action ->
-                                        isGerenciaMatrix || activeCustomDef?.hasAction(action) ?: builtInRoleDef?.hasAction(action) ?: false
-                                    }
-                                }
-                                Text(
-                                    text = "Acciones permitidas ($activeActionsCount activas)",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    ErpActionPermission.entries.forEach { action ->
-                                        val granted = isGerenciaMatrix ||
-                                            activeCustomDef?.hasAction(action) ?: builtInRoleDef?.hasAction(action) ?: false
-                                        val labelSuffix = if (!isGerenciaMatrix && action == ErpActionPermission.PAY_INVOICES && activeSelectedRole.code.equals(ErpUserRole.COMPRAS.code, ignoreCase = true)) {
-                                            " (Solo OC)"
-                                        } else ""
-                                        val effectiveGranted = granted || labelSuffix.isNotEmpty()
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(action.label + labelSuffix, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                            StatusPill(
-                                                label = when {
-                                                    isGerenciaMatrix -> "Fijo"
-                                                    effectiveGranted -> "Permitido"
-                                                    else -> "Bloqueado"
-                                                },
-                                                containerColor = if (effectiveGranted) EmeraldContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                                contentColor = if (effectiveGranted) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    var showOtherModules by remember(activeSelectedRole.code) { mutableStateOf(false) }
+                                    val coreModules = remember(visibleProfileModules, activeSelectedRole.code, currentAllowed, activeCustomDef) {
+                                        visibleProfileModules.filter { mod ->
+                                            com.kalpe.app.data.model.ModulePermissionCatalog.isCoreOrEnabledForRole(
+                                                roleCode = activeSelectedRole.code,
+                                                module = mod,
+                                                enabledModuleCodes = currentAllowed,
+                                                customDef = activeCustomDef
                                             )
+                                        }
+                                    }
+                                    val otherModules = remember(visibleProfileModules, coreModules) {
+                                        val coreSet = coreModules.map { it.code }.toSet()
+                                        visibleProfileModules.filter { it.code !in coreSet }
+                                    }
+
+                                    Text(
+                                        text = "Módulos del cargo y sus acciones (${coreModules.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        coreModules.forEach { mod ->
+                                            RoleModulePermissionCard(
+                                                mod = mod,
+                                                roleCode = activeSelectedRole.code,
+                                                isEnabled = mod == ErpModuleKey.DASHBOARD || mod.code in currentAllowed,
+                                                isOwner = isOwner,
+                                                hasWorkspace = activeWorkspace != null,
+                                                activeCustomDef = activeCustomDef,
+                                                onToggleModule = { checked ->
+                                                    if (activeWorkspace != null) {
+                                                        val next = currentAllowed.toMutableSet()
+                                                        if (checked) next.add(mod.code) else next.remove(mod.code)
+                                                        next.add(ErpModuleKey.DASHBOARD.code)
+                                                        if (activeCustomDef != null) {
+                                                            onSaveCustomRole(activeWorkspace, activeCustomDef.copy(allowedModules = next.toList().sorted()))
+                                                        } else {
+                                                            onUpdateRolePermissions(activeWorkspace, activeSelectedRole.code, next.toList())
+                                                        }
+                                                    }
+                                                },
+                                                onToggleCustomAction = { action, checked ->
+                                                    if (activeWorkspace != null && activeCustomDef != null) {
+                                                        val updated = when (action) {
+                                                            ErpActionPermission.APPROVE_PURCHASES -> activeCustomDef.copy(canApprovePurchases = checked)
+                                                            ErpActionPermission.RECEIVE_PURCHASES -> activeCustomDef.copy(canReceivePurchases = checked)
+                                                            ErpActionPermission.PAY_INVOICES -> activeCustomDef.copy(canPayInvoices = checked)
+                                                            ErpActionPermission.VOID_NOTES -> activeCustomDef.copy(canVoidNotes = checked)
+                                                            ErpActionPermission.MANAGE_CATALOGS -> activeCustomDef.copy(canManageCatalogs = checked)
+                                                            ErpActionPermission.MANAGE_MAINTENANCE -> activeCustomDef.copy(canManageMaintenance = checked)
+                                                            ErpActionPermission.MANAGE_QUOTES -> activeCustomDef.copy(canManageQuotes = checked)
+                                                            ErpActionPermission.MANAGE_SALES -> activeCustomDef.copy(canManageSales = checked)
+                                                            ErpActionPermission.EXPORT_DATA -> activeCustomDef.copy(canExportData = checked)
+                                                        }
+                                                        onSaveCustomRole(activeWorkspace, updated)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    if (otherModules.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = { showOtherModules = !showOtherModules },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("toggle_other_modules_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (showOtherModules) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                if (showOtherModules) "Ocultar otros módulos del ERP"
+                                                else "Ver / habilitar otros módulos del ERP (${otherModules.size})"
+                                            )
+                                        }
+                                        AnimatedVisibility(visible = showOtherModules) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                otherModules.forEach { mod ->
+                                                    RoleModulePermissionCard(
+                                                        mod = mod,
+                                                        roleCode = activeSelectedRole.code,
+                                                        isEnabled = mod.code in currentAllowed,
+                                                        isOwner = isOwner,
+                                                        hasWorkspace = activeWorkspace != null,
+                                                        activeCustomDef = activeCustomDef,
+                                                        onToggleModule = { checked ->
+                                                            if (activeWorkspace != null) {
+                                                                val next = currentAllowed.toMutableSet()
+                                                                if (checked) next.add(mod.code) else next.remove(mod.code)
+                                                                next.add(ErpModuleKey.DASHBOARD.code)
+                                                                if (activeCustomDef != null) {
+                                                                    onSaveCustomRole(activeWorkspace, activeCustomDef.copy(allowedModules = next.toList().sorted()))
+                                                                } else {
+                                                                    onUpdateRolePermissions(activeWorkspace, activeSelectedRole.code, next.toList())
+                                                                }
+                                                            }
+                                                        },
+                                                        onToggleCustomAction = { action, checked ->
+                                                            if (activeWorkspace != null && activeCustomDef != null) {
+                                                                val updated = when (action) {
+                                                                    ErpActionPermission.APPROVE_PURCHASES -> activeCustomDef.copy(canApprovePurchases = checked)
+                                                                    ErpActionPermission.RECEIVE_PURCHASES -> activeCustomDef.copy(canReceivePurchases = checked)
+                                                                    ErpActionPermission.PAY_INVOICES -> activeCustomDef.copy(canPayInvoices = checked)
+                                                                    ErpActionPermission.VOID_NOTES -> activeCustomDef.copy(canVoidNotes = checked)
+                                                                    ErpActionPermission.MANAGE_CATALOGS -> activeCustomDef.copy(canManageCatalogs = checked)
+                                                                    ErpActionPermission.MANAGE_MAINTENANCE -> activeCustomDef.copy(canManageMaintenance = checked)
+                                                                    ErpActionPermission.MANAGE_QUOTES -> activeCustomDef.copy(canManageQuotes = checked)
+                                                                    ErpActionPermission.MANAGE_SALES -> activeCustomDef.copy(canManageSales = checked)
+                                                                    ErpActionPermission.EXPORT_DATA -> activeCustomDef.copy(canExportData = checked)
+                                                                }
+                                                                onSaveCustomRole(activeWorkspace, updated)
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -807,30 +886,68 @@ fun TeamAuditScreen(
                         }
                     }
 
-                    // Role preview selector for Owner
+                    // Collapsible role preview selector for Owner (hidden by default unless simulating another role)
                     if (isOwner) {
+                        val isSimulatingOther = !activeRoleCode.equals(ErpUserRole.GERENCIA.code, ignoreCase = true)
                         item {
+                            var showRolePreview by remember { mutableStateOf(isSimulatingOther) }
                             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
+                                    modifier = Modifier.padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("Vista previa de rol activo (Propietario)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        text = "Simula qué módulos ve cada área sin perder tus permisos de Propietario.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { showRolePreview = !showRolePreview }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("toggle_owner_role_preview"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        roleOptions.forEach { option ->
-                                            FilterChip(
-                                                selected = activeRoleCode.equals(option.code, ignoreCase = true),
-                                                onClick = { onSelectRoleCode(option.code) },
-                                                label = { Text(option.label) }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isSimulatingOther) "Simulando vista: $activeRoleLabel" else "Probar vista de otro cargo",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
                                             )
+                                            Text(
+                                                text = "Opcional: observa qué ve otro puesto sin perder tu acceso total.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (showRolePreview) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (showRolePreview) "Ocultar vista previa" else "Mostrar vista previa"
+                                        )
+                                    }
+                                    if (isSimulatingOther) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                onSelectRoleCode(ErpUserRole.GERENCIA.code)
+                                                showRolePreview = false
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("return_to_gerencia_button")
+                                        ) {
+                                            Text("Volver a vista Gerencia General")
+                                        }
+                                    }
+                                    AnimatedVisibility(visible = showRolePreview) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            roleOptions.forEach { option ->
+                                                FilterChip(
+                                                    selected = activeRoleCode.equals(option.code, ignoreCase = true),
+                                                    onClick = { onSelectRoleCode(option.code) },
+                                                    label = { Text(option.label) },
+                                                    modifier = Modifier.testTag("preview_role_${option.code.lowercase(Locale.ROOT)}")
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1603,3 +1720,126 @@ private fun TeamAuditLogCard(
         }
     }
 }
+
+@Composable
+private fun RoleModulePermissionCard(
+    mod: ErpModuleKey,
+    roleCode: String,
+    isEnabled: Boolean,
+    isOwner: Boolean,
+    hasWorkspace: Boolean,
+    activeCustomDef: CustomRoleDefinition?,
+    onToggleModule: (Boolean) -> Unit,
+    onToggleCustomAction: (ErpActionPermission, Boolean) -> Unit
+) {
+    val group = remember(mod) {
+        com.kalpe.app.data.model.ModulePermissionCatalog.groupFor(mod)
+    }
+    val modKey = mod.code.lowercase(Locale.ROOT)
+    val isLockedDashboard = mod == ErpModuleKey.DASHBOARD
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isEnabled) {
+            EmeraldContainer.copy(alpha = 0.22f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isEnabled) {
+                EmeraldSuccess.copy(alpha = 0.38f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("role_module_card_$modKey")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = mod.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (isLockedDashboard) "${mod.departmentGroup} • Base obligatoria" else mod.departmentGroup,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = isEnabled,
+                    enabled = isOwner && hasWorkspace && !isLockedDashboard,
+                    onCheckedChange = onToggleModule,
+                    modifier = Modifier.testTag("perm_switch_$modKey")
+                )
+            }
+
+            AnimatedVisibility(visible = isEnabled && group.operations.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    group.operations.forEach { op ->
+                        val isGranted = op.isGrantedFor(roleCode, false, isEnabled, activeCustomDef)
+                        val configurable = op.configurableAction
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = op.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = op.detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (activeCustomDef != null && configurable != null) {
+                                Switch(
+                                    checked = isGranted,
+                                    enabled = isOwner && hasWorkspace,
+                                    onCheckedChange = { checked -> onToggleCustomAction(configurable, checked) },
+                                    modifier = Modifier.testTag("role_mod_action_${modKey}_${op.id}")
+                                )
+                            } else {
+                                StatusPill(
+                                    label = if (isGranted) "Permitido" else "Bloqueado",
+                                    containerColor = if (isGranted) {
+                                        EmeraldContainer.copy(alpha = 0.85f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    contentColor = if (isGranted) {
+                                        EmeraldSuccess
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

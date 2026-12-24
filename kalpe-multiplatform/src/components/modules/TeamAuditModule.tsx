@@ -29,6 +29,11 @@ import {
   type WorkspaceInviteCode,
 } from '../../lib/types';
 import {
+  MODULE_PERMISSION_CATALOG,
+  TOTAL_OPERATIONS_COUNT,
+  isOperationGrantedForRole,
+} from '../../lib/modulePermissionCatalog';
+import {
   approveAccessRequestWithCredential,
   assignWorkspaceMemberCompany,
   blockWorkspaceUser,
@@ -143,6 +148,7 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
 
   // Built-in Role Matrix selection
   const [matrixRole, setMatrixRole] = useState<ErpRole>('GERENCIA');
+  const [showOtherModules, setShowOtherModules] = useState(false);
 
   // Create code form
   const [newRole, setNewRole] = useState<ErpRole>('ALMACEN');
@@ -734,27 +740,103 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
               ))}
             </div>
 
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {ALL_MODULE_CODES.map((modCode) => {
-                const enabled = activeMatrixAllowed.has(modCode);
-                const locked = matrixRole === 'GERENCIA' || modCode === 'DASHBOARD';
+            {matrixRole === 'GERENCIA' ? (
+              <div className="rounded-xl border border-kalpe-emerald/40 bg-kalpe-emerald/10 p-4 space-y-2">
+                <div className="text-sm font-extrabold text-kalpe-emerald">
+                  Control Total Activo
+                </div>
+                <p className="text-xs text-kalpe-ink">
+                  {MODULE_PERMISSION_CATALOG.length} de {MODULE_PERMISSION_CATALOG.length} módulos activos · {TOTAL_OPERATIONS_COUNT} operaciones autorizadas sin restricciones.
+                </p>
+                <p className="text-[11px] text-kalpe-inkMuted">
+                  Por seguridad, Gerencia y el Propietario no muestran botones de restricción porque siempre conservan acceso total (crear, editar, aprobar, pagar, recibir, anular, eliminar, exportar y auditar).
+                </p>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {Array.from(new Set(MODULE_PERMISSION_CATALOG.map((g) => g.department))).map((dept) => (
+                    <span key={dept} className="rounded-full bg-kalpe-emerald/20 px-2.5 py-0.5 text-[10px] font-bold text-kalpe-emerald">
+                      ✓ {dept}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (() => {
+              const coreDefaults = new Set(BUILTIN_ROLE_DEFAULT_MODULE_CODES[matrixRole] || ['DASHBOARD']);
+              const coreGroups = MODULE_PERMISSION_CATALOG.filter(
+                (g) => g.code === 'DASHBOARD' || activeMatrixAllowed.has(g.code) || coreDefaults.has(g.code)
+              );
+              const otherGroups = MODULE_PERMISSION_CATALOG.filter(
+                (g) => !coreGroups.some((cg) => cg.code === g.code)
+              );
+              const renderGroupCard = (group: (typeof MODULE_PERMISSION_CATALOG)[number]) => {
+                const enabled = group.code === 'DASHBOARD' || activeMatrixAllowed.has(group.code);
+                const locked = group.code === 'DASHBOARD';
                 return (
-                  <button
-                    key={modCode}
-                    type="button"
-                    disabled={locked || busy}
-                    onClick={() => void toggleBuiltinRoleModule(modCode)}
-                    className={`rounded-lg border px-2.5 py-1.5 font-mono text-[10px] font-bold transition ${
-                      enabled
-                        ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk'
-                        : 'border-kalpe-border bg-kalpe-surfaceAlt/40 text-kalpe-inkMuted'
-                    } ${locked ? 'opacity-70' : 'hover:border-kalpe-primary'}`}
+                  <div
+                    key={group.code}
+                    className={`rounded-xl border p-3 space-y-2 ${enabled ? 'border-kalpe-emerald/40 bg-kalpe-emerald/5' : 'border-kalpe-border bg-kalpe-surfaceAlt/30'}`}
                   >
-                    {enabled ? '✓ ' : ''}{modCode}
-                  </button>
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold">{group.label}</div>
+                        <div className="text-[10px] text-kalpe-inkMuted">{group.department}</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={locked || busy}
+                        onClick={() => void toggleBuiltinRoleModule(group.code)}
+                        className={`rounded-lg border px-2.5 py-1 text-[10px] font-bold ${enabled ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk' : 'border-kalpe-border text-kalpe-inkMuted'} disabled:opacity-60`}
+                      >
+                        {enabled ? 'Activo' : 'Activar'}
+                      </button>
+                    </div>
+                    {enabled && (
+                      <div className="space-y-1 border-t border-kalpe-border/60 pt-2 pl-2">
+                        {group.operations.map((op) => {
+                          const ok = isOperationGrantedForRole(op, matrixRole, enabled, null);
+                          return (
+                            <div key={op.id} className="flex items-center justify-between gap-2 text-[11px]">
+                              <div className="min-w-0">
+                                <div className="font-medium text-kalpe-ink">{op.label}</div>
+                                <div className="text-[10px] text-kalpe-inkMuted">{op.detail}</div>
+                              </div>
+                              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${ok ? 'bg-kalpe-emerald/20 text-kalpe-emerald' : 'bg-kalpe-surfaceAlt text-kalpe-inkMuted'}`}>
+                                {ok ? 'Permitido' : 'Bloqueado'}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
-              })}
-            </div>
+              };
+              return (
+                <div className="space-y-2.5 pt-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-kalpe-inkMuted">
+                    Módulos del cargo y sus acciones ({coreGroups.length})
+                  </div>
+                  <div className="grid gap-2.5 md:grid-cols-2">
+                    {coreGroups.map(renderGroupCard)}
+                  </div>
+                  {otherGroups.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowOtherModules((v) => !v)}
+                        className="w-full rounded-xl border border-kalpe-border px-3 py-2 text-[11px] font-bold hover:border-kalpe-primary"
+                      >
+                        {showOtherModules ? 'Ocultar otros módulos del ERP' : `Ver / habilitar otros módulos del ERP (${otherGroups.length})`}
+                      </button>
+                      {showOtherModules && (
+                        <div className="grid gap-2.5 md:grid-cols-2">
+                          {otherGroups.map(renderGroupCard)}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Custom Roles */}
@@ -918,34 +1000,53 @@ export const TeamAuditModule: React.FC<Props> = ({ db, user, role, snapshot, onN
             <Field label="Nombre Visible *"><input required value={rlLabel} onChange={(e) => setRlLabel(e.target.value)} placeholder="Supervisor de Sede" className={inputCls} /></Field>
           </div>
           <Field label="Descripción"><input value={rlDesc} onChange={(e) => setRlDesc(e.target.value)} className={inputCls} /></Field>
-          <Field label="Módulos Permitidos">
-            <div className="flex flex-wrap gap-1.5">
-              {ALL_MODULE_CODES.map((mod) => {
-                const active = rlModules.includes(mod);
+          <Field label="Módulos y acciones permitidas">
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {MODULE_PERMISSION_CATALOG.map((group) => {
+                const active = group.code === 'DASHBOARD' || rlModules.includes(group.code);
+                const actionKeys = Array.from(
+                  new Set(group.operations.map((op) => op.configurableAction).filter(Boolean))
+                ) as Array<keyof typeof rlPerms>;
                 return (
-                  <button
-                    key={mod}
-                    type="button"
-                    onClick={() => setRlModules((prev) => (prev.includes(mod) ? prev.filter((x) => x !== mod) : [...prev, mod]))}
-                    className={`rounded-lg border px-2.5 py-1 font-mono text-[10px] font-bold ${active ? 'border-kalpe-primary bg-kalpe-primary text-kalpe-primaryInk' : 'border-kalpe-border'}`}
+                  <div
+                    key={group.code}
+                    className={`rounded-xl border p-2.5 space-y-1.5 ${active ? 'border-kalpe-primary/50 bg-kalpe-primary/5' : 'border-kalpe-border'}`}
                   >
-                    {mod}
-                  </button>
+                    <label className="flex items-center justify-between gap-2 text-xs font-bold">
+                      <span>{group.label} <span className="text-[10px] font-normal text-kalpe-inkMuted">({group.department})</span></span>
+                      <input
+                        type="checkbox"
+                        disabled={group.code === 'DASHBOARD'}
+                        checked={active}
+                        onChange={() =>
+                          setRlModules((prev) =>
+                            prev.includes(group.code) ? prev.filter((x) => x !== group.code) : [...prev, group.code]
+                          )
+                        }
+                      />
+                    </label>
+                    {active && actionKeys.length > 0 && (
+                      <div className="space-y-1 border-t border-kalpe-border/60 pt-1.5 pl-2 text-[11px]">
+                        {group.operations
+                          .filter((op) => op.configurableAction)
+                          .map((op) => {
+                            const key = op.configurableAction!;
+                            return (
+                              <label key={op.id} className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(rlPerms[key])}
+                                  onChange={(e) => setRlPerms({ ...rlPerms, [key]: e.target.checked })}
+                                />
+                                <span>{op.label}</span>
+                              </label>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
-            </div>
-          </Field>
-          <Field label="Permisos Granulares de Acción">
-            <div className="grid gap-2 sm:grid-cols-2 text-xs">
-              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canApprovePurchases} onChange={(e) => setRlPerms({ ...rlPerms, canApprovePurchases: e.target.checked })} /> Aprobar Órdenes de Compra</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canReceivePurchases} onChange={(e) => setRlPerms({ ...rlPerms, canReceivePurchases: e.target.checked })} /> Recibir Mercancía (Kardex)</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canPayInvoices} onChange={(e) => setRlPerms({ ...rlPerms, canPayInvoices: e.target.checked })} /> Registrar Pagos y Reintegros (OC / CxP)</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canVoidNotes} onChange={(e) => setRlPerms({ ...rlPerms, canVoidNotes: e.target.checked })} /> Anular Notas de Entrega</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canManageCatalogs} onChange={(e) => setRlPerms({ ...rlPerms, canManageCatalogs: e.target.checked })} /> Gestionar Catálogos y Sedes</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canManageMaintenance} onChange={(e) => setRlPerms({ ...rlPerms, canManageMaintenance: e.target.checked })} /> Gestionar Maquinaria</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canManageQuotes} onChange={(e) => setRlPerms({ ...rlPerms, canManageQuotes: e.target.checked })} /> Gestionar Cotizaciones</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canManageSales} onChange={(e) => setRlPerms({ ...rlPerms, canManageSales: e.target.checked })} /> Gestionar Ventas</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={rlPerms.canExportData} onChange={(e) => setRlPerms({ ...rlPerms, canExportData: e.target.checked })} /> Exportar Reportes CSV/PDF</label>
             </div>
           </Field>
           <div className="flex justify-end gap-2"><button type="button" onClick={() => setRoleModal(false)} className="rounded-xl border border-kalpe-border px-4 py-2 text-xs">Cancelar</button><button type="submit" disabled={busy} className="rounded-xl bg-kalpe-primary px-4 py-2 text-xs font-bold text-kalpe-primaryInk">Guardar Rol</button></div>
